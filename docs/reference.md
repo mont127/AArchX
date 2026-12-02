@@ -230,6 +230,7 @@ bug is in what that switch controls.
 | `OCERZ_NO_LOW_BRIDGE_FASTCALL=1` | the same, but only in a Wine process's memory layout, where the call from inside the block is newer |
 | `OCERZ_NO_CHEAP_CALLBACK=1` | when native code calls guest code, clear the host signal mask on every call and save it with the recovery point, as 0.8 did (three system calls a callback), instead of only on a thread's outermost guest call |
 | `OCERZ_NO_OBJC_SEND_CACHE=1` | in native mode, decide every objc_msgSend in full (implementation, signature, selector checks) instead of reusing what the thread decided for the same class, selector and implementation |
+| `OCERZ_NO_OBJC_FASTCALL=1` | in native mode, make every `objc_msgSend` from translated code the full way, instead of the short one a send the thread already made takes (jump to the guest's method or call the native implementation directly) |
 | `OCERZ_NO_COMPACT=1` | keep every block's decoded instructions after translation |
 | `OCERZ_NO_JIT_FLUSH=1` | when the translation arena fills, run everything translated after that in the interpreter instead of starting the arena again |
 | `OCERZ_FORK_KEEPJIT=0` | a fork child drops the parent's translations and translates or loads what it runs again, as it always did before and still does on macOS before 27, where `OCERZ_FORK_KEEPJIT=1` keeps them |

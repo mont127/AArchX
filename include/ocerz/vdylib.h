@@ -120,6 +120,10 @@ uint8_t *ocerz_vdylib_image_with(const char *install_name, OcerzVdylibHostSym ho
 int ocerz_vdylib_export_name(uint64_t id, const char **lib_out, const char **sym_out);
 int ocerz_vdylib_dispatch(struct OcerzVM *vm, OcerzCPU *cpu);
 int ocerz_vdylib_fastcall(struct OcerzVM *vm, OcerzCPU *cpu);
+/* What ocerz_vdylib_fastcall answers once a crossing that started at rsp0 and retire epoch epoch ended with rc. */
+int ocerz_vdylib_fastcall_answer(struct OcerzVM *vm, OcerzCPU *cpu, int rc, uint64_t rsp0, uint64_t epoch);
+/* Whether export id is a special export answered by the handler of that name (src/bridge.c). */
+int ocerz_vdylib_is_handler(uint64_t id, const char *handler);
 /* For OCERZ_BRIDGESTAT: the crossings made from inside a translated block, and those the trap made. */
 void ocerz_vdylib_ways(uint64_t *in_block, uint64_t *trapped);
 int ocerz_vdylib_xmm_contract(uint64_t id, uint16_t *in, uint16_t *out);

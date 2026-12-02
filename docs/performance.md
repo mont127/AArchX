@@ -372,7 +372,7 @@ M5. The arm64 column is the same loop compiled for arm64 and run directly.
 | `getpid` | 40.5 | 17.0 | 0.7 |
 | `strlen` of a 12-byte string | 42.0 | 2.0 | 0.9 |
 | `memcpy` of 48 bytes | 45.6 | 3.0 | 2.7 |
-| `-[NSString length]` | 51.3 | 28.3 | 3.6 |
+| `-[NSString length]` | 51.3 | 23.4 | 3.6 |
 | a `qsort` comparator, per call back into guest code | 426 | 430 | 3.1 |
 
 The `strlen` and `memcpy` rows are low because those routines do not cross at

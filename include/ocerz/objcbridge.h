@@ -337,6 +337,8 @@ int ocerz_objc_format_classes(const char *fmt, int dialect, char *out, size_t ou
 const OcerzObjcVariadic *ocerz_objc_variadic(const char *sel);
 
 int ocerz_objc_msgSend(struct OcerzVM *vm, OcerzCPU *cpu);
+/* objc_msgSend from inside a translated block: ocerz_vdylib_fastcall, the short way for a send repeated on a thread. */
+int ocerz_objc_fastcall(struct OcerzVM *vm, OcerzCPU *cpu);
 int ocerz_objc_msgSendSuper(struct OcerzVM *vm, OcerzCPU *cpu);
 int ocerz_objc_msgSendSuper2(struct OcerzVM *vm, OcerzCPU *cpu);
 int ocerz_objc_msgSend_stret(struct OcerzVM *vm, OcerzCPU *cpu);

@@ -857,6 +857,7 @@
 #include "ocerz/cache.h"
 #include "ocerz/mode.h"
 #include "ocerz/vdylib.h"
+#include "ocerz/objcbridge.h"
 #include "ocerz/leaf.h"
 #include "ocerz/tcache.h"
 #include "ocerz/x87.h"
@@ -20772,6 +20773,17 @@ static int bridge_fastcall_enabled(void)
     return en;
 }
 
+/* objc_msgSend's stub calls ocerz_objc_fastcall (src/objcbridge.c); OCERZ_NO_OBJC_FASTCALL=1 keeps it on
+ * ocerz_vdylib_fastcall, and so do the logs that count or print every crossing. */
+static int objc_fastcall_enabled(void)
+{
+    static int en = -1;
+    if (en < 0)
+        en = !getenv("OCERZ_NO_OBJC_FASTCALL") && !getenv("OCERZ_BRIDGESTAT") && !getenv("OCERZ_BRIDGELOG") &&
+             !getenv("OCERZ_BRIDGELOG_MATCH") && !getenv("OCERZ_OBJCLOG");
+    return en;
+}
+
 #define LEAF_EPOCH_OFF ((uint32_t)offsetof(OcerzCPU, jit_scratch) + 8)
 
 static int leaf_inplace_enabled(void)
@@ -21130,7 +21142,9 @@ static void emit_bridge_fastcall(A64Buf *b, const X86Insn *insns, int i,
     a64_mov_reg(b, 1, 0, 19);
     a64_mov_reg(b, 1, 1, 20);
     g_tc_bad = 1;
-    a64_mov_imm64(b, 16, (uint64_t)(uintptr_t)&ocerz_vdylib_fastcall);
+    a64_mov_imm64(b, 16, objc_fastcall_enabled() && ocerz_vdylib_is_handler(id, "objc_msgSend")
+                             ? (uint64_t)(uintptr_t)&ocerz_objc_fastcall
+                             : (uint64_t)(uintptr_t)&ocerz_vdylib_fastcall);
     a64_blr(b, 16);
     g_callout_seq++;
     a64_mov_reg(b, 0, JT0, 0);

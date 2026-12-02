@@ -373,7 +373,10 @@
 #include "ocerz/blocks.h"
 #include "ocerz/bridge.h"
 #include "ocerz/dyld.h"
+#include "ocerz/dyldapi.h"
+#include "ocerz/flags.h"
 #include "ocerz/interp.h"
+#include "ocerz/jit.h"
 #include "ocerz/mem.h"
 #include "ocerz/syscall.h"
 #include "ocerz/vdylib.h"
@@ -1387,6 +1390,7 @@ typedef struct ObFast {
     const ObSend *send;
     const char *selname;
     int stret;
+    int plain;
 } ObFast;
 static __thread ObFast t_ob_fast[OB_FAST_SLOTS];
 
@@ -2473,6 +2477,7 @@ static int ob_send_via(struct OcerzVM *vm, OcerzCPU *cpu, ObKind kind, int stret
         fast->send = send;
         fast->selname = selname;
         fast->stret = stret;
+        fast->plain = !stret && !nslots && ocerz_abi_register_only(sig);
     }
     void *raised = NULL;
     if (ob_eh()) {
@@ -2503,7 +2508,7 @@ static int ob_send_via(struct OcerzVM *vm, OcerzCPU *cpu, ObKind kind, int stret
  */
 extern uint64_t g_fps_frames;
 
-static void ob_fps_note(void *sel)
+static inline void ob_fps_note(void *sel)
 {
     static int on = -1;
     static void *flush;
@@ -4004,4 +4009,88 @@ int ocerz_objcbridge_fix_selrefs(const uint8_t *mh, int64_t slide)
         lc += l.cmdsize;
     }
     return rewritten;
+}
+
+#define OB_FPCR_AH 0x2ull
+
+typedef struct ObFastCall {
+    OcerzCPU *cpu;
+    const OcerzAbiSig *sig;
+    const void *imp;
+} ObFastCall;
+
+static void ob_fastcall_body(void *ctx)
+{
+    ObFastCall *c = ctx;
+    ocerz_abi_perform_registers(c->sig, c->imp, c->cpu);
+}
+
+/*
+ * objc_msgSend called from inside a translated block (src/jit.c
+ * emit_bridge_fastcall), the short way.  It repeats only a send ob_send_via
+ * already decided on this thread: its t_ob_fast entry names the receiver's
+ * class, the selector and the implementation libobjc still answers for the
+ * two, no bridged change to any class's methods came since (g_ob_generation),
+ * and the method either is guest code or passes everything in registers.  The
+ * receiver's class was made known to the host by that first send, so the
+ * guest implementation is jumped to and the native one called straight, in
+ * the exception guard and under a bridge frame naming the send as
+ * ob_send_via's; objc_msgSend's own lookup would find the implementation
+ * class_getMethodImplementation just did.  Anything else, a nil receiver
+ * among them, goes through ocerz_vdylib_fastcall.  The answer is that
+ * function's.
+ */
+int ocerz_objc_fastcall(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    uint64_t first = cpu->gpr[OCERZ_RDI];
+    void *sel = (void *)(uintptr_t)cpu->gpr[OCERZ_RSI];
+    if (!first || !cpu->bridge_depth || ob_fast_off())
+        return ocerz_vdylib_fastcall(vm, cpu);
+    void *recv = ocerz_g2h(first);
+    void *cls = ob_object_getClass(recv);
+    ObFast *fast = &t_ob_fast[ob_send_hash(cls, sel) & (OB_FAST_SLOTS - 1)];
+    if (!cls || fast->cls != cls || fast->sel != sel || fast->generation != atomic_load(&g_ob_generation) ||
+        !(fast->gimp || (fast->plain && fast->send)))
+        return ocerz_vdylib_fastcall(vm, cpu);
+    void *imp = ((void *(*)(void *, void *))ob_need(&g_ob_class_getMethodImplementation))(cls, sel);
+    if (imp != fast->nimp)
+        return ocerz_vdylib_fastcall(vm, cpu);
+
+    uint64_t epoch = ocerz_jit_retire_epoch();
+    uint64_t rsp0 = cpu->gpr[OCERZ_RSP];
+    if (cpu->cc_op != OCERZ_CC_NONE)
+        ocerz_flags_materialize(cpu);
+    ob_fps_note(sel);
+    if (fast->gimp) {
+        cpu->rip = fast->gimp;
+        ob_settle(vm, cpu);
+        return OCERZ_STEP_OK + 1;
+    }
+
+    cpu->rip = OCERZ_DYLDAPI_LO + OCERZ_BRIDGE_OFF;
+    struct OcerzBridgeFrame *frame =
+        (struct OcerzBridgeFrame *)(uintptr_t)((const char *)cpu->bridge_depth -
+                                               offsetof(struct OcerzBridgeFrame, depth));
+    struct OcerzBridgeFrame outer = *frame;
+    frame->lib = OCERZ_OBJC_LIBOBJC;
+    frame->sym = fast->selname;
+    frame->sig = fast->send->shape->notation;
+    frame->host_fn = imp;
+    frame->depth = outer.depth + 1;
+    if (ocerz_afp_crossing && (__arm_rsr64("fpcr") & OB_FPCR_AH))
+        ocerz_afp_native_clear();
+    int *host_errno = &errno;
+    if (cpu->gs_base)
+        *host_errno = (int)ocerz_ld(cpu->gs_base + OCERZ_ERRNO_SLOT, 4);
+
+    ObFastCall call = { cpu, &fast->send->shape->sig, imp };
+    void *raised = NULL;
+    int guarded = atomic_load(&g_ob_eh_ready) || ob_eh();
+    int threw = guarded ? ocerz_objc_guarded(ob_fastcall_body, &call, &raised) : (ob_fastcall_body(&call), 0);
+
+    if (cpu->gs_base)
+        ocerz_st(cpu->gs_base + OCERZ_ERRNO_SLOT, 4, (uint32_t)*host_errno);
+    *frame = outer;
+    int rc = threw ? ob_eh_throw(vm, cpu, raised ? ocerz_h2g(raised) : 0, 1) : ob_settle(vm, cpu);
+    return ocerz_vdylib_fastcall_answer(vm, cpu, rc, rsp0, epoch);
 }

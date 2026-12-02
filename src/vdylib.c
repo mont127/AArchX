@@ -1600,6 +1600,18 @@ int ocerz_vdylib_trap_only(uint64_t id)
            strcmp(e->handler, "fork") == 0;
 }
 
+int ocerz_vdylib_fastcall_answer(struct OcerzVM *vm, OcerzCPU *cpu, int rc, uint64_t rsp0, uint64_t epoch)
+{
+    uint64_t rsp = cpu->gpr[OCERZ_RSP];
+    if (rc == OCERZ_STEP_OK && rsp - rsp0 - 8 <= 8 && cpu->rip == ocerz_ld(rsp - 8, 8) &&
+        !cpu->interrupt && !cpu->terminated && !vm->exited && !cpu->suspend_count &&
+        !cpu->interp_once && ocerz_jit_retire_epoch() == epoch)
+        return 0;
+    if (rc == OCERZ_STEP_EXIT || rc == OCERZ_STEP_FATAL)
+        return rc + 1;
+    return OCERZ_STEP_OK + 1;
+}
+
 int ocerz_vdylib_fastcall(struct OcerzVM *vm, OcerzCPU *cpu)
 {
     if (g_vd_counting)
@@ -1610,14 +1622,13 @@ int ocerz_vdylib_fastcall(struct OcerzVM *vm, OcerzCPU *cpu)
     if (cpu->cc_op != OCERZ_CC_NONE)
         ocerz_flags_materialize(cpu);
     int rc = vd_dispatch_host_fpcr(vm, cpu);
-    uint64_t rsp = cpu->gpr[OCERZ_RSP];
-    if (rc == OCERZ_STEP_OK && rsp - rsp0 - 8 <= 8 && cpu->rip == ocerz_ld(rsp - 8, 8) &&
-        !cpu->interrupt && !cpu->terminated && !vm->exited && !cpu->suspend_count &&
-        !cpu->interp_once && ocerz_jit_retire_epoch() == epoch)
-        return 0;
-    if (rc == OCERZ_STEP_EXIT || rc == OCERZ_STEP_FATAL)
-        return rc + 1;
-    return OCERZ_STEP_OK + 1;
+    return ocerz_vdylib_fastcall_answer(vm, cpu, rc, rsp0, epoch);
+}
+
+int ocerz_vdylib_is_handler(uint64_t id, const char *handler)
+{
+    const OcerzApiEntry *e = NULL;
+    return vd_lib_of_id(id, &e) && e->kind == OCERZ_API_SPECIAL && e->handler && strcmp(e->handler, handler) == 0;
 }
 
 void ocerz_vdylib_late_fill(const char *install_name, uint64_t (*slot_of)(void *ctx, const char *export_name),
