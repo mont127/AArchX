@@ -5588,7 +5588,8 @@ static void emit_guard_full(A64Buf *b, int addr_reg);
 /* kind 0: the top strip's three-range guard; 1 and 2: wine_guard's sides (WG_LOW, WG_HIGH); 3 and 4: wine_base_ea's (WB_HIGH, WB_LOW), off src */
 static struct { uint32_t *site, *back; int reg, idx, kind, src; } g_garm[GUARD_ARMS_MAX];
 static int g_n_garm;
-static int wine_base_ea(A64Buf *b, const X86Insn *insn, const X86Operand *op, int size, int unscaled_ok, int32_t *disp_out);
+static int wine_base_ea(A64Buf *b, const X86Insn *insn, const X86Operand *op, int size, int unscaled_ok, int32_t *disp_out,
+                        int *reg_out);
 
 _Static_assert(OCERZ_TOP_LO == (1ull << 47) - (1ull << 25), "the fast low guard tests the top strip with shifts by 25 and 22");
 
@@ -6618,10 +6619,11 @@ static int emit_plain_mem_fast(A64Buf *b, const X86Insn *insn, const X86Operand 
         return 1;
     }
     int32_t wd;
-    if (wine_base_ea(b, insn, m, size, 1, &wd)) {
+    int wbr;
+    if (wine_base_ea(b, insn, m, size, 1, &wd, &wbr)) {
         int plain = mem_plain_access_ok(m);
-        if (vec) { if (store) emit_v_st_at(b, size, reg, JTA, wd, plain); else emit_v_ld_at(b, size, reg, JTA, wd, plain); }
-        else     { if (store) emit_gpr_st_at(b, size, reg, JTA, wd, plain); else emit_gpr_ld_at(b, size, reg, JTA, wd, plain); }
+        if (vec) { if (store) emit_v_st_at(b, size, reg, wbr, wd, plain); else emit_v_ld_at(b, size, reg, wbr, wd, plain); }
+        else     { if (store) emit_gpr_st_at(b, size, reg, wbr, wd, plain); else emit_gpr_ld_at(b, size, reg, wbr, wd, plain); }
         return 1;
     }
     if (!mem_fast_forms_ok()) return 0;
@@ -6742,7 +6744,19 @@ static int g_cur_fpb = -1;
 static int g_fcmp_self_vreg = -1;
 static int g_fcmp_self_idx = -1;
 /* wine_base_ea's settled base: JTA holds base's host address, from after until JTA or base is written */
-static struct { int valid, idx, spec; unsigned base; int32_t min; unsigned long long seq; const uint32_t *start, *after; } g_wb;
+static struct { int valid, idx, spec, reg; unsigned base; int32_t min; unsigned long long seq; const uint32_t *start, *after; } g_wb;
+/*
+ * The register wine_base_ea settles a base into: x16 when the block gives it
+ * to nothing else (no hoisted base, loop check or promoted push holds it;
+ * translate_one decides after its promotion pass and clears it at decode), so
+ * that the rip-relative operands, which load their address into JTA, leave
+ * the settled base alone; JTA otherwise.  A quarter of the bases settled again
+ * in a benchmark of 8,191 functions linked as Wine's loader had been settled
+ * in the same block and lost to an `ldr x15, literal`.  OCERZ_NO_WB_X16=1
+ * keeps JTA.
+ */
+static int g_wb_x16;
+static inline int wb_reg(void) { return g_wb_x16 ? JMEMBASE2 : JTA; }
 static void ea_cache_reset(void) { g_ea_cache.valid = 0; g_wb.valid = 0; }
 static int a64_word_may_write_reg(uint32_t w, unsigned r)
 {
@@ -6891,7 +6905,8 @@ static int wine_base_expects_high(unsigned greg)
     if (!wtab_unwritten(greg)) return -1;
     return g_xlat_cpu->gpr[greg] >= OCERZ_LOW_LIMIT;
 }
-static int wine_base_ea(A64Buf *b, const X86Insn *insn, const X86Operand *op, int size, int unscaled_ok, int32_t *disp_out)
+static int wine_base_ea(A64Buf *b, const X86Insn *insn, const X86Operand *op, int size, int unscaled_ok, int32_t *disp_out,
+                        int *reg_out)
 {
     static int dis = -1;
     if (dis < 0) dis = getenv("OCERZ_NO_WINE_BASE") ? 1 : 0;
@@ -6906,28 +6921,31 @@ static int wine_base_ea(A64Buf *b, const X86Insn *insn, const X86Operand *op, in
     /* A caller that takes only a scaled offset (unscaled_ok 0) gets one; otherwise one access must encode it. */
     if (!unscaled_ok ? !scaled : plain ? !(scaled || simm9) : !simm9) return 0;
     int hb = pin_hreg(val_slot(op->base));
+    int wr = wb_reg();
     /*
      * Reused only for the instruction being translated, in the same buffer,
-     * with nothing since that writes JTA or calls (bl, blr), and no
+     * with nothing since that writes the settled register or calls (bl, blr), and no
      * instruction from the settling one on that writes the base: fused
      * instructions are translated together, so this does not rely on
      * ea_cache_step seeing each one.
      */
     int cur = &g_cur_insns[g_cur_insn_idx] == insn;
-    int reuse = cur && g_wb.valid && g_wb.base == op->base && g_wb.seq == g_callout_seq && g_wb.start == b->start &&
-                g_wb.after && g_wb.after <= b->p && g_wb.idx <= g_cur_insn_idx && d >= g_wb.min;
+    int reuse = cur && g_wb.valid && g_wb.base == op->base && g_wb.reg == wr && g_wb.seq == g_callout_seq &&
+                g_wb.start == b->start && g_wb.after && g_wb.after <= b->p && g_wb.idx <= g_cur_insn_idx && d >= g_wb.min;
     for (const uint32_t *w = reuse ? g_wb.after : b->p; reuse && w < b->p; w++)
-        if (a64_word_may_write_x15(*w) || (*w & 0xfc000000u) == 0x94000000u || (*w & 0xfffffc1fu) == 0xd63f0000u)
+        if (a64_word_may_write_reg(*w, (unsigned)wr) || (*w & 0xfc000000u) == 0x94000000u ||
+            (*w & 0xfffffc1fu) == 0xd63f0000u)
             reuse = 0;
     if (reuse && (!wtab_reg(op->base) || g_wtab_wr[op->base][g_wb.idx] < g_cur_insn_idx)) reuse = 0;
     if (reuse && g_wb.spec && !lowspec_insn(insn)) reuse = 0;
-    if (!reuse && lowspec_insn(insn) && a64_try_orr_imm(b, 1, JTA, hb, ocerz_low_base)) {
+    if (!reuse && lowspec_insn(insn) && a64_try_orr_imm(b, 1, wr, hb, ocerz_low_base)) {
         g_blk_lowspec = 1;
         g_ls_made++;
-        g_ea_cache.valid = 0;
+        if (wr == JTA) g_ea_cache.valid = 0;
         g_wb.valid = cur; g_wb.base = op->base; g_wb.seq = g_callout_seq; g_wb.start = b->start; g_wb.after = b->p;
-        g_wb.idx = g_cur_insn_idx; g_wb.min = INT32_MIN; g_wb.spec = 1;
+        g_wb.idx = g_cur_insn_idx; g_wb.min = INT32_MIN; g_wb.spec = 1; g_wb.reg = wr;
         *disp_out = (int32_t)d;
+        *reg_out = wr;
         return 1;
     }
     if (!reuse) {
@@ -6945,27 +6963,28 @@ static int wine_base_ea(A64Buf *b, const X86Insn *insn, const X86Operand *op, in
         if (mn < 0) { a64_sub_imm(b, 1, JTT, hb, (uint32_t)-mn); side = JTT; }
         if (high >= 0 && g_xlat_cpu && g_xlat_cpu->gpr[op->base] + (uint64_t)(int64_t)mn < OCERZ_LOW_LIMIT) high = 0;
         if (high >= 0 && g_n_garm < GUARD_ARMS_MAX) {
-            if (high) a64_mov_reg(b, 1, JTA, hb);
-            else      (void)a64_try_orr_imm(b, 1, JTA, hb, ocerz_low_base);
+            if (high) a64_mov_reg(b, 1, wr, hb);
+            else      (void)a64_try_orr_imm(b, 1, wr, hb, ocerz_low_base);
             a64_subs_reg(b, 1, A64_ZR, side, WLIM, 0);
             g_garm[g_n_garm].site = a64_label(b);
             a64_bcond(b, high ? A64_CC : A64_CS, 0);
             g_garm[g_n_garm].back = a64_label(b);
-            g_garm[g_n_garm].reg = JTA;
+            g_garm[g_n_garm].reg = wr;
             g_garm[g_n_garm].src = hb;
             g_garm[g_n_garm].idx = g_cur_insn_idx;
             g_garm[g_n_garm].kind = high ? WB_HIGH : WB_LOW;
             g_n_garm++;
         } else {
-            (void)a64_try_orr_imm(b, 1, JTA, hb, ocerz_low_base);
+            (void)a64_try_orr_imm(b, 1, wr, hb, ocerz_low_base);
             a64_subs_reg(b, 1, A64_ZR, side, WLIM, 0);
-            a64_csel(b, 1, JTA, hb, JTA, A64_CS);
+            a64_csel(b, 1, wr, hb, wr, A64_CS);
         }
-        g_ea_cache.valid = 0;
+        if (wr == JTA) g_ea_cache.valid = 0;
         g_wb.valid = cur; g_wb.base = op->base; g_wb.seq = g_callout_seq; g_wb.start = b->start; g_wb.after = b->p;
-        g_wb.idx = g_cur_insn_idx; g_wb.min = mn; g_wb.spec = 0;
+        g_wb.idx = g_cur_insn_idx; g_wb.min = mn; g_wb.spec = 0; g_wb.reg = wr;
     }
     *disp_out = (int32_t)d;
+    *reg_out = wr;
     return 1;
 }
 
@@ -7000,7 +7019,8 @@ static int emit_mem_ea_plain_ex(A64Buf *b, const X86Insn *insn, const X86Operand
     }
     {
         int32_t wd;
-        if (wine_base_ea(b, insn, op, size, unscaled_ok, &wd)) { *ra_out = JTA; *disp_out = (uint32_t)wd; return 1; }
+        int wbr;
+        if (wine_base_ea(b, insn, op, size, unscaled_ok, &wd, &wbr)) { *ra_out = wbr; *disp_out = (uint32_t)wd; return 1; }
     }
     if (!mem_fast_forms_ok()) return 0;
     if (insn->seg != OCERZ_SEG_NONE || insn->addrsize != 8) return 0;
@@ -26761,6 +26781,7 @@ static JitBlock *translate_one(OcerzJit *jit, uint64_t rip, int mode32)
         memset(g_ic_kind, 0, sizeof g_ic_kind);
         memset(g_ic_pushelide, 0, sizeof g_ic_pushelide);
         memset(g_promo_reg, 0, sizeof g_promo_reg);
+        g_wb_x16 = 0;
         if (sigsetjmp(db, 0) == 0) {
             ocerz_jit_decode_recover = &db;
             for (; vn < JIT_MAX_BLOCK_INSNS; ) {
@@ -27651,6 +27672,9 @@ static JitBlock *translate_one(OcerzJit *jit, uint64_t rip, int mode32)
             }
         }
     }
+    g_wb_x16 = !ENV_ON("OCERZ_NO_WB_X16") && g_mem_hoist_greg2 < 0 && !llh_uses(JMEMBASE2);
+    for (int i = 0; g_wb_x16 && i < n; i++)
+        if (g_promo_reg[i] == JMEMBASE2) g_wb_x16 = 0;
 
     if (g_flaglive_log) {
         int wrote = 0, killed = 0;

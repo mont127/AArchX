@@ -2143,6 +2143,30 @@ if clang -arch x86_64 -O1 -o "$TMP/dnative_afp" tests/dynamic/native_afp.c 2>/de
 else
     echo "FAIL dnative_afp (build)"; fail=$((fail+1))
 fi
+# the Wine layout's settled base kept in x16 (wine_base_ea), rip-relative loads between its accesses, both sides of
+# 12 GB in both orders, a loop that keeps two bases of its own; linked as Wine's loader
+if clang -arch x86_64 -O1 -masm=intel -Wl,-pagezero_size,0x1000 -Wl,-image_base,0x200000000 -Wl,-no_pie \
+        -o "$TMP/dwb_x16" tests/dynamic/wb_x16.c 2>/dev/null; then
+    for c in "native:" "native:OCERZ_TIER=2" "native:OCERZ_NO_WB_X16=1" "cache:" "cache:OCERZ_TIER=2" \
+             "cache:OCERZ_NO_WB_X16=1"; do
+        mode=${c%%:*}; knob=${c#*:}; name="dwb_x16-$mode${knob:+-${knob%%=*}}"
+        [ -n "$knob" ] && export "$knob"
+        if [ "$mode" = native ]; then
+            run_bounded "$TMP/$name.out" "$TMP/$name.err" "$OCERZ" -native "$TMP/dwb_x16"
+        else
+            run_bounded "$TMP/$name.out" "$TMP/$name.err" "$OCERZ" "$TMP/dwb_x16"
+        fi
+        got_code=$?
+        [ -n "$knob" ] && unset "${knob%%=*}"
+        if [ "$got_code" = 0 ] && [ "$(cat "$TMP/$name.out")" = OK ]; then
+            echo "PASS $name"; pass=$((pass+1))
+        else
+            echo "FAIL $name (exit=$got_code; $(head -1 "$TMP/$name.out"))"; fail=$((fail+1))
+        fi
+    done
+else
+    echo "FAIL dwb_x16 (build)"; fail=$((fail+1))
+fi
 # objc_msgSend's short way from translated code in native mode (ocerz_objc_fastcall): repeated sends, methods changed
 # between sends, KVO, an exception out of a host method, errno; also the long way and cache mode, which must agree
 if clang -arch x86_64 -O1 -fobjc-arc -framework Foundation -o "$TMP/dobjc_fastcall" tests/dynamic/objc_fastcall.m \

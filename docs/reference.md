@@ -197,6 +197,7 @@ bug is in what that switch controls.
 | `OCERZ_NO_LOW_STACK_PTR=1` | in a Wine process, keep rsp's own value in its register and add the stack's offset on every stack access, instead of keeping the host address rsp points at and converting only when rsp is read or written as a value |
 | `OCERZ_LOWSTACK_CHECK=1` | in a Wine process, trap before any instruction where the stack offset kept for rsp no longer matches rsp (a debugging aid) |
 | `OCERZ_NO_WINE_BASE=1` | in a Wine process, guard every memory operand's whole address, instead of guarding its base register once for the operands after it in the block and putting the displacement in each access |
+| `OCERZ_NO_WB_X16=1` | keep that guarded base in the register rip-relative operands also load their address into, so the next such operand ends its reuse, instead of in x16 when the block gives x16 to nothing else |
 | `OCERZ_NO_LOW_NZCV_MEM=1` | in a Wine process, keep the flags of a compare with a memory operand in the flag record instead of passing them straight to the setcc or cmov after it |
 | `OCERZ_LOW_TOP_GUARD=1` | in a Wine process, test every access for the top strip instead of learning which blocks reach it from their first fault there |
 | `OCERZ_ALIGN_TEST_ALL=1` | test every ordered access for a 16-byte crossing instead of patching the sites that fault |
