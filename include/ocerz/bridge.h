@@ -120,6 +120,8 @@
 
 struct OcerzVM;
 struct OcerzBridgeFn;
+/* libm's exports run with translated code's FPCR.AH in native mode (src/bridge.c) */
+int ocerz_bridge_fn_keeps_ah(const struct OcerzBridgeFn *fn);
 
 struct OcerzBridgeFrame {
     const char *lib;

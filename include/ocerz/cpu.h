@@ -190,12 +190,18 @@ void ocerz_cpu_dump(const OcerzCPU *cpu, FILE *out);
 void ocerz_apply_mxcsr_round(uint32_t mxcsr);
 void ocerz_afp_enable(void);
 int ocerz_afp(void);
+/* FPCR.AH is set in native mode, so the bridge clears it for host code and callbacks restore the host's FPCR */
+extern int ocerz_afp_crossing;
 /* m32 runs host frameworks on guest threads: host code must not see FPCR.AH, and translated code needs it.  host
  * clears it for a call into host code, guest sets it for host code calling guest code; each answers the FPCR to
  * hand back to ocerz_afp_restore afterwards (src/cpu.c). */
 uint64_t ocerz_afp_host(void);
 uint64_t ocerz_afp_guest(void);
 void ocerz_afp_restore(uint64_t fpcr);
+/* native mode's lazy FPCR.AH: clear it for host code, give a callback's caller its FPCR back (src/cpu.c) */
+void ocerz_afp_off_i386(void);
+void ocerz_afp_native_clear(void);
+void ocerz_afp_native_restore(uint64_t fpcr);
 /* Hardware TSO (src/cpu.c).  ocerz_hwtso_on: every thread that runs guest code has the x86 memory order from the
  * processor, so ordered translations need not keep it themselves; main decides it (ocerz_hwtso_enable) and only
  * ocerz_hwtso_off, under the JIT lock, takes it back.  ocerz_hwtso_thread asks for the calling thread once and

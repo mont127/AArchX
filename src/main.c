@@ -692,6 +692,9 @@ int main(int argc, char **argv)
         ocerz_mode = OCERZ_MODE_NATIVE;
         ocerz_afp_enable();
     }
+    /* native mode's FPCR.AH is for 64-bit code; an i386 program keeps the checks however native mode was chosen */
+    if (ocerz_afp_crossing && ocerz_peek_dynamic(load_path) == -2 && m32_is_i386(load_path))
+        ocerz_afp_off_i386();
 
     apply_wine_defaults(load_path);
 

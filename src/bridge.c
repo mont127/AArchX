@@ -445,8 +445,32 @@ struct OcerzBridgeFn {
     uint64_t calls;
     int waits;                    /* BR_WAITS_*: the call can wait in the kernel for a signal to interrupt */
     int cancels;                  /* and is a cancellation point: every one of those but the $NOCANCEL forms */
+    _Atomic int8_t keeps_ah;      /* 0 not asked yet, 1 runs with the guest's FPCR.AH (libm), 2 with it clear */
     struct OcerzBridgeFn *next;
 };
+
+/*
+ * Whether a host function runs with FPCR.AH as translated code left it in
+ * native mode (src/cpu.c): libm's do.  The bit changes
+ * only the NaNs they return, to the ones x86's libm returns, and a loop of
+ * additions and sin calls otherwise wrote FPCR twice a round and took twice
+ * as long.  Everything else, the specials included, runs with the bit clear.
+ * Asked once per export, by the image its code lies in.
+ */
+int ocerz_bridge_fn_keeps_ah(const struct OcerzBridgeFn *cfn)
+{
+    struct OcerzBridgeFn *fn = (struct OcerzBridgeFn *)cfn;
+    int8_t k = atomic_load_explicit(&fn->keeps_ah, memory_order_relaxed);
+    if (k)
+        return k == 1;
+    if (fn->special || !fn->addr)
+        return 0;
+    Dl_info info;
+    int libm = !getenv("OCERZ_NATIVE_AFP_LIBM_CLEAR") && dladdr(fn->addr, &info) && info.dli_fname &&
+               strstr(info.dli_fname, "/libsystem_m.dylib") != NULL;
+    atomic_store_explicit(&fn->keeps_ah, (int8_t)(libm ? 1 : 2), memory_order_relaxed);
+    return libm;
+}
 
 typedef struct BrLib {
     const OcerzApiLibrary *api;

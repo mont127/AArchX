@@ -4172,6 +4172,8 @@ static int vm_call_core(OcerzVM *vm, uint64_t func, OcerzGuestCall *call, int ng
     sigjmp_buf jb;
     sigjmp_buf *prev_recover = g_sig_recover;
     g_sig_recover = &jb;
+    /* the host code that called in gets its own FPCR back, without the AH bit guest code runs with (src/cpu.c) */
+    const uint64_t caller_fpcr = ocerz_afp_crossing ? __builtin_arm_rsr64("fpcr") : 0;
     const int outer_loops = t_guest_loops;
     const int cheap = !ENV_SET("OCERZ_NO_CHEAP_CALLBACK");
     if (!outer_loops || !cheap)
@@ -4380,6 +4382,8 @@ static int vm_call_core(OcerzVM *vm, uint64_t func, OcerzGuestCall *call, int ng
         call->rdx &= 0xffffffffull;
         memcpy(&call->xmm0, &local.fpr[local.ftop & 7], 8);
     }
+    if (ocerz_afp_crossing)
+        ocerz_afp_native_restore(caller_fpcr);
     return (local.rip != sentinel || vm->exited) ? 1 : 0;
 }
 

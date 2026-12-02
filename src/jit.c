@@ -6815,6 +6815,62 @@ static void ea_cache_step(const X86Insn *in, const X86Insn *prev)
  */
 #define WB_HIGH 3
 #define WB_LOW 4
+#define WA_AH 5
+/*
+ * Native mode with FPCR.AH (src/cpu.c): the bridge leaves
+ * the bit clear, so a block whose SSE arithmetic is emitted bare, relying on
+ * the processor for x86's NaN results, reads FPCR at its body entry and sets
+ * the bit in an arm when it finds it clear.  Reading costs nothing; the arm's
+ * write runs once after each crossing that cleared it.  The block's code from
+ * there on runs with the bit set: a crossing ends a block (the bridge's own
+ * blocks return through a ret), and an ldmxcsr in the middle changes only the
+ * rounding field.
+ */
+static int insn_is_afp_fp(const X86Insn *in)
+{
+    switch (in->op) {
+    case OCERZ_OP_ADDSS: case OCERZ_OP_SUBSS: case OCERZ_OP_MULSS: case OCERZ_OP_DIVSS:
+    case OCERZ_OP_MAXSS: case OCERZ_OP_MINSS: case OCERZ_OP_SQRTSS:
+    case OCERZ_OP_ADDSD: case OCERZ_OP_SUBSD: case OCERZ_OP_MULSD: case OCERZ_OP_DIVSD:
+    case OCERZ_OP_MAXSD: case OCERZ_OP_MINSD: case OCERZ_OP_SQRTSD:
+    case OCERZ_OP_ADDPS: case OCERZ_OP_SUBPS: case OCERZ_OP_MULPS: case OCERZ_OP_DIVPS:
+    case OCERZ_OP_MAXPS: case OCERZ_OP_MINPS: case OCERZ_OP_SQRTPS:
+    case OCERZ_OP_ADDPD: case OCERZ_OP_SUBPD: case OCERZ_OP_MULPD: case OCERZ_OP_DIVPD:
+    case OCERZ_OP_MAXPD: case OCERZ_OP_MINPD: case OCERZ_OP_SQRTPD:
+    case OCERZ_OP_RCPSS: case OCERZ_OP_RCPPS: case OCERZ_OP_RSQRTSS: case OCERZ_OP_RSQRTPS:
+    case OCERZ_OP_HADDPS: case OCERZ_OP_HADDPD: case OCERZ_OP_HSUBPS: case OCERZ_OP_HSUBPD:
+    case OCERZ_OP_ADDSUBPS: case OCERZ_OP_ADDSUBPD:
+        return 1;
+    default:
+        return in->op >= OCERZ_OP_VFMA_FIRST && in->op <= OCERZ_OP_VFMA_LAST;
+    }
+}
+static int blk_wants_ah(const X86Insn *insns, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (insn_is_afp_fp(&insns[i]))
+            return 1;
+    return 0;
+}
+static void emit_ah_check(A64Buf *b)
+{
+    a64_emit32(b, 0xd53b4400u | (uint32_t)JT0);              /* mrs x9, fpcr */
+    if (g_n_garm < GUARD_ARMS_MAX) {
+        g_garm[g_n_garm].site = a64_label(b);
+        a64_emit32(b, 0x36080000u | (uint32_t)JT0);          /* tbz w9, #1, arm */
+        g_garm[g_n_garm].back = a64_label(b);
+        g_garm[g_n_garm].reg = JT0;
+        g_garm[g_n_garm].src = JT0;
+        g_garm[g_n_garm].idx = 0;
+        g_garm[g_n_garm].kind = WA_AH;
+        g_n_garm++;
+        return;
+    }
+    a64_emit32(b, 0x37080000u | (4u << 5) | (uint32_t)JT0); /* tbnz w9, #1, +16 */
+    (void)a64_try_orr_imm(b, 1, JT0, JT0, 2);
+    a64_emit32(b, 0xd51b4400u | (uint32_t)JT0);              /* msr fpcr, x9 */
+    a64_emit32(b, 0xd5033fdfu);                              /* isb */
+}
 /*
  * The least negative displacement (down to -256, the most an operand settled
  * here takes) off greg from instruction `from` until the block writes greg, or
@@ -23510,7 +23566,13 @@ static void emit_guard_arms(A64Buf *b, const uint32_t *entry)
     for (int k = 0; k < g_n_garm; k++) {
         uint32_t *lo = a64_label(b);
         int r = g_garm[k].reg;
-        if (g_garm[k].kind == WG_HIGH) {
+        if (g_garm[k].kind == WA_AH) {
+            /* FPCR.AH found clear at the body entry: set it (emit_ah_check). */
+            a64_patch_tbz(g_garm[k].site, lo);
+            (void)a64_try_orr_imm(b, 1, r, r, 2);
+            a64_emit32(b, 0xd51b4400u | (uint32_t)r);       /* msr fpcr */
+            a64_emit32(b, 0xd5033fdfu);                      /* isb */
+        } else if (g_garm[k].kind == WG_HIGH) {
             /* Expected at or above 12 GB, found below it: low_base. */
             a64_patch_bcond(g_garm[k].site, lo);
             (void)a64_try_orr_imm(b, 1, r, r, ocerz_low_base);
@@ -27295,6 +27357,8 @@ static JitBlock *translate_one(OcerzJit *jit, uint64_t rip, int mode32)
               sse_enabled() && xmm_global_enabled() && !g_no_regflags)
               yc_setup(&b, blk->insns, n);
         }
+        if (ocerz_afp_crossing && blk_wants_ah(blk->insns, n))
+            emit_ah_check(&b);
         if (g_llh_n)
             emit_low_hoist_setup(&b, 1);
         g_loop_entry = a64_label(&b);

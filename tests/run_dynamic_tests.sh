@@ -2126,6 +2126,23 @@ tier_rerun "$TMP/dx87_arith" tests/dynamic/x87_arith.out
 # A double loop the second tier lays out again while a thread runs it: the loop's stop target has to write its lanes
 # back to the xmm registers as its own exit does (stop_flush_emit in src/jit.c), or the copy starts from the values
 # the loop was entered with.  The sampler is fast here so that it finds the loop running; the sums are Rosetta's.
+# native mode's lazy FPCR.AH: guest NaNs are x86's everywhere, host code runs with the bit clear, libm keeps it
+if clang -arch x86_64 -O1 -o "$TMP/dnative_afp" tests/dynamic/native_afp.c 2>/dev/null; then
+    for c in "keep:" "keep:OCERZ_TIER=2" "clear:OCERZ_NATIVE_AFP_LIBM_CLEAR=1" "clear:OCERZ_NO_NATIVE_AFP=1"; do
+        expect=${c%%:*}; knob=${c#*:}; name="dnative_afp-$expect${knob:+-${knob%%=*}}"
+        [ -n "$knob" ] && export "$knob"
+        run_bounded "$TMP/$name.out" "$TMP/$name.err" "$OCERZ" -native "$TMP/dnative_afp" "$expect"
+        got_code=$?
+        [ -n "$knob" ] && unset "${knob%%=*}"
+        if [ "$got_code" = 0 ] && cmp -s "$TMP/$name.out" tests/dynamic/native_afp.out; then
+            echo "PASS $name"; pass=$((pass+1))
+        else
+            echo "FAIL $name (exit=$got_code; $(head -1 "$TMP/$name.out"))"; fail=$((fail+1))
+        fi
+    done
+else
+    echo "FAIL dnative_afp (build)"; fail=$((fail+1))
+fi
 # a vtable call site that has reached one target, laid out again as a comparison and a direct call (emit_mono_call)
 if clang -arch x86_64 -O1 -fno-optimize-sibling-calls -o "$TMP/dmono_call" tests/dynamic/mono_call.c 2>/dev/null; then
     for mode in cache native nomono; do

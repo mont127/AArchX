@@ -1468,6 +1468,8 @@ static inline __attribute__((always_inline)) int vd_dispatch(struct OcerzVM *vm,
     uint64_t id = cpu->gpr[OCERZ_R11] & 0xffffffffull;
     const VdInternal *in = vd_internal_of_id(id);
     if (in) {
+        if (ocerz_afp_crossing)
+            ocerz_afp_native_clear();
         vd_errno_enter(cpu);
         int irc = in->handler(vm, cpu);
         vd_errno_leave(cpu);
@@ -1490,6 +1492,14 @@ static inline __attribute__((always_inline)) int vd_dispatch(struct OcerzVM *vm,
         *slot = fn;
     }
     if (fn != VD_NONE) {
+        /*
+         * Host code runs with FPCR.AH clear (src/cpu.c), except libm's: the
+         * bit changes only the NaNs it hands back, to the ones x86's libm
+         * would, and a loop of sin calls between additions would otherwise
+         * write FPCR twice a round, which doubled its time.
+         */
+        if (ocerz_afp_crossing && !ocerz_bridge_fn_keeps_ah(fn))
+            ocerz_afp_native_clear();
         vd_errno_enter(cpu);
         int frc = ocerz_bridge_invoke(vm, cpu, fn);
         vd_errno_leave(cpu);
@@ -1507,11 +1517,17 @@ static inline __attribute__((always_inline)) int vd_dispatch(struct OcerzVM *vm,
     return OCERZ_STEP_OK;
 }
 
+/* vd_dispatch clears FPCR.AH for host code (src/cpu.c); the next block with SSE arithmetic sets it again. */
+static int vd_dispatch_host_fpcr(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    return vd_dispatch(vm, cpu);
+}
+
 int ocerz_vdylib_dispatch(struct OcerzVM *vm, OcerzCPU *cpu)
 {
     if (g_vd_counting)
         atomic_fetch_add(&g_vd_trapped, 1);
-    return vd_dispatch(vm, cpu);
+    return vd_dispatch_host_fpcr(vm, cpu);
 }
 
 int ocerz_vdylib_xmm_contract(uint64_t id, uint16_t *in, uint16_t *out)
@@ -1593,7 +1609,7 @@ int ocerz_vdylib_fastcall(struct OcerzVM *vm, OcerzCPU *cpu)
     cpu->rip = OCERZ_DYLDAPI_LO + OCERZ_BRIDGE_OFF;
     if (cpu->cc_op != OCERZ_CC_NONE)
         ocerz_flags_materialize(cpu);
-    int rc = vd_dispatch(vm, cpu);
+    int rc = vd_dispatch_host_fpcr(vm, cpu);
     uint64_t rsp = cpu->gpr[OCERZ_RSP];
     if (rc == OCERZ_STEP_OK && rsp - rsp0 - 8 <= 8 && cpu->rip == ocerz_ld(rsp - 8, 8) &&
         !cpu->interrupt && !cpu->terminated && !vm->exited && !cpu->suspend_count &&

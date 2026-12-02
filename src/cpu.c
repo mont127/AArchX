@@ -23,7 +23,21 @@
  * that rely on it, and ocerz_afp answers what it decided.  Native mode leaves
  * the bit alone: the host's own code runs on guest threads there, a crossing
  * would have to clear the bit and set it again, and two FPCR writes cost about
- * fourteen nanoseconds, as much as the rest of the crossing.  OCERZ_NO_AFP=1
+ * sixteen nanoseconds on an M5, as much as the rest of the crossing.
+ * Native mode sets it too (OCERZ_NO_NATIVE_AFP=1 does not), lazily, because clearing and
+ * setting it at every crossing more than doubled a call into the host (18 to
+ * 41-52 ns for pthread_self) while reading FPCR costs nothing: a translated
+ * block with SSE arithmetic reads FPCR at its body entry and sets the bit only
+ * when it is clear (src/jit.c, emit_ah_check), an entry into the bridge
+ * (ocerz_vdylib_dispatch, ocerz_vdylib_fastcall) clears it only when it is set
+ * and leaves it clear, and a callback into guest code (vm_call_core) gives the
+ * host its FPCR back when it returns.  A thread that crosses often and computes
+ * little floating point then writes FPCR almost never (ocerz_afp_crossing says
+ * the mode is on).  libm's functions run with the bit as translated code left
+ * it (src/bridge.c, ocerz_bridge_fn_keeps_ah): it changes only the NaNs they
+ * return, to x86's, and a loop of additions and sin calls would otherwise
+ * write FPCR twice a round.  Each write is followed by an isb, since a write
+ * to FPCR need not reach instructions already behind it.  OCERZ_NO_AFP=1
  * keeps the software path everywhere.
  *
  * Hardware TSO is the same kind of switch for memory order.  Translated code
@@ -79,19 +93,32 @@
 #define CPU_FPCR_AH 0x2ull
 
 static int g_afp;
+int ocerz_afp_crossing;
 
 void ocerz_afp_enable(void)
 {
     int have = 0;
     size_t len = sizeof have;
-    g_afp = !getenv("OCERZ_NO_AFP") && ocerz_mode != OCERZ_MODE_NATIVE &&
+    int native = ocerz_mode == OCERZ_MODE_NATIVE;
+    g_afp = !getenv("OCERZ_NO_AFP") && (!native || !getenv("OCERZ_NO_NATIVE_AFP")) &&
             sysctlbyname("hw.optional.arm.FEAT_AFP", &have, &len, NULL, 0) == 0 && have == 1;
-    OCERZ_LOG("cpu: NaN results come from %s\n", g_afp ? "the processor (FPCR.AH)" : "translated checks");
+    ocerz_afp_crossing = g_afp && native;
+    OCERZ_LOG("cpu: NaN results come from %s\n", g_afp ? (native ? "the processor (FPCR.AH), set lazily and cleared for host code"
+                                                                 : "the processor (FPCR.AH)") : "translated checks");
 }
 
 int ocerz_afp(void)
 {
     return g_afp;
+}
+
+/* An i386 program keeps the checks in native mode: m32 clears and sets the bit around every call into the host
+   (m32_bridge.c), which costs it more than the checks save. */
+void ocerz_afp_off_i386(void)
+{
+    g_afp = 0;
+    ocerz_afp_crossing = 0;
+    OCERZ_LOG("cpu: NaN results come from translated checks (an i386 program)\n");
 }
 
 int ocerz_hwtso_on;
@@ -180,6 +207,25 @@ uint64_t ocerz_afp_host(void)
     return fpcr;
 }
 
+/* Native mode's lazy switch (see the top of this file): clear the bit only when it is set, and synchronize before
+   the host's floating point runs, since the processor need not apply an FPCR write to instructions already behind it. */
+void ocerz_afp_native_clear(void)
+{
+    uint64_t fpcr = __arm_rsr64("fpcr");
+    if (fpcr & CPU_FPCR_AH) {
+        __arm_wsr64("fpcr", fpcr & ~CPU_FPCR_AH);
+        __builtin_arm_isb(15);
+    }
+}
+
+void ocerz_afp_native_restore(uint64_t fpcr)
+{
+    if (__arm_rsr64("fpcr") != fpcr) {
+        __arm_wsr64("fpcr", fpcr);
+        __builtin_arm_isb(15);
+    }
+}
+
 uint64_t ocerz_afp_guest(void)
 {
     uint64_t fpcr = g_afp ? __arm_rsr64("fpcr") : 0;
@@ -201,7 +247,7 @@ void ocerz_apply_mxcsr_round(uint32_t mxcsr)
     static const uint64_t rmode[4] = { 0ull, 0x800000ull, 0x400000ull, 0xc00000ull };
     uint64_t fpcr = __arm_rsr64("fpcr");
     uint64_t want = (fpcr & ~0xc00000ull) | rmode[(mxcsr >> 13) & 3];
-    if (g_afp)
+    if (g_afp && !ocerz_afp_crossing)
         want |= CPU_FPCR_AH;
     if (want != fpcr)
         __arm_wsr64("fpcr", want);
