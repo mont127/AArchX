@@ -16091,6 +16091,109 @@ native_arm64_oracle() {
     echo "$reason"
 }
 
+# AdSupport, AppTrackingTransparency, CalendarStore, ExecutionPolicy, FinderSync, InstantMessage, IntentsUI,
+# MediaLibrary, MultipeerConnectivity, NotificationCenter and Social had no database, so a program linking any of
+# them stopped at load with its imports unresolved.  The fixture links all eleven, looks their classes up, calls
+# InstantMessage's one C function, reads string and integer constants out of four of them, archives an MCPeerID and
+# fails a send through an MCSession with no peers; the arm64 build is the oracle.
+case_native_framework_batch() {
+    local name=native_framework_batch reason="" d="$TMP/native_framework_batch" rc mode arch out
+    local flags=(-fobjc-arc -O1 -fno-stack-protector -Wno-deprecated-declarations -framework Foundation
+                 -framework AdSupport -framework AppTrackingTransparency -framework CalendarStore
+                 -framework ExecutionPolicy -framework FinderSync -framework InstantMessage -framework IntentsUI
+                 -framework MediaLibrary -framework MultipeerConnectivity -framework NotificationCenter
+                 -framework Social)
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$X86_CLANG" -ne 1 ]; then
+        echo "SKIP $name (no x86_64 clang toolchain)"
+        return
+    fi
+    cat > "$d/batch.m" <<'EOC'
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#import <AdSupport/AdSupport.h>
+#import <AppTrackingTransparency/AppTrackingTransparency.h>
+#import <CalendarStore/CalendarStore.h>
+#import <ExecutionPolicy/ExecutionPolicy.h>
+#import <FinderSync/FinderSync.h>
+#import <InstantMessage/IMService.h>
+#import <InstantMessage/IMAVManager.h>
+#import <IntentsUI/IntentsUI.h>
+#import <MediaLibrary/MediaLibrary.h>
+#import <MultipeerConnectivity/MultipeerConnectivity.h>
+#import <NotificationCenter/NotificationCenter.h>
+#import <Social/Social.h>
+int main(void)
+{
+    @autoreleasepool {
+        const char *classes[] = { "ASIdentifierManager", "ATTrackingManager", "CalCalendarStore", "CalEvent",
+                                  "EPDeveloperTool", "FIFinderSync", "FIFinderSyncController", "IMService",
+                                  "IMAVManager", "INUIAddVoiceShortcutViewController", "MLMediaLibrary",
+                                  "MLMediaSource", "MCPeerID", "MCSession", "MCNearbyServiceAdvertiser",
+                                  "NCWidgetController", "NCWidgetListViewController", "SLRequest",
+                                  "SLComposeServiceViewController" };
+        for (size_t i = 0; i < sizeof classes / sizeof classes[0]; i++)
+            printf("%s %d\n", classes[i], objc_getClass(classes[i]) != nil);
+        printf("order %ld %ld %ld\n", (long)IMComparePersonStatus(IMPersonStatusAvailable, IMPersonStatusAway),
+               (long)IMComparePersonStatus(IMPersonStatusOffline, IMPersonStatusAvailable),
+               (long)IMComparePersonStatus(IMPersonStatusIdle, IMPersonStatusIdle));
+        printf("%s\n%s\n%s\n%s\n%s\n%s\n", IMPersonScreenNameKey.UTF8String, IMServiceStatusChangedNotification.UTF8String,
+               CalEventsChangedNotification.UTF8String, MLMediaSourcePhotosIdentifier.UTF8String,
+               MCErrorDomain.UTF8String, SLServiceTypeFacebook.UTF8String);
+        printf("%s %s\n", MLMediaSourceiPhotoIdentifier.UTF8String, kMCSessionMinimumNumberOfPeers == 2 ? "min2" : "other");
+        MCPeerID *peer = [[MCPeerID alloc] initWithDisplayName:@"ocerz-peer"];
+        NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:peer requiringSecureCoding:YES error:NULL];
+        MCPeerID *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[MCPeerID class] fromData:archived error:NULL];
+        printf("peer %s %d\n", back.displayName.UTF8String, [back isEqual:peer]);
+        MCSession *session = [[MCSession alloc] initWithPeer:peer securityIdentity:nil
+                                        encryptionPreference:MCEncryptionNone];
+        printf("session %s %lu %ld\n", session.myPeerID.displayName.UTF8String,
+               (unsigned long)session.connectedPeers.count, (long)session.encryptionPreference);
+        NSError *error = nil;
+        BOOL sent = [session sendData:[NSData dataWithBytes:"x" length:1] toPeers:@[ peer ]
+                             withMode:MCSessionSendDataReliable error:&error];
+        printf("send %d %s %ld\n", sent, error.domain.UTF8String, (long)error.code);
+        printf("tracking %lu\n", (unsigned long)[ATTrackingManager trackingAuthorizationStatus]);
+        printf("idfa %lu\n", (unsigned long)[ASIdentifierManager sharedManager].advertisingIdentifier.UUIDString.length);
+        printf("im %lu\n", (unsigned long)[IMService myStatus]);
+        printf("epstatus %ld\n", (long)[[EPDeveloperTool alloc] init].authorizationStatus);
+    }
+    return 0;
+}
+EOC
+    for arch in x86_64 arm64; do
+        out="$d/batch"
+        [ "$arch" = arm64 ] && out="$d/batch.arm64"
+        if ! clang -arch "$arch" "${flags[@]}" -o "$out" "$d/batch.m" >"$d/cc.$arch.log" 2>&1; then
+            record "$name" "the $arch fixture did not compile: $(grep -m1 error "$d/cc.$arch.log" | cut -c1-160)"
+            return
+        fi
+    done
+    run_bounded "$d/arm64.out" "$d/arm64.err" "$d/batch.arm64"
+    rc=$?
+    if [ "$rc" != 0 ] || [ ! -s "$d/arm64.out" ]; then
+        record "$name" "the arm64 oracle exited $rc with '$(head -1 "$d/arm64.out")'"
+        return
+    fi
+    for mode in jit nojit; do
+        if [ "$mode" = jit ]; then
+            run_bounded "$d/$mode.out" "$d/$mode.err" env OCERZ_NO_CACHE_HOLDER=1 "$OCERZ" -v -native "$d/batch"
+        else
+            run_bounded "$d/$mode.out" "$d/$mode.err" env OCERZ_NO_CACHE_HOLDER=1 "$OCERZ" -v -native -no-jit "$d/batch"
+        fi
+        rc=$?
+        if [ -z "$reason" ]; then
+            reason="$(native_run_reason "$rc" "$d/$mode.out" "$d/$mode.err")"
+            if [ -n "$reason" ]; then
+                reason="$mode: $reason"
+            elif ! cmp -s "$d/$mode.out" "$d/arm64.out"; then
+                reason="$mode does not agree byte for byte with the arm64 build: $(diff "$d/arm64.out" "$d/$mode.out" | head -3 | tr '\n' ' ')"
+            fi
+        fi
+    done
+    record "$name" "$reason" "eleven frameworks load, and their classes, constants and calls agree with the arm64 build"
+}
+
 # asl_log and asl_vlog are format veneers like syslog's.  The Swift runtime writes a fatal error to stderr and then
 # hands it to asl_log, so a Swift program that failed a cast stopped at the asl_log stub, exit 72, instead of with
 # its own message.  The fixture sends its messages to its own stdout through an ASL output file that prints the
@@ -17184,6 +17287,7 @@ case_bad_mode
 case_empty_mode
 case_native_static
 case_native_libpcap
+case_native_framework_batch
 case_native_asl_log
 case_native_signal_source
 case_native_decimal

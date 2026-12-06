@@ -746,3 +746,47 @@ pass libpcap.h
 
 library libRosetta /usr/lib/libRosetta.dylib tools/sdkgen/own/libRosetta.tbd
 pass libRosetta.h
+
+library AdSupport /System/Library/Frameworks/AdSupport.framework/Versions/A/AdSupport System/Library/Frameworks/AdSupport.framework/AdSupport.tbd
+language objective-c
+pass AdSupport.h
+
+library AppTrackingTransparency /System/Library/Frameworks/AppTrackingTransparency.framework/Versions/A/AppTrackingTransparency System/Library/Frameworks/AppTrackingTransparency.framework/AppTrackingTransparency.tbd
+language objective-c
+pass AppTrackingTransparency.h
+
+library CalendarStore /System/Library/Frameworks/CalendarStore.framework/Versions/A/CalendarStore System/Library/Frameworks/CalendarStore.framework/CalendarStore.tbd
+language objective-c
+pass CalendarStore.h
+
+library ExecutionPolicy /System/Library/Frameworks/ExecutionPolicy.framework/Versions/A/ExecutionPolicy System/Library/Frameworks/ExecutionPolicy.framework/ExecutionPolicy.tbd
+language objective-c
+pass ExecutionPolicy.h
+
+library FinderSync /System/Library/Frameworks/FinderSync.framework/Versions/A/FinderSync System/Library/Frameworks/FinderSync.framework/FinderSync.tbd
+language objective-c
+pass FinderSync.h
+
+library InstantMessage /System/Library/Frameworks/InstantMessage.framework/Versions/A/InstantMessage System/Library/Frameworks/InstantMessage.framework/InstantMessage.tbd
+language objective-c
+pass InstantMessage.h
+
+library IntentsUI /System/Library/Frameworks/IntentsUI.framework/Versions/A/IntentsUI System/Library/Frameworks/IntentsUI.framework/IntentsUI.tbd
+language objective-c
+pass IntentsUI.h
+
+library MediaLibrary /System/Library/Frameworks/MediaLibrary.framework/Versions/A/MediaLibrary System/Library/Frameworks/MediaLibrary.framework/MediaLibrary.tbd
+language objective-c
+pass MediaLibrary.h
+
+library MultipeerConnectivity /System/Library/Frameworks/MultipeerConnectivity.framework/Versions/A/MultipeerConnectivity System/Library/Frameworks/MultipeerConnectivity.framework/MultipeerConnectivity.tbd
+language objective-c
+pass MultipeerConnectivity.h
+
+library NotificationCenter /System/Library/Frameworks/NotificationCenter.framework/Versions/A/NotificationCenter System/Library/Frameworks/NotificationCenter.framework/NotificationCenter.tbd
+language objective-c
+pass NotificationCenter.h
+
+library Social /System/Library/Frameworks/Social.framework/Versions/A/Social System/Library/Frameworks/Social.framework/Social.tbd
+language objective-c
+pass Social.h
