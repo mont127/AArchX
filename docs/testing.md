@@ -88,6 +88,21 @@ and no guest root, so that Apple's Swift runtime, Foundation's Swift half and
 CryptoKit come from this Mac's x86_64 shared cache, and checks that the program
 is refused as before without the variable; it skips on a Mac without that cache.
 
+**The tagged pointer measurements.** `make tagged-pointers` builds one arm64
+Objective-C program, `tests/tagged/tagged_equivalence.m`, and runs it as itself;
+no ocerz is involved, and `make check` does not run it. It measures what native
+mode's handling of arm64 tagged pointers will rest on: that a forwarding
+`NSProxy` box gives the same answer as the tagged string, number, date, index
+path or method signature it stands for, across Foundation, CoreFoundation, JSON,
+property lists, secure archiving and dictionary keys, with the operations where
+it does not listed by name and by both answers; that a heap `NSMutableIndexSet`
+stands in for a tagged `NSIndexSet` in twenty-one operations; which collections
+hand fast enumeration their own storage; that a box counted by `NSProxy` is
+found and dropped correctly through the runtime's weak references; and that
+`forwardingTargetForSelector:` cannot name an `NSIndirectTaggedPointerString`.
+Every operation runs in a process of its own, so a crash is an answer and not
+the end of the run.
+
 **The app's CrossOver scripts.** AArchX.app writes shell scripts for a switched
 CrossOver bottle: two in front of CrossOver's `wineloader` and `wineserver`, and
 one in place of each launcher. The suite builds `app/AArchX.m` without its
