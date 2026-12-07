@@ -72,7 +72,9 @@ mode, with the JIT and interpreted, as the arm64 build does running as itself.
 They cover the language, the end of an object's life including the last
 release coming from native code, Swift Concurrency, the libdispatch timing
 calls Concurrency's sleeps go through, a minimal `import Dispatch`
-program whose `libswiftDispatch.dylib` runs as guest code, and, with
+program whose `libswiftDispatch.dylib` runs as guest code, an `import os`
+program whose `os_log` and `os_signpost` calls run through `libswiftos.dylib`
+as guest code, an `import XPC` program on `libswiftXPC.dylib`, and, with
 `OCERZ_SWIFT_FOUNDATION_OVERLAY=1`, a minimal `import Foundation` program whose
 NSString, `Data` and `Date` Swift overlay calls run through
 `libswiftFoundation.dylib` as guest code, one that hands native Foundation

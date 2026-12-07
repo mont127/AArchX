@@ -6,15 +6,17 @@
 # native_guest_path can supply them in place of the shared-cache images.
 # The Foundation closure is libswiftFoundation with its CoreFoundation,
 # CoreGraphics and IOKit overlays; Dispatch, Darwin and ObjectiveC complete
-# both it and libswiftDispatch's own closure. libswiftCore comes from
-# tools/install_guest_swift.sh.
+# both it and libswiftDispatch's own closure. libswiftos is what import os
+# links and libswiftXPC what import XPC links; libswiftos also names
+# libswiftXPC, and both rest on Dispatch, Darwin and ObjectiveC. libswiftCore
+# comes from tools/install_guest_swift.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 developer_dir=${DEVELOPER_DIR:-$(xcode-select -p)}
 overlays="$developer_dir/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/macosx"
 dest=${1:-"$repo/runtime/guest"}
-libs="libswiftFoundation libswiftCoreFoundation libswiftCoreGraphics libswiftIOKit libswiftDispatch libswiftDarwin libswiftObjectiveC"
+libs="libswiftFoundation libswiftCoreFoundation libswiftCoreGraphics libswiftIOKit libswiftDispatch libswiftDarwin libswiftObjectiveC libswiftos libswiftXPC"
 mkdir -p "$dest/usr/lib/swift"
 dest=$(cd "$dest" && pwd -P)
 for lib in $libs; do

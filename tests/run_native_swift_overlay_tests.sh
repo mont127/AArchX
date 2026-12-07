@@ -9,6 +9,10 @@
 # it with exit 71.  native_foundation_classes hands the guest Swift runtime's
 # own string, array, set and dictionary objects to native Foundation, which
 # must treat them as the NSString, NSArray, NSSet and NSDictionary they are.
+# native_os_overlay and native_xpc_overlay link /usr/lib/swift/libswiftos.dylib
+# and /usr/lib/swift/libswiftXPC.dylib unconditionally, as Dispatch does; the
+# os fixture must also cross the private libSystem functions os_log and
+# os_signpost build and send their message with, which no header declares.
 # Each fixture skips separately when its own guest libraries are absent.
 #
 # native_foundation_literal bridges string literals to NSString, which the
@@ -33,14 +37,24 @@ if ! command -v swiftc > /dev/null; then
 fi
 work=$(mktemp -d /tmp/ocerz-native-swift-overlay.XXXXXX)
 ran=0
-for test in native_dispatch_overlay native_foundation_overlay native_foundation_classes native_foundation_literal; do
+for test in native_dispatch_overlay native_os_overlay native_xpc_overlay native_foundation_overlay native_foundation_classes native_foundation_literal; do
     overlay=()
     jit_runs=1
     interpreter_runs=1
+    crossed=
     case "$test" in
         native_dispatch_overlay)
             marker='guest override /usr/lib/swift/libswiftDispatch.dylib'
             need="$common usr/lib/swift/libswiftDispatch.dylib usr/lib/swift/libswiftDarwin.dylib usr/lib/swift/libswiftObjectiveC.dylib"
+            ;;
+        native_os_overlay)
+            marker='guest override /usr/lib/swift/libswiftos.dylib'
+            need="$common usr/lib/swift/libswiftos.dylib usr/lib/swift/libswiftXPC.dylib usr/lib/swift/libswiftDispatch.dylib usr/lib/swift/libswiftDarwin.dylib usr/lib/swift/libswiftObjectiveC.dylib"
+            crossed='__os_log_pack_size __os_log_pack_fill _os_log_pack_send __os_signpost_pack_fill __os_signpost_pack_send'
+            ;;
+        native_xpc_overlay)
+            marker='guest override /usr/lib/swift/libswiftXPC.dylib'
+            need="$common usr/lib/swift/libswiftXPC.dylib usr/lib/swift/libswiftDispatch.dylib usr/lib/swift/libswiftDarwin.dylib usr/lib/swift/libswiftObjectiveC.dylib"
             ;;
         native_foundation_overlay|native_foundation_classes|native_foundation_literal)
             [ "$test" = native_foundation_literal ] && jit_runs=20 && interpreter_runs=5
@@ -103,6 +117,12 @@ for test in native_dispatch_overlay native_foundation_overlay native_foundation_
             grep -q 'guest override /usr/lib/swift/libswiftCore.dylib' "$work/$test.$engine.err"
             grep -q "$marker" "$work/$test.$engine.err"
             grep -Eq 'BRIDGESTAT.*crossings=[1-9][0-9]*' "$work/$test.$engine.err"
+            for name in $crossed; do
+                if ! grep -Eq "BRIDGESTAT.* $name +[1-9]" "$work/$test.$engine.err"; then
+                    echo "FAIL: native Swift overlay $test $engine never crossed $name" >&2
+                    exit 1
+                fi
+            done
         done
         echo "PASS native Swift overlay $test $engine ($runs runs)"
     done
