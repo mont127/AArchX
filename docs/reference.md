@@ -178,6 +178,7 @@ bug is in what that switch controls.
 | `OCERZ_NO_ADC_NARROW=1` | run `adc` and `sbb` on an 8- or 16-bit register in the interpreter |
 | `OCERZ_NO_BITCOUNT_FLAGS=1` | run a `tzcnt` or `lzcnt` whose carry or zero flag is read afterwards in the interpreter |
 | `OCERZ_NO_INLINE_STRING=1` | run a `movs`, `stos` or `lods` without a `rep` prefix in the interpreter |
+| `OCERZ_NO_DIV_WIDE=1` | run a 32-bit `div` whose `edx` is not zero in the interpreter, instead of dividing `edx:eax` as one 64-bit number |
 | `OCERZ_NO_SHIFT_CL_DEAD=1` | treat a shift or rotate by `cl` as reading every flag even when nothing after it reads one, which keeps the flags of the instruction before it alive |
 | `OCERZ_NO_NARROW_LOGIC_NZCV=1` | keep the flags of an `and`, `or` or `xor` into an 8- or 16-bit register in the flag record instead of passing them straight to the jcc, setcc or cmov after it |
 | `OCERZ_NO_SHIFT_CF_NZCV=1` | keep the carry of a shift by a constant in the flag record instead of testing the bit it moves out and passing that straight to the `jc`, `jnc`, `setc`, `adc` or `sbb` after it |
