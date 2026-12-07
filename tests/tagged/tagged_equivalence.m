@@ -49,8 +49,14 @@
  * description CoreFoundation prints answer for the box's forwarded type and not the number's own; native code
  * comparing two method signatures reads the argument's storage without sending it a message and faults on a box;
  * and for the string that is forwarded by invocation, a variadic method loses its arguments, stringWithString:
- * copies where the tagged value would be returned as it is, and +[NSURL URLWithString:] stops the process.  They
- * were measured on macOS 26.6; a Mac that answers differently fails here and prints both answers.
+ * copies where the tagged value would be returned as it is.  They were measured on macOS 26.6 and 27.0; a Mac that
+ * answers differently fails here and prints both answers.
+ *
+ * Two entries are marked as moving.  A framework that reads the storage of the string forwarded by invocation
+ * stops the process (signal 5), and which call does so is not fixed: +[NSURL URLWithString:] on macOS 26.6 and
+ * not on 27.0, +[NSCharacterSet characterSetWithCharactersInString:] on 27.0 and not on 26.6.  For those the box
+ * may answer either as pinned or as the tagged value does, and nothing else.  So the calls where that box is
+ * unsafe are not a list a bridge can rely on.
  *
  * Usage: tagged_equivalence [-v] [box|indexset|enum|weak|forward ...].  Exit 0 when every operation is as expected.
  */
@@ -1249,38 +1255,40 @@ struct known {
     const char *op;
     const char *tagged;
     const char *box;
+    int moves;
 };
 
 static const struct known known[] = {
-    {"string from a selector", "stringByAppendingFormat: keeps its argument", "YES", "NO"},
-    {"string from a selector", "stringWithString:", "NSIndirectTaggedPointerString \"countByEnumeratingWithState:objects:count:\"", "__NSCFString \"countByEnumeratingWithState:objects:count:\""},
-    {"string from a selector", "NSURL URLWithString:", "url(countByEnumeratingWithState:objects:count:)", "<signal 5>"},
-    {"number ", "CFCopyDescription is the tagged one", "YES", "NO"},
-    {"number int 42", "CFNumberGetType", "3", "9"},
-    {"number int -1", "CFNumberGetType", "3", "9"},
-    {"number char 7", "CFNumberGetType", "1", "7"},
-    {"number short -300", "CFNumberGetType", "2", "8"},
-    {"number long long 2^40", "CFNumberGetType", "4", "11"},
-    {"number unsigned long 5", "CFNumberGetType", "4", "11"},
-    {"number double 2.0", "CFNumberGetType", "6", "13"},
-    {"number double -3.0", "CFNumberGetType", "6", "13"},
-    {"number double 1e15", "CFNumberGetType", "6", "13"},
-    {"number float 3.0", "CFNumberGetType", "5", "12"},
-    {"method signature v@:", "isEqual: itself", "YES", "<signal 11>"},
-    {"method signature v@:", "tagged isEqual:", "YES", "<signal 11>"},
-    {"method signature v@:", "CFEqual from tagged", "YES", "<signal 11>"},
-    {"method signature v@:", "NSArray of it containsObject: tagged", "YES", "<signal 11>"},
-    {"method signature v@:", "NSSet of it member: tagged", "YES", "<signal 11>"},
-    {"method signature v@:", "NSMutableSet add both", "1", "<signal 11>"},
-    {"method signature v@:", "NSCountedSet countForObject:", "2", "<signal 11>"},
-    {"method signature v@:", "CFDictionary keyed by tagged, looked up", "\"x\"", "<signal 11>"},
-    {"method signature v@:", "CFSet contains", "YES", "<signal 11>"},
-    {"method signature v@:", "NSCache keyed by tagged", "\"x\"", "<signal 11>"},
-    {"method signature v@:", "NSPredicate tagged == it", "YES", "<signal 11>"},
-    {"method signature v@:", "a heap signature isEqual:", "NO", "<signal 11>"},
-    {"method signature v@:", "equal signature made again isEqual:", "YES", "<signal 11>"},
-    {"method signature v@:", "equals what an object answers for a void method", "YES", "<signal 11>"},
-    {NULL, NULL, NULL, NULL},
+    {"string from a selector", "stringByAppendingFormat: keeps its argument", "YES", "NO", 0},
+    {"string from a selector", "stringWithString:", "NSIndirectTaggedPointerString \"countByEnumeratingWithState:objects:count:\"", "__NSCFString \"countByEnumeratingWithState:objects:count:\"", 0},
+    {"string from a selector", "NSURL URLWithString:", "url(countByEnumeratingWithState:objects:count:)", "<signal 5>", 1},
+    {"string from a selector", "characterSetWithCharactersInString:", "YES", "<signal 5>", 1},
+    {"number ", "CFCopyDescription is the tagged one", "YES", "NO", 0},
+    {"number int 42", "CFNumberGetType", "3", "9", 0},
+    {"number int -1", "CFNumberGetType", "3", "9", 0},
+    {"number char 7", "CFNumberGetType", "1", "7", 0},
+    {"number short -300", "CFNumberGetType", "2", "8", 0},
+    {"number long long 2^40", "CFNumberGetType", "4", "11", 0},
+    {"number unsigned long 5", "CFNumberGetType", "4", "11", 0},
+    {"number double 2.0", "CFNumberGetType", "6", "13", 0},
+    {"number double -3.0", "CFNumberGetType", "6", "13", 0},
+    {"number double 1e15", "CFNumberGetType", "6", "13", 0},
+    {"number float 3.0", "CFNumberGetType", "5", "12", 0},
+    {"method signature v@:", "isEqual: itself", "YES", "<signal 11>", 0},
+    {"method signature v@:", "tagged isEqual:", "YES", "<signal 11>", 0},
+    {"method signature v@:", "CFEqual from tagged", "YES", "<signal 11>", 0},
+    {"method signature v@:", "NSArray of it containsObject: tagged", "YES", "<signal 11>", 0},
+    {"method signature v@:", "NSSet of it member: tagged", "YES", "<signal 11>", 0},
+    {"method signature v@:", "NSMutableSet add both", "1", "<signal 11>", 0},
+    {"method signature v@:", "NSCountedSet countForObject:", "2", "<signal 11>", 0},
+    {"method signature v@:", "CFDictionary keyed by tagged, looked up", "\"x\"", "<signal 11>", 0},
+    {"method signature v@:", "CFSet contains", "YES", "<signal 11>", 0},
+    {"method signature v@:", "NSCache keyed by tagged", "\"x\"", "<signal 11>", 0},
+    {"method signature v@:", "NSPredicate tagged == it", "YES", "<signal 11>", 0},
+    {"method signature v@:", "a heap signature isEqual:", "NO", "<signal 11>", 0},
+    {"method signature v@:", "equal signature made again isEqual:", "YES", "<signal 11>", 0},
+    {"method signature v@:", "equals what an object answers for a void method", "YES", "<signal 11>", 0},
+    {NULL, NULL, NULL, NULL, 0},
 };
 
 enum { SUITE_BOX, SUITE_INDEXSET, SUITE_ENUM, SUITE_WEAK, SUITE_FORWARD, SUITE_COUNT };
@@ -1480,6 +1488,10 @@ static void compare_suite(int suite)
                     pinned++;
                     if (verbose)
                         printf("known %s: %s: tagged %s, %s %s\n", subject, op, ra, other, rb);
+                } else if (k->moves && !strcmp(ra, k->tagged) && !strcmp(rb, ra)) {
+                    agreed++;
+                    if (verbose)
+                        printf("ok    %s: %s: %s (differs on another macOS)\n", subject, op, ra);
                 } else {
                     fail(subject, op, "a known difference changed", ra, rb);
                 }
