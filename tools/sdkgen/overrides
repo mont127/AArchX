@@ -1121,6 +1121,19 @@ special _shm_open shm_open
 special _semctl semctl
 special _ulimit ulimit
 fn _csops csops i(iupL)
+# What libswiftos builds an os_log or os_signpost message with, declared in
+# no header.  Each was first called from an arm64 program.  _os_log_pack_size
+# takes the size of the encoded arguments and answers the size of the pack
+# that holds them, 72 bytes more.  _os_log_pack_fill takes the pack, its size,
+# the saved errno, the caller's image and the format, and answers where in the
+# pack the encoded arguments go; _os_signpost_pack_fill takes the signpost's
+# name and identifier after those.  os_log_pack_send and
+# _os_signpost_pack_send take the pack, the log and a one-byte type.
+fn __os_log_pack_size _os_log_pack_size L(L)
+fn __os_log_pack_fill _os_log_pack_fill p(pLipp)
+fn _os_log_pack_send os_log_pack_send v(ppB)
+fn __os_signpost_pack_fill _os_signpost_pack_fill p(pLipppL)
+fn __os_signpost_pack_send _os_signpost_pack_send v(ppB)
 
 library /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 fn __CFCopySupplementalVersionDictionary _CFCopySupplementalVersionDictionary p()

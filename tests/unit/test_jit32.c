@@ -35,6 +35,9 @@
  * interpreter: doing that for each high word dominated a WoW64 pixel loop.
  * Register double shifts with an immediate count make the same check with
  * flags live, as at the return from Chocolate Doom's fixed-point multiply.
+ * A div with edx not zero and the single movs, stos and lods make it too:
+ * libgcc's 64-bit division and Wine's memcpy tail sent a WoW64 game to the
+ * interpreter for them thousands of times a frame.
  * The one-bit right shifts pin OF to a Rosetta run as well: it reports a
  * change in the destination sign even when the source and destination alias.
  * The last group is the other half of the claim: the opcodes the JIT refuses
@@ -349,7 +352,55 @@ int main(void)
          0xf7, 0xf6,
          0x99,
          0xf7, 0xfe);
+    static const struct {
+        const char *name;
+        uint8_t code[17];
+    } wide[] = {
+        { "div ecx, edx:eax = 1:5 by 3",
+          {0xba,1,0,0,0, 0xb8,5,0,0,0, 0xb9,3,0,0,0, 0xf7,0xf1} },
+        { "div ecx, quotient 0xffffffff",
+          {0xba,2,0,0,0, 0xb8,0xff,0xff,0xff,0xff, 0xb9,3,0,0,0, 0xf7,0xf1} },
+        { "div ecx, divisor 0xffffffff",
+          {0xba,0xfe,0xff,0xff,0xff, 0xb8,0x34,0x12,0,0, 0xb9,0xff,0xff,0xff,0xff, 0xf7,0xf1} },
+        { "div edi, dirty high halves",
+          {0x90,0x90,0x90,0x90,0x90, 0x90,0x90,0x90,0x90,0x90, 0xba,3,0,0,0, 0xf7,0xf7} },
+    };
+    for (size_t i = 0; i < sizeof wide / sizeof wide[0]; i++)
+        if (run_case(wide[i].name, M32_CODE, M32_STACK, wide[i].code, sizeof wide[i].code)) {
+            fprintf(stderr, "FAIL: %s called the interpreter\n", wide[i].name);
+            g_failures++;
+        }
     g_skip_flags = 0;
+    static const uint8_t strings[] = {
+        0xbe, 0x10, 0x00, 0x50, 0x00,
+        0xbf, 0x80, 0x00, 0x50, 0x00,
+        0xa5,
+        0x66, 0xa5,
+        0xa4,
+        0xab,
+        0x66, 0xab,
+        0xaa,
+        0xad,
+        0x66, 0xad,
+        0xac
+    };
+    if (run_case("movsd/movsw/movsb, stos and lods through esi and edi",
+                 M32_CODE, M32_STACK, strings, sizeof strings)) {
+        fprintf(stderr, "FAIL: single string instructions called the interpreter\n");
+        g_failures++;
+    }
+    CASE("movsd ends at 4G: esi and edi wrap", M32_CODE, M32_STACK,
+         0xbe, 0xfc, 0xff, 0xff, 0xff,
+         0xbf, 0xf8, 0xff, 0xff, 0xff,
+         0xa5);
+    CASE("std; movsd; movsb; stosd; cld", M32_CODE, M32_STACK,
+         0xbe, 0x10, 0x00, 0x50, 0x00,
+         0xbf, 0x80, 0x00, 0x50, 0x00,
+         0xfd,
+         0xa5,
+         0xa4,
+         0xab,
+         0xfc);
     CASE("32-bit writes zero-extend", M32_CODE, M32_STACK,
          0xb8, 0x78, 0x56, 0x34, 0x12,
          0x89, 0xc1,

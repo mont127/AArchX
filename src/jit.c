@@ -9458,6 +9458,13 @@ static int rdx_prep_skippable(const X86Insn *insns, int i, int n, uint64_t need)
         return p->op == OCERZ_OP_CWD && p->opsize == o->size;
     return 0;
 }
+/*
+ * A 32-bit div whose edx is not known to be zero divides edx:eax as one 64-bit number by the zero-extended
+ * divisor, and goes to the interpreter only when the quotient does not fit 32 bits, which is x86's #DE.  It
+ * used to go there whenever edx was not zero: libgcc's __udivdi3 divides that way, and a 32-bit game that
+ * scales each screen column with a 64-bit division made 320 trips a frame.  OCERZ_NO_DIV_WIDE=1 goes back to
+ * the test of edx.
+ */
 static int emit_div(A64Buf *b, const X86Insn *insn, uint32_t **exit_sites, int *n_exits)
 {
     const X86Operand *o = &insn->ops[0];
@@ -9499,7 +9506,17 @@ static int emit_div(A64Buf *b, const X86Insn *insn, uint32_t **exit_sites, int *
         int hax = pin_hreg(pin_slot(OCERZ_RAX)), hdx = pin_hreg(pin_slot(OCERZ_RDX));
         uint32_t *sites[4]; int ns = 0;
         sites[ns++] = a64_label(b); a64_cbz(b, sf, hdv, 0);
-        if (!is_idiv) {
+        int wide = !is_idiv && !sf && !rdx_zero && !ENV_ON("OCERZ_NO_DIV_WIDE");
+        if (wide) {
+            a64_mov_reg(b, 0, JT0, hax);
+            a64_orr_reg(b, 1, JT0, JT0, hdx, 32);
+            a64_mov_reg(b, 0, JT1, hdv);
+            a64_udiv(b, 1, JTT, JT0, JT1);
+            a64_lsr_imm(b, 1, JTU, JTT, 32);
+            sites[ns++] = a64_label(b); a64_cbnz(b, 1, JTU, 0);
+            a64_msub(b, 1, JT0, JTT, JT1, JT0);
+            a64_mov_reg(b, 0, hdx, JT0);
+        } else if (!is_idiv) {
             if (!rdx_zero) { sites[ns++] = a64_label(b); a64_cbnz(b, sf, hdx, 0); }
             a64_udiv(b, sf, JTT, hax, hdv);
         } else {
@@ -9517,7 +9534,7 @@ static int emit_div(A64Buf *b, const X86Insn *insn, uint32_t **exit_sites, int *
             a64_patch_bcond(not_m1, a64_label(b));
             a64_sdiv(b, sf, JTT, hax, hdv);
         }
-        a64_msub(b, sf, hdx, JTT, hdv, hax);
+        if (!wide) a64_msub(b, sf, hdx, JTT, hdv, hax);
         a64_mov_reg(b, sf, hax, JTT);
         g_oolslow_pre = pre_word;
         if (oolslow_add(insn, sites, ns, a64_label(b)))
@@ -13923,13 +13940,16 @@ static int emit_bitscan(A64Buf *b, const X86Insn *insn, uint64_t need)
  * they are ordered and guarded as the layout asks, and nothing of the guest's has changed when one faults.
  * With the direction flag set (read from rflags, where cld and std keep it) the instruction goes to the
  * interpreter, in an arm out of line.  Wine's memcpy copies its last bytes with single movsq, movsd, movsw and
- * movsb, each of which was a trip to the interpreter.  OCERZ_NO_INLINE_STRING=1 interprets them again.
+ * movsb, each of which was a trip to the interpreter.  i386 code takes the same form with esi and edi wrapping
+ * at 32 bits: Wine's 32-bit memcpy ends the same way, and a WoW64 game made 600 of those trips a frame.
+ * OCERZ_NO_INLINE_STRING=1 interprets them again.
  */
 static int emit_string_single(A64Buf *b, const X86Insn *insn, uint32_t **exit_sites, int *n_exits)
 {
     int size = insn->opsize, op = insn->op;
-    if (insn->rep != OCERZ_REP_NONE || insn->seg != OCERZ_SEG_NONE || insn->addrsize != 8 || insn->mode32) return 0;
-    if (size != 1 && size != 2 && size != 4 && size != 8) return 0;
+    int m32 = insn->mode32 != 0;
+    if (insn->rep != OCERZ_REP_NONE || insn->seg != OCERZ_SEG_NONE || insn->addrsize != (m32 ? 4 : 8)) return 0;
+    if (size != 1 && size != 2 && size != 4 && (size != 8 || m32)) return 0;
     if (!g_defer || ENV_ON("OCERZ_NO_INLINE_STRING")) return 0;
     X86Operand src, dst;
     memset(&src, 0, sizeof src);
@@ -13960,8 +13980,8 @@ static int emit_string_single(A64Buf *b, const X86Insn *insn, uint32_t **exit_si
         unsigned r = k ? OCERZ_RDI : OCERZ_RSI;
         if (k ? op == OCERZ_OP_LODS : op == OCERZ_OP_STOS) continue;
         int ps = pin_slot(r);
-        if (ps >= 0) a64_add_imm(b, 1, pin_hreg(ps), pin_hreg(ps), (uint32_t)size);
-        else { emit_gpr_rd(b, 1, JT0, r); a64_add_imm(b, 1, JT0, JT0, (uint32_t)size); emit_gpr_wr(b, JT0, r); }
+        if (ps >= 0) a64_add_imm(b, !m32, pin_hreg(ps), pin_hreg(ps), (uint32_t)size);
+        else { emit_gpr_rd(b, 1, JT0, r); a64_add_imm(b, !m32, JT0, JT0, (uint32_t)size); emit_gpr_wr(b, JT0, r); }
     }
     if (!oolslow_add(insn, &site, 1, a64_label(b))) {
         uint32_t *done = a64_label(b);
@@ -17282,6 +17302,8 @@ static int m32_inline_ok(const X86Insn *insn)
     case OCERZ_OP_XCHG: case OCERZ_OP_XADD: case OCERZ_OP_CMPXCHG: case OCERZ_OP_CMPXCHGXB:
     case OCERZ_OP_BT: case OCERZ_OP_BTS: case OCERZ_OP_BTR: case OCERZ_OP_BTC:
         return 1;
+    case OCERZ_OP_MOVS: case OCERZ_OP_STOS: case OCERZ_OP_LODS:
+        return insn->rep == OCERZ_REP_NONE;
     default:
         return insn->op >= OCERZ_OP_MOVUPS && insn->op <= OCERZ_OP_PBLENDVB;
     }
