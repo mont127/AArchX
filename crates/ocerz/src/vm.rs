@@ -1,0 +1,1785 @@
+//! The master run loop and crash containment.
+//!
+//! ---- suspending a guest thread ----
+//! JavaScriptCore's garbage collector suspends each mutator, reads its
+//! registers with thread_get_state and scans its stack.  Handed to the host
+//! kernel, thread_suspend froze the ocerz thread wherever it happened to be:
+//! Safari's main thread stopped inside the translator holding jit_lock and
+//! every other cpu, the collector included, then blocked on that lock for good
+//! - and an x86 thread_get_state on an arm64 thread fails outright anyway.  So
+//! a suspend of a thread running guest code reports done only once the target
+//! holds no ocerz lock: parked at a safe point, inside a raw host wait, or
+//! stopped by the kernel with its pc in a translated block, where the pinned
+//! host registers are its guest registers.  Anywhere else - translator, C
+//! helper, interpreter - it is let go and caught a moment later.
+//!
+//! ---- signals ----
+//! ocerz emulates the guest's signal mask itself, so the HOST thread must never
+//! block asynchronous signals: wineserver suspends and APC-kicks guest threads
+//! with SIGUSR1 sent to the host thread, and a host mask that blocks it leaves
+//! the thread "suspended" server-side forever (Steam's CEF browser deadlocked
+//! that way, 2026-09-06).  XNU starts libdispatch workqueue threads with all
+//! asynchronous signals blocked, and a pthread created from one inherits that
+//! mask, so the mask is cleared whenever a host thread starts running guest
+//! code.  Guest sigaction() is also mirrored onto the host for plain
+//! asynchronous signals, because the HOST kernel decides what SIGPIPE does to
+//! the process and its default is to kill it silently: wineserver ignores
+//! SIGPIPE and relies on EPIPE, and without the mirror the whole server
+//! vanished the first time a client died with a reply in flight.
+//!
+//! The host handler only marks the signal pending on the thread's cpu, and the
+//! run loops deliver it between two steps, where the guest state is all in the
+//! cpu, as well as after a system call.  Until 2026-10-14 only system calls and
+//! bridged calls delivered: a thread spinning in a loop got one or two of 130
+//! SIGALRMs, and under Wine the SuspendThread that Mono's collector sends a busy
+//! thread waited for the loop to end.  A thread in translated code reaches the
+//! run loop only when its blocks exit to it, so the handler also has the JIT
+//! stop the loop the thread is in (ocerz_jit_signal_stop), and the dispatch stub
+//! returns to the run loop while a signal the thread does not block is pending.
+//! The dynamic test loop_signal pins it; OCERZ_NO_SIGNAL_STOP=1 goes back.
+//!
+//! ---- faults ----
+//! The fault handler is where most of the emulation's hard edges meet.  A first
+//! touch of a lazily-slid shared-cache data page unpacks it and retries.  Any
+//! other fault while the translator is reading guest bytes (a decode, or a
+//! stored translation's dependency check) abandons that read, before anything
+//! that would take the JIT lock the translator already holds.  A raw host
+//! pointer the guest was handed inline (IOSurface's per-client page, mapped
+//! into the task by the kernel) is aliased at its guest address and retried.
+//! An alignment fault in translated code means an ordered access
+//! crossed a 16-byte boundary: the one access is hot-patched into an
+//! alignment-checked arm and re-executed.  A host-stack RAS overflow means the
+//! CALL's shadow push hit the stack guard before anything of the CALL ran, so
+//! the CALL is interpreted and the JIT frame abandoned.  A store into a page
+//! armed read-only because code was translated out of it IS the
+//! self-modifying-code notification: grant write, drop the stale translations,
+//! retry.  A plain-form access to the emulated commpage marks the block for
+//! guarded retranslation.
+//!
+//! None of that applies to a fault that arrives from inside a bridged call.  In
+//! native mode a guest call into a system library runs the host's own arm64 code
+//! on a guest thread, so a bad pointer the guest handed strcpy faults in Apple's
+//! code with no guest instruction to blame: delivering it to the guest would
+//! raise an access violation at whatever rip the crossing trapped from, and a
+//! JIT recovery would reconstruct guest state from a host pc that was never in
+//! the arena.  Neither is resumable in any case - the thread is several native
+//! frames deep in code ocerz can neither continue nor unwind - so a crossing in
+//! flight is looked for before anything attributes the fault, and the process
+//! stops there naming the library, symbol and signature, and which side of the
+//! guest boundary the fault address fell on, which is what separates a bad
+//! argument from the guest from a marshalling bug in ocerz.
+//!
+//! It is looked for after the recoveries that resume the faulting instruction,
+//! though, and that order is load-bearing rather than incidental.  A guest that
+//! writes into a page it has already executed faults on the write protection
+//! that guards a translation, and it makes no difference whether the store came
+//! from translated code or from a bridged memcpy: the page is invalidated and
+//! the faulting instruction runs again, which a native frame can do perfectly
+//! well since nothing has to be reconstructed.  Checking for a crossing first
+//! would turn every self-modifying guest in native mode into a crash report.
+//!
+//! One fault inside native code is not an error at all, and is checked before
+//! everything else: the native Swift runtime calling a guest Swift class's
+//! destroy function when a native release drops an object's last reference.
+//! The jump into guest memory faults on the instruction fetch, and
+//! ocerz_objcbridge_swift_destroy_fault recognizes the destroy function from the
+//! object in x20; the handler then resumes the thread in
+//! ocerz_objcbridge_swift_destroy, which runs the guest function and returns to
+//! the native caller, as src/objcclass.c explains.
+//!
+//! What is not recognised is handed to the guest as an access violation at the
+//! faulting instruction rather than killing the thread: killing it leaves every
+//! lock it held taken forever, and a V8 background job died that way holding a
+//! JitPage mutex with its LocalHeap still Running, after which the renderer's GC
+//! safepoint waited on it until the end of time.  SIGILL/SIGTRAP/SIGSYS are
+//! routed through the crash reporter too - a jump to a garbage code pointer used
+//! to kill the process silently, with a macOS .ips file as the only trace.  A
+//! fatal in 32-bit guest code takes the whole process down on purpose: it
+//! usually lands on a WoW64 thread, and leaving the process half-alive wedges
+//! the guest's parent, which waits for the child forever.  The report's first
+//! line names ocerz's own load address, so a host program counter in it can be
+//! handed to atos -l and read as a function in ocerz.
+//!
+//! ---- the unstick monitor ----
+//! A guest thread parks in a blocking host wait whose wakeup was lost (waiter/
+//! waker alias, kevent edge), and an EINTR shake always revived the session by
+//! hand.  The monitor automates it: any cpu inside one blocking host call for
+//! more than 800 ms is kicked with a host signal deliberately installed without
+//! SA_RESTART.  Only waits whose callers already loop on a spurious return are
+//! kicked; a cpu in a read, recvmsg, poll or fcntl lock sets block_nokick and is
+//! left alone, because those never return EINTR on their own and apps rightly do
+//! not expect it.  OCERZ_UNSTICK_ALL=1 kicks those too.  A native-mode ulock wait
+//! (bridge.c) sets block_sigonly instead: it is kicked only once a guest signal
+//! is pending for it.  Any blocked cpu with a guest signal pending for 50 ms is
+//! kicked, read and recvmsg included: that is a signal that landed between the
+//! guest's last check and the kernel wait (or whose host handler restarted it),
+//! and the EINTR lets its handler run; a call the handler asked to restart
+//! (SA_RESTART) is made again rather than returning it (syscall.c).  A SIGUSR1
+//! into a thread parked in read(), as wineserver suspends one, was lost about
+//! once in thirty runs of tests/dynamic/thread_signal.c.  The same no-op handler
+//! doubles as a context-synchronization event, so a thread spinning in JIT code
+//! observes the stop-site patches made by ocerz_jit_request_stop.
+//!
+//! ---- diagnostics ----
+//! SIGINFO is always armed and dumps every guest thread - host tid, rip/rsp, the
+//! syscall it is blocked in, and its Windows-side stack - so a hung Wine process
+//! can be inspected without attaching a debugger.  Reading that stack means
+//! knowing where Wine keeps things: the TEB is in pthread TSD slot 6 with
+//! NtTib.Self pointing back at it (the old test read it from rsp&~0xffff, which
+//! is only true near the start of a thread and mid-stack mistook a real Windows
+//! thread for a host worker), and the PE caller's registers sit in the syscall
+//! frame at TEB+0x378 because Wine runs unix-side code on a separate stack.  A
+//! Wine that switches gs between the TSD and the TEB itself leaves slot 6 empty,
+//! so the TEB ocerz saw it install is used instead.  Each cpu also records its
+//! host thread's TSD base, which is how a host thread_info answer is mapped back
+//! to the guest thread it describes, and the asynchronous-signal handler records
+//! a signal on the cpu of the thread that received it (see syscall.c).
+//! OCERZ_WINEFAULTLOG prints the faulting thread's first TSD slots next to its
+//! TEB, which tells a missing TEB from a wrong gs.
+//! OCERZ_PORTDUMP names the conversation behind a lost-wakeup wedge; the
+//! OCERZ_BTRACE freeze latch stops every block-entry ring once a cpu has entered
+//! no guest block for 5 s while others keep running, which is the only
+//! instrument that can see control flow that never leaves the code arena; and
+//! OCERZ_PEEK answers the first question worth asking when a guest assertion
+//! fires on a constant - was this global already wrong before the guest ran.
+//! Backtraces deliberately include the callee-saved registers: "a register the
+//! ABI says survives a call did not" is a whole class of emulation bug.
+//! OCERZ_HOSTSIG_PROBE adds each thread's real host signal mask and pending set,
+//! read by a SIGPROF handler on that thread, and the last 512 host signals the
+//! process received with the thread and cpu each was recorded on; that is what
+//! tells a signal that was blocked or went to the wrong thread from one that
+//! arrived where it should and was lost afterwards.
+//!
+//! OCERZ_GUESTPROF=<usec> starts a sampler thread with the first registered
+//! cpu.  At a jittered interval around that it suspends each guest thread the
+//! kernel reports running, reads its host pc, and attributes to that place the
+//! CPU time the thread used since the sampler last looked at it, not a count of
+//! one: a thread that sleeps a millisecond at a time wakes on the same timer
+//! ticks as the sampler, and counting samples billed winedevice's SDL poller
+//! 39% of a core while it used 4.7%.  A pc inside a translated block counts
+//! against that block's guest rip, anything else against the cpu's current
+//! guest rip with the host symbol beside it and, when the thread is inside
+//! ocerz_jit_exec_one, the form of the instruction being interpreted - opcode,
+//! operand kinds, operand size and immediate, or the number of a syscall.  Every OCERZ_GUESTPROF_PERIOD seconds (10 by default)
+//! it prints the translator's counts for the period (blocks translated, blocks
+//! live, retirements, branch flips and the time spent translating), the images
+//! the CPU went to - an unnamed one, which is Windows code under Wine, bucketed
+//! by its 16 MB region - the hottest rips with their image, the hottest host
+//! symbols and the hottest interpreted forms, then starts counting again.  A
+//! process that ends before a period does reports what was counted at exit - an
+//! atexit handler covers the host main thread, and the exit syscall reports
+//! first on any other thread, because it leaves with _exit - which is what shows
+//! where a Wine program's half second of startup goes.  The forms are
+//! what found the Wine-only gaps: Steam's webhelper interpreted pinsrw from
+//! memory for 15% of its samples because the emitter had no path for a memory
+//! operand in the low shadow window.  OCERZ_GUESTPROF_HOT=1 samples, in each
+//! period, only the thread that used the most CPU in the one before, and says
+//! which: a game's frame rate follows its main thread, and the process-wide
+//! figures mix that thread with the render thread and every worker.  The
+//! sampler keeps the cpu registry locked while it samples: a thread that exits
+//! frees its cpu, and reading a sampled thread's rip after letting go of the
+//! registry crashed R.E.P.O.'s process.
+//!
+//! ---- threads and fork ----
+//! The thread that runs this loop is a guest CPU like any other - for a dynamic
+//! binary it is where main() itself runs - so it registers in the cpu registry;
+//! without that, SIGINFO reported cpus=0 for a process whose main thread was
+//! wedged.  Its FPCR is set from the guest's MXCSR rounding mode before any JIT
+//! SSE op runs, because a worker inherits the host default.  The host mask is
+//! cleared before sigsetjmp captures it, since every fault recovery siglongjmps
+//! back and restores whatever was saved.  The same jump brings back a slow-path
+//! call that returns after the JIT arena was flushed under it
+//! (ocerz_vm_jit_escape), carrying the call's result into the loop as if the
+//! step had returned it, and both this loop and ocerz_vm_call put the thread's
+//! count of translated frames back to what it was at their recovery point,
+//! since a jump skips the decrements.  A fork child drops the inherited
+//! MAP_JIT arena: its pages read fine but executing them raises SIGBUS.
+//!
+//! ---- calling into guest code ----
+//! ocerz_vm_call runs guest code to completion from C: libSystem's initializer
+//! and every other one, +load methods, the callbacks objc registers with dyld,
+//! and main.  It runs a copy of the thread's current cpu, so a register it does
+//! not place keeps the caller's value, and it is done when the guest returns to
+//! the sentinel address it was handed as its return address.  The copy records
+//! the host pthread, port and thread id and starts with none of the suspend
+//! state of the cpu it was copied from, and the outer cpu's port is hidden until
+//! the call returns, because JavaScriptCore's collector finds a thread by its
+//! port and the main thread used to answer with port 0.  The copy registers in
+//! the cpu registry, the host mask is cleared, and the call installs its own
+//! recovery point.  On the way out it unregisters, gives the outer cpu its port
+//! back, and puts back the thread's previous recovery point and previous cpu, so
+//! calls nest to any depth: guest code inside a native callback can call a
+//! bridged function that calls another guest callback, and each level unwinds to
+//! the state the level above it left.
+//!
+//! While the copy runs it is the thread's current cpu, so a host signal that
+//! arrives meanwhile is recorded on the copy.  The copy therefore takes the
+//! outer cpu's pending signals when it starts and hands back whatever it did not
+//! deliver when it ends, with its signal counts; dropping the copy used to drop
+//! those signals with it.  Code that saves a whole cpu around host work that runs
+//! guest code - the dyld API's dlopen paths - puts it back with
+//! ocerz_cpu_restore_saved rather than a struct copy, because a copy also rolls
+//! back what the host signal handler and other threads wrote in the meantime.
+//! That lost a wineserver suspend: Chromium's stack sampler suspends Steam's CEF
+//! browser main thread every 100 ms, a SIGUSR1 that landed during a dlopen was
+//! erased, the thread never reported its context, the sampler waited in
+//! NtGetContextThread for good, and the server, which still counted the main
+//! thread as suspended, never woke it for its own finished I/O (2026-10-02).
+//! The restore keeps the live pending set and signal counts, terminate,
+//! interrupt and suspend requests and the syscall ring, with host signals
+//! blocked across the copy so none lands halfway through it.
+//!
+//! ocerz_vm_call_abi is the same call with the whole System V placement, for
+//! native code calling a guest function, as native qsort calls a guest
+//! comparator.  Integer arguments go in RDI..R9, floating-point ones in the low
+//! half of XMM0..XMM7 with the high half zeroed, and stacked ones in an area
+//! built below the stack top, so that at entry [RSP] is the sentinel, [RSP+8] is
+//! the first stacked argument, and RSP is 8 modulo 16 as it is after a caller's
+//! call.  It hands back RAX, RDX, XMM0 and XMM1, since only the callee's
+//! signature says which carry the result, and reports whether the guest actually
+//! returned or the process began exiting under it.  With nothing stacked that
+//! frame is exactly the one ocerz_vm_call has always built, which is why both
+//! are thin wrappers around one core rather than two copies of it: several of
+//! the steps above are there because a real program broke without them, and a
+//! second copy would be one fix behind the first the next time that happens.
+//! ocerz_vm_call_swift_context is the third wrapper, for the one Swift
+//! convention native code reaches guest code through: a heap object's destroy
+//! function takes the object in the context register, which is R13 on x86-64,
+//! and nothing else (src/objcclass.c).
+//!
+//! OCERZ_ICAP and OCERZ_PROFILE are read once, like the knobs beside them.  An
+//! initializer enters guest code once, but a callback enters it once per
+//! comparison, and a sort of a few thousand elements made tens of thousands of
+//! entries that each called getenv twice.
+//!
+//! ---- attaching a native thread ----
+//! In native mode a guest function pointer is called on threads ocerz never
+//! started: libdispatch's workers, the thread a native pthread_create made for a
+//! guest start routine, a framework's own run loop thread.  Such a thread cannot
+//! enter guest code as it stands.  A guest call runs a copy of the thread's
+//! current cpu on the guest stack that cpu points at, and this thread has neither,
+//! while borrowing the main thread's cpu would put two threads' frames on one
+//! guest stack and hand both the same gs.  ocerz_thread_attach gives it a
+//! personality of its own the first time and the same one on every call after: a
+//! cpu in the state the main thread's starts in, a 2 MB guest region holding its
+//! stack and its thread block, and a place in the cpu registry, so a guest
+//! thread_suspend, the unstick monitor and SIGINFO see it as they see any guest
+//! thread.  All of it is allocated then, so a callback made once per comparison
+//! allocates nothing.
+//!
+//! The thread block is ocerz's own layout, not x86 libpthread's.  In native mode
+//! there is no x86 libpthread in the process: the guest's pthread calls are
+//! bridged to the host's, which keeps its thread state in arm64 structures, so
+//! nothing will ever read a pointer cookie or a TSD slot past gs, and writing them
+//! would only invent state for a library that is not there.  What is kept is what
+//! the main thread already gets from dyld.c: the word at gs points back at the
+//! start of the block that holds it, and the host thread id sits just below gs,
+//! so ocerz's own dumps and a guest reading its thread pointer off gs find every
+//! thread shaped alike.  The stack is the rest of the region, below the block, and
+//! RSP starts at its top on a 16-byte boundary.
+//!
+//! Every attach retires plain memory mode before its cpu runs a guest instruction,
+//! exactly as starting a guest thread does in cache mode, and only the first one
+//! finds anything to retire.  Plain forms are correct only while one thread
+//! observes guest memory, and a native thread running a guest callback is a second
+//! observer the JIT was never told about; missing it crashes nothing, it leaves two
+//! threads racing on guest memory through code translated for one.
+//!
+//! ocerz_thread_detach removes a personality attach created and nothing else; on
+//! the main thread, or on a thread ocerz started itself, it does nothing at all.
+//! Those cpus belong to the VM or to the worker running their loop, and are not
+//! attach's to unmap or free - freeing one would pull a cpu out from under a run
+//! loop still using it.  Nor does it act while guest code runs on the thread.  A
+//! guest call makes the thread's current cpu its own local copy until it returns,
+//! so the attached cpu is current exactly when no call is in flight; a detach that
+//! finds anything else current was made from inside a callback, is refused by
+//! name, and leaves the personality attached rather than freeing a cpu in use.
+//!
+//! Teardown at thread exit is a pthread key destructor, and it trusts only its
+//! argument.  A thread's __thread storage is freed by a key dyld created when the
+//! image loaded, and keys are destroyed in creation order, so by the time ocerz's
+//! later key runs, this file's thread variables read back as zero from a fresh
+//! block (checked with a standalone probe, 2026-09-16).  So the key's value is the
+//! record: attach looks there before building a second personality for a thread
+//! whose thread storage is already gone, as when a guest destructor is called back
+//! during the same exit, and teardown unregisters every cpu the dying thread
+//! registered, not only the attached one, because a thread that leaves through
+//! pthread_exit from inside a callback leaves the call's local copy registered with
+//! nothing left to unregister it.  Teardown also frees the thread's thread-local
+//! variable blocks, and the table behind gs that holds them, before the region that
+//! table's slot sits in is unmapped: the slot is the only record of them, so a
+//! program that starts and ends threads over and over would otherwise leave a block
+//! per image behind every one.
+//!
+//! The sentinel return address is a page of int3 bytes at 0x500000000 when that
+//! address is free, and 0xdeadca11, which nothing maps, when it is not.  The page
+//! is asked for with the address as a hint and never with MAP_FIXED.  MAP_FIXED
+//! replaces whatever is already there without a word, and in roughly one dynamic
+//! run in five the host's own allocator had already put something at that
+//! address, so the fill wrote breakpoint bytes over live ocerz memory.  Most of
+//! the time the damage was silent.  When it landed on the JIT's block hash
+//! chains, a later lookup followed a pointer of 0xcccccccccccccccc, faulted
+//! inside the translator while it held the JIT lock, and the wild-fault path left
+//! with the lock still held, so the thread then waited on itself forever.  In a
+//! Wine process whose low-shadow block took 0x500000000 as its base, the same
+//! fill turned guest address zero into a readable page and a guest null
+//! dereference into a read of 0xcc.
+//!
+//! The choice between the two is made once for the process, under pthread_once.
+//! It used to be a lazily set static, and two native callback threads making
+//! their first guest call together could each see it unset: the first mapped
+//! the page and chose 0x500000000, the second found that address taken and
+//! chose 0xdeadca11, and whichever wrote last decided what every call compared
+//! against.  A call that had pushed the other address as its return address then
+//! never saw its guest return, and ran on into int3 bytes at 0x500000000 or into
+//! the unmapped 0xdeadca11, a few times in a hundred runs of dispatch_apply_f
+//! under the interpreter.
+
+#[allow(unused_imports)]
+use crate::prelude::*;
+#[allow(unused_imports)]
+use core::ffi::{c_char, c_void};
+#[allow(unused_imports)]
+use core::sync::atomic::{
+    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
+    AtomicUsize,
+};
+
+use crate::cpu::Cpu;
+use crate::jit::Jit;
+use crate::loader::Image;
+
+/// C `OCERZ_PSC_COLS`.
+pub const PSC_COLS: u64 = 32u64;
+
+/// C `OcerzVM` (vm.h:44).
+#[repr(C)]
+#[derive(Debug)]
+pub struct Vm {
+    pub psc_gen: [u64; 32],
+    pub cpu: Cpu,
+    pub image: Image,
+    pub jit: *mut Jit,
+    pub exited: i32,
+    pub exit_code: i32,
+    pub trace: i32,
+    pub strace: i32,
+    pub jit_enabled: i32,
+    pub jit_plain_mem: AtomicI32,
+    pub jit_ordered_required: AtomicI32,
+    pub insn_count: u64,
+    pub stack_lo: u64,
+    pub stack_hi: u64,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(Vm, psc_gen) == 0);
+    assert!(core::mem::offset_of!(Vm, cpu) == 256);
+    assert!(core::mem::offset_of!(Vm, image) == 8480);
+    assert!(core::mem::offset_of!(Vm, jit) == 9560);
+    assert!(core::mem::offset_of!(Vm, exited) == 9568);
+    assert!(core::mem::offset_of!(Vm, exit_code) == 9572);
+    assert!(core::mem::offset_of!(Vm, trace) == 9576);
+    assert!(core::mem::offset_of!(Vm, strace) == 9580);
+    assert!(core::mem::offset_of!(Vm, jit_enabled) == 9584);
+    assert!(core::mem::offset_of!(Vm, jit_plain_mem) == 9588);
+    assert!(core::mem::offset_of!(Vm, jit_ordered_required) == 9592);
+    assert!(core::mem::offset_of!(Vm, insn_count) == 9600);
+    assert!(core::mem::offset_of!(Vm, stack_lo) == 9608);
+    assert!(core::mem::offset_of!(Vm, stack_hi) == 9616);
+    assert!(core::mem::size_of::<Vm>() == 9632);
+    assert!(core::mem::align_of::<Vm>() == 16);
+};
+
+impl Default for Vm {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// C `OcerzGuestCall` (vm.h:84).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GuestCall {
+    pub gpr: [u64; 6],
+    pub xmm: [u64; 8],
+    pub stack: [u64; 16],
+    pub nstack: i32,
+    pub rax: u64,
+    pub xmm0: u64,
+    pub rdx: u64,
+    pub xmm1: u64,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(GuestCall, gpr) == 0);
+    assert!(core::mem::offset_of!(GuestCall, xmm) == 48);
+    assert!(core::mem::offset_of!(GuestCall, stack) == 112);
+    assert!(core::mem::offset_of!(GuestCall, nstack) == 240);
+    assert!(core::mem::offset_of!(GuestCall, rax) == 248);
+    assert!(core::mem::offset_of!(GuestCall, xmm0) == 256);
+    assert!(core::mem::offset_of!(GuestCall, rdx) == 264);
+    assert!(core::mem::offset_of!(GuestCall, xmm1) == 272);
+    assert!(core::mem::size_of::<GuestCall>() == 280);
+    assert!(core::mem::align_of::<GuestCall>() == 8);
+};
+
+impl Default for GuestCall {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+// TODO(port): C macro OCERZ_CALL_SENTINEL = 0x00000000deadca11ull (src/vm.c:378)
+
+// TODO(port): C function-like macro `ENV_SET` at src/vm.c:379
+
+/// C `static OcerzVM * g_vm` (src/vm.c:381).
+static G_VM: core::sync::atomic::AtomicPtr<Vm> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+thread_local! {
+    /// C `static __thread OcerzCPU * g_cur_cpu` (src/vm.c:382).
+    static G_CUR_CPU: core::cell::Cell<*mut Cpu> = const { core::cell::Cell::new(core::ptr::null_mut()) };
+}
+
+thread_local! {
+    /// C `__thread const char * ocerz_internal_thread`.
+    pub static INTERNAL_THREAD: core::cell::Cell<*const c_char> = const { core::cell::Cell::new(core::ptr::null()) };
+}
+
+/// C `OCERZ_MAX_CPUS` (src/vm.c:385).
+const MAX_CPUS: u64 = 512u64;
+
+/// C `static uint64_t g_image_slide` (src/vm.c:386).
+static G_IMAGE_SLIDE: AtomicU64 = AtomicU64::new(0);
+
+/// C `static OcerzCPU *[512] g_cpus` (src/vm.c:387).
+static G_CPUS: crate::util::RacyCell<[*mut Cpu; 512]> =
+    // SAFETY: all-zero bytes are a valid `[*mut Cpu; 512]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static pthread_t[512] g_cpu_threads` (src/vm.c:388).
+static G_CPU_THREADS: crate::util::RacyCell<[libc::pthread_t; 512]> =
+    // SAFETY: all-zero bytes are a valid `[libc::pthread_t; 512]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static int g_cpus_n` (src/vm.c:389).
+static G_CPUS_N: AtomicI32 = AtomicI32::new(0);
+
+// TODO(port): initializer at src/vm.c:390
+/// C `static pthread_mutex_t g_cpus_lock` (src/vm.c:390).
+static G_CPUS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `uint64_t ocerz_exc_trap_rip`.
+pub static EXC_TRAP_RIP: AtomicU64 = AtomicU64::new(0);
+
+/// C `uint64_t ocerz_cxa_throw_rip`.
+pub static CXA_THROW_RIP: AtomicU64 = AtomicU64::new(0);
+
+/// C `static volatile int g_btrace_req` (src/vm.c:395).
+static G_BTRACE_REQ: AtomicI32 = AtomicI32::new(0);
+
+// TODO(port): initializer at src/vm.c:396
+/// C `static int g_btrace_on` (src/vm.c:396).
+static G_BTRACE_ON: AtomicI32 = AtomicI32::new(0);
+
+/// C `static OcerzCPU * g_fork_surviving_cpu` (src/vm.c:397).
+static G_FORK_SURVIVING_CPU: core::sync::atomic::AtomicPtr<Cpu> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// C `static int g_unstick_started` (src/vm.c:398).
+static G_UNSTICK_STARTED: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `ocerz_cpu_register` (src/vm.c:400).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn cpu_register(cpu: *mut Cpu) {
+    todo!("port ocerz_cpu_register")
+}
+
+/// C `GP_SLOTS` (src/vm.c:434).
+const GP_SLOTS: u64 = 1u64 << 16u64;
+
+/// C `static uint64_t[65536] g_gp_key` (src/vm.c:435).
+static G_GP_KEY: crate::util::RacyCell<[u64; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint32_t[65536] g_gp_cnt` (src/vm.c:436).
+static G_GP_CNT: crate::util::RacyCell<[u32; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint64_t[65536] g_gh_key` (src/vm.c:437).
+static G_GH_KEY: crate::util::RacyCell<[u64; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint32_t[65536] g_gh_cnt` (src/vm.c:438).
+static G_GH_CNT: crate::util::RacyCell<[u32; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint64_t g_gp_samples` (src/vm.c:439).
+static G_GP_SAMPLES: AtomicU64 = AtomicU64::new(0);
+
+/// C `static uint64_t g_gp_jit` (src/vm.c:439).
+static G_GP_JIT: AtomicU64 = AtomicU64::new(0);
+
+/// C `static uint64_t[65536] g_gf_key` (src/vm.c:440).
+static G_GF_KEY: crate::util::RacyCell<[u64; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint32_t[65536] g_gf_cnt` (src/vm.c:441).
+static G_GF_CNT: crate::util::RacyCell<[u32; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint64_t[65536] g_go_key` (src/vm.c:442).
+static G_GO_KEY: crate::util::RacyCell<[u64; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint32_t[65536] g_go_cnt` (src/vm.c:443).
+static G_GO_CNT: crate::util::RacyCell<[u32; 65536]> =
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Port of C `gp_bump` (src/vm.c:445).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn gp_bump(keys: *mut u64, cnts: *mut u32, key: u64, w: u32) {
+    todo!("port gp_bump")
+}
+
+/// C `GpTop` (vm.c:461).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GpTop {
+    pub key: u64,
+    pub cnt: u32,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(GpTop, key) == 0);
+    assert!(core::mem::offset_of!(GpTop, cnt) == 8);
+    assert!(core::mem::size_of::<GpTop>() == 16);
+    assert!(core::mem::align_of::<GpTop>() == 8);
+};
+
+impl Default for GpTop {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// Port of C `gp_top` (src/vm.c:463).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn gp_top(keys: *const u64, cnts: *const u32, top: *mut GpTop, want: i32) -> i32 {
+    todo!("port gp_top")
+}
+
+/// C `static OcerzVM * g_gp_vm` (src/vm.c:485).
+static G_GP_VM: core::sync::atomic::AtomicPtr<Vm> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+// TODO(port): initializer at src/vm.c:486
+/// C `static pthread_mutex_t g_gp_lock` (src/vm.c:486).
+static G_GP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint64_t g_gp_start` (src/vm.c:487).
+static G_GP_START: AtomicU64 = AtomicU64::new(0);
+
+/// Port of C `gp_report` (src/vm.c:489).
+fn gp_report(secs: f64) {
+    todo!("port gp_report")
+}
+
+/// Port of C `guestprof_thread` (src/vm.c:678).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn guestprof_thread(arg: *mut c_void) -> *mut c_void {
+    todo!("port guestprof_thread")
+}
+
+/// Port of C `guestprof_atexit` (src/vm.c:782).
+fn guestprof_atexit() {
+    todo!("port guestprof_atexit")
+}
+
+/// Port of C `ocerz_guestprof_final` (src/vm.c:786).
+pub fn guestprof_final() {
+    todo!("port ocerz_guestprof_final")
+}
+
+/// Port of C `guestprof_start` (src/vm.c:796).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn guestprof_start(vm: *mut Vm) {
+    todo!("port guestprof_start")
+}
+
+/// C `TIER_USEC` (src/vm.c:844).
+const TIER_USEC: u64 = 500u64;
+
+/// C `TIER_SCAN` (src/vm.c:845).
+const TIER_SCAN: u64 = 64u64;
+
+/// C `TIER_PCS` (src/vm.c:846).
+const TIER_PCS: u64 = 8u64;
+
+/// C `TIER_WINDOW` (src/vm.c:847).
+const TIER_WINDOW: u64 = 16u64;
+
+/// C `TIER_IDLE_USEC` (src/vm.c:848).
+const TIER_IDLE_USEC: u64 = 20000u64;
+
+/// C `TIER_IDLE_MAX_USEC` (src/vm.c:849).
+const TIER_IDLE_MAX_USEC: u64 = 250000u64;
+
+/// C `TIER_FORK_BLOCKS` (src/vm.c:850).
+const TIER_FORK_BLOCKS: u64 = 32u64;
+
+/// Port of C `tier_sampler_main` (src/vm.c:851).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
+    todo!("port tier_sampler_main")
+}
+
+/// C `static int g_tier_log` (src/vm.c:997).
+static G_TIER_LOG: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `ocerz_tier_final` (src/vm.c:998).
+pub fn tier_final() {
+    todo!("port ocerz_tier_final")
+}
+
+/// C `static int g_tier_started` (src/vm.c:1012).
+static G_TIER_STARTED: AtomicI32 = AtomicI32::new(0);
+
+/// C `int ocerz_tier_forked`.
+pub static TIER_FORKED: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `tier_start` (src/vm.c:1014).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn tier_start(vm: *mut Vm) {
+    todo!("port tier_start")
+}
+
+/// Port of C `ocerz_vm_tier_forked` (src/vm.c:1038).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_tier_forked(vm: *mut Vm) {
+    todo!("port ocerz_vm_tier_forked")
+}
+
+/// Port of C `ocerz_cpu_unregister` (src/vm.c:1049).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn cpu_unregister(cpu: *mut Cpu) {
+    todo!("port ocerz_cpu_unregister")
+}
+
+// TODO(port): initializer at src/vm.c:1064
+/// C `static pthread_mutex_t g_susp_lock` (src/vm.c:1064).
+static G_SUSP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+// TODO(port): initializer at src/vm.c:1065
+/// C `static pthread_cond_t g_susp_cv` (src/vm.c:1065).
+static G_SUSP_CV: crate::util::RacyCell<libc::pthread_cond_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_cond_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Port of C `host_tsd_self` (src/vm.c:1067).
+fn host_tsd_self() -> u64 {
+    todo!("port host_tsd_self")
+}
+
+/// Port of C `cpu_guest_tsd` (src/vm.c:1074).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn cpu_guest_tsd(c: *const Cpu) -> u64 {
+    todo!("port cpu_guest_tsd")
+}
+
+/// Port of C `ocerz_vm_guest_tsd_for_host` (src/vm.c:1081).
+pub fn vm_guest_tsd_for_host(host_tsd: u64) -> u64 {
+    todo!("port ocerz_vm_guest_tsd_for_host")
+}
+
+/// Port of C `cpu_by_kport_locked` (src/vm.c:1096).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn cpu_by_kport_locked(port: u32) -> *mut Cpu {
+    todo!("port cpu_by_kport_locked")
+}
+
+/// Port of C `ocerz_vm_suspend_point` (src/vm.c:1104).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_suspend_point(cpu: *mut Cpu) {
+    todo!("port ocerz_vm_suspend_point")
+}
+
+/// Port of C `susp_stop_is_safe` (src/vm.c:1117).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn susp_stop_is_safe(t: *mut Cpu) -> i32 {
+    todo!("port susp_stop_is_safe")
+}
+
+/// Port of C `ocerz_vm_thread_suspend` (src/vm.c:1137).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_thread_suspend(self_: *mut Cpu, port: u32) -> i32 {
+    todo!("port ocerz_vm_thread_suspend")
+}
+
+/// Port of C `ocerz_vm_thread_resume` (src/vm.c:1186).
+pub fn vm_thread_resume(port: u32) -> i32 {
+    todo!("port ocerz_vm_thread_resume")
+}
+
+/// C `SUSP_NATIVE_TRIES` (src/vm.c:1208).
+const SUSP_NATIVE_TRIES: u64 = 50000u64;
+
+/// C `SUSP_FRAMES` (src/vm.c:1209).
+const SUSP_FRAMES: u64 = 12u64;
+
+/// C `static uint64_t g_malloc_lo` (src/vm.c:1211).
+static G_MALLOC_LO: AtomicU64 = AtomicU64::new(0);
+
+/// C `static uint64_t g_malloc_hi` (src/vm.c:1211).
+static G_MALLOC_HI: AtomicU64 = AtomicU64::new(0);
+
+// TODO(port): initializer at src/vm.c:1212
+/// C `static pthread_once_t g_malloc_range_once` (src/vm.c:1212).
+static G_MALLOC_RANGE_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Port of C `susp_malloc_range` (src/vm.c:1214).
+fn susp_malloc_range() {
+    todo!("port susp_malloc_range")
+}
+
+/// Port of C `susp_in_allocator` (src/vm.c:1235).
+fn susp_in_allocator(port: u32) -> i32 {
+    todo!("port susp_in_allocator")
+}
+
+/// Port of C `ocerz_vm_thread_suspend_native` (src/vm.c:1263).
+pub fn vm_thread_suspend_native(port: u32) -> i32 {
+    todo!("port ocerz_vm_thread_suspend_native")
+}
+
+/// Port of C `ocerz_vm_thread_resume_native` (src/vm.c:1302).
+pub fn vm_thread_resume_native(port: u32) -> i32 {
+    todo!("port ocerz_vm_thread_resume_native")
+}
+
+/// Port of C `ocerz_vm_thread_regs` (src/vm.c:1312).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_thread_regs(port: u32, gpr: [u64; 16], rip: *mut u64, rflags: *mut u64) -> i32 {
+    todo!("port ocerz_vm_thread_regs")
+}
+
+/// Port of C `ras_clear` (src/vm.c:1325).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn ras_clear(cpu: *mut Cpu) {
+    todo!("port ras_clear")
+}
+
+/// Port of C `ras_clear_if` (src/vm.c:1333).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn ras_clear_if(
+    cpu: *mut Cpu,
+    stale: Option<unsafe extern "C" fn(*const c_void, *mut c_void) -> i32>,
+    arg: *mut c_void,
+) {
+    todo!("port ras_clear_if")
+}
+
+/// Port of C `ocerz_vm_purge_jit_ras_if` (src/vm.c:1341).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_purge_jit_ras_if(
+    vm: *mut Vm,
+    stale: Option<unsafe extern "C" fn(*const c_void, *mut c_void) -> i32>,
+    arg: *mut c_void,
+) {
+    todo!("port ocerz_vm_purge_jit_ras_if")
+}
+
+/// Port of C `ocerz_vm_purge_jit_refs` (src/vm.c:1354).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_purge_jit_refs(vm: *mut Vm) {
+    todo!("port ocerz_vm_purge_jit_refs")
+}
+
+/// Port of C `ocerz_vm_purge_jit_ras` (src/vm.c:1367).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_purge_jit_ras(vm: *mut Vm) {
+    todo!("port ocerz_vm_purge_jit_ras")
+}
+
+thread_local! {
+    /// C `static __thread volatile uint32_t g_pending_async_mask` (src/vm.c:1381).
+    static G_PENDING_ASYNC_MASK: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
+/// Port of C `ocerz_peek_pending_async_sig` (src/vm.c:1383).
+#[unsafe(no_mangle)]
+pub extern "C" fn ocerz_peek_pending_async_sig() -> u32 {
+    todo!("port ocerz_peek_pending_async_sig")
+}
+
+/// Port of C `ocerz_take_pending_async_sig` (src/vm.c:1388).
+pub fn take_pending_async_sig() -> u32 {
+    todo!("port ocerz_take_pending_async_sig")
+}
+
+/// Port of C `ocerz_take_pending_async_sig_mask` (src/vm.c:1393).
+pub fn take_pending_async_sig_mask(accept: u32) -> u32 {
+    todo!("port ocerz_take_pending_async_sig_mask")
+}
+
+thread_local! {
+    /// C `static __thread sigjmp_buf * g_sig_recover` (src/vm.c:1404).
+    static G_SIG_RECOVER: core::cell::Cell<*mut crate::recover::RecoverBuf> = const { core::cell::Cell::new(core::ptr::null_mut()) };
+}
+
+thread_local! {
+    /// C `static __thread int t_jit_escape_r` (src/vm.c:1406).
+    static T_JIT_ESCAPE_R: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// C `static __thread int t_guest_loops` (src/vm.c:1411).
+    static T_GUEST_LOOPS: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+}
+
+/// C `OCERZ_UC_RESET_ALT_STACK` (src/vm.c:1415).
+const UC_RESET_ALT_STACK: u64 = 0x80000000u64;
+
+/// Port of C `callback_recovered` (src/vm.c:1423).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn callback_recovered(frame: *const c_void) {
+    todo!("port callback_recovered")
+}
+
+/// Port of C `ocerz_vm_jit_escape` (src/vm.c:1434).
+pub fn vm_jit_escape(r: i32) {
+    todo!("port ocerz_vm_jit_escape")
+}
+
+/// C `OCERZ_SIG_MAX_REPEAT` (src/vm.c:1441).
+const SIG_MAX_REPEAT: u64 = 16u64;
+
+/// C `struct (unnamed at /Users/maitr/AArchX/src/vm.c:1444:38)` (vm.c:1444).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GRecovRingTE {
+    pub kind: u8,
+    pub rip: u64,
+    pub icount: u64,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(GRecovRingTE, kind) == 0);
+    assert!(core::mem::offset_of!(GRecovRingTE, rip) == 8);
+    assert!(core::mem::offset_of!(GRecovRingTE, icount) == 16);
+    assert!(core::mem::size_of::<GRecovRingTE>() == 24);
+    assert!(core::mem::align_of::<GRecovRingTE>() == 8);
+};
+
+impl Default for GRecovRingTE {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// C `struct (unnamed at /Users/maitr/AArchX/src/vm.c:1444:17)` (vm.c:1444).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GRecovRingT {
+    pub n: u32,
+    pub e: [GRecovRingTE; 16],
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(GRecovRingT, n) == 0);
+    assert!(core::mem::offset_of!(GRecovRingT, e) == 8);
+    assert!(core::mem::size_of::<GRecovRingT>() == 392);
+    assert!(core::mem::align_of::<GRecovRingT>() == 8);
+};
+
+impl Default for GRecovRingT {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+thread_local! {
+    /// C `static __thread struct (unnamed struct at /Users/maitr/AArchX/src/vm.c:1444:17) g_recov_ring` (src/vm.c:1444).
+    static G_RECOV_RING: core::cell::RefCell<GRecovRingT> = const { core::cell::RefCell::new(unsafe { core::mem::zeroed() }) };
+}
+
+// TODO(port): initializer at src/vm.c:1445
+/// C `static const char *const[8] g_recov_names` (src/vm.c:1445).
+static G_RECOV_NAMES: crate::util::RacyCell<[*const c_char; 8]> =
+    // SAFETY: all-zero bytes are a valid `[*const c_char; 8]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Port of C `ocerz_recov_note` (src/vm.c:1446).
+pub fn recov_note(kind: i32, rip: u64) {
+    todo!("port ocerz_recov_note")
+}
+
+/// Port of C `ocerz_recov_dump` (src/vm.c:1453).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn recov_dump(f: *mut libc::FILE) {
+    todo!("port ocerz_recov_dump")
+}
+
+thread_local! {
+    /// C `static __thread uint64_t[32] g_riphist` (src/vm.c:1464).
+    static G_RIPHIST: core::cell::RefCell<[u64; 32]> = const { core::cell::RefCell::new(unsafe { core::mem::zeroed() }) };
+}
+
+thread_local! {
+    /// C `static __thread unsigned int g_riphist_n` (src/vm.c:1465).
+    static G_RIPHIST_N: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
+/// C `static int g_crash_stack` (src/vm.c:1466).
+static G_CRASH_STACK: AtomicI32 = AtomicI32::new(0);
+
+// TODO(port): initializer at src/vm.c:1483
+/// C `static int g_fork_keepjit` (src/vm.c:1483).
+static G_FORK_KEEPJIT: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `fork_keepjit_default` (src/vm.c:1485).
+fn fork_keepjit_default() -> i32 {
+    todo!("port fork_keepjit_default")
+}
+
+/// Port of C `ocerz_vm_atfork_prepare` (src/vm.c:1492).
+pub fn vm_atfork_prepare() {
+    todo!("port ocerz_vm_atfork_prepare")
+}
+
+/// Port of C `ocerz_vm_atfork_parent` (src/vm.c:1510).
+pub fn vm_atfork_parent() {
+    todo!("port ocerz_vm_atfork_parent")
+}
+
+/// Port of C `ocerz_vm_atfork_child` (src/vm.c:1516).
+pub fn vm_atfork_child() {
+    todo!("port ocerz_vm_atfork_child")
+}
+
+/// Port of C `ocerz_vm_riphist` (src/vm.c:1548).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_riphist(out: *mut u64, max: u32) -> u32 {
+    todo!("port ocerz_vm_riphist")
+}
+
+/// C `static int g_sigtrace` (src/vm.c:1557).
+static G_SIGTRACE: AtomicI32 = AtomicI32::new(0);
+
+/// C `static int g_winefaultlog` (src/vm.c:1558).
+static G_WINEFAULTLOG: AtomicI32 = AtomicI32::new(0);
+
+/// C `uint64_t ocerz_watch_addr`.
+pub static WATCH_ADDR: AtomicU64 = AtomicU64::new(0);
+
+/// C `uint64_t ocerz_watch_len`.
+pub static WATCH_LEN: AtomicU64 = AtomicU64::new(0);
+
+/// C `uint64_t ocerz_watch_val`.
+pub static WATCH_VAL: AtomicU64 = AtomicU64::new(0);
+
+/// C `uint64_t ocerz_watch_shadow`.
+pub static WATCH_SHADOW: AtomicU64 = AtomicU64::new(0);
+
+/// C `uint64_t ocerz_exc_trap`.
+pub static EXC_TRAP: AtomicU64 = AtomicU64::new(0);
+
+/// C `int ocerz_init_tolerant`.
+pub static INIT_TOLERANT: AtomicI32 = AtomicI32::new(0);
+
+/// C `static uint64_t ocerz_sel_trap` (src/vm.c:1568).
+static OCERZ_SEL_TRAP: AtomicU64 = AtomicU64::new(0);
+
+/// C `static uint64_t ocerz_ctx_trap` (src/vm.c:1570).
+static OCERZ_CTX_TRAP: AtomicU64 = AtomicU64::new(0);
+
+/// Port of C `ctx_trap_report` (src/vm.c:1572).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn ctx_trap_report(c: *const Cpu) {
+    todo!("port ctx_trap_report")
+}
+
+/// C `uint64_t ocerz_bt_lo`.
+pub static BT_LO: AtomicU64 = AtomicU64::new(0);
+
+/// C `uint64_t ocerz_bt_hi`.
+pub static BT_HI: AtomicU64 = AtomicU64::new(0);
+
+/// C `static int ocerz_bt_done` (src/vm.c:1596).
+static OCERZ_BT_DONE: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `ocerz_bt_report` (src/vm.c:1598).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn bt_report(c: *const Cpu) {
+    todo!("port ocerz_bt_report")
+}
+
+/// Port of C `exc_dump_cfstr` (src/vm.c:1614).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn exc_dump_cfstr(tag: *const c_char, s: u64) {
+    todo!("port exc_dump_cfstr")
+}
+
+/// Port of C `ocerz_exc_report` (src/vm.c:1640).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn exc_report(c: *const Cpu) {
+    todo!("port ocerz_exc_report")
+}
+
+/// C `uint64_t ocerz_arg_trap`.
+pub static ARG_TRAP: AtomicU64 = AtomicU64::new(0);
+
+/// Port of C `arg_trap_report` (src/vm.c:1652).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn arg_trap_report(c: *const Cpu) {
+    todo!("port arg_trap_report")
+}
+
+/// Port of C `sel_trap_report` (src/vm.c:1692).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn sel_trap_report(c: *const Cpu) {
+    todo!("port sel_trap_report")
+}
+
+/// Port of C `ocerz_vm_current_cpu` (src/vm.c:1715).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_current_cpu() -> *mut Cpu {
+    todo!("port ocerz_vm_current_cpu")
+}
+
+/// Port of C `ocerz_vm_process` (src/vm.c:1720).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_process() -> *mut Vm {
+    todo!("port ocerz_vm_process")
+}
+
+/// Port of C `ocerz_current_guest_rip` (src/vm.c:1725).
+pub fn current_guest_rip() -> u64 {
+    todo!("port ocerz_current_guest_rip")
+}
+
+/// Port of C `ocerz_current_guest_rsp` (src/vm.c:1730).
+pub fn current_guest_rsp() -> u64 {
+    todo!("port ocerz_current_guest_rsp")
+}
+
+/// Port of C `ocerz_current_guest_gpr` (src/vm.c:1735).
+pub fn current_guest_gpr(i: i32) -> u64 {
+    todo!("port ocerz_current_guest_gpr")
+}
+
+/// Port of C `ocerz_current_dbg_ind_src` (src/vm.c:1739).
+pub fn current_dbg_ind_src() -> u64 {
+    todo!("port ocerz_current_dbg_ind_src")
+}
+
+/// Port of C `ocerz_watch_hit` (src/vm.c:1744).
+pub fn watch_hit(gaddr: u64, size: i32, lo: u64, hi: u64) {
+    todo!("port ocerz_watch_hit")
+}
+
+/// Port of C `hex_into` (src/vm.c:1773).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn hex_into(p: *mut c_char, v: u64) -> *mut c_char {
+    todo!("port hex_into")
+}
+
+/// Port of C `str_into` (src/vm.c:1789).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn str_into(p: *mut c_char, s: *const c_char) -> *mut c_char {
+    todo!("port str_into")
+}
+
+/// Port of C `ocerz_host_sigmask_clear` (src/vm.c:1796).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn host_sigmask_clear(where_: *const c_char) {
+    todo!("port ocerz_host_sigmask_clear")
+}
+
+/// C `static int g_async_shared_only` (src/vm.c:1812).
+static G_ASYNC_SHARED_ONLY: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `ocerz_cpu_restore_saved` (src/vm.c:1814).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn cpu_restore_saved(cpu: *mut Cpu, saved: *const Cpu) {
+    todo!("port ocerz_cpu_restore_saved")
+}
+
+/// C `struct (unnamed at /Users/maitr/AArchX/src/vm.c:1856:8)` (vm.c:1856).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GHsigRingT {
+    pub t: u64,
+    pub tid: u64,
+    pub cpu: *mut Cpu,
+    pub sig: i32,
+    pub pid_from: i32,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(GHsigRingT, t) == 0);
+    assert!(core::mem::offset_of!(GHsigRingT, tid) == 8);
+    assert!(core::mem::offset_of!(GHsigRingT, cpu) == 16);
+    assert!(core::mem::offset_of!(GHsigRingT, sig) == 24);
+    assert!(core::mem::offset_of!(GHsigRingT, pid_from) == 28);
+    assert!(core::mem::size_of::<GHsigRingT>() == 32);
+    assert!(core::mem::align_of::<GHsigRingT>() == 8);
+};
+
+impl Default for GHsigRingT {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/vm.c:1856:8)[512] g_hsig_ring` (src/vm.c:1856).
+static G_HSIG_RING: crate::util::RacyCell<[GHsigRingT; 512]> =
+    // SAFETY: all-zero bytes are a valid `[GHsigRingT; 512]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static uint32_t g_hsig_n` (src/vm.c:1857).
+static G_HSIG_N: AtomicU32 = AtomicU32::new(0);
+
+/// C `static int g_no_signal_stop` (src/vm.c:1861).
+static G_NO_SIGNAL_STOP: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `async_sig_handler` (src/vm.c:1863).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn async_sig_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
+    todo!("port async_sig_handler")
+}
+
+/// Port of C `ocerz_vm_mirror_host_signal` (src/vm.c:1895).
+pub fn vm_mirror_host_signal(sig: i32, kind: i32) {
+    todo!("port ocerz_vm_mirror_host_signal")
+}
+
+/// Port of C `host_addr_is_guest_page` (src/vm.c:1934).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn host_addr_is_guest_page(h: *const c_void) -> i32 {
+    todo!("port host_addr_is_guest_page")
+}
+
+/// Port of C `ripdump_handler` (src/vm.c:1939).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn ripdump_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
+    todo!("port ripdump_handler")
+}
+
+/// Port of C `wild_dump` (src/vm.c:2301).
+fn wild_dump() {
+    todo!("port wild_dump")
+}
+
+// TODO(port): initializer at src/vm.c:2319
+/// C `static int g_diag_fd` (src/vm.c:2319).
+static G_DIAG_FD: AtomicI32 = AtomicI32::new(0);
+
+/// Port of C `ocerz_diag_init` (src/vm.c:2321).
+pub fn diag_init() {
+    todo!("port ocerz_diag_init")
+}
+
+/// Port of C `diag_stream` (src/vm.c:2329).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn diag_stream() -> *mut libc::FILE {
+    todo!("port diag_stream")
+}
+
+/// Port of C `abort_report` (src/vm.c:2340).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn abort_report(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
+    todo!("port abort_report")
+}
+
+/// C `int (*)(int, siginfo_t *, void *) ocerz_engine_fault` (a replaceable hook, set once at startup).
+pub static ENGINE_FAULT: crate::util::RacyCell<
+    Option<unsafe extern "C" fn(i32, *mut libc::siginfo_t, *mut c_void) -> i32>,
+> = crate::util::RacyCell::new(None);
+
+/// C `int (*)(void *) ocerz_engine_async` (a replaceable hook, set once at startup).
+pub static ENGINE_ASYNC: crate::util::RacyCell<Option<unsafe extern "C" fn(*mut c_void) -> i32>> =
+    crate::util::RacyCell::new(None);
+
+/// C `void (*)(uint64_t, uint64_t) ocerz_engine_invalidate` (a replaceable hook, set once at startup).
+pub static ENGINE_INVALIDATE: crate::util::RacyCell<Option<unsafe extern "C" fn(u64, u64)>> =
+    crate::util::RacyCell::new(None);
+
+/// C `void (*)(uint32_t, uint64_t) ocerz_engine_ldt` (a replaceable hook, set once at startup).
+pub static ENGINE_LDT: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u64)>> = crate::util::RacyCell::new(None);
+
+/// C `int (*)(OcerzCPU *, const void *, uint64_t *) ocerz_engine_gprs_at` (a replaceable hook, set once at startup).
+pub static ENGINE_GPRS_AT: crate::util::RacyCell<
+    Option<unsafe extern "C" fn(*mut Cpu, *const c_void, [u64; 16]) -> i32>,
+> = crate::util::RacyCell::new(None);
+
+/// C `void (*)(uint32_t, uint32_t, uint32_t *) ocerz_engine_cpuid` (a replaceable hook, set once at startup).
+pub static ENGINE_CPUID: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u32, [u32; 4])>> =
+    crate::util::RacyCell::new(None);
+
+/// C `int (*)(const void *) ocerz_engine_pc_in_code` (a replaceable hook, set once at startup).
+pub static ENGINE_PC_IN_CODE: crate::util::RacyCell<Option<unsafe extern "C" fn(*const c_void) -> i32>> =
+    crate::util::RacyCell::new(None);
+
+/// Port of C `crash_handler` (src/vm.c:2371).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn crash_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
+    todo!("port crash_handler")
+}
+
+/// Port of C `ocerz_vm_init` (src/vm.c:3661).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_init(vm: *mut Vm) -> i32 {
+    todo!("port ocerz_vm_init")
+}
+
+/// C `static volatile int g_hostsig_probe_state` (src/vm.c:3673).
+static G_HOSTSIG_PROBE_STATE: AtomicI32 = AtomicI32::new(0);
+
+/// C `static uint32_t g_hostsig_probe_mask` (src/vm.c:3674).
+static G_HOSTSIG_PROBE_MASK: AtomicU32 = AtomicU32::new(0);
+
+/// C `static uint32_t g_hostsig_probe_pend` (src/vm.c:3674).
+static G_HOSTSIG_PROBE_PEND: AtomicU32 = AtomicU32::new(0);
+
+/// Port of C `hostsig_probe_handler` (src/vm.c:3676).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn hostsig_probe_handler(sig: i32, si: *mut libc::siginfo_t, uc_: *mut c_void) {
+    todo!("port hostsig_probe_handler")
+}
+
+/// Port of C `hostsig_probe` (src/vm.c:3692).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn hostsig_probe(c: *mut Cpu, th: libc::pthread_t) {
+    todo!("port hostsig_probe")
+}
+
+/// Port of C `threaddump_handler` (src/vm.c:3717).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn threaddump_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
+    todo!("port threaddump_handler")
+}
+
+/// Port of C `portdump_handler` (src/vm.c:3773).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn portdump_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
+    todo!("port portdump_handler")
+}
+
+/// Port of C `ocerz_vm_install_handlers` (src/vm.c:3910).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_install_handlers(vm: *mut Vm) {
+    todo!("port ocerz_vm_install_handlers")
+}
+
+/// Port of C `ocerz_peek_dump` (src/vm.c:4006).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn peek_dump(tag: *const c_char) {
+    todo!("port ocerz_peek_dump")
+}
+
+/// C `static uint64_t g_call_sentinel` (src/vm.c:4042).
+static G_CALL_SENTINEL: AtomicU64 = AtomicU64::new(0);
+
+// TODO(port): initializer at src/vm.c:4043
+/// C `static pthread_once_t g_call_sentinel_once` (src/vm.c:4043).
+static G_CALL_SENTINEL_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Port of C `call_sentinel_init` (src/vm.c:4045).
+fn call_sentinel_init() {
+    todo!("port call_sentinel_init")
+}
+
+/// Port of C `ocerz_vm_call_sentinel` (src/vm.c:4060).
+#[unsafe(no_mangle)]
+pub extern "C" fn ocerz_vm_call_sentinel() -> u64 {
+    todo!("port ocerz_vm_call_sentinel")
+}
+
+/// Port of C `cpu_copy_for_call` (src/vm.c:4070).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn cpu_copy_for_call(dst: *mut Cpu, src: *const Cpu) {
+    todo!("port cpu_copy_for_call")
+}
+
+/// Port of C `vm_call_core` (src/vm.c:4086).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn vm_call_core(
+    vm: *mut Vm,
+    func: u64,
+    call: *mut GuestCall,
+    ngpr: i32,
+    nxmm: i32,
+    stack_top: u64,
+    context: *const u64,
+    m32_sentinel: u32,
+) -> i32 {
+    todo!("port vm_call_core")
+}
+
+/// Port of C `ocerz_vm_call32` (src/vm.c:4390).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_call32(vm: *mut Vm, func: u32, call: *mut GuestCall, stack_top: u32, sentinel: u32) -> i32 {
+    todo!("port ocerz_vm_call32")
+}
+
+/// Port of C `ocerz_vm_call` (src/vm.c:4395).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ocerz_vm_call(vm: *mut Vm, func: u64, args: *const u64, nargs: i32, stack_top: u64) -> u64 {
+    todo!("port ocerz_vm_call")
+}
+
+/// Port of C `ocerz_vm_call_abi` (src/vm.c:4405).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_call_abi(vm: *mut Vm, func: u64, call: *mut GuestCall, stack_top: u64) -> i32 {
+    todo!("port ocerz_vm_call_abi")
+}
+
+/// Port of C `ocerz_vm_call_swift_context` (src/vm.c:4410).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_call_swift_context(vm: *mut Vm, func: u64, context: u64, stack_top: u64) -> i32 {
+    todo!("port ocerz_vm_call_swift_context")
+}
+
+/// C `OCERZ_ATTACH_REGION` (src/vm.c:4417).
+const ATTACH_REGION: u64 = 0x200000u64;
+
+/// C `OCERZ_ATTACH_BLOCK` (src/vm.c:4418).
+const ATTACH_BLOCK: u64 = 0x1f0000u64;
+
+// TODO(port): C macro OCERZ_ATTACH_GS = 0xe0ull (src/vm.c:4419)
+
+/// C `AttachedThread` (vm.c:4421).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AttachedThread {
+    pub cpu: Cpu,
+    pub region: u64,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(AttachedThread, cpu) == 0);
+    assert!(core::mem::offset_of!(AttachedThread, region) == 8224);
+    assert!(core::mem::size_of::<AttachedThread>() == 8240);
+    assert!(core::mem::align_of::<AttachedThread>() == 16);
+};
+
+impl Default for AttachedThread {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// C `OCERZ_ATTACH_MAX` (src/vm.c:4426).
+const ATTACH_MAX: u64 = 1024u64;
+
+thread_local! {
+    /// C `static __thread AttachedThread * g_attached` (src/vm.c:4428).
+    static G_ATTACHED: core::cell::Cell<*mut AttachedThread> = const { core::cell::Cell::new(core::ptr::null_mut()) };
+}
+
+/// C `struct (unnamed at /Users/maitr/AArchX/src/vm.c:4429:8)` (vm.c:4429).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GAttachStacksT {
+    pub thread: libc::pthread_t,
+    pub region: u64,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(GAttachStacksT, thread) == 0);
+    assert!(core::mem::offset_of!(GAttachStacksT, region) == 8);
+    assert!(core::mem::size_of::<GAttachStacksT>() == 16);
+    assert!(core::mem::align_of::<GAttachStacksT>() == 8);
+};
+
+impl Default for GAttachStacksT {
+    fn default() -> Self {
+        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
+        // or array/record of those, for which all-zero bytes are a valid value.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/vm.c:4429:8)[1024] g_attach_stacks` (src/vm.c:4432).
+static G_ATTACH_STACKS: crate::util::RacyCell<[GAttachStacksT; 1024]> =
+    // SAFETY: all-zero bytes are a valid `[GAttachStacksT; 1024]`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// C `static int g_attach_stacks_n` (src/vm.c:4433).
+static G_ATTACH_STACKS_N: AtomicI32 = AtomicI32::new(0);
+
+/// C `static pthread_key_t g_attach_key` (src/vm.c:4434).
+static G_ATTACH_KEY: AtomicU64 = AtomicU64::new(0);
+
+/// C `static _Atomic(int) g_attach_key_ok` (src/vm.c:4435).
+static G_ATTACH_KEY_OK: crate::util::RacyCell<AtomicI32> =
+    // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+// TODO(port): initializer at src/vm.c:4436
+/// C `static pthread_once_t g_attach_once` (src/vm.c:4436).
+static G_ATTACH_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
+    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Port of C `attach_release` (src/vm.c:4438).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn attach_release(at: *mut AttachedThread) {
+    todo!("port attach_release")
+}
+
+/// Port of C `attach_thread_exit` (src/vm.c:4466).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn attach_thread_exit(arg: *mut c_void) {
+    todo!("port attach_thread_exit")
+}
+
+/// Port of C `attach_key_init` (src/vm.c:4472).
+fn attach_key_init() {
+    todo!("port attach_key_init")
+}
+
+/// Port of C `attach_record` (src/vm.c:4478).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn attach_record() -> *mut AttachedThread {
+    todo!("port attach_record")
+}
+
+/// Port of C `attach_cpu_number` (src/vm.c:4487).
+fn attach_cpu_number() -> i32 {
+    todo!("port attach_cpu_number")
+}
+
+/// Port of C `ocerz_thread_attach` (src/vm.c:4502).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn thread_attach(vm: *mut Vm) -> *mut Cpu {
+    todo!("port ocerz_thread_attach")
+}
+
+/// C `static uint64_t g_main_stack_lo` (src/vm.c:4587).
+static G_MAIN_STACK_LO: AtomicU64 = AtomicU64::new(0);
+
+/// C `static uint64_t g_main_stack_hi` (src/vm.c:4587).
+static G_MAIN_STACK_HI: AtomicU64 = AtomicU64::new(0);
+
+/// Port of C `ocerz_vm_set_main_stack` (src/vm.c:4589).
+pub fn vm_set_main_stack(lo: u64, hi: u64) {
+    todo!("port ocerz_vm_set_main_stack")
+}
+
+/// Port of C `ocerz_vm_guest_stack` (src/vm.c:4595).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_guest_stack(vm: *mut Vm, host_pthread: *mut c_void, lo: *mut u64, hi: *mut u64) -> i32 {
+    todo!("port ocerz_vm_guest_stack")
+}
+
+/// Port of C `ocerz_thread_detach` (src/vm.c:4619).
+pub fn thread_detach() {
+    todo!("port ocerz_thread_detach")
+}
+
+/// Port of C `ocerz_kick_handler` (src/vm.c:4637).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn kick_handler(sig: i32, si: *mut libc::siginfo_t, uc: *mut c_void) {
+    todo!("port ocerz_kick_handler")
+}
+
+/// Port of C `ocerz_install_kick_handler` (src/vm.c:4643).
+fn install_kick_handler() {
+    todo!("port ocerz_install_kick_handler")
+}
+
+/// Port of C `ocerz_unstick_thread` (src/vm.c:4653).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn unstick_thread(arg: *mut c_void) -> *mut c_void {
+    todo!("port ocerz_unstick_thread")
+}
+
+/// Port of C `ocerz_unstick_start` (src/vm.c:4759).
+pub fn unstick_start() {
+    todo!("port ocerz_unstick_start")
+}
+
+/// Port of C `ocerz_vm_request_exit` (src/vm.c:4782).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_request_exit(vm: *mut Vm, code: i32) {
+    todo!("port ocerz_vm_request_exit")
+}
+
+/// Port of C `vm_fatal_where` (src/vm.c:4807).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn vm_fatal_where(cpu: *const Cpu) {
+    todo!("port vm_fatal_where")
+}
+
+/// C `int (*)(OcerzVM *, OcerzCPU *) ocerz_engine_run` (a replaceable hook, set once at startup).
+pub static ENGINE_RUN: crate::util::RacyCell<Option<unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32>> =
+    crate::util::RacyCell::new(None);
+
+/// Port of C `ocerz_vm_run_cpu` (src/vm.c:4836).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_run_cpu(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    todo!("port ocerz_vm_run_cpu")
+}
+
+/// Port of C `vm_run_cpu` (src/vm.c:4845).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn vm_run_cpu_local(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    todo!("port vm_run_cpu")
+}
+
+/// Port of C `ocerz_test_async_stop` (src/vm.c:5000).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn test_async_stop(p: *mut c_void) -> *mut c_void {
+    todo!("port ocerz_test_async_stop")
+}
+
+/// Port of C `ocerz_test_async_stop_ms` (src/vm.c:5012).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+unsafe fn test_async_stop_ms(p: *mut c_void) -> *mut c_void {
+    todo!("port ocerz_test_async_stop_ms")
+}
+
+/// Port of C `ocerz_vm_run` (src/vm.c:5029).
+///
+/// # Safety
+///
+/// Pointer arguments follow the C function's contract.
+pub unsafe fn vm_run(vm: *mut Vm) -> i32 {
+    todo!("port ocerz_vm_run")
+}

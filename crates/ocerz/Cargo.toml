@@ -1,0 +1,42 @@
+[package]
+name = "ocerz"
+description = "AArchX: runs Intel macOS programs on Apple silicon by translating x86-64 and i386 code to arm64"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+build = "build.rs"
+autobins = false
+
+[lib]
+name = "ocerz"
+path = "src/lib.rs"
+
+# `ocerz` imports libSystem's sub-libraries weakly so dyld finds each import where it lives (src/syslink.rs);
+# `ocerz-umbrella` is the same program linked through libSystem alone, its fallback.
+[[bin]]
+name = "ocerz"
+path = "src/main.rs"
+
+[[bin]]
+name = "ocerz-umbrella"
+path = "src/bin/ocerz-umbrella.rs"
+
+[features]
+default = []
+# Links FEX-Emu's FEXCore for `-fex`; needs FEX_DIR pointing at a tree built by tools/fex-build.sh.
+fex = ["dep:cc"]
+
+[dependencies]
+libc.workspace = true
+objc2.workspace = true
+block2.workspace = true
+dlmalloc.workspace = true
+
+[build-dependencies]
+cc = { workspace = true, optional = true }
+
+[lints]
+workspace = true

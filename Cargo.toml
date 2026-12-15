@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = ["crates/ocerz", "xtask"]
+default-members = ["crates/ocerz"]
+
+[workspace.package]
+version = "1.0.7"
+edition = "2024"
+rust-version = "1.100"
+license = "LGPL-2.1-or-later"
+repository = "https://github.com/mont127/AArchX"
+authors = ["AArchX contributors"]
+
+[workspace.dependencies]
+libc = { version = "0.2.191", features = ["extra_traits"] }
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+block2 = "0.6.2"
+clang-sys = { version = "1.9.1", features = ["runtime", "clang_18_0"] }
+dlmalloc = "0.2.14"
+cc = "1.14.0"
+bitflags = "2.13.2"
+ocerz = { path = "crates/ocerz" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_unsafe_on_extern = "deny"
+unused_must_use = "deny"
+rust_2024_compatibility = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "allow"
+# A translator works in fixed-width machine integers; these casts are the point, not an accident.
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+# Ported C routines keep the C signatures that generated code and tests depend on.
+too_many_arguments = "allow"
+too_many_lines = "allow"
+
+# The C tree built with -O2 -g; the translator is a hot loop, so release is fully optimised.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+# Keeps target/ small enough for several worktrees on one disk.
+[profile.dev]
+debug = "line-tables-only"
+panic = "abort"
+
+[profile.test]
+debug = "line-tables-only"

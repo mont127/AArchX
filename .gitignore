@@ -23,3 +23,6 @@ runtime/guest32
 runtime/guest-gnu/
 /app/icon
 /app/AppIcon.iconset/
+
+# Rust
+/target/
