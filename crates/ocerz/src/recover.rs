@@ -117,3 +117,21 @@ pub unsafe fn resume_context(uc: *mut libc::ucontext_t, buf: &RecoverBuf, code: 
         *v = (*v & !u128::from(u64::MAX)) | u128::from(*d);
     }
 }
+
+/// Runs the closure `f` with `buf` as its recovery point, as [`call_with_recovery`] runs a C-style function:
+/// what `f` returned, or the code a [`jump`] to `buf` passed.
+///
+/// # Safety
+///
+/// As [`call_with_recovery`]: `buf` must stay valid while `f` runs, and nothing inside `f` that a jump may
+/// discard may need dropping.
+pub unsafe fn with_recovery<F: FnOnce() -> i64>(buf: *mut RecoverBuf, f: F) -> i64 {
+    unsafe extern "C" fn trampoline<F: FnOnce() -> i64>(ctx: *mut c_void) -> i64 {
+        // SAFETY: `ctx` is the `Option<F>` below, filled exactly once.
+        let f = unsafe { (*ctx.cast::<Option<F>>()).take() };
+        f.map_or(0, |f| f())
+    }
+    let mut slot = Some(f);
+    // SAFETY: per the contract; `slot` outlives the call.
+    unsafe { call_with_recovery(buf, trampoline::<F>, (&raw mut slot).cast()) }
+}

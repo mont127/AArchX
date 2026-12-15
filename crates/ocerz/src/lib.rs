@@ -78,6 +78,7 @@ pub mod m32_tsearch;
 pub mod m32_unwind;
 pub mod m32_zlib;
 pub mod macho;
+pub mod machx;
 pub mod mem;
 pub mod mode;
 pub mod objcbridge;

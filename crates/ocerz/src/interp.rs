@@ -2690,7 +2690,7 @@ pub unsafe fn interp_exec(vm: *mut Vm, cpu: *mut Cpu, insnp: *const X86Insn) -> 
                     return STEP_OK as i32;
                 }
                 if crate::util::getenv(c"OCERZ_UD2DUMP").is_some() {
-                    crate::vm::recov_dump(__stderrp);
+                    crate::vm::recov_dump();
                     let gs = (*cpu).gs_base;
                     let gate = (*cpu).gpr[RDX as usize];
                     diag!(
