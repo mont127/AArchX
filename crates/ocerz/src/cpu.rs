@@ -451,13 +451,6 @@ impl Default for Cpu {
     }
 }
 
-/// C `struct UnnamedAtUsersMaitrAArchXIncludeOcerzCpuH1685`, whose fields belong to the port of `src/cpu.c`.
-#[repr(C)]
-#[derive(Debug)]
-pub struct UnnamedAtUsersMaitrAArchXIncludeOcerzCpuH1685 {
-    _private: [u8; 0],
-}
-
 /// Port of C `ocerz_gs_is_teb_band` (include/ocerz/cpu.h).
 pub fn gs_is_teb_band(gs: u64) -> i32 {
     i32::from((0x10000..0x3_8000_0000).contains(&gs))

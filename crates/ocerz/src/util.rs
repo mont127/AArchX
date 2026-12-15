@@ -237,3 +237,15 @@ pub fn to_cstring(s: &[u8]) -> std::ffi::CString {
     let n = s.iter().position(|&c| c == 0).unwrap_or(s.len());
     std::ffi::CString::new(&s[..n]).unwrap_or_default()
 }
+
+/// C `atoi(s)`.
+pub fn atoi(s: &core::ffi::CStr) -> i32 {
+    // SAFETY: `s` is NUL-terminated.
+    unsafe { libc::atoi(s.as_ptr()) }
+}
+
+/// C `strtol(s, NULL, 0)`: decimal, 0x hexadecimal or 0 octal.
+pub fn strtol0(s: &core::ffi::CStr) -> i64 {
+    // SAFETY: `s` is NUL-terminated; no end pointer is asked for.
+    unsafe { libc::strtol(s.as_ptr(), core::ptr::null_mut(), 0) }
+}

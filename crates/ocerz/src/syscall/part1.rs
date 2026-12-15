@@ -21,7 +21,7 @@ use core::sync::atomic::{
 use core::sync::atomic::Ordering;
 
 use crate::cpu::Cpu;
-use crate::cpu::UnnamedAtUsersMaitrAArchXIncludeOcerzCpuH1685;
+use crate::cpu::CpuSysring;
 use crate::vm::Vm;
 
 /// C `ENV_SET(name)`: whether the variable is set, looked up once per call site.
@@ -38,7 +38,7 @@ macro_rules! env_set {
 }
 
 /// C `getenv(name) != NULL`.
-fn getenv_set(name: &core::ffi::CStr) -> bool {
+pub(super) fn getenv_set(name: &core::ffi::CStr) -> bool {
     crate::util::getenv(name).is_some()
 }
 
@@ -60,7 +60,7 @@ impl core::fmt::Display for Hx {
 /// # Safety
 ///
 /// `p` is NULL or a NUL-terminated string.
-unsafe fn cs(p: *const c_char) -> std::borrow::Cow<'static, str> {
+pub(super) unsafe fn cs(p: *const c_char) -> std::borrow::Cow<'static, str> {
     if p.is_null() {
         return std::borrow::Cow::Borrowed("(null)");
     }
@@ -69,13 +69,13 @@ unsafe fn cs(p: *const c_char) -> std::borrow::Cow<'static, str> {
 }
 
 /// The calling thread's `errno`.
-fn errno() -> i32 {
+pub(super) fn errno() -> i32 {
     // SAFETY: `__error` returns the thread's errno slot.
     unsafe { *libc::__error() }
 }
 
 /// Sets the calling thread's `errno`.
-fn set_errno(e: i32) {
+pub(super) fn set_errno(e: i32) {
     // SAFETY: `__error` returns the thread's errno slot.
     unsafe { *libc::__error() = e }
 }
@@ -172,26 +172,24 @@ impl Default for OcerzIovec {
     }
 }
 
-/// C `ocerz_bsd_entry` (syscall.c:490).
-#[repr(C)]
+/// The handler of a system call: its VM, the calling CPU and the call's eight arguments.
+pub type SysHandler = unsafe fn(*mut Vm, *mut Cpu, &[u64; 8]) -> i32;
+
+/// C `ocerz_bsd_entry` (syscall.c:490): a BSD call's name (`None` for a number ocerz does not know), argument
+/// count, guest-pointer arguments, whether it returns two values, and its handler when not simply forwarded.
 #[derive(Clone, Copy, Debug)]
 pub struct OcerzBsdEntry {
-    pub name: *const c_char,
+    pub name: Option<&'static str>,
     pub nargs: u8,
     pub ptr_mask: u8,
     pub dual_ret: u8,
-    pub intercept: Option<unsafe extern "C" fn(*mut Vm, *mut Cpu, *mut u64) -> i32>,
+    pub intercept: Option<SysHandler>,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(OcerzBsdEntry, name) == 0);
-    assert!(core::mem::offset_of!(OcerzBsdEntry, nargs) == 8);
-    assert!(core::mem::offset_of!(OcerzBsdEntry, ptr_mask) == 9);
-    assert!(core::mem::offset_of!(OcerzBsdEntry, dual_ret) == 10);
-    assert!(core::mem::offset_of!(OcerzBsdEntry, intercept) == 16);
-    assert!(core::mem::size_of::<OcerzBsdEntry>() == 24);
-    assert!(core::mem::align_of::<OcerzBsdEntry>() == 8);
-};
+impl OcerzBsdEntry {
+    /// The entry of a number with no call.
+    pub const EMPTY: Self = Self { name: None, nargs: 0, ptr_mask: 0, dual_ret: 0, intercept: None };
+}
 
 impl Default for OcerzBsdEntry {
     fn default() -> Self {
@@ -6353,7 +6351,7 @@ pub unsafe extern "C" fn ocerz_signal_deliver(cpu: *mut Cpu, sig: i32, fault_add
 }
 
 /// C `static SysRingEntry * g_bigring` (src/syscall.c:4731).
-pub(super) static G_BIGRING: core::sync::atomic::AtomicPtr<UnnamedAtUsersMaitrAArchXIncludeOcerzCpuH1685> =
+pub(super) static G_BIGRING: core::sync::atomic::AtomicPtr<CpuSysring> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 /// C `static uint32_t g_bigring_n` (src/syscall.c:4732).
@@ -6543,7 +6541,7 @@ static TOD_PREV_REAL: AtomicU64 = AtomicU64::new(0);
 static TOD_SCALE: AtomicU64 = AtomicU64::new(0);
 
 /// The host address of a guest address.
-fn g2h_u64(ga: u64) -> u64 {
+pub(super) fn g2h_u64(ga: u64) -> u64 {
     // SAFETY: address arithmetic.
     unsafe { crate::mem::ocerz_g2h(ga) as u64 }
 }
