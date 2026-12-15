@@ -62,14 +62,54 @@ impl Default for CFloat {
     }
 }
 
+unsafe extern "C" {
+    fn logb(x: f64) -> f64;
+    fn scalbn(x: f64, n: i32) -> f64;
+}
+
 /// Port of C `__divdc3` (src/complexdiv.c:15).
 #[unsafe(no_mangle)]
 pub extern "C" fn __divdc3(a: f64, b: f64, c: f64, d: f64) -> CDouble {
-    todo!("port __divdc3")
+    let (mut a, mut b, mut c, mut d) = (a, b, c, d);
+    let mut ilogbw: i32 = 0;
+    // SAFETY: libm's logb and scalbn are pure functions of their arguments.
+    let logbw = unsafe { logb(c.abs().max(d.abs())) };
+    if logbw.is_finite() {
+        ilogbw = logbw as i32;
+        // SAFETY: as above.
+        unsafe {
+            c = scalbn(c, -ilogbw);
+            d = scalbn(d, -ilogbw);
+        }
+    }
+    let denom = c * c + d * d;
+    // SAFETY: as above.
+    let mut x = unsafe { scalbn((a * c + b * d) / denom, -ilogbw) };
+    // SAFETY: as above.
+    let mut y = unsafe { scalbn((b * c - a * d) / denom, -ilogbw) };
+    if x.is_nan() && y.is_nan() {
+        if denom == 0.0 && (!a.is_nan() || !b.is_nan()) {
+            x = f64::INFINITY.copysign(c) * a;
+            y = f64::INFINITY.copysign(c) * b;
+        } else if (a.is_infinite() || b.is_infinite()) && c.is_finite() && d.is_finite() {
+            a = (if a.is_infinite() { 1.0f64 } else { 0.0 }).copysign(a);
+            b = (if b.is_infinite() { 1.0f64 } else { 0.0 }).copysign(b);
+            x = f64::INFINITY * (a * c + b * d);
+            y = f64::INFINITY * (b * c - a * d);
+        } else if logbw.is_infinite() && logbw > 0.0 && a.is_finite() && b.is_finite() {
+            c = (if c.is_infinite() { 1.0f64 } else { 0.0 }).copysign(c);
+            d = (if d.is_infinite() { 1.0f64 } else { 0.0 }).copysign(d);
+            x = 0.0 * (a * c + b * d);
+            y = 0.0 * (b * c - a * d);
+        }
+    }
+    CDouble { re: x, im: y }
 }
 
 /// Port of C `__divsc3` (src/complexdiv.c:46).
 #[unsafe(no_mangle)]
 pub extern "C" fn __divsc3(a: f32, b: f32, c: f32, d: f32) -> CFloat {
-    todo!("port __divsc3")
+    // float operands are exact in double
+    let r = __divdc3(f64::from(a), f64::from(b), f64::from(c), f64::from(d));
+    CFloat { re: r.re as f32, im: r.im as f32 }
 }

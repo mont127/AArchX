@@ -17,6 +17,7 @@ path = "src/bin/steamgen.rs"
 
 [dependencies]
 clang-sys.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

@@ -136,3 +136,13 @@ macro_rules! ocerz_fatal {
         $crate::types::diag_write(format_args!(concat!("ocerz: fatal: ", $fmt) $($arg)*))
     };
 }
+
+/// C's `%#llx`: `0` for zero and `0x..` otherwise, where Rust's `{:#x}` always carries the prefix.
+#[derive(Clone, Copy, Debug)]
+pub struct Hx(pub u64);
+
+impl core::fmt::Display for Hx {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.0 == 0 { f.write_str("0") } else { write!(f, "{:#x}", self.0) }
+    }
+}

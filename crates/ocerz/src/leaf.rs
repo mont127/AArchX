@@ -32,12 +32,21 @@ use core::ffi::{c_char, c_void};
 #[allow(unused_imports)]
 use core::sync::atomic::{
     AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
+    AtomicUsize, Ordering,
 };
 
 /// Port of C `ocerz_leaf_site` (include/ocerz/leaf.h).
 pub fn leaf_site(pc: u64, lr: u64) -> u64 {
-    todo!("port ocerz_leaf_site")
+    let at = pc & 0x0000ffffffffffff;
+    let lo = ocerz_leaf_lo.as_ptr() as u64;
+    let hi = ocerz_leaf_hi.as_ptr() as u64;
+    if (at >= lo && at < hi)
+        || (at >= crate::jit::LEAF_NEAR_LO.load(Ordering::Acquire)
+            && at < crate::jit::LEAF_NEAR_HI.load(Ordering::Acquire))
+    {
+        return (lr & 0x0000ffffffffffff).wrapping_sub(4);
+    }
+    pc
 }
 
 /// Port of C `ocerz_leaf_guest_args` (include/ocerz/leaf.h).
@@ -46,7 +55,13 @@ pub fn leaf_site(pc: u64, lr: u64) -> u64 {
 ///
 /// Pointer arguments follow the C function's contract.
 pub unsafe fn leaf_guest_args(pc: u64, lr: u64, wine_layout: i32, x: *mut u64) {
-    todo!("port ocerz_leaf_guest_args")
+    if wine_layout != 0 && leaf_site(pc, lr) != pc {
+        // SAFETY: `x` points to a register copy of at least 29 words, as the caller guarantees.
+        unsafe {
+            *x.add(28) = *x.add(17);
+            *x.add(27) = *x.add(16);
+        }
+    }
 }
 
 // The routines themselves are arm64 assembly (src/asm/leaf.s): they run with the guest's registers where
