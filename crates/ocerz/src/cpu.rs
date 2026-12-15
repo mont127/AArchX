@@ -460,8 +460,16 @@ pub struct UnnamedAtUsersMaitrAArchXIncludeOcerzCpuH1685 {
 
 /// Port of C `ocerz_gs_is_teb_band` (include/ocerz/cpu.h).
 pub fn gs_is_teb_band(gs: u64) -> i32 {
-    todo!("port ocerz_gs_is_teb_band")
+    i32::from((0x10000..0x3_8000_0000).contains(&gs))
 }
+
+use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+
+use crate::decode::{SREG_CS, SREG_SS};
+use crate::globals::MODE;
+use crate::mem::{addr_readable, ld, ocerz_addr_committed};
+use crate::mode::MODE_NATIVE;
+use crate::util::getenv;
 
 /// C `CPU_FPCR_AH` (src/cpu.c:93).
 const CPU_FPCR_AH: u64 = 0x2u64;
@@ -474,17 +482,44 @@ pub static AFP_CROSSING: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `ocerz_afp_enable` (src/cpu.c:98).
 pub fn afp_enable() {
-    todo!("port ocerz_afp_enable")
+    let mut have: i32 = 0;
+    let mut len = core::mem::size_of::<i32>();
+    let native = MODE.load(Relaxed) == MODE_NATIVE as i32;
+    // SAFETY: sysctlbyname(3) reading an int into a live, correctly sized buffer.
+    let afp = getenv(c"OCERZ_NO_AFP").is_none()
+        && (!native || getenv(c"OCERZ_NO_NATIVE_AFP").is_none())
+        && unsafe {
+            libc::sysctlbyname(
+                c"hw.optional.arm.FEAT_AFP".as_ptr(),
+                (&raw mut have).cast(),
+                &raw mut len,
+                core::ptr::null_mut(),
+                0,
+            )
+        } == 0
+        && have == 1;
+    G_AFP.store(i32::from(afp), Relaxed);
+    AFP_CROSSING.store(i32::from(afp && native), Relaxed);
+    ocerz_log!(
+        "cpu: NaN results come from {}\n",
+        if afp {
+            if native { "the processor (FPCR.AH), set lazily and cleared for host code" } else { "the processor (FPCR.AH)" }
+        } else {
+            "translated checks"
+        }
+    );
 }
 
 /// Port of C `ocerz_afp` (src/cpu.c:110).
 pub fn afp() -> i32 {
-    todo!("port ocerz_afp")
+    G_AFP.load(Relaxed)
 }
 
 /// Port of C `ocerz_afp_off_i386` (src/cpu.c:117).
 pub fn afp_off_i386() {
-    todo!("port ocerz_afp_off_i386")
+    G_AFP.store(0, Relaxed);
+    AFP_CROSSING.store(0, Relaxed);
+    ocerz_log!("cpu: NaN results come from translated checks (an i386 program)\n");
 }
 
 /// C `int ocerz_hwtso_on`.
@@ -514,57 +549,177 @@ thread_local! {
 
 /// Port of C `hwtso_ask` (src/cpu.c:129).
 fn hwtso_ask() -> i32 {
-    todo!("port hwtso_ask")
+    let n = G_HWTSO_ASKS.fetch_add(1, Relaxed) + 1;
+    if G_HWTSO_PRETEND.load(Relaxed) != 0 {
+        return if n == G_HWTSO_REFUSE_AT.load(Relaxed) { libc::KERN_FAILURE } else { libc::KERN_SUCCESS };
+    }
+    // SAFETY: written once by `hwtso_enable` on the main thread before any other thread asks.
+    match unsafe { G_HWTSO_SET.read() } {
+        // SAFETY: `thread_set_x86_64_compat(1)` asks for the calling thread only.
+        Some(set) => unsafe { set(1) },
+        None => libc::KERN_NOT_SUPPORTED,
+    }
 }
 
 /// Port of C `ocerz_hwtso_enable` (src/cpu.c:137).
 pub fn hwtso_enable() {
-    todo!("port ocerz_hwtso_enable")
+    if G_HWTSO_DECIDED.swap(1, Relaxed) != 0 {
+        return;
+    }
+    let mut why: Option<&str> = None;
+    let p = getenv(c"OCERZ_PRETEND_HW_TSO");
+    if getenv(c"OCERZ_NO_HW_TSO").is_some() {
+        why = Some("OCERZ_NO_HW_TSO");
+    } else if p.is_some_and(|p| !p.is_empty() && p != c"0") {
+        G_HWTSO_PRETEND.store(1, Relaxed);
+        G_HWTSO_REFUSE_AT.store(getenv(c"OCERZ_PRETEND_HW_TSO_REFUSE").map_or(0, atoi), Relaxed);
+    } else {
+        // SAFETY: dlsym(3) lookups; the symbols, when present, have these C types.
+        let (supported, set) = unsafe {
+            let sup = libc::dlsym(libc::RTLD_DEFAULT, c"os_cross_arch_is_supported".as_ptr());
+            let set = libc::dlsym(libc::RTLD_DEFAULT, c"thread_set_x86_64_compat".as_ptr());
+            (
+                (!sup.is_null()).then(|| core::mem::transmute::<*mut c_void, unsafe extern "C" fn(u32) -> bool>(sup)),
+                (!set.is_null()).then(|| core::mem::transmute::<*mut c_void, unsafe extern "C" fn(u32) -> i32>(set)),
+            )
+        };
+        // SAFETY: the main thread, before any other thread reads it.
+        unsafe { G_HWTSO_SET.write(set) };
+        if set.is_none() {
+            why = Some("this macOS has no thread_set_x86_64_compat");
+        // SAFETY: `os_cross_arch_is_supported(OS_CROSS_ARCH_X86_64)` only answers a question.
+        } else if supported.is_some_and(|f| !unsafe { f(1) }) {
+            why = Some("the kernel has no cross-architecture support");
+        }
+    }
+    if let Some(why) = why {
+        ocerz_log!("hardware TSO: off ({})\n", why);
+        return;
+    }
+    let kr = hwtso_ask();
+    T_HWTSO.set(if kr == libc::KERN_SUCCESS { 1 } else { -1 });
+    HWTSO_ON.store(i32::from(kr == libc::KERN_SUCCESS), Release);
+    if kr != libc::KERN_SUCCESS {
+        ocerz_log!("hardware TSO: off (kr={})\n", kr);
+    } else {
+        ocerz_log!(
+            "hardware TSO: on{}\n",
+            if G_HWTSO_PRETEND.load(Relaxed) != 0 { " (pretended, OCERZ_PRETEND_HW_TSO: unsafe)" } else { "" }
+        );
+    }
 }
 
 /// Port of C `ocerz_hwtso_thread` (src/cpu.c:171).
 pub fn hwtso_thread() -> i32 {
-    todo!("port ocerz_hwtso_thread")
+    if HWTSO_ON.load(Acquire) == 0 {
+        return 1;
+    }
+    if T_HWTSO.get() == 0 {
+        let kr = hwtso_ask();
+        T_HWTSO.set(if kr == libc::KERN_SUCCESS { 1 } else { -1 });
+        if kr != libc::KERN_SUCCESS {
+            let mut tid: u64 = 0;
+            // SAFETY: the calling thread's id into a live u64.
+            unsafe { libc::pthread_threadid_np(0, &raw mut tid) };
+            ocerz_log!("hardware TSO: refused to thread {} (kr={})\n", Hx(tid), kr);
+        }
+    }
+    i32::from(T_HWTSO.get() > 0)
 }
 
 /// Port of C `ocerz_hwtso_off` (src/cpu.c:187).
 pub fn hwtso_off() {
-    todo!("port ocerz_hwtso_off")
+    HWTSO_ON.store(0, Release);
 }
 
 /// Port of C `ocerz_hwtso_postfork_child` (src/cpu.c:193).
 pub fn hwtso_postfork_child() {
-    todo!("port ocerz_hwtso_postfork_child")
+    T_HWTSO.set(0);
+    hwtso_thread();
 }
 
 /// Port of C `ocerz_afp_host` (src/cpu.c:202).
 pub fn afp_host() -> u64 {
-    todo!("port ocerz_afp_host")
+    let fpcr = if afp() != 0 { fpcr_read() } else { 0 };
+    if fpcr & CPU_FPCR_AH != 0 {
+        fpcr_write(fpcr & !CPU_FPCR_AH);
+    }
+    fpcr
 }
 
 /// Port of C `ocerz_afp_native_clear` (src/cpu.c:212).
 pub fn afp_native_clear() {
-    todo!("port ocerz_afp_native_clear")
+    let fpcr = fpcr_read();
+    if fpcr & CPU_FPCR_AH != 0 {
+        fpcr_write(fpcr & !CPU_FPCR_AH);
+        isb();
+    }
 }
 
 /// Port of C `ocerz_afp_native_restore` (src/cpu.c:221).
 pub fn afp_native_restore(fpcr: u64) {
-    todo!("port ocerz_afp_native_restore")
+    if fpcr_read() != fpcr {
+        fpcr_write(fpcr);
+        isb();
+    }
 }
 
 /// Port of C `ocerz_afp_guest` (src/cpu.c:229).
 pub fn afp_guest() -> u64 {
-    todo!("port ocerz_afp_guest")
+    let on = afp() != 0;
+    let fpcr = if on { fpcr_read() } else { 0 };
+    if on && fpcr & CPU_FPCR_AH == 0 {
+        fpcr_write(fpcr | CPU_FPCR_AH);
+    }
+    fpcr
 }
 
 /// Port of C `ocerz_afp_restore` (src/cpu.c:237).
 pub fn afp_restore(fpcr: u64) {
-    todo!("port ocerz_afp_restore")
+    if afp() != 0 && fpcr_read() != fpcr {
+        fpcr_write(fpcr);
+    }
 }
 
 /// Port of C `ocerz_apply_mxcsr_round` (src/cpu.c:245).
 pub fn apply_mxcsr_round(mxcsr: u32) {
-    todo!("port ocerz_apply_mxcsr_round")
+    const RMODE: [u64; 4] = [0, 0x80_0000, 0x40_0000, 0xc0_0000];
+    let fpcr = fpcr_read();
+    let mut want = (fpcr & !0xc0_0000) | RMODE[((mxcsr >> 13) & 3) as usize];
+    if afp() != 0 && AFP_CROSSING.load(Relaxed) == 0 {
+        want |= CPU_FPCR_AH;
+    }
+    if want != fpcr {
+        fpcr_write(want);
+    }
+}
+
+/// `mrs fpcr`.
+#[inline(always)]
+pub fn fpcr_read() -> u64 {
+    let v: u64;
+    // SAFETY: reading FPCR has no side effect.
+    unsafe { core::arch::asm!("mrs {}, fpcr", out(reg) v, options(nomem, nostack, preserves_flags)) };
+    v
+}
+
+/// `msr fpcr`: changes the rounding mode and NaN handling of the floating point that follows.
+#[inline(always)]
+pub fn fpcr_write(v: u64) {
+    // SAFETY: FPCR holds only floating-point controls; no memory is touched.
+    unsafe { core::arch::asm!("msr fpcr, {}", in(reg) v, options(nostack, preserves_flags)) };
+}
+
+/// `isb`, so an FPCR write reaches the instructions behind it.
+#[inline(always)]
+pub fn isb() {
+    // SAFETY: a barrier only.
+    unsafe { core::arch::asm!("isb", options(nostack, preserves_flags)) };
+}
+
+fn atoi(s: &core::ffi::CStr) -> i32 {
+    // SAFETY: atoi(3) of a NUL-terminated string.
+    unsafe { libc::atoi(s.as_ptr()) }
 }
 
 /// Port of C `ocerz_cpu_reset` (src/cpu.c:256).
@@ -573,14 +728,108 @@ pub fn apply_mxcsr_round(mxcsr: u32) {
 ///
 /// Pointer arguments follow the C function's contract.
 pub unsafe fn cpu_reset(cpu: *mut Cpu) {
-    todo!("port ocerz_cpu_reset")
+    // SAFETY: the caller passes a valid, exclusive `cpu`; all-zero is a valid `Cpu`.
+    unsafe {
+        let vm = (*cpu).vm;
+        core::ptr::write_bytes(cpu, 0, 1);
+        let cpu = &mut *cpu;
+        cpu.vm = vm;
+        cpu.rflags = FLAG_FIXED1 | IF_;
+        cpu.fcw = 0x037f;
+        cpu.mxcsr = 0x1f80;
+        cpu.cs_sel = 0x2b;
+        cpu.seg_sel[SREG_CS as usize] = 0x2b;
+        cpu.seg_sel[SREG_SS as usize] = 0x23;
+    }
 }
 
 /// Port of C `ocerz_cpu_dump` (src/cpu.c:269).
 ///
-/// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn cpu_dump(cpu: *const Cpu, out: *mut libc::FILE) {
-    todo!("port ocerz_cpu_dump")
+pub fn cpu_dump(cpu: &Cpu) {
+    use core::fmt::Write;
+    const NAMES: [&str; 16] =
+        ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+    let mut out = String::new();
+    for i in (0..16).step_by(2) {
+        let _ = writeln!(out, "{:<4}={:016x}  {:<4}={:016x}", NAMES[i], cpu.gpr[i], NAMES[i + 1], cpu.gpr[i + 1]);
+    }
+
+    for (i, &v) in cpu.gpr.iter().enumerate() {
+        if v == 0 || addr_readable(v) == 0 {
+            continue;
+        }
+        let mut s = Vec::new();
+        let mut printable = true;
+        while s.len() < 191 {
+            let a = v.wrapping_add(s.len() as u64);
+            if a & 0xfff == 0 && addr_readable(a) == 0 {
+                break;
+            }
+            let c = ld(a, 1) as u8;
+            if c == 0 {
+                break;
+            }
+            if !(0x20..=0x7e).contains(&c) {
+                printable = false;
+                break;
+            }
+            s.push(c);
+        }
+        if printable && s.len() >= 8 {
+            let _ = writeln!(out, "{:<4}->\"{}\"", NAMES[i], String::from_utf8_lossy(&s));
+        }
+    }
+
+    if let Some(mp) = getenv(c"OCERZ_MSGPTR") {
+        // SAFETY: strtoull(3) of a NUL-terminated string.
+        let slot = unsafe { libc::strtoull(mp.as_ptr(), core::ptr::null_mut(), 0) };
+        let p = if slot != 0 && ocerz_addr_committed(slot) == 1 { ld(slot, 8) } else { 0 };
+        let _ = write!(out, "msgptr@{} -> {}", Hx(slot), Hx(p));
+        if p != 0 && ocerz_addr_committed(p) == 1 {
+            out.push_str(" \"");
+            for k in 0..200u64 {
+                let a = p + k;
+                if a & 0xfff == 0 && ocerz_addr_committed(a) != 1 {
+                    break;
+                }
+                let c = ld(a, 1) as u8;
+                if c == 0 {
+                    break;
+                }
+                out.push(if (0x20..0x7f).contains(&c) { c as char } else { '.' });
+            }
+            out.push('"');
+        }
+        out.push('\n');
+    }
+    let f = cpu.rflags;
+    let bit = |m: u64, c: char| if f & m != 0 { c } else { '-' };
+    let _ = writeln!(
+        out,
+        "rip ={:016x}  rflags={:08x} [{}{}{}{}{}{}{}]",
+        cpu.rip,
+        f,
+        bit(OF, 'O'),
+        bit(SF, 'S'),
+        bit(ZF, 'Z'),
+        bit(AF, 'A'),
+        bit(PF, 'P'),
+        bit(CF, 'C'),
+        bit(DF, 'D')
+    );
+    let _ = writeln!(out, "fs_base={:016x} gs_base={:016x}", cpu.fs_base, cpu.gs_base);
+    for i in (0..16).step_by(2) {
+        let _ = writeln!(
+            out,
+            "xmm{:<2}={:016x}:{:016x}  xmm{:<2}={:016x}:{:016x}",
+            i,
+            cpu.xmm[i].hi,
+            cpu.xmm[i].lo,
+            i + 1,
+            cpu.xmm[i + 1].hi,
+            cpu.xmm[i + 1].lo
+        );
+    }
+    diag!("{}", out);
 }

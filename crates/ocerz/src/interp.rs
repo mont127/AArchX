@@ -2284,7 +2284,7 @@ unsafe fn regtrap(cpu: *mut Cpu) {
                     d += 1;
                 }
                 diag!("\n");
-                crate::cpu::cpu_dump(cpu, __stderrp);
+                crate::cpu::cpu_dump(&*cpu);
                 if crate::util::getenv(c"OCERZ_REGTRAP_DEREF").is_some() {
                     const RN: [&str; 16] = [
                         "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
