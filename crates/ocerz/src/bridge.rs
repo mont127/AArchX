@@ -4069,7 +4069,11 @@ thread_local! {
 pub unsafe fn bridge_in_flight() -> *const BridgeFrame {
     let f = br_frame();
     // SAFETY: the thread's own frame.
-    if unsafe { (*f).depth } > 0 { f } else { core::ptr::null() }
+    if unsafe { (*f).depth } > 0 {
+        f
+    } else {
+        core::ptr::null()
+    }
 }
 
 /// C `static _Atomic(uint64_t) g_br_levels` (src/bridge.c:4297).
@@ -4091,7 +4095,11 @@ pub unsafe fn bridge_guest_enter(saved: *mut BridgeFrame) {
     // SAFETY: per the contract; the thread's own frame.
     unsafe {
         *saved = *f;
-        *f = BridgeFrame { around: saved, level: br_new_level(), ..core::mem::zeroed() };
+        *f = BridgeFrame {
+            around: saved,
+            level: br_new_level(),
+            ..core::mem::zeroed()
+        };
     }
 }
 
@@ -4142,7 +4150,13 @@ pub unsafe fn bridge_guest_leave(saved: *const BridgeFrame) {
 /// # Safety
 ///
 /// `outer` writable; the strings and `host_fn` outlive the call.
-pub unsafe fn bridge_raise(outer: *mut BridgeFrame, lib: *const c_char, sym: *const c_char, sig: *const c_char, host_fn: *const c_void) {
+pub unsafe fn bridge_raise(
+    outer: *mut BridgeFrame,
+    lib: *const c_char,
+    sym: *const c_char,
+    sig: *const c_char,
+    host_fn: *const c_void,
+) {
     let f = br_frame();
     // SAFETY: per the contract.
     unsafe {

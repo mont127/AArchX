@@ -1004,7 +1004,8 @@ static G_ABI_CB_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
 
 /// Port of C `ocerz_abi_postfork_child` (src/abi.c:1390).
 pub fn abi_postfork_child() {
-    todo!("port ocerz_abi_postfork_child")
+    // SAFETY: the forking thread is the only one in the child.
+    unsafe { *G_ABI_CB_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
 }
 
 /// Port of C `abi_callback_capacity` (src/abi.c:1396).

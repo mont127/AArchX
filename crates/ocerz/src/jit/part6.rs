@@ -26,7 +26,11 @@ use crate::vm::Vm;
 pub unsafe fn jit_pc_in_arena(vm: *const Vm, host_pc: *const c_void) -> i32 {
     // SAFETY: per the contract.
     unsafe {
-        let jit = if vm.is_null() { core::ptr::null() } else { (*vm).jit.cast_const() };
+        let jit = if vm.is_null() {
+            core::ptr::null()
+        } else {
+            (*vm).jit.cast_const()
+        };
         if jit.is_null() {
             return 0;
         }
@@ -53,7 +57,11 @@ pub(super) unsafe fn fault_block(jit: *const Jit, pc: *const u32) -> *const JitB
             return null;
         }
         let hot = atomic_ptr(&raw mut (*j).hci).load(Acquire);
-        let hn = if hot.is_null() { 0 } else { core::sync::atomic::AtomicUsize::from_ptr(&raw mut (*hot).count).load(Acquire) };
+        let hn = if hot.is_null() {
+            0
+        } else {
+            core::sync::atomic::AtomicUsize::from_ptr(&raw mut (*hot).count).load(Acquire)
+        };
         if hn != 0 {
             let (mut l, mut h) = (0usize, hn);
             while l < h {
@@ -160,7 +168,11 @@ pub(super) unsafe fn guest_rsp_from_host(b: *const JitBlock, value: u64) -> u64 
     // SAFETY: per the contract.
     unsafe {
         if G_LOWPTR_PROCESS.load(Relaxed) != 0 && low != 0 && (*b).pin_class == 3 && blk_mode32(b) == 0 {
-            return value.wrapping_sub(if value.wrapping_sub(low) < crate::mem::LOW_LIMIT { low } else { 0 });
+            return value.wrapping_sub(if value.wrapping_sub(low) < crate::mem::LOW_LIMIT {
+                low
+            } else {
+                0
+            });
         }
     }
     value.wrapping_sub(crate::mem::GUEST_BASE.load(Relaxed))
@@ -172,10 +184,20 @@ pub(super) unsafe fn guest_rsp_from_host(b: *const JitBlock, value: u64) -> u64 
 /// # Safety
 ///
 /// `vm` null or valid; `host_x` the 31 host registers; `out` 16 words.
-pub unsafe fn jit_guest_gprs_at(vm: *const Vm, host_pc: *const c_void, host_x: *const u64, cpu: *const Cpu, out: *mut u64) -> i32 {
+pub unsafe fn jit_guest_gprs_at(
+    vm: *const Vm,
+    host_pc: *const c_void,
+    host_x: *const u64,
+    cpu: *const Cpu,
+    out: *mut u64,
+) -> i32 {
     // SAFETY: per the contract.
     unsafe {
-        let jit = if vm.is_null() { core::ptr::null() } else { (*vm).jit.cast_const() };
+        let jit = if vm.is_null() {
+            core::ptr::null()
+        } else {
+            (*vm).jit.cast_const()
+        };
         let b = fault_block(jit, host_pc.cast());
         if b.is_null() || host_x.is_null() {
             return 0;
@@ -205,7 +227,11 @@ pub unsafe fn jit_guest_gprs_at(vm: *const Vm, host_pc: *const c_void, host_x: *
 pub unsafe fn jit_fault_recover_regs(vm: *const Vm, host_pc: *const c_void, host_x: *const u64, cpu: *mut Cpu) {
     // SAFETY: per the contract.
     unsafe {
-        let jit = if vm.is_null() { core::ptr::null() } else { (*vm).jit.cast_const() };
+        let jit = if vm.is_null() {
+            core::ptr::null()
+        } else {
+            (*vm).jit.cast_const()
+        };
         let b = fault_block(jit, host_pc.cast());
         if b.is_null() || host_x.is_null() || cpu.is_null() {
             return;
@@ -250,7 +276,11 @@ pub unsafe fn jit_fault_recover_regs(vm: *const Vm, host_pc: *const c_void, host
 pub unsafe fn jit_fault_recover_xmm(vm: *const Vm, host_pc: *const c_void, host_v: *const c_void, cpu: *mut Cpu) {
     // SAFETY: per the contract.
     unsafe {
-        let jit = if vm.is_null() { core::ptr::null() } else { (*vm).jit.cast_const() };
+        let jit = if vm.is_null() {
+            core::ptr::null()
+        } else {
+            (*vm).jit.cast_const()
+        };
         let b = fault_block(jit, host_pc.cast());
         if b.is_null() || host_v.is_null() || cpu.is_null() || (*b).xmm_pinned == 0 {
             return;
@@ -358,7 +388,11 @@ pub unsafe fn jit_fault_recover_flags(vm: *const Vm, host_pc: *const c_void, cpu
     use crate::flags::{CC_ADD, CC_DEC, CC_INC, CC_LOGIC, CC_SUB, cc_pack, trunc};
     // SAFETY: per the contract.
     unsafe {
-        let jit = if vm.is_null() { core::ptr::null() } else { (*vm).jit.cast_const() };
+        let jit = if vm.is_null() {
+            core::ptr::null()
+        } else {
+            (*vm).jit.cast_const()
+        };
         let pc = host_pc.cast::<u32>();
         let b = fault_block(jit, pc);
         let fi = fault_insn_index(b, pc);
@@ -555,13 +589,31 @@ pub(super) static G_AL_ARMS: crate::util::RacyCell<[GAlArmsT; 16384]> =
 /// C `static unsigned int g_al_arms_n` (src/jit.c:29614).
 pub(super) static G_AL_ARMS_N: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `ocerz_jit_arm_site` (src/jit.c:29616).
+/// Port of C `ocerz_jit_arm_site` (src/jit.c:29616): the site a fault in an armed load's out-of-line code
+/// stands for.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` null or valid.
 pub unsafe fn jit_arm_site(vm: *const Vm, host_pc: *const c_void) -> *const c_void {
-    todo!("port ocerz_jit_arm_site")
+    // SAFETY: per the contract.
+    let jit = if vm.is_null() {
+        core::ptr::null_mut()
+    } else {
+        unsafe { (*vm).jit }
+    };
+    let pc = host_pc.cast::<u32>();
+    // SAFETY: as above.
+    if jit.is_null() || unsafe { pc < (*jit).code_base.cast_const() || pc >= (*jit).code_end.cast_const() } {
+        return host_pc;
+    }
+    let n = G_AL_ARMS_N.load(Acquire) as usize;
+    // SAFETY: entries below the published count are complete.
+    let arms = unsafe { &*G_AL_ARMS.get() };
+    arms[..n]
+        .iter()
+        .find(|a| pc >= a.lo && pc < a.hi)
+        .map_or(host_pc, |a| a.site.cast())
 }
 
 /// Port of C `ocerz_jit_hotpatch_align` (src/jit.c:29629).
@@ -1029,13 +1081,16 @@ pub(super) unsafe fn retire_hit_blocks_locked(
 
 // TODO(port): C macro UNCHAIN_EDGE = ( sblk , i ) do { uint32_t * at = ( sblk ) -> edges [ i ] . patch_b ; uint32_t fallback = ( sblk ) -> edges [ i ] . fallback_insn ; if ( at && fallback && * at != fallback && ptr_in_ranges ( set , chain_target ( jit , at , * at ) ) ) { __atomic_store_n ( at , fallback , __ATOMIC_RELEASE ) ; sys_icache_invalidate ( at , 4 ) ; } uint32_t * cs = ( sblk ) -> edges [ i ] . cond_site ; if ( cs && ( sblk ) -> edges [ i ] . cond_orig && * cs != ( sblk ) -> edges [ i ] . cond_orig && ptr_in_ranges ( set , chain_target ( jit , cs , * cs ) ) ) { __atomic_store_n ( cs , ( sblk ) -> edges [ i ] . cond_orig , __ATOMIC_RELEASE ) ; sys_icache_invalidate ( cs , 4 ) ; } } while ( 0 ) (src/jit.c:30539)
 
-/// Port of C `ocerz_jit_invalidate_range` (src/jit.c:30591).
+/// Port of C `ocerz_jit_invalidate_range` (src/jit.c:30591): guest code in [addr, addr+len) changed: the
+/// blocks translated from it are retired.  A naked entry passes the caller's return address on (C's
+/// `__builtin_return_address(0)`, kept for diagnostics), branching so the body returns straight to the caller.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn jit_invalidate_range(vm: *mut Vm, addr: u64, len: u64) {
-    todo!("port ocerz_jit_invalidate_range")
+/// `vm` null or valid.
+#[unsafe(naked)]
+pub unsafe extern "C" fn jit_invalidate_range(vm: *mut Vm, addr: u64, len: u64) {
+    core::arch::naked_asm!("mov x3, x30", "b {body}", body = sym jit_invalidate_range_from);
 }
 
 /// Port of C `ocerz_jit_request_stop` (src/jit.c:30718).
@@ -1301,7 +1356,10 @@ pub(super) fn sr_wait(g: u64) {
             if round < 64 {
                 libc::sched_yield();
             } else {
-                let ts = libc::timespec { tv_sec: 0, tv_nsec: 20_000 };
+                let ts = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: 20_000,
+                };
                 libc::nanosleep(&raw const ts, core::ptr::null_mut());
             }
             round = round.wrapping_add(1);
@@ -1367,7 +1425,11 @@ pub(super) fn sr_check_locked() {
             }
             if let Some(pc) = crate::machx::thread_pc(port) {
                 let pc = pc as *const u32;
-                let b = if jit_pc_in_arena(vm, pc.cast()) != 0 { fault_block(jit, pc) } else { core::ptr::null() };
+                let b = if jit_pc_in_arena(vm, pc.cast()) != 0 {
+                    fault_block(jit, pc)
+                } else {
+                    core::ptr::null()
+                };
                 if !b.is_null() && (*b).key & JIT_KEY_PLAIN != 0 {
                     G_SR_VIOLATIONS.fetch_add(1, Relaxed);
                 }
@@ -1385,7 +1447,10 @@ pub(super) fn sr_check_locked() {
 /// A pthread start routine.
 pub(super) extern "C" fn sr_verify_main(_arg: *mut c_void) -> *mut c_void {
     loop {
-        let ts = libc::timespec { tv_sec: 0, tv_nsec: 50_000 };
+        let ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 50_000,
+        };
         // SAFETY: nanosleep(2).
         unsafe { libc::nanosleep(&raw const ts, core::ptr::null_mut()) };
         let _l = locked(&G_SR_LOCK);
@@ -1451,7 +1516,10 @@ pub(super) extern "C" fn sr_flipper_main(_arg: *mut c_void) -> *mut c_void {
         let now = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
         if now < at {
             let d = at - now;
-            let ts = libc::timespec { tv_sec: (d / 1_000_000_000) as libc::time_t, tv_nsec: (d % 1_000_000_000) as libc::c_long };
+            let ts = libc::timespec {
+                tv_sec: (d / 1_000_000_000) as libc::time_t,
+                tv_nsec: (d % 1_000_000_000) as libc::c_long,
+            };
             // SAFETY: as above.
             unsafe { libc::pthread_cond_timedwait_relative_np(G_SR_CV.get(), G_SR_LOCK.get(), &raw const ts) };
             continue;
@@ -1489,7 +1557,10 @@ pub(super) fn sr_plain_soon_locked() -> i32 {
         }
         G_SR_FLIPPER.store(1, Relaxed);
     }
-    G_SR_FLIP_AT.store(crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) + hold, Relaxed);
+    G_SR_FLIP_AT.store(
+        crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) + hold,
+        Relaxed,
+    );
     // SAFETY: the condition, with its lock held by the caller.
     unsafe { libc::pthread_cond_signal(G_SR_CV.get()) };
     0
@@ -1505,7 +1576,8 @@ pub fn jit_sr_leave() -> i32 {
     let (flip, g) = {
         let _l = locked(&G_SR_LOCK);
         let n = G_SR_RUNNERS.fetch_sub(1, Relaxed) - 1;
-        let flip = n == 1 && G_SR_PLAIN.load(Relaxed) == 0 && G_SR_STICKY.load(Relaxed) == 0 && sr_plain_soon_locked() != 0;
+        let flip =
+            n == 1 && G_SR_PLAIN.load(Relaxed) == 0 && G_SR_STICKY.load(Relaxed) == 0 && sr_plain_soon_locked() != 0;
         (flip, G_SR_GEN.load(SeqCst))
     };
     if flip {
@@ -1803,24 +1875,106 @@ pub(super) static G_FORK_TAIL_LO: core::sync::atomic::AtomicPtr<u8> =
 pub(super) static G_FORK_TAIL_HI: core::sync::atomic::AtomicPtr<u8> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_jit_prefork` (src/jit.c:31516).
+/// Port of C `ocerz_jit_prefork` (src/jit.c:31516): the JIT lock held across the fork; the arena's unused tail
+/// is not copied into the child (it maps its own).
 pub fn jit_prefork() {
-    todo!("port ocerz_jit_prefork")
+    jl_acquire(line!() as i32);
+    let jit = G_ARENA_JIT.load(Acquire);
+    G_FORK_TAIL_LO.store(core::ptr::null_mut(), Relaxed);
+    G_FORK_TAIL_HI.store(core::ptr::null_mut(), Relaxed);
+    if env_set!(c"OCERZ_NO_FORK_TAIL") || jit.is_null() {
+        return;
+    }
+    // SAFETY: the arena's bounds, under the JIT lock; minherit(2) on our own mapping.
+    unsafe {
+        let pg = libc::sysconf(libc::_SC_PAGESIZE) as usize;
+        let base = (*jit).code_base.cast::<u8>();
+        let hi = (*jit).code_end.cast::<u8>();
+        let lo = (((*jit).code_cur as usize + pg - 1) & !(pg - 1)) as *mut u8;
+        if lo > base && libc::minherit(base.cast(), lo as usize - base as usize, libc::VM_INHERIT_COPY) != 0 {
+            return;
+        }
+        if lo < hi && libc::minherit(lo.cast(), hi as usize - lo as usize, libc::VM_INHERIT_NONE) == 0 {
+            G_FORK_TAIL_LO.store(lo, Relaxed);
+            G_FORK_TAIL_HI.store(hi, Relaxed);
+        }
+    }
 }
 
-/// Port of C `ocerz_jit_postfork` (src/jit.c:31536).
+/// Port of C `ocerz_jit_postfork` (src/jit.c:31536): in the parent.
 pub fn jit_postfork() {
-    todo!("port ocerz_jit_postfork")
+    let lo = G_FORK_TAIL_LO.load(Relaxed);
+    if !lo.is_null() {
+        let hi = G_FORK_TAIL_HI.load(Relaxed);
+        // SAFETY: minherit(2) on our own mapping.
+        unsafe { libc::minherit(lo.cast(), hi as usize - lo as usize, libc::VM_INHERIT_COPY) };
+    }
+    jl_release();
 }
 
-/// Port of C `fork_tail_remap` (src/jit.c:31543).
+/// Port of C `fork_tail_remap` (src/jit.c:31543): the child's own arena tail; without one the arena ends where
+/// it was used.
 pub(super) fn fork_tail_remap() {
-    todo!("port fork_tail_remap")
+    let jit = G_ARENA_JIT.load(Acquire);
+    let lo = G_FORK_TAIL_LO.swap(core::ptr::null_mut(), Relaxed);
+    let hi = G_FORK_TAIL_HI.swap(core::ptr::null_mut(), Relaxed);
+    if jit.is_null() || lo.is_null() {
+        return;
+    }
+    let len = hi as usize - lo as usize;
+    // SAFETY: the tail the parent did not pass down, mapped again in the single-threaded child.
+    unsafe {
+        let p = libc::mmap(
+            lo.cast(),
+            len,
+            libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_JIT,
+            -1,
+            0,
+        );
+        if p != lo.cast() {
+            if p != libc::MAP_FAILED {
+                libc::munmap(p, len);
+            }
+            (*jit).code_end = lo.cast();
+        }
+    }
 }
 
-/// Port of C `ocerz_jit_postfork_child` (src/jit.c:31558).
+/// Port of C `ocerz_jit_postfork_child` (src/jit.c:31558): every other thread is gone in the child.
 pub fn jit_postfork_child() {
-    todo!("port ocerz_jit_postfork_child")
+    let me = T_JIT_THR.get();
+    for t in jit_thrs() {
+        if t != me {
+            // SAFETY: thread records live for the process; their fields are accessed atomically.
+            unsafe {
+                atomic_i32(&raw mut (*t).frames).store(0, Relaxed);
+                atomic_i32(&raw mut (*t).parked).store(0, Relaxed);
+                atomic_i32(&raw mut (*t).dead).store(1, Relaxed);
+            }
+        }
+    }
+    G_FLUSH_REQ.store(0, SeqCst);
+    G_CHAIN_NDEFER.store(0, Relaxed);
+    if !me.is_null() {
+        // SAFETY: our own record.
+        unsafe { (*me).tso_checked = 0 };
+    }
+    if G_SR.load(Relaxed) != 0 {
+        // SAFETY: the forking thread is the only one, in its system call.
+        unsafe {
+            libc::pthread_mutex_init(G_SR_LOCK.get(), core::ptr::null());
+            libc::pthread_mutex_init(G_SR_NUDGE_LOCK.get(), core::ptr::null());
+            libc::pthread_cond_init(G_SR_CV.get(), core::ptr::null());
+        }
+        G_SR_RUNNERS.store(0, Relaxed);
+        G_SR_FLIPPER.store(0, Relaxed);
+        G_SR_FLIP_AT.store(0, Relaxed);
+    }
+    G_FLUSH_MARK.store(u64::MAX, Relaxed);
+    G_FLUSH_RETRY_NS.store(0, Relaxed);
+    G_TCI_STARTED.store(1, Relaxed);
+    fork_tail_remap();
 }
 
 /// Port of C `jit_interp_block` (src/jit.c:31585).
@@ -2421,7 +2575,8 @@ fn orderlog_report() {
         let mut now: libc::timeval = core::mem::zeroed();
         libc::gettimeofday(&raw mut now, core::ptr::null_mut());
         if libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTBSDINFO, 0, (&raw mut bi).cast(), sz) == sz {
-            (now.tv_sec - bi.pbi_start_tvsec as i64) as f64 * 1e3 + (i64::from(now.tv_usec) - bi.pbi_start_tvusec as i64) as f64 / 1e3
+            (now.tv_sec - bi.pbi_start_tvsec as i64) as f64 * 1e3
+                + (i64::from(now.tv_usec) - bi.pbi_start_tvusec as i64) as f64 / 1e3
         } else {
             -1.0
         }
@@ -2430,11 +2585,197 @@ fn orderlog_report() {
     // SAFETY: backtrace(3) into `bt`.
     let n = unsafe { backtrace_raw(bt.as_mut_ptr(), 3) };
     let caller = if n > 2 { bt[2] } else { core::ptr::null_mut() };
-    diag!("ocerz: ORDERED memory required from here (caller {:p}, {:.1} ms into the process)\n", caller, ms);
+    diag!(
+        "ocerz: ORDERED memory required from here (caller {:p}, {:.1} ms into the process)\n",
+        caller,
+        ms
+    );
     crate::util::backtrace_stderr(8);
 }
 
 unsafe extern "C" {
     #[link_name = "backtrace"]
     fn backtrace_raw(buf: *mut *mut c_void, size: i32) -> i32;
+}
+
+/// The body of jit_invalidate_range, with the caller's return address.
+///
+/// # Safety
+///
+/// `vm` null or valid.
+unsafe extern "C" fn jit_invalidate_range_from(vm: *mut Vm, mut addr: u64, mut len: u64, caller: u64) {
+    if G_CACHE_TEXT_TOUCHED.load(Relaxed) == 0 && crate::cache::cache_text(addr, addr.wrapping_add(len), 0) != 0 {
+        G_CACHE_TEXT_TOUCHED.store(1, Release);
+    }
+    G_INV_CALLER.set(caller);
+    // SAFETY: the hook is set once at startup.
+    if let Some(f) = unsafe { *crate::vm::ENGINE_INVALIDATE.get() }
+        && len != 0
+    {
+        // SAFETY: the engine's own hook.
+        unsafe { f(addr, len) };
+    }
+    // SAFETY: per the contract.
+    if vm.is_null() || len == 0 || unsafe { (*vm).jit.is_null() } {
+        return;
+    }
+    // SAFETY: per the contract; the JIT's tables under its lock.
+    unsafe {
+        let jit = (*vm).jit;
+        let mut invalidated = 0;
+        let t0 = if JIT_TIME_XLAT.load(Relaxed) != 0 {
+            crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW)
+        } else {
+            0
+        };
+        jl_acquire(line!() as i32);
+        let (code_lo, code_hi) = ((*jit).code_lo, (*jit).code_hi);
+        if code_hi == 0 || ranges_overlap(addr, len, code_lo, code_hi - code_lo) == 0 {
+            if env_set!(c"OCERZ_INVMAP_CHECK") {
+                invmap_check_reject(jit, addr, len);
+            }
+            jl_release();
+            return;
+        }
+        if addr < code_lo {
+            len -= code_lo - addr;
+            addr = code_lo;
+        }
+        if addr + len > code_hi {
+            len = code_hi - addr;
+        }
+        let (mut xlo, mut xlen) = (addr, len);
+        let g = 1u64 << INVMAP_GSHIFT;
+        let alo = addr & !(g - 1);
+        let ahi = (addr + len + g - 1) & !(g - 1);
+        addr = alo;
+        len = ahi - alo;
+        if env_set!(c"OCERZ_INV_GRANULE") {
+            xlo = addr;
+            xlen = len;
+        }
+        let mut hits: Vec<*mut JitBlock> = Vec::new();
+        let mut hr = HitRanges {
+            v: core::ptr::null_mut(),
+            n: 0,
+        };
+        {
+            static IVN: AtomicU64 = AtomicU64::new(0);
+            if env_set!(c"OCERZ_INVLOG") {
+                let n = IVN.fetch_add(1, Relaxed) + 1;
+                if n & 0xfff == 0 {
+                    diag!(
+                        "ocerz: INVQ[{}] n={} addr={} len={} nlive={}\n",
+                        libc::getpid(),
+                        n,
+                        Hx(addr),
+                        Hx(len),
+                        (*jit).n_live
+                    );
+                }
+            }
+        }
+        if invmap_may_hold(jit, addr, addr + len) == 0 || gran_any(addr, addr + len) == 0 {
+            if env_set!(c"OCERZ_INVMAP_CHECK") {
+                invmap_check_reject(jit, addr, len);
+            }
+            jl_release();
+            return;
+        }
+        let noprec = env_set!(c"OCERZ_INV_ALL");
+        let g0 = addr >> INVMAP_GSHIFT;
+        let g1 = (addr + len) >> INVMAP_GSHIFT;
+        let listed = G_GBLK_OFF.load(Relaxed) == 0 && g1 - g0 <= 256;
+        let n_cand = if listed { 0 } else { (*jit).n_live };
+        let gblk = &*G_GBLK.get();
+        let ovf = &*G_GBLK_OVF.get();
+        let novf = G_GBLK_NOVF.load(Relaxed) as usize;
+        let (mut gp, mut gj, mut go) = (g0, 0u32, 0usize);
+        let mut k = 0usize;
+        loop {
+            let b: *mut JitBlock;
+            if listed {
+                let mut gs = -1;
+                while gp < g1 && {
+                    gs = gblk_slot(gp, 0);
+                    gs < 0 || gj >= gblk[gs as usize].n
+                } {
+                    gp += 1;
+                    gj = 0;
+                }
+                if gp < g1 {
+                    b = *gblk[gs as usize].v.add(gj as usize);
+                    gj += 1;
+                } else {
+                    while go < novf && (ovf[go].page < g0 || ovf[go].page >= g1) {
+                        go += 1;
+                    }
+                    if go >= novf {
+                        break;
+                    }
+                    b = ovf[go].b;
+                    go += 1;
+                }
+                if (*b).inv_hit != 0 {
+                    k += 1;
+                    continue;
+                }
+            } else {
+                if k >= n_cand {
+                    break;
+                }
+                b = *(*jit).live.add(k);
+                (*b).inv_hit = 0;
+            }
+            k += 1;
+            if (*b).n_insns <= 0 {
+                continue;
+            }
+            if (*b).ghi == 0 {
+                block_gspan(b);
+            }
+            if ranges_overlap(xlo, xlen, (*b).glo, (*b).ghi - (*b).glo) == 0 {
+                continue;
+            }
+            for i in 0..(*b).n_insns {
+                if ranges_overlap(xlo, xlen, blk_insn_rip(b, i), u64::from(blk_insn_len(b, i))) != 0 {
+                    (*b).inv_hit = 1;
+                    hits.push(b);
+                    break;
+                }
+            }
+        }
+        if !hits.is_empty() {
+            invalidated = 1;
+            if noprec || hit_ranges_build(&raw mut hr, hits.as_ptr(), hits.len()) == 0 {
+                invalidated = 2;
+                invalidate_all_locked(jit);
+            } else {
+                retire_hit_blocks_locked(vm, jit, hits.as_mut_ptr(), hits.len(), &raw const hr);
+            }
+        }
+        let mut gg = addr;
+        while gg < addr + len {
+            if gran_any(gg, gg + g) == 0 {
+                invmap_clear_range(jit, gg, gg + g);
+            }
+            gg += g;
+        }
+        jl_release();
+        if invalidated == 1 && G_RETIRE_SWEEP.load(Relaxed) & 255 != 0 {
+            crate::vm::vm_purge_jit_ras_if(vm, ras_entry_in_hits_c, (&raw mut hr).cast());
+        } else if invalidated != 0 {
+            crate::vm::vm_purge_jit_ras(vm);
+        }
+        libc::free(hr.v.cast());
+        if invalidated != 0 && t0 != 0 {
+            JIT_RETIRE_NS.fetch_add(crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) - t0, Relaxed);
+        }
+    }
+}
+
+/// ras_entry_in_hits with the C ABI the purge takes.
+unsafe extern "C" fn ras_entry_in_hits_c(entry: *const c_void, arg: *mut c_void) -> i32 {
+    // SAFETY: as ras_entry_in_hits.
+    unsafe { ras_entry_in_hits(entry, arg) }
 }

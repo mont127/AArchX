@@ -40,7 +40,11 @@ pub(super) fn jit_code_bytes() -> usize {
         }
     }
     let mb = getenv(c"OCERZ_JIT_CODE_MB").map_or(0, ul);
-    if mb != 0 { (mb as usize) << 20 } else { JIT_CODE_BYTES_DEFAULT as usize }
+    if mb != 0 {
+        (mb as usize) << 20
+    } else {
+        JIT_CODE_BYTES_DEFAULT as usize
+    }
 }
 
 /// C `JIT_HASH_BITS` (src/jit.c:901).
@@ -603,7 +607,11 @@ pub(super) unsafe fn blk_insn_rip(b: *const JitBlock, i: i32) -> u64 {
     // SAFETY: per the contract.
     unsafe {
         let b = &*b;
-        if b.insns.is_null() { (*b.iref.add(i as usize)).rip } else { (*b.insns.add(i as usize)).rip }
+        if b.insns.is_null() {
+            (*b.iref.add(i as usize)).rip
+        } else {
+            (*b.insns.add(i as usize)).rip
+        }
     }
 }
 
@@ -616,7 +624,11 @@ pub(super) unsafe fn blk_insn_len(b: *const JitBlock, i: i32) -> u32 {
     // SAFETY: per the contract.
     unsafe {
         let b = &*b;
-        if b.insns.is_null() { u32::from((*b.iref.add(i as usize)).len) } else { u32::from((*b.insns.add(i as usize)).len) }
+        if b.insns.is_null() {
+            u32::from((*b.iref.add(i as usize)).len)
+        } else {
+            u32::from((*b.insns.add(i as usize)).len)
+        }
     }
 }
 
@@ -629,7 +641,11 @@ pub(super) unsafe fn blk_insn_op(b: *const JitBlock, i: i32) -> u32 {
     // SAFETY: per the contract.
     unsafe {
         let b = &*b;
-        if b.insns.is_null() { u32::from((*b.iref.add(i as usize)).op) } else { u32::from((*b.insns.add(i as usize)).op) }
+        if b.insns.is_null() {
+            u32::from((*b.iref.add(i as usize)).op)
+        } else {
+            u32::from((*b.insns.add(i as usize)).op)
+        }
     }
 }
 
@@ -646,7 +662,11 @@ pub(super) unsafe fn blk_insn_full(b: *const JitBlock, i: i32) -> *const X86Insn
             return b.insns.add(i as usize);
         }
         let k = (*b.iref.add(i as usize)).keep;
-        if k != 0 { b.kept.add(usize::from(k) - 1) } else { core::ptr::null() }
+        if k != 0 {
+            b.kept.add(usize::from(k) - 1)
+        } else {
+            core::ptr::null()
+        }
     }
 }
 
@@ -747,7 +767,10 @@ pub(super) unsafe fn blk_ranges(b: *const JitBlock, out: *mut CodeRange) -> i32 
 ///
 /// `b` valid.
 pub(super) unsafe fn blk_has_pc(b: *const JitBlock, p: *const u32) -> i32 {
-    let mut r = [CodeRange { lo: core::ptr::null(), hi: core::ptr::null() }; 2];
+    let mut r = [CodeRange {
+        lo: core::ptr::null(),
+        hi: core::ptr::null(),
+    }; 2];
     // SAFETY: per the contract; `r` has room for two.
     let n = unsafe { blk_ranges(b, r.as_mut_ptr()) };
     i32::from(r[..n as usize].iter().any(|r| p >= r.lo && p < r.hi))
@@ -1385,7 +1408,11 @@ pub(super) static G_TC_RD: AtomicU64 = AtomicU64::new(0);
 /// Port of C `tc_rip` (src/jit.c:1304).
 pub(super) fn tc_rip(v: u64) -> u64 {
     let (lo, hi) = (G_TC_RLO.load(Relaxed), G_TC_RHI.load(Relaxed));
-    if v.wrapping_sub(lo) < hi.wrapping_sub(lo) { v.wrapping_add(G_TC_RD.load(Relaxed)) } else { v }
+    if v.wrapping_sub(lo) < hi.wrapping_sub(lo) {
+        v.wrapping_add(G_TC_RD.load(Relaxed))
+    } else {
+        v
+    }
 }
 
 /// Port of C `tc_in_img` (src/jit.c:1308).
@@ -1527,7 +1554,12 @@ pub(super) unsafe fn tc_imm64(b: *mut A64Buf, rd: i32, kind: i32, arg: u64, valu
 pub(super) unsafe fn tc_img_imm(b: *mut A64Buf, rd: i32, value: u64) {
     // SAFETY: per the contract.
     unsafe {
-        tc_note((*b).p, TCR_IMG as i32, 0, value.wrapping_sub(crate::a64emit::A64_RELOC_LO.load(Relaxed)));
+        tc_note(
+            (*b).p,
+            TCR_IMG as i32,
+            0,
+            value.wrapping_sub(crate::a64emit::A64_RELOC_LO.load(Relaxed)),
+        );
         emit_imm64_wide(b, rd, value);
     }
 }
@@ -1602,7 +1634,11 @@ pub(super) unsafe fn jit_decode(pc: u64, out: *mut X86Insn, mode32: i32) -> i32 
     // SAFETY: per the contract.
     unsafe {
         if mode32 != 0 && pc.wrapping_sub(DYLDAPI_LO) < DYLDAPI_HI - DYLDAPI_LO {
-            let slot = if crate::m32::M32_ACTIVE.load(Relaxed) != 0 { crate::m32_bridge::m32_trap_slot(pc) } else { 0 };
+            let slot = if crate::m32::M32_ACTIVE.load(Relaxed) != 0 {
+                crate::m32_bridge::m32_trap_slot(pc)
+            } else {
+                0
+            };
             if slot == 0 {
                 return crate::types::EUNSUP;
             }
@@ -1751,7 +1787,8 @@ pub(super) unsafe fn psc_alloc() -> *mut JitPscEnt {
         let (nt, cap) = (G_N_PSC_TABLES.load(Relaxed), G_CAP_PSC_TABLES.load(Relaxed));
         if nt == cap {
             let ncap = if cap != 0 { cap * 2 } else { 1024 };
-            let nv: *mut *mut JitPscEnt = libc::realloc(G_PSC_TABLES.load(Relaxed).cast(), ncap * size_of::<usize>()).cast();
+            let nv: *mut *mut JitPscEnt =
+                libc::realloc(G_PSC_TABLES.load(Relaxed).cast(), ncap * size_of::<usize>()).cast();
             if !nv.is_null() {
                 G_PSC_TABLES.store(nv, Relaxed);
                 G_CAP_PSC_TABLES.store(ncap, Relaxed);
@@ -1801,7 +1838,8 @@ pub(super) unsafe fn ras_cell_register(cell: *mut *mut c_void) {
     unsafe {
         if n == cap {
             let ncap = if cap != 0 { cap * 2 } else { 1024 };
-            let nv: *mut *mut *mut c_void = libc::realloc(G_RAS_CELLS.load(Relaxed).cast(), ncap * size_of::<usize>()).cast();
+            let nv: *mut *mut *mut c_void =
+                libc::realloc(G_RAS_CELLS.load(Relaxed).cast(), ncap * size_of::<usize>()).cast();
             if nv.is_null() {
                 return;
             }
@@ -1967,7 +2005,11 @@ pub(super) static G_COLD_END: core::sync::atomic::AtomicPtr<u32> =
 ///
 /// Called under the JIT lock while a split block is emitted.
 pub(super) unsafe fn split_island(at: *mut u32, target: *mut u32) -> *mut u32 {
-    let (floor, stop, body) = (G_ISL_FLOOR.load(Relaxed), G_HOT_STOP.load(Relaxed), G_HOT_BODY.load(Relaxed));
+    let (floor, stop, body) = (
+        G_ISL_FLOOR.load(Relaxed),
+        G_HOT_STOP.load(Relaxed),
+        G_HOT_BODY.load(Relaxed),
+    );
     let null = core::ptr::null_mut();
     if G_SPLIT.load(Relaxed) == 0
         || G_SPLIT_HOT.load(Relaxed) != 0
@@ -2014,12 +2056,18 @@ pub(super) unsafe fn split_go_cold(b: *mut A64Buf) {
 
 /// Port of C `hot_split_on` (src/jit.c:1604): OCERZ_SPLIT>=1.
 pub(super) fn hot_split_on() -> i32 {
-    cached!(i32, i32::from(getenv(c"OCERZ_SPLIT").is_some_and(|e| crate::util::atoi(e) >= 1)))
+    cached!(
+        i32,
+        i32::from(getenv(c"OCERZ_SPLIT").is_some_and(|e| crate::util::atoi(e) >= 1))
+    )
 }
 
 /// Port of C `fn_fill_on` (src/jit.c:1610): OCERZ_SPLIT>=2.
 pub(super) fn fn_fill_on() -> i32 {
-    cached!(i32, i32::from(getenv(c"OCERZ_SPLIT").is_some_and(|e| crate::util::atoi(e) >= 2)))
+    cached!(
+        i32,
+        i32::from(getenv(c"OCERZ_SPLIT").is_some_and(|e| crate::util::atoi(e) >= 2))
+    )
 }
 
 /// C `static JitLayout * g_place` (src/jit.c:1616).
@@ -2201,7 +2249,10 @@ pub(super) fn flip_find(rip: u64, insert: i32) -> i32 {
             if insert == 0 {
                 return -1;
             }
-            t[h] = GFlipT { rip, state: FLIP_NONE as u8 };
+            t[h] = GFlipT {
+                rip,
+                state: FLIP_NONE as u8,
+            };
             return h as i32;
         }
         h = (h + 1) & (n - 1);
@@ -2620,7 +2671,11 @@ pub(super) unsafe fn jl_dump(tag: *const c_char, wait_ns: u64) {
         jl_tid(),
         wait_ns as f64 / 1e6,
         G_JL_OWNER.load(Relaxed),
-        if since != 0 { now.wrapping_sub(since) as f64 / 1e6 } else { 0.0 },
+        if since != 0 {
+            now.wrapping_sub(since) as f64 / 1e6
+        } else {
+            0.0
+        },
         G_JL_PHASE.load(Relaxed),
         Hx(G_JL_RIP.load(Relaxed)),
         G_JL_ACQ.load(Relaxed),
@@ -2641,9 +2696,7 @@ pub(super) unsafe fn jl_dump(tag: *const c_char, wait_ns: u64) {
         let mut bi: libc::thread_basic_info = unsafe { core::mem::zeroed() };
         let mut bn = libc::THREAD_BASIC_INFO_COUNT;
         // SAFETY: thread_info(2) into a local of the size given.
-        let kr = unsafe {
-            libc::thread_info(kport, libc::THREAD_BASIC_INFO as u32, (&raw mut bi).cast(), &raw mut bn)
-        };
+        let kr = unsafe { libc::thread_info(kport, libc::THREAD_BASIC_INFO as u32, (&raw mut bi).cast(), &raw mut bn) };
         if kr == mach2::kern_return::KERN_SUCCESS {
             diag!(
                 "ocerz: JITLOCK-OWNER-STATE[{}] run_state={}({}) suspend_count={} flags={} cpu_usage={} sleep_time={}\n",
@@ -2656,7 +2709,11 @@ pub(super) unsafe fn jl_dump(tag: *const c_char, wait_ns: u64) {
                 bi.sleep_time
             );
         } else {
-            diag!("ocerz: JITLOCK-OWNER-STATE[{}] thread_info failed kport={}\n", pid, Hx(u64::from(kport)));
+            diag!(
+                "ocerz: JITLOCK-OWNER-STATE[{}] thread_info failed kport={}\n",
+                pid,
+                Hx(u64::from(kport))
+            );
         }
     }
 }
@@ -2669,7 +2726,11 @@ pub(super) static G_JL_WAITING: AtomicI32 = AtomicI32::new(0);
 pub(super) fn jl_wait() {
     G_JL_WAITING.fetch_add(1, Relaxed);
     let log = jl_log();
-    let t0 = if log { crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) } else { 0 };
+    let t0 = if log {
+        crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW)
+    } else {
+        0
+    };
     if log {
         G_JL_WAITS.fetch_add(1, Relaxed);
     }
@@ -2680,7 +2741,10 @@ pub(super) fn jl_wait() {
             if s < 64 {
                 libc::sched_yield();
             } else {
-                let ts = libc::timespec { tv_sec: 0, tv_nsec: if s < 512 { 200_000 } else { 2_000_000 } };
+                let ts = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: if s < 512 { 200_000 } else { 2_000_000 },
+                };
                 libc::nanosleep(&raw const ts, core::ptr::null_mut());
             }
             if libc::pthread_mutex_trylock(JIT_LOCK.get()) == 0 {
@@ -2876,7 +2940,10 @@ pub(super) static G_DEP_PLAIN_OP: core::sync::atomic::AtomicPtr<X86Operand> =
 ///
 /// `m` valid.
 pub(super) unsafe fn rbp_local(m: *const X86Operand) -> i32 {
-    let on = cached!(bool, !env_set!(c"OCERZ_NO_RBP_PLAIN") && crate::mem::WINE_PROCESS.load(Relaxed) == 0);
+    let on = cached!(
+        bool,
+        !env_set!(c"OCERZ_NO_RBP_PLAIN") && crate::mem::WINE_PROCESS.load(Relaxed) == 0
+    );
     // SAFETY: per the contract.
     let m = unsafe { &*m };
     i32::from(on && u32::from(m.base) == crate::cpu::RBP && u32::from(m.index) == crate::cpu::REG_NONE && m.disp < 0)
@@ -3231,7 +3298,13 @@ pub(super) fn llh_uses(hreg: i32) -> i32 {
 /// As for llh_slot_ex.
 pub(super) unsafe fn low_hoist_reg(insn: *const X86Insn, op: *const X86Operand) -> i32 {
     // SAFETY: per the contract.
-    let k = unsafe { if u32::from((*op).index) == crate::cpu::REG_NONE { llh_slot(insn, op) } else { -1 } };
+    let k = unsafe {
+        if u32::from((*op).index) == crate::cpu::REG_NONE {
+            llh_slot(insn, op)
+        } else {
+            -1
+        }
+    };
     if k >= 0 { LLH_HREG[k as usize] } else { -1 }
 }
 
@@ -3245,7 +3318,11 @@ pub(super) unsafe fn llh_other(op: *const X86Operand, k: i32) -> u32 {
     // SAFETY: per the contract.
     unsafe {
         let greg = (&*G_LLH_GREG.get())[k as usize];
-        if i32::from((*op).base) == greg { u32::from((*op).index) } else { u32::from((*op).base) }
+        if i32::from((*op).base) == greg {
+            u32::from((*op).index)
+        } else {
+            u32::from((*op).base)
+        }
     }
 }
 
@@ -3263,7 +3340,11 @@ pub(super) fn hoist_signature() -> u64 {
         return 0;
     }
     let ai = G_MEM_HOIST_AUX_INDEX.load(Relaxed);
-    let scale = if ai >= 0 { (G_MEM_HOIST_AUX_SCALE.load(Relaxed) & 3) as u64 } else { 0 };
+    let scale = if ai >= 0 {
+        (G_MEM_HOIST_AUX_SCALE.load(Relaxed) & 3) as u64
+    } else {
+        0
+    };
     1 | ((g1 & 0xff) as u64) << 8
         | (((G_MEM_HOIST_GREG2.load(Relaxed) + 1) & 0xff) as u64) << 16
         | (((G_MEM_HOIST_GREG3.load(Relaxed) + 1) & 0xff) as u64) << 24
@@ -3722,8 +3803,8 @@ pub(super) unsafe fn jit_trace_one(insn: *const X86Insn) {
 #[inline(never)]
 pub(super) unsafe fn jit_perfstat_one(insn: *const X86Insn) {
     use crate::cpu::SEG_NONE;
-    use crate::decode::{OPK_IMM, OPK_REG};
     use crate::decode::{OP_CALL, OP_JMP, OP_MOVSXD, OP_POP, OP_PUSH, OP_RET, OP_TEST};
+    use crate::decode::{OPK_IMM, OPK_REG};
     PS_SLOW_INSNS.fetch_add(1, Relaxed);
     // SAFETY: per the contract.
     let i = unsafe { &*insn };
@@ -3742,11 +3823,18 @@ pub(super) unsafe fn jit_perfstat_one(insn: *const X86Insn) {
     if o == OP_PUSH || o == OP_POP {
         let fast = i.opsize == 8
             && u32::from(i.seg) == SEG_NONE
-            && (if k0 == OPK_REG { i.ops[0].high8 == 0 } else { k0 == OPK_IMM });
+            && (if k0 == OPK_REG {
+                i.ops[0].high8 == 0
+            } else {
+                k0 == OPK_IMM
+            });
         bump(if o == OP_PUSH { 0 } else { 1 }, fast);
     } else if o == OP_TEST || o == OP_MOVSXD {
         let s = i.ops[0].size;
-        bump(if o == OP_TEST { 2 } else { 3 }, (s == 4 || s == 8) && k0 == OPK_REG && i.ops[0].high8 == 0);
+        bump(
+            if o == OP_TEST { 2 } else { 3 },
+            (s == 4 || s == 8) && k0 == OPK_REG && i.ops[0].high8 == 0,
+        );
     } else if o == OP_CALL {
         bump(4, k0 == OPK_IMM);
     } else if o == OP_RET {
@@ -3896,7 +3984,10 @@ pub(super) unsafe fn jit_thr() -> *mut JitThr {
     // SAFETY: records are never freed; their fields are shared atomically.
     unsafe {
         while !t.is_null() {
-            if atomic_i32(&raw mut (*t).dead).compare_exchange(1, 0, SeqCst, Relaxed).is_ok() {
+            if atomic_i32(&raw mut (*t).dead)
+                .compare_exchange(1, 0, SeqCst, Relaxed)
+                .is_ok()
+            {
                 // a dead thread's, taken over: this thread has not asked
                 (*t).tso_checked = 0;
                 break;
@@ -4000,7 +4091,7 @@ pub unsafe extern "C" fn jit_exec_one(vm: *mut Vm, cpu: *mut Cpu, insn: *const X
 ///
 /// `vm`, `cpu` and `insn` valid.
 pub(super) unsafe fn jit_exec_one_local(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
-    use crate::decode::{OPK_IMM, OP_SYSCALL};
+    use crate::decode::{OP_SYSCALL, OPK_IMM};
     // SAFETY: per the contract.
     unsafe {
         let i = &*insn;
@@ -4067,7 +4158,13 @@ pub(super) unsafe extern "C" fn jit_exec_one_at(vm: *mut Vm, cpu: *mut Cpu, b: *
 ///
 /// `vm`, `cpu` and `b` valid; `idx..=last` instructions of the block.
 #[inline(never)]
-pub(super) unsafe extern "C" fn jit_exec_run_at(vm: *mut Vm, cpu: *mut Cpu, b: *const JitBlock, idx: u64, last: u64) -> i32 {
+pub(super) unsafe extern "C" fn jit_exec_run_at(
+    vm: *mut Vm,
+    cpu: *mut Cpu,
+    b: *const JitBlock,
+    idx: u64,
+    last: u64,
+) -> i32 {
     let mut idx = idx;
     loop {
         // SAFETY: per the contract.
@@ -4170,8 +4267,10 @@ pub(super) unsafe fn cache_lookup(jit: *mut Jit, rip: u64, mode32: i32) -> *mut 
         return b;
     }
     if env_set!(c"OCERZ_WILDLOG") && (rip >= 0x8000_0000_0000 || rip < 0x10000) {
-        const RN: [&str; 16] =
-            ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+        const RN: [&str; 16] = [
+            "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14",
+            "r15",
+        ];
         let mut h = [0u64; 8];
         // SAFETY: `h` holds 8.
         let n = unsafe { crate::vm::vm_riphist(h.as_mut_ptr(), 8) };
@@ -5363,7 +5462,13 @@ unsafe extern "C" fn exec_one_ret(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86In
 }
 
 /// jit_exec_one_at's body, given its caller's return address.
-unsafe extern "C" fn exec_one_at_ret(vm: *mut Vm, cpu: *mut Cpu, b: *const JitBlock, idx: u64, ret: *const c_void) -> i32 {
+unsafe extern "C" fn exec_one_at_ret(
+    vm: *mut Vm,
+    cpu: *mut Cpu,
+    b: *const JitBlock,
+    idx: u64,
+    ret: *const c_void,
+) -> i32 {
     // SAFETY: per jit_exec_one_at's contract.
     unsafe { jit_exec_one_parked(vm, cpu, blk_insn_full(b, idx as i32), ret) }
 }

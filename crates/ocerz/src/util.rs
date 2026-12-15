@@ -287,3 +287,22 @@ pub fn strtol0(s: &core::ffi::CStr) -> i64 {
     // SAFETY: `s` is NUL-terminated; no end pointer is asked for.
     unsafe { libc::strtol(s.as_ptr(), core::ptr::null_mut(), 0) }
 }
+
+/// `cbuf_set` on a raw `char` buffer of `n` bytes.
+///
+/// # Safety
+///
+/// `out` writable for `n` bytes.
+pub unsafe fn cbuf_set_raw(out: *mut core::ffi::c_char, n: usize, s: &[u8]) {
+    if out.is_null() || n == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    cbuf_set(unsafe { core::slice::from_raw_parts_mut(out, n) }, s);
+}
+
+/// strerror(3) as text.
+pub fn strerror_text(e: i32) -> String {
+    // SAFETY: strerror answers a NUL-terminated string that stays valid until the next call on this thread.
+    unsafe { cs(libc::strerror(e)) }.into_owned()
+}

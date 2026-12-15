@@ -499,7 +499,11 @@ pub fn afp_enable() {
     ocerz_log!(
         "cpu: NaN results come from {}\n",
         if afp {
-            if native { "the processor (FPCR.AH), set lazily and cleared for host code" } else { "the processor (FPCR.AH)" }
+            if native {
+                "the processor (FPCR.AH), set lazily and cleared for host code"
+            } else {
+                "the processor (FPCR.AH)"
+            }
         } else {
             "translated checks"
         }
@@ -547,7 +551,11 @@ thread_local! {
 fn hwtso_ask() -> i32 {
     let n = G_HWTSO_ASKS.fetch_add(1, Relaxed) + 1;
     if G_HWTSO_PRETEND.load(Relaxed) != 0 {
-        return if n == G_HWTSO_REFUSE_AT.load(Relaxed) { libc::KERN_FAILURE } else { libc::KERN_SUCCESS };
+        return if n == G_HWTSO_REFUSE_AT.load(Relaxed) {
+            libc::KERN_FAILURE
+        } else {
+            libc::KERN_SUCCESS
+        };
     }
     // SAFETY: written once by `hwtso_enable` on the main thread before any other thread asks.
     match unsafe { G_HWTSO_SET.read() } {
@@ -600,7 +608,11 @@ pub fn hwtso_enable() {
     } else {
         ocerz_log!(
             "hardware TSO: on{}\n",
-            if G_HWTSO_PRETEND.load(Relaxed) != 0 { " (pretended, OCERZ_PRETEND_HW_TSO: unsafe)" } else { "" }
+            if G_HWTSO_PRETEND.load(Relaxed) != 0 {
+                " (pretended, OCERZ_PRETEND_HW_TSO: unsafe)"
+            } else {
+                ""
+            }
         );
     }
 }
@@ -744,11 +756,19 @@ pub unsafe fn cpu_reset(cpu: *mut Cpu) {
 ///
 pub fn cpu_dump(cpu: &Cpu) {
     use core::fmt::Write;
-    const NAMES: [&str; 16] =
-        ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+    const NAMES: [&str; 16] = [
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+    ];
     let mut out = String::new();
     for i in (0..16).step_by(2) {
-        let _ = writeln!(out, "{:<4}={:016x}  {:<4}={:016x}", NAMES[i], cpu.gpr[i], NAMES[i + 1], cpu.gpr[i + 1]);
+        let _ = writeln!(
+            out,
+            "{:<4}={:016x}  {:<4}={:016x}",
+            NAMES[i],
+            cpu.gpr[i],
+            NAMES[i + 1],
+            cpu.gpr[i + 1]
+        );
     }
 
     for (i, &v) in cpu.gpr.iter().enumerate() {
@@ -780,7 +800,11 @@ pub fn cpu_dump(cpu: &Cpu) {
     if let Some(mp) = getenv(c"OCERZ_MSGPTR") {
         // SAFETY: strtoull(3) of a NUL-terminated string.
         let slot = unsafe { libc::strtoull(mp.as_ptr(), core::ptr::null_mut(), 0) };
-        let p = if slot != 0 && ocerz_addr_committed(slot) == 1 { ld(slot, 8) } else { 0 };
+        let p = if slot != 0 && ocerz_addr_committed(slot) == 1 {
+            ld(slot, 8)
+        } else {
+            0
+        };
         let _ = write!(out, "msgptr@{} -> {}", Hx(slot), Hx(p));
         if p != 0 && ocerz_addr_committed(p) == 1 {
             out.push_str(" \"");

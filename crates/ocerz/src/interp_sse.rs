@@ -35,17 +35,17 @@ use core::sync::atomic::{
 };
 
 use crate::cpu::Cpu;
+use crate::cpu::{AF, CF, OF, PF, SF, ZF};
 use crate::decode::X86Insn;
 use crate::decode::X86Operand;
-use crate::types::Vec128;
-use crate::vm::Vm;
-use crate::cpu::{AF, CF, OF, PF, SF, ZF};
 use crate::decode::*;
 use crate::flags::flag_assign;
 use crate::interp::STEP_OK;
 use crate::interp_common::{ea, read_op, read_op128, write_gpr, write_op, write_op128};
 use crate::mem::{ld, ocerz_st as st};
 use crate::types::EUNSUP;
+use crate::types::Vec128;
+use crate::vm::Vm;
 
 // TODO(port): C function-like macro `OP` at src/interp_sse.c:32
 
@@ -123,7 +123,11 @@ unsafe fn vec_write(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand, 
 unsafe fn src1_of(cpu: *mut Cpu, insn: *const X86Insn, d: *const X86Operand) -> XVec {
     // SAFETY: per the contract.
     unsafe {
-        let r = if u64::from((*insn).vex) & VEX_NDS != 0 { (*insn).vvvv } else { (*d).reg };
+        let r = if u64::from((*insn).vex) & VEX_NDS != 0 {
+            (*insn).vvvv
+        } else {
+            (*d).reg
+        };
         vec_of(*xmm(cpu, r))
     }
 }
@@ -217,7 +221,11 @@ fn cvt_f2i32(f: f32, trunc_mode: i32) -> i32 {
     if f.is_nan() || f >= 2_147_483_648.0 || f < -2_147_483_648.0 {
         return i32::MIN;
     }
-    if trunc_mode != 0 { f.trunc() as i32 } else { lrintf(f) as i32 }
+    if trunc_mode != 0 {
+        f.trunc() as i32
+    } else {
+        lrintf(f) as i32
+    }
 }
 
 /// Port of C `cvt_f2i64` (src/interp_sse.c:209).
@@ -233,7 +241,11 @@ fn cvt_d2i32(d: f64, trunc_mode: i32) -> i32 {
     if d.is_nan() || d >= 2_147_483_648.0 || d < -2_147_483_648.0 {
         return i32::MIN;
     }
-    if trunc_mode != 0 { d.trunc() as i32 } else { lrint(d) as i32 }
+    if trunc_mode != 0 {
+        d.trunc() as i32
+    } else {
+        lrint(d) as i32
+    }
 }
 
 /// Port of C `cvt_d2i64` (src/interp_sse.c:223).
@@ -283,7 +295,11 @@ unsafe fn do_moves(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let (dk, sk) = (u32::from(d.kind), u32::from(s.kind));
         let op = u32::from(i.op);
         if u64::from(i.vex) & VEX_NDS != 0 && dk == OPK_XMM {
-            let src = if sk == OPK_XMM { *xmm(cpu, s.reg) } else { Vec128 { lo: 0, hi: 0 } };
+            let src = if sk == OPK_XMM {
+                *xmm(cpu, s.reg)
+            } else {
+                Vec128 { lo: 0, hi: 0 }
+            };
             let mut r = *xmm(cpu, i.vvvv);
             match op {
                 OP_MOVSS => r.lo = (r.lo & !0xffff_ffff) | u64::from(src.lo as u32),
@@ -305,7 +321,10 @@ unsafe fn do_moves(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     let x = xmm(cpu, d.reg);
                     x.lo = (x.lo & !0xffff_ffff) | u64::from(v);
                 } else if dk == OPK_XMM {
-                    *xmm(cpu, d.reg) = Vec128 { lo: ld(ea(cpu, insn, s), 4) & 0xffff_ffff, hi: 0 };
+                    *xmm(cpu, d.reg) = Vec128 {
+                        lo: ld(ea(cpu, insn, s), 4) & 0xffff_ffff,
+                        hi: 0,
+                    };
                 } else {
                     st(ea(cpu, insn, d), 4, u64::from(xmm(cpu, s.reg).lo as u32));
                 }
@@ -314,7 +333,10 @@ unsafe fn do_moves(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 if dk == OPK_XMM && sk == OPK_XMM {
                     xmm(cpu, d.reg).lo = xmm(cpu, s.reg).lo;
                 } else if dk == OPK_XMM {
-                    *xmm(cpu, d.reg) = Vec128 { lo: ld(ea(cpu, insn, s), 8), hi: 0 };
+                    *xmm(cpu, d.reg) = Vec128 {
+                        lo: ld(ea(cpu, insn, s), 8),
+                        hi: 0,
+                    };
                 } else {
                     st(ea(cpu, insn, d), 8, xmm(cpu, s.reg).lo);
                 }
@@ -322,18 +344,30 @@ unsafe fn do_moves(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_MOVD => {
                 if dk == OPK_XMM {
                     let v = read_op(cpu, insn, s) as u32;
-                    *xmm(cpu, d.reg) = Vec128 { lo: u64::from(v), hi: 0 };
+                    *xmm(cpu, d.reg) = Vec128 {
+                        lo: u64::from(v),
+                        hi: 0,
+                    };
                 } else {
                     write_op(cpu, insn, d, u64::from(xmm(cpu, s.reg).lo as u32));
                 }
             }
             OP_MOVQX => {
                 if dk == OPK_XMM && sk == OPK_XMM {
-                    *xmm(cpu, d.reg) = Vec128 { lo: xmm(cpu, s.reg).lo, hi: 0 };
+                    *xmm(cpu, d.reg) = Vec128 {
+                        lo: xmm(cpu, s.reg).lo,
+                        hi: 0,
+                    };
                 } else if dk == OPK_XMM && sk == OPK_MEM {
-                    *xmm(cpu, d.reg) = Vec128 { lo: ld(ea(cpu, insn, s), 8), hi: 0 };
+                    *xmm(cpu, d.reg) = Vec128 {
+                        lo: ld(ea(cpu, insn, s), 8),
+                        hi: 0,
+                    };
                 } else if dk == OPK_XMM {
-                    *xmm(cpu, d.reg) = Vec128 { lo: read_op(cpu, insn, s), hi: 0 };
+                    *xmm(cpu, d.reg) = Vec128 {
+                        lo: read_op(cpu, insn, s),
+                        hi: 0,
+                    };
                 } else if dk == OPK_MEM {
                     st(ea(cpu, insn, d), 8, xmm(cpu, s.reg).lo);
                 } else {
@@ -369,11 +403,17 @@ unsafe fn do_moves(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_MOVSHDUP | OP_MOVSLDUP => {
                 let sv = vec_read(cpu, insn, s);
                 let o = usize::from(op == OP_MOVSHDUP);
-                let r = XVec { u32: [sv.u32[o], sv.u32[o], sv.u32[2 + o], sv.u32[2 + o]] };
+                let r = XVec {
+                    u32: [sv.u32[o], sv.u32[o], sv.u32[2 + o], sv.u32[2 + o]],
+                };
                 vec_write(cpu, insn, d, r);
             }
             OP_MOVDDUP => {
-                let lo = if sk == OPK_XMM { xmm(cpu, s.reg).lo } else { ld(ea(cpu, insn, s), 8) };
+                let lo = if sk == OPK_XMM {
+                    xmm(cpu, s.reg).lo
+                } else {
+                    ld(ea(cpu, insn, s), 8)
+                };
                 vec_write(cpu, insn, d, XVec { u64: [lo, lo] });
             }
             _ => return EUNSUP,
@@ -427,7 +467,8 @@ unsafe fn do_fp_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let b = vec_read(cpu, insn, s);
         let mut r = a;
         let (af, bf, ad, bd) = (a.f, b.f, a.d, b.d);
-        let mut pf = |n: usize, f: fn(f32, f32) -> f32| (0..n).for_each(|k| r.f[k] = fixnan_f(af[k], bf[k], f(af[k], bf[k])));
+        let mut pf =
+            |n: usize, f: fn(f32, f32) -> f32| (0..n).for_each(|k| r.f[k] = fixnan_f(af[k], bf[k], f(af[k], bf[k])));
         match u32::from(i.op) {
             OP_ADDPS => pf(4, |x, y| x + y),
             OP_SUBPS => pf(4, |x, y| x - y),
@@ -439,7 +480,8 @@ unsafe fn do_fp_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_DIVSS => pf(1, |x, y| x / y),
             _ => {}
         }
-        let mut pd = |n: usize, f: fn(f64, f64) -> f64| (0..n).for_each(|k| r.d[k] = fixnan_d(ad[k], bd[k], f(ad[k], bd[k])));
+        let mut pd =
+            |n: usize, f: fn(f64, f64) -> f64| (0..n).for_each(|k| r.d[k] = fixnan_d(ad[k], bd[k], f(ad[k], bd[k])));
         match u32::from(i.op) {
             OP_ADDPD => pd(2, |x, y| x + y),
             OP_SUBPD => pd(2, |x, y| x - y),
@@ -467,7 +509,10 @@ unsafe fn do_fp_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_HADDPD | OP_HSUBPD => {
                 let add = u32::from(i.op) == OP_HADDPD;
                 let h = |x: f64, y: f64| if add { x + y } else { x - y };
-                r.d = [fixnan_d(ad[0], ad[1], h(ad[0], ad[1])), fixnan_d(bd[0], bd[1], h(bd[0], bd[1]))];
+                r.d = [
+                    fixnan_d(ad[0], ad[1], h(ad[0], ad[1])),
+                    fixnan_d(bd[0], bd[1], h(bd[0], bd[1])),
+                ];
             }
             OP_ADDSUBPS => {
                 for k in 0..4 {
@@ -521,7 +566,10 @@ unsafe fn do_logic(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_XORPS | OP_PXOR => |x, y| x ^ y,
             _ => return EUNSUP,
         };
-        *xmm(cpu, d.reg) = Vec128 { lo: f(a.lo, b.lo), hi: f(a.hi, b.hi) };
+        *xmm(cpu, d.reg) = Vec128 {
+            lo: f(a.lo, b.lo),
+            hi: f(a.hi, b.hi),
+        };
     }
     OK
 }
@@ -639,19 +687,31 @@ unsafe fn do_convert(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_CVTSI2SD => {
                 let g = read_op(cpu, insn, s);
-                let dv = if s.size == 8 { g as i64 as f64 } else { f64::from(g as i32) };
+                let dv = if s.size == 8 {
+                    g as i64 as f64
+                } else {
+                    f64::from(g as i32)
+                };
                 xmm(cpu, d.reg).lo = d2bits(dv);
             }
             OP_CVTSS2SI | OP_CVTTSS2SI => {
                 let b = vec_read(cpu, insn, s);
                 let t = i32::from(op == OP_CVTTSS2SI);
-                let v = if d.size == 8 { cvt_f2i64(b.f[0], t) as u64 } else { u64::from(cvt_f2i32(b.f[0], t) as u32) };
+                let v = if d.size == 8 {
+                    cvt_f2i64(b.f[0], t) as u64
+                } else {
+                    u64::from(cvt_f2i32(b.f[0], t) as u32)
+                };
                 write_op(cpu, insn, d, v);
             }
             OP_CVTSD2SI | OP_CVTTSD2SI => {
                 let b = vec_read(cpu, insn, s);
                 let t = i32::from(op == OP_CVTTSD2SI);
-                let v = if d.size == 8 { cvt_d2i64(b.d[0], t) as u64 } else { u64::from(cvt_d2i32(b.d[0], t) as u32) };
+                let v = if d.size == 8 {
+                    cvt_d2i64(b.d[0], t) as u64
+                } else {
+                    u64::from(cvt_d2i32(b.d[0], t) as u32)
+                };
                 write_op(cpu, insn, d, v);
             }
             OP_CVTSS2SD => {
@@ -665,29 +725,47 @@ unsafe fn do_convert(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_CVTPS2PD => {
                 let b = vec_read(cpu, insn, s);
-                *xmm(cpu, d.reg) = XVec { d: [f64::from(b.f[0]), f64::from(b.f[1])] }.q;
+                *xmm(cpu, d.reg) = XVec {
+                    d: [f64::from(b.f[0]), f64::from(b.f[1])],
+                }
+                .q;
             }
             OP_CVTPD2PS => {
                 let b = vec_read(cpu, insn, s);
-                *xmm(cpu, d.reg) = XVec { f: [b.d[0] as f32, b.d[1] as f32, 0.0, 0.0] }.q;
+                *xmm(cpu, d.reg) = XVec {
+                    f: [b.d[0] as f32, b.d[1] as f32, 0.0, 0.0],
+                }
+                .q;
             }
             OP_CVTDQ2PS => {
                 let b = vec_read(cpu, insn, s);
-                *xmm(cpu, d.reg) = XVec { f: b.i32.map(|v| v as f32) }.q;
+                *xmm(cpu, d.reg) = XVec {
+                    f: b.i32.map(|v| v as f32),
+                }
+                .q;
             }
             OP_CVTPS2DQ | OP_CVTTPS2DQ => {
                 let b = vec_read(cpu, insn, s);
                 let t = i32::from(op == OP_CVTTPS2DQ);
-                *xmm(cpu, d.reg) = XVec { i32: b.f.map(|f| cvt_f2i32(f, t)) }.q;
+                *xmm(cpu, d.reg) = XVec {
+                    i32: b.f.map(|f| cvt_f2i32(f, t)),
+                }
+                .q;
             }
             OP_CVTDQ2PD => {
                 let b = vec_read(cpu, insn, s);
-                *xmm(cpu, d.reg) = XVec { d: [f64::from(b.i32[0]), f64::from(b.i32[1])] }.q;
+                *xmm(cpu, d.reg) = XVec {
+                    d: [f64::from(b.i32[0]), f64::from(b.i32[1])],
+                }
+                .q;
             }
             OP_CVTPD2DQ | OP_CVTTPD2DQ => {
                 let b = vec_read(cpu, insn, s);
                 let t = i32::from(op == OP_CVTTPD2DQ);
-                *xmm(cpu, d.reg) = XVec { i32: [cvt_d2i32(b.d[0], t), cvt_d2i32(b.d[1], t), 0, 0] }.q;
+                *xmm(cpu, d.reg) = XVec {
+                    i32: [cvt_d2i32(b.d[0], t), cvt_d2i32(b.d[1], t), 0, 0],
+                }
+                .q;
             }
             _ => return EUNSUP,
         }
@@ -733,8 +811,18 @@ unsafe fn do_int_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_PMULLD => (0..4).for_each(|k| r.u32[k] = ai32[k].wrapping_mul(bi32[k]) as u32),
             OP_PMULHW => (0..8).for_each(|k| r.i16[k] = ((i32::from(ai16[k]) * i32::from(bi16[k])) >> 16) as i16),
             OP_PMULHUW => (0..8).for_each(|k| r.u16[k] = ((u32::from(au16[k]) * u32::from(bu16[k])) >> 16) as u16),
-            OP_PMULUDQ => r.u64 = [u64::from(au32[0]) * u64::from(bu32[0]), u64::from(au32[2]) * u64::from(bu32[2])],
-            OP_PMULDQ => r.i64 = [i64::from(ai32[0]) * i64::from(bi32[0]), i64::from(ai32[2]) * i64::from(bi32[2])],
+            OP_PMULUDQ => {
+                r.u64 = [
+                    u64::from(au32[0]) * u64::from(bu32[0]),
+                    u64::from(au32[2]) * u64::from(bu32[2]),
+                ]
+            }
+            OP_PMULDQ => {
+                r.i64 = [
+                    i64::from(ai32[0]) * i64::from(bi32[0]),
+                    i64::from(ai32[2]) * i64::from(bi32[2]),
+                ]
+            }
             OP_PMADDWD => (0..4).for_each(|k| {
                 r.i32[k] = (i32::from(ai16[2 * k]) * i32::from(bi16[2 * k]))
                     .wrapping_add(i32::from(ai16[2 * k + 1]) * i32::from(bi16[2 * k + 1]));
@@ -784,21 +872,54 @@ unsafe fn do_int_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_PHADDSW | OP_PHSUBSW => {
                 let sub = u32::from(i.op) == OP_PHSUBSW;
-                let h = |x: i16, y: i16| sat_s16(if sub { i32::from(x) - i32::from(y) } else { i32::from(x) + i32::from(y) });
+                let h = |x: i16, y: i16| {
+                    sat_s16(if sub {
+                        i32::from(x) - i32::from(y)
+                    } else {
+                        i32::from(x) + i32::from(y)
+                    })
+                };
                 for k in 0..4 {
                     r.i16[k] = h(ai16[2 * k], ai16[2 * k + 1]);
                     r.i16[k + 4] = h(bi16[2 * k], bi16[2 * k + 1]);
                 }
             }
-            OP_PSIGNB => (0..16).for_each(|k| r.i8[k] = if bi8[k] < 0 { ai8[k].wrapping_neg() } else if bi8[k] == 0 { 0 } else { ai8[k] }),
-            OP_PSIGNW => (0..8).for_each(|k| r.i16[k] = if bi16[k] < 0 { ai16[k].wrapping_neg() } else if bi16[k] == 0 { 0 } else { ai16[k] }),
-            OP_PSIGND => (0..4).for_each(|k| r.i32[k] = if bi32[k] < 0 { ai32[k].wrapping_neg() } else if bi32[k] == 0 { 0 } else { ai32[k] }),
+            OP_PSIGNB => (0..16).for_each(|k| {
+                r.i8[k] = if bi8[k] < 0 {
+                    ai8[k].wrapping_neg()
+                } else if bi8[k] == 0 {
+                    0
+                } else {
+                    ai8[k]
+                }
+            }),
+            OP_PSIGNW => (0..8).for_each(|k| {
+                r.i16[k] = if bi16[k] < 0 {
+                    ai16[k].wrapping_neg()
+                } else if bi16[k] == 0 {
+                    0
+                } else {
+                    ai16[k]
+                }
+            }),
+            OP_PSIGND => (0..4).for_each(|k| {
+                r.i32[k] = if bi32[k] < 0 {
+                    ai32[k].wrapping_neg()
+                } else if bi32[k] == 0 {
+                    0
+                } else {
+                    ai32[k]
+                }
+            }),
             OP_PMADDUBSW => (0..8).for_each(|k| {
                 r.i16[k] = sat_s16(
-                    i32::from(au8[2 * k]) * i32::from(bi8[2 * k]) + i32::from(au8[2 * k + 1]) * i32::from(bi8[2 * k + 1]),
+                    i32::from(au8[2 * k]) * i32::from(bi8[2 * k])
+                        + i32::from(au8[2 * k + 1]) * i32::from(bi8[2 * k + 1]),
                 );
             }),
-            OP_PMULHRSW => (0..8).for_each(|k| r.i16[k] = ((((i32::from(ai16[k]) * i32::from(bi16[k])) >> 14) + 1) >> 1) as i16),
+            OP_PMULHRSW => {
+                (0..8).for_each(|k| r.i16[k] = ((((i32::from(ai16[k]) * i32::from(bi16[k])) >> 14) + 1) >> 1) as i16)
+            }
             _ => return EUNSUP,
         }
         *xmm(cpu, d.reg) = r.q;
@@ -866,7 +987,11 @@ unsafe fn do_pack_shuffle(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_PSHUFB => (0..16).for_each(|k| {
                 let ctl = b.u8[k];
-                r.u8[k] = if ctl & 0x80 != 0 { 0 } else { a.u8[usize::from(ctl & 15)] };
+                r.u8[k] = if ctl & 0x80 != 0 {
+                    0
+                } else {
+                    a.u8[usize::from(ctl & 15)]
+                };
             }),
             OP_PALIGNR => {
                 let imm = (i.ops[2].imm & 0xff) as usize;
@@ -914,7 +1039,11 @@ unsafe fn do_shift(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     unsafe {
         let i = &*insn;
         let d = &i.ops[0];
-        let a = if u64::from(i.vex) & VEX_NDD != 0 { vec_read(cpu, insn, &i.ops[2]) } else { src1_of(cpu, insn, d) };
+        let a = if u64::from(i.vex) & VEX_NDD != 0 {
+            vec_read(cpu, insn, &i.ops[2])
+        } else {
+            src1_of(cpu, insn, d)
+        };
         let mut r = a;
         let c = shift_count(cpu, insn);
         match u32::from(i.op) {
@@ -961,7 +1090,11 @@ unsafe fn do_insert_extract(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
         };
         let elem = |size: i32| {
-            if u32::from(s.kind) == OPK_MEM { ld(ea(cpu, insn, s), size) } else { read_op(cpu, insn, s) }
+            if u32::from(s.kind) == OPK_MEM {
+                ld(ea(cpu, insn, s), size)
+            } else {
+                read_op(cpu, insn, s)
+            }
         };
         match op {
             OP_PEXTRB => extract(u64::from(vec_of(*xmm(cpu, s.reg)).u8[imm & 15]), 1, 4),
@@ -1028,7 +1161,9 @@ unsafe fn str_elem(v: *const XVec, i: i32, words: i32, sgn: i32, out: *mut i32) 
 unsafe fn str_implicit_len(v: *const XVec, n: i32, words: i32, sgn: i32) -> i32 {
     let mut e = 0;
     // SAFETY: per the contract.
-    (0..n).find(|&i| unsafe { str_elem(v, i, words, sgn, &raw mut e) } != 0).unwrap_or(n)
+    (0..n)
+        .find(|&i| unsafe { str_elem(v, i, words, sgn, &raw mut e) } != 0)
+        .unwrap_or(n)
 }
 
 /// Port of C `do_pcmpstr` (src/interp_sse.c:1196): pcmpestri/pcmpistri/pcmpestrm/pcmpistrm.
@@ -1169,7 +1304,9 @@ unsafe fn do_sse41_misc(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 let soff = (imm & 3) * 4;
                 let doff = ((imm >> 2) & 1) * 4;
                 for k in 0..8 {
-                    let sum: u32 = (0..4).map(|m| u32::from(a.u8[doff + k + m].abs_diff(b.u8[soff + m]))).sum();
+                    let sum: u32 = (0..4)
+                        .map(|m| u32::from(a.u8[doff + k + m].abs_diff(b.u8[soff + m])))
+                        .sum();
                     r.u16[k] = sum as u16;
                 }
             }
@@ -1227,16 +1364,30 @@ unsafe fn do_ptest_blend(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let imm = i.ops[2].imm as u32;
         let a = src1_of(cpu, insn, d);
         let b = vec_read(cpu, insn, s);
-        let mreg = if u64::from(i.vex) & VEX_IS4 != 0 { i.ops[2].reg } else { 0 };
+        let mreg = if u64::from(i.vex) & VEX_IS4 != 0 {
+            i.ops[2].reg
+        } else {
+            0
+        };
         let m = vec_of(*xmm(cpu, mreg));
         let mut r = a;
         match op {
-            OP_PBLENDW => (0..8).filter(|k| imm & 0xff & (1 << k) != 0).for_each(|k| r.u16[k] = b.u16[k]),
-            OP_BLENDPS => (0..4).filter(|k| imm & 0x0f & (1 << k) != 0).for_each(|k| r.u32[k] = b.u32[k]),
-            OP_BLENDPD => (0..2).filter(|k| imm & 0x03 & (1 << k) != 0).for_each(|k| r.u64[k] = b.u64[k]),
+            OP_PBLENDW => (0..8)
+                .filter(|k| imm & 0xff & (1 << k) != 0)
+                .for_each(|k| r.u16[k] = b.u16[k]),
+            OP_BLENDPS => (0..4)
+                .filter(|k| imm & 0x0f & (1 << k) != 0)
+                .for_each(|k| r.u32[k] = b.u32[k]),
+            OP_BLENDPD => (0..2)
+                .filter(|k| imm & 0x03 & (1 << k) != 0)
+                .for_each(|k| r.u64[k] = b.u64[k]),
             OP_PBLENDVB => (0..16).filter(|&k| m.u8[k] & 0x80 != 0).for_each(|k| r.u8[k] = b.u8[k]),
-            OP_BLENDVPS => (0..4).filter(|&k| m.u32[k] & 0x8000_0000 != 0).for_each(|k| r.u32[k] = b.u32[k]),
-            OP_BLENDVPD => (0..2).filter(|&k| m.u64[k] >> 63 != 0).for_each(|k| r.u64[k] = b.u64[k]),
+            OP_BLENDVPS => (0..4)
+                .filter(|&k| m.u32[k] & 0x8000_0000 != 0)
+                .for_each(|k| r.u32[k] = b.u32[k]),
+            OP_BLENDVPD => (0..2)
+                .filter(|&k| m.u64[k] >> 63 != 0)
+                .for_each(|k| r.u64[k] = b.u64[k]),
             _ => return EUNSUP,
         }
         *xmm(cpu, d.reg) = r.q;
@@ -1263,7 +1414,10 @@ unsafe fn do_pmovx(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let b = if u32::from(s.kind) == OPK_XMM {
             vec_of(*xmm(cpu, s.reg))
         } else {
-            vec_of(Vec128 { lo: ld(ea(cpu, insn, s), srcw), hi: 0 })
+            vec_of(Vec128 {
+                lo: ld(ea(cpu, insn, s), srcw),
+                hi: 0,
+            })
         };
         let mut r = XVec::default();
         match op {
@@ -1299,8 +1453,12 @@ unsafe fn do_round(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let imm = (i.ops[2].imm & 0xff) as i32;
         let b = vec_read(cpu, insn, &i.ops[1]);
         let r = match u32::from(i.op) {
-            OP_ROUNDPS => XVec { f: b.f.map(|f| round_imm_f(f, imm)) },
-            OP_ROUNDPD => XVec { d: b.d.map(|v| round_imm_d(v, imm)) },
+            OP_ROUNDPS => XVec {
+                f: b.f.map(|f| round_imm_f(f, imm)),
+            },
+            OP_ROUNDPD => XVec {
+                d: b.d.map(|v| round_imm_d(v, imm)),
+            },
             OP_ROUNDSS => {
                 let mut a = src1_of(cpu, insn, d);
                 a.f[0] = round_imm_f(b.f[0], imm);
@@ -1320,53 +1478,45 @@ unsafe fn do_round(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
 
 /// C `static const uint8_t[256] aes_sbox` (src/interp_sse.c:1533).
 const AES_SBOX: [u8; 256] = [
-    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
-    0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
-    0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
-    0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
-    0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
-    0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
-    0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
-    0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
-    0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
-    0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
-    0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
-    0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
-    0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
-    0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
-    0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
-    0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76, 0xca, 0x82, 0xc9,
+    0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0, 0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f,
+    0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15, 0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07,
+    0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75, 0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3,
+    0x29, 0xe3, 0x2f, 0x84, 0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58,
+    0xcf, 0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8, 0x51, 0xa3,
+    0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2, 0xcd, 0x0c, 0x13, 0xec, 0x5f,
+    0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73, 0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88,
+    0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb, 0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac,
+    0x62, 0x91, 0x95, 0xe4, 0x79, 0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a,
+    0xae, 0x08, 0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a, 0x70,
+    0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e, 0xe1, 0xf8, 0x98, 0x11,
+    0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf, 0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42,
+    0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
 ];
 
 /// C `static const uint8_t[256] aes_isbox` (src/interp_sse.c:1552).
 const AES_ISBOX: [u8; 256] = [
-    0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40, 0xa3, 0x9e, 0x81, 0xf3, 0xd7, 0xfb,
-    0x7c, 0xe3, 0x39, 0x82, 0x9b, 0x2f, 0xff, 0x87, 0x34, 0x8e, 0x43, 0x44, 0xc4, 0xde, 0xe9, 0xcb,
-    0x54, 0x7b, 0x94, 0x32, 0xa6, 0xc2, 0x23, 0x3d, 0xee, 0x4c, 0x95, 0x0b, 0x42, 0xfa, 0xc3, 0x4e,
-    0x08, 0x2e, 0xa1, 0x66, 0x28, 0xd9, 0x24, 0xb2, 0x76, 0x5b, 0xa2, 0x49, 0x6d, 0x8b, 0xd1, 0x25,
-    0x72, 0xf8, 0xf6, 0x64, 0x86, 0x68, 0x98, 0x16, 0xd4, 0xa4, 0x5c, 0xcc, 0x5d, 0x65, 0xb6, 0x92,
-    0x6c, 0x70, 0x48, 0x50, 0xfd, 0xed, 0xb9, 0xda, 0x5e, 0x15, 0x46, 0x57, 0xa7, 0x8d, 0x9d, 0x84,
-    0x90, 0xd8, 0xab, 0x00, 0x8c, 0xbc, 0xd3, 0x0a, 0xf7, 0xe4, 0x58, 0x05, 0xb8, 0xb3, 0x45, 0x06,
-    0xd0, 0x2c, 0x1e, 0x8f, 0xca, 0x3f, 0x0f, 0x02, 0xc1, 0xaf, 0xbd, 0x03, 0x01, 0x13, 0x8a, 0x6b,
-    0x3a, 0x91, 0x11, 0x41, 0x4f, 0x67, 0xdc, 0xea, 0x97, 0xf2, 0xcf, 0xce, 0xf0, 0xb4, 0xe6, 0x73,
-    0x96, 0xac, 0x74, 0x22, 0xe7, 0xad, 0x35, 0x85, 0xe2, 0xf9, 0x37, 0xe8, 0x1c, 0x75, 0xdf, 0x6e,
-    0x47, 0xf1, 0x1a, 0x71, 0x1d, 0x29, 0xc5, 0x89, 0x6f, 0xb7, 0x62, 0x0e, 0xaa, 0x18, 0xbe, 0x1b,
-    0xfc, 0x56, 0x3e, 0x4b, 0xc6, 0xd2, 0x79, 0x20, 0x9a, 0xdb, 0xc0, 0xfe, 0x78, 0xcd, 0x5a, 0xf4,
-    0x1f, 0xdd, 0xa8, 0x33, 0x88, 0x07, 0xc7, 0x31, 0xb1, 0x12, 0x10, 0x59, 0x27, 0x80, 0xec, 0x5f,
-    0x60, 0x51, 0x7f, 0xa9, 0x19, 0xb5, 0x4a, 0x0d, 0x2d, 0xe5, 0x7a, 0x9f, 0x93, 0xc9, 0x9c, 0xef,
-    0xa0, 0xe0, 0x3b, 0x4d, 0xae, 0x2a, 0xf5, 0xb0, 0xc8, 0xeb, 0xbb, 0x3c, 0x83, 0x53, 0x99, 0x61,
-    0x17, 0x2b, 0x04, 0x7e, 0xba, 0x77, 0xd6, 0x26, 0xe1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0c, 0x7d,
+    0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40, 0xa3, 0x9e, 0x81, 0xf3, 0xd7, 0xfb, 0x7c, 0xe3, 0x39,
+    0x82, 0x9b, 0x2f, 0xff, 0x87, 0x34, 0x8e, 0x43, 0x44, 0xc4, 0xde, 0xe9, 0xcb, 0x54, 0x7b, 0x94, 0x32, 0xa6, 0xc2,
+    0x23, 0x3d, 0xee, 0x4c, 0x95, 0x0b, 0x42, 0xfa, 0xc3, 0x4e, 0x08, 0x2e, 0xa1, 0x66, 0x28, 0xd9, 0x24, 0xb2, 0x76,
+    0x5b, 0xa2, 0x49, 0x6d, 0x8b, 0xd1, 0x25, 0x72, 0xf8, 0xf6, 0x64, 0x86, 0x68, 0x98, 0x16, 0xd4, 0xa4, 0x5c, 0xcc,
+    0x5d, 0x65, 0xb6, 0x92, 0x6c, 0x70, 0x48, 0x50, 0xfd, 0xed, 0xb9, 0xda, 0x5e, 0x15, 0x46, 0x57, 0xa7, 0x8d, 0x9d,
+    0x84, 0x90, 0xd8, 0xab, 0x00, 0x8c, 0xbc, 0xd3, 0x0a, 0xf7, 0xe4, 0x58, 0x05, 0xb8, 0xb3, 0x45, 0x06, 0xd0, 0x2c,
+    0x1e, 0x8f, 0xca, 0x3f, 0x0f, 0x02, 0xc1, 0xaf, 0xbd, 0x03, 0x01, 0x13, 0x8a, 0x6b, 0x3a, 0x91, 0x11, 0x41, 0x4f,
+    0x67, 0xdc, 0xea, 0x97, 0xf2, 0xcf, 0xce, 0xf0, 0xb4, 0xe6, 0x73, 0x96, 0xac, 0x74, 0x22, 0xe7, 0xad, 0x35, 0x85,
+    0xe2, 0xf9, 0x37, 0xe8, 0x1c, 0x75, 0xdf, 0x6e, 0x47, 0xf1, 0x1a, 0x71, 0x1d, 0x29, 0xc5, 0x89, 0x6f, 0xb7, 0x62,
+    0x0e, 0xaa, 0x18, 0xbe, 0x1b, 0xfc, 0x56, 0x3e, 0x4b, 0xc6, 0xd2, 0x79, 0x20, 0x9a, 0xdb, 0xc0, 0xfe, 0x78, 0xcd,
+    0x5a, 0xf4, 0x1f, 0xdd, 0xa8, 0x33, 0x88, 0x07, 0xc7, 0x31, 0xb1, 0x12, 0x10, 0x59, 0x27, 0x80, 0xec, 0x5f, 0x60,
+    0x51, 0x7f, 0xa9, 0x19, 0xb5, 0x4a, 0x0d, 0x2d, 0xe5, 0x7a, 0x9f, 0x93, 0xc9, 0x9c, 0xef, 0xa0, 0xe0, 0x3b, 0x4d,
+    0xae, 0x2a, 0xf5, 0xb0, 0xc8, 0xeb, 0xbb, 0x3c, 0x83, 0x53, 0x99, 0x61, 0x17, 0x2b, 0x04, 0x7e, 0xba, 0x77, 0xd6,
+    0x26, 0xe1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0c, 0x7d,
 ];
 
 /// C `static const uint8_t[16] aes_shift_fwd` (src/interp_sse.c:1571).
-const AES_SHIFT_FWD: [u8; 16] = [
-    0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11,
-];
+const AES_SHIFT_FWD: [u8; 16] = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11];
 
 /// C `static const uint8_t[16] aes_shift_inv` (src/interp_sse.c:1572).
-const AES_SHIFT_INV: [u8; 16] = [
-    0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3,
-];
+const AES_SHIFT_INV: [u8; 16] = [0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3];
 
 /// Port of C `aes_xtime` (src/interp_sse.c:1574).
 fn aes_xtime(a: u8) -> u8 {
@@ -1393,7 +1543,11 @@ fn aes_gmul(mut a: u8, mut b: u8) -> u8 {
 /// `box_` 256 bytes.
 unsafe fn aes_subbytes(s: XVec, box_: *const u8) -> XVec {
     // SAFETY: per the contract; every view of the union is plain data.
-    unsafe { XVec { u8: s.u8.map(|b| *box_.add(usize::from(b))) } }
+    unsafe {
+        XVec {
+            u8: s.u8.map(|b| *box_.add(usize::from(b))),
+        }
+    }
 }
 
 /// Port of C `aes_shiftrows` (src/interp_sse.c:1599).
@@ -1403,7 +1557,11 @@ unsafe fn aes_subbytes(s: XVec, box_: *const u8) -> XVec {
 /// `perm` 16 bytes below 16.
 unsafe fn aes_shiftrows(s: XVec, perm: *const u8) -> XVec {
     // SAFETY: per the contract; every view of the union is plain data.
-    unsafe { XVec { u8: core::array::from_fn(|k| s.u8[usize::from(*perm.add(k))]) } }
+    unsafe {
+        XVec {
+            u8: core::array::from_fn(|k| s.u8[usize::from(*perm.add(k))]),
+        }
+    }
 }
 
 /// Port of C `aes_mixcolumns` (src/interp_sse.c:1607).
@@ -1452,7 +1610,10 @@ unsafe fn do_aes(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 } else if op == OP_AESDEC {
                     t = aes_invmixcolumns(t);
                 }
-                t.q = Vec128 { lo: t.q.lo ^ k.q.lo, hi: t.q.hi ^ k.q.hi };
+                t.q = Vec128 {
+                    lo: t.q.lo ^ k.q.lo,
+                    hi: t.q.hi ^ k.q.hi,
+                };
                 t
             }
             OP_AESIMC => aes_invmixcolumns(vec_read(cpu, insn, &i.ops[1])),
@@ -1461,7 +1622,9 @@ unsafe fn do_aes(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 let rcon = (i.ops[2].imm & 0xff) as u32;
                 let s1 = aes_subword(b.u32[1]);
                 let s3 = aes_subword(b.u32[3]);
-                XVec { u32: [s1, aes_rotr8(s1) ^ rcon, s3, aes_rotr8(s3) ^ rcon] }
+                XVec {
+                    u32: [s1, aes_rotr8(s1) ^ rcon, s3, aes_rotr8(s3) ^ rcon],
+                }
             }
             _ => return EUNSUP,
         };
@@ -1516,18 +1679,17 @@ unsafe fn sse_exec(_vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 write_op(cpu, insn, &i.ops[0], read_op(cpu, insn, &i.ops[1]));
                 OK
             }
-            OP_ADDPS | OP_ADDPD | OP_ADDSS | OP_ADDSD | OP_HADDPS | OP_HADDPD | OP_HSUBPS | OP_HSUBPD
-            | OP_ADDSUBPS | OP_ADDSUBPD | OP_SUBPS | OP_SUBPD | OP_SUBSS | OP_SUBSD | OP_MULPS | OP_MULPD
-            | OP_MULSS | OP_MULSD | OP_DIVPS | OP_DIVPD | OP_DIVSS | OP_DIVSD | OP_MINPS | OP_MINPD | OP_MINSS
-            | OP_MINSD | OP_MAXPS | OP_MAXPD | OP_MAXSS | OP_MAXSD | OP_SQRTPS | OP_SQRTPD | OP_SQRTSS
-            | OP_SQRTSD | OP_RSQRTPS | OP_RSQRTSS | OP_RCPPS | OP_RCPSS => do_fp_arith(cpu, insn),
-            OP_ANDPS | OP_ANDNPS | OP_ORPS | OP_XORPS | OP_PAND | OP_PANDN | OP_POR | OP_PXOR => {
-                do_logic(cpu, insn)
-            }
+            OP_ADDPS | OP_ADDPD | OP_ADDSS | OP_ADDSD | OP_HADDPS | OP_HADDPD | OP_HSUBPS | OP_HSUBPD | OP_ADDSUBPS
+            | OP_ADDSUBPD | OP_SUBPS | OP_SUBPD | OP_SUBSS | OP_SUBSD | OP_MULPS | OP_MULPD | OP_MULSS | OP_MULSD
+            | OP_DIVPS | OP_DIVPD | OP_DIVSS | OP_DIVSD | OP_MINPS | OP_MINPD | OP_MINSS | OP_MINSD | OP_MAXPS
+            | OP_MAXPD | OP_MAXSS | OP_MAXSD | OP_SQRTPS | OP_SQRTPD | OP_SQRTSS | OP_SQRTSD | OP_RSQRTPS
+            | OP_RSQRTSS | OP_RCPPS | OP_RCPSS => do_fp_arith(cpu, insn),
+            OP_ANDPS | OP_ANDNPS | OP_ORPS | OP_XORPS | OP_PAND | OP_PANDN | OP_POR | OP_PXOR => do_logic(cpu, insn),
             OP_CMPPS | OP_CMPPD | OP_CMPSS | OP_CMPSDX => do_cmpfp(cpu, insn),
             OP_COMISS | OP_COMISD | OP_UCOMISS | OP_UCOMISD => do_comis(cpu, insn),
-            OP_PCMPEQB | OP_PCMPEQW | OP_PCMPEQD | OP_PCMPEQQ | OP_PCMPGTB | OP_PCMPGTW | OP_PCMPGTD
-            | OP_PCMPGTQ => do_pcmp(cpu, insn),
+            OP_PCMPEQB | OP_PCMPEQW | OP_PCMPEQD | OP_PCMPEQQ | OP_PCMPGTB | OP_PCMPGTW | OP_PCMPGTD | OP_PCMPGTQ => {
+                do_pcmp(cpu, insn)
+            }
             OP_CVTSI2SS | OP_CVTSI2SD | OP_CVTSS2SI | OP_CVTSD2SI | OP_CVTTSS2SI | OP_CVTTSD2SI | OP_CVTSS2SD
             | OP_CVTSD2SS | OP_CVTPS2PD | OP_CVTPD2PS | OP_CVTDQ2PS | OP_CVTPS2DQ | OP_CVTTPS2DQ | OP_CVTDQ2PD
             | OP_CVTPD2DQ | OP_CVTTPD2DQ => do_convert(cpu, insn),
@@ -1539,9 +1701,9 @@ unsafe fn sse_exec(_vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             | OP_PHADDW | OP_PHADDD | OP_PHADDSW | OP_PHSUBW | OP_PHSUBD | OP_PHSUBSW | OP_PSIGNB | OP_PSIGNW
             | OP_PSIGND | OP_PMADDUBSW | OP_PMULHRSW => do_int_arith(cpu, insn),
             OP_PACKSSWB | OP_PACKSSDW | OP_PACKUSWB | OP_PACKUSDW | OP_PUNPCKLBW | OP_PUNPCKLWD | OP_PUNPCKLDQ
-            | OP_PUNPCKLQDQ | OP_PUNPCKHBW | OP_PUNPCKHWD | OP_PUNPCKHDQ | OP_PUNPCKHQDQ | OP_PSHUFD
-            | OP_PSHUFLW | OP_PSHUFHW | OP_PSHUFB | OP_PALIGNR | OP_SHUFPS | OP_SHUFPD | OP_UNPCKLPS
-            | OP_UNPCKHPS | OP_UNPCKLPD | OP_UNPCKHPD => do_pack_shuffle(cpu, insn),
+            | OP_PUNPCKLQDQ | OP_PUNPCKHBW | OP_PUNPCKHWD | OP_PUNPCKHDQ | OP_PUNPCKHQDQ | OP_PSHUFD | OP_PSHUFLW
+            | OP_PSHUFHW | OP_PSHUFB | OP_PALIGNR | OP_SHUFPS | OP_SHUFPD | OP_UNPCKLPS | OP_UNPCKHPS | OP_UNPCKLPD
+            | OP_UNPCKHPD => do_pack_shuffle(cpu, insn),
             OP_PSLLW | OP_PSLLD | OP_PSLLQ | OP_PSRLW | OP_PSRLD | OP_PSRLQ | OP_PSRAW | OP_PSRAD | OP_PSLLDQ
             | OP_PSRLDQ => do_shift(cpu, insn),
             OP_PEXTRB | OP_PEXTRW | OP_PEXTRD | OP_PEXTRQ | OP_PINSRB | OP_PINSRW | OP_PINSRD | OP_PINSRQ
@@ -1554,9 +1716,7 @@ unsafe fn sse_exec(_vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_ROUNDPS | OP_ROUNDPD | OP_ROUNDSS | OP_ROUNDSD => do_round(cpu, insn),
             OP_PCMPESTRM | OP_PCMPESTRI | OP_PCMPISTRM | OP_PCMPISTRI => do_pcmpstr(cpu, insn),
             OP_PHMINPOSUW | OP_MPSADBW | OP_DPPS | OP_DPPD => do_sse41_misc(cpu, insn),
-            OP_AESENC | OP_AESENCLAST | OP_AESDEC | OP_AESDECLAST | OP_AESIMC | OP_AESKEYGENASSIST => {
-                do_aes(cpu, insn)
-            }
+            OP_AESENC | OP_AESENCLAST | OP_AESDEC | OP_AESDECLAST | OP_AESIMC | OP_AESKEYGENASSIST => do_aes(cpu, insn),
             OP_PCLMULQDQ => do_pclmul(cpu, insn),
             _ => do_avx_only(cpu, insn),
         }
@@ -1754,7 +1914,11 @@ unsafe fn src256(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand, l: 
             return reg256(cpu, i32::from((*op).reg));
         }
         let lo = mem_read16(cpu, insn, op, 0);
-        let hi = if l != 0 { mem_read16(cpu, insn, op, 16) } else { Vec128 { lo: 0, hi: 0 } };
+        let hi = if l != 0 {
+            mem_read16(cpu, insn, op, 16)
+        } else {
+            Vec128 { lo: 0, hi: 0 }
+        };
         w256_of(lo, hi)
     }
 }
@@ -1804,12 +1968,20 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         };
         match op {
             OP_VBROADCASTSS => {
-                let v = if u32::from(s.kind) == OPK_XMM { c.xmm.0[sr].lo as u32 } else { ld(ea(cpu, insn, s), 4) as u32 };
+                let v = if u32::from(s.kind) == OPK_XMM {
+                    c.xmm.0[sr].lo as u32
+                } else {
+                    ld(ea(cpu, insn, s), 4) as u32
+                };
                 r.u32 = [v; 4];
                 put(cpu, r, r);
             }
             OP_VBROADCASTSD => {
-                let v = if u32::from(s.kind) == OPK_XMM { c.xmm.0[sr].lo } else { ld(ea(cpu, insn, s), 8) };
+                let v = if u32::from(s.kind) == OPK_XMM {
+                    c.xmm.0[sr].lo
+                } else {
+                    ld(ea(cpu, insn, s), 8)
+                };
                 r.u64 = [v; 2];
                 put(cpu, r, r);
             }
@@ -1834,7 +2006,11 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     let mut rr = XVec::default();
                     if pd {
                         for k in 0..2 {
-                            let sel = if immform { (imm >> (lane * 2 + k)) & 1 } else { ((cc.u64[k] >> 1) & 1) as u32 };
+                            let sel = if immform {
+                                (imm >> (lane * 2 + k)) & 1
+                            } else {
+                                ((cc.u64[k] >> 1) & 1) as u32
+                            };
                             rr.d[k] = dd.d[sel as usize];
                         }
                     } else {
@@ -1850,7 +2026,11 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_VTESTPS | OP_VTESTPD => {
                 let (alo, ahi) = (vec_of(c.xmm.0[dr as usize]), vec_of(c.ymmh.0[dr as usize]));
                 let (blo, bhi) = read256p(cpu, insn, s);
-                let m: u64 = if op == OP_VTESTPS { 0x8000_0000_8000_0000 } else { 0x8000_0000_0000_0000 };
+                let m: u64 = if op == OP_VTESTPS {
+                    0x8000_0000_8000_0000
+                } else {
+                    0x8000_0000_0000_0000
+                };
                 let mut and_ = ((alo.u64[0] & blo.u64[0]) | (alo.u64[1] & blo.u64[1])) & m;
                 let mut andn = ((!alo.u64[0] & blo.u64[0]) | (!alo.u64[1] & blo.u64[1])) & m;
                 if l != 0 {
@@ -1869,10 +2049,17 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     vec_of(c.xmm.0[sr])
                 } else {
                     let a = ea(cpu, insn, s);
-                    vec_of(Vec128 { lo: ld(a, 8), hi: if l != 0 { ld(ea(cpu, insn, s) + 8, 8) } else { 0 } })
+                    vec_of(Vec128 {
+                        lo: ld(a, 8),
+                        hi: if l != 0 { ld(ea(cpu, insn, s) + 8, 8) } else { 0 },
+                    })
                 };
-                let lo = XVec { f: core::array::from_fn(|k| h2f(b.u16[k])) };
-                let hi = XVec { f: core::array::from_fn(|k| h2f(b.u16[4 + k])) };
+                let lo = XVec {
+                    f: core::array::from_fn(|k| h2f(b.u16[k])),
+                };
+                let hi = XVec {
+                    f: core::array::from_fn(|k| h2f(b.u16[4 + k])),
+                };
                 put(cpu, lo, hi);
             }
             OP_VCVTPS2PH => {
@@ -1892,7 +2079,11 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_VINSERTF128 | OP_VINSERTI128 => {
                 let (mut blo, mut bhi) = (vec_of(c.xmm.0[vv as usize]), vec_of(c.ymmh.0[vv as usize]));
-                let ins = vec_of(if u32::from(s.kind) == OPK_XMM { c.xmm.0[sr] } else { mem_read16(cpu, insn, s, 0) });
+                let ins = vec_of(if u32::from(s.kind) == OPK_XMM {
+                    c.xmm.0[sr]
+                } else {
+                    mem_read16(cpu, insn, s, 0)
+                });
                 if i.ops[2].imm & 1 != 0 {
                     bhi = ins;
                 } else {
@@ -1901,7 +2092,11 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 write_ymm(cpu, dr, blo, bhi);
             }
             OP_VEXTRACTF128 | OP_VEXTRACTI128 => {
-                let v = vec_of(if i.ops[2].imm & 1 != 0 { c.ymmh.0[sr] } else { c.xmm.0[sr] });
+                let v = vec_of(if i.ops[2].imm & 1 != 0 {
+                    c.ymmh.0[sr]
+                } else {
+                    c.xmm.0[sr]
+                });
                 if u32::from(d.kind) == OPK_XMM {
                     write_xmm_zero_hi(cpu, dr, v);
                 } else {
@@ -1930,9 +2125,15 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     OP_VPBROADCASTD => 4,
                     _ => 8,
                 };
-                let v = if u32::from(s.kind) == OPK_XMM { c.xmm.0[sr].lo } else { ld(ea(cpu, insn, s), esz as i32) };
+                let v = if u32::from(s.kind) == OPK_XMM {
+                    c.xmm.0[sr].lo
+                } else {
+                    ld(ea(cpu, insn, s), esz as i32)
+                };
                 let vb = v.to_le_bytes();
-                let w = W256 { u8: core::array::from_fn(|k| vb[k % esz]) };
+                let w = W256 {
+                    u8: core::array::from_fn(|k| vb[k % esz]),
+                };
                 put256(cpu, dr, l, &w);
             }
             OP_VPBLENDD => {
@@ -1948,12 +2149,16 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_VPERMD | OP_VPERMPS => {
                 let ix = reg256(cpu, vv);
                 let t = src256(cpu, insn, s, 1);
-                let w = W256 { u32: core::array::from_fn(|k| t.u32[(ix.u32[k] & 7) as usize]) };
+                let w = W256 {
+                    u32: core::array::from_fn(|k| t.u32[(ix.u32[k] & 7) as usize]),
+                };
                 put256(cpu, dr, 1, &w);
             }
             OP_VPERMQ | OP_VPERMPD => {
                 let t = src256(cpu, insn, s, 1);
-                let w = W256 { u64: core::array::from_fn(|k| t.u64[((i.ops[2].imm >> (2 * k)) & 3) as usize]) };
+                let w = W256 {
+                    u64: core::array::from_fn(|k| t.u64[((i.ops[2].imm >> (2 * k)) & 3) as usize]),
+                };
                 put256(cpu, dr, 1, &w);
             }
             OP_VPSLLVD | OP_VPSRLVD | OP_VPSRAVD => {
@@ -1991,15 +2196,29 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 put256(cpu, dr, l, &a);
             }
             OP_VPMASKMOVD | OP_VPMASKMOVQ | OP_VMASKMOVPS | OP_VMASKMOVPD => {
-                let esz: usize = if op == OP_VPMASKMOVQ || op == OP_VMASKMOVPD { 8 } else { 4 };
+                let esz: usize = if op == OP_VPMASKMOVQ || op == OP_VMASKMOVPD {
+                    8
+                } else {
+                    4
+                };
                 let n = if l != 0 { 32 } else { 16 } / esz;
                 let m = reg256(cpu, vv);
-                let on = |k: usize| if esz == 8 { m.u64[k] >> 63 != 0 } else { m.u32[k] >> 31 != 0 };
+                let on = |k: usize| {
+                    if esz == 8 {
+                        m.u64[k] >> 63 != 0
+                    } else {
+                        m.u32[k] >> 31 != 0
+                    }
+                };
                 if u32::from(d.kind) == OPK_MEM {
                     let w = reg256(cpu, i32::from(s.reg));
                     let a = ea(cpu, insn, d);
                     for k in (0..n).filter(|&k| on(k)) {
-                        st(a + (k * esz) as u64, esz as i32, if esz == 8 { w.u64[k] } else { u64::from(w.u32[k]) });
+                        st(
+                            a + (k * esz) as u64,
+                            esz as i32,
+                            if esz == 8 { w.u64[k] } else { u64::from(w.u32[k]) },
+                        );
                     }
                     return OK;
                 }
@@ -2016,11 +2235,21 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_VPGATHERDD | OP_VPGATHERDQ | OP_VPGATHERQD | OP_VPGATHERQQ | OP_VGATHERDPS | OP_VGATHERDPD
             | OP_VGATHERQPS | OP_VGATHERQPD => {
-                let k = if op >= OP_VGATHERDPS { op - OP_VGATHERDPS } else { op - OP_VPGATHERDD };
+                let k = if op >= OP_VGATHERDPS {
+                    op - OP_VGATHERDPS
+                } else {
+                    op - OP_VPGATHERDD
+                };
                 let q = k & 1 != 0;
                 let qidx = (k >> 1) & 1 != 0;
                 let esz: usize = if q { 8 } else { 4 };
-                let n: usize = if q || qidx { if l != 0 { 4 } else { 2 } } else if l != 0 { 8 } else { 4 };
+                let n: usize = if q || qidx {
+                    if l != 0 { 4 } else { 2 }
+                } else if l != 0 {
+                    8
+                } else {
+                    4
+                };
                 let mut w = reg256(cpu, dr);
                 let m = reg256(cpu, vv);
                 let ix = reg256(cpu, i32::from(s.index));
@@ -2029,8 +2258,11 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     SEG_GS => c.gs_base,
                     _ => 0,
                 };
-                let base = (s.disp as u64)
-                    .wrapping_add(if u32::from(s.base) != crate::cpu::REG_NONE { c.gpr[usize::from(s.base)] } else { 0 });
+                let base = (s.disp as u64).wrapping_add(if u32::from(s.base) != crate::cpu::REG_NONE {
+                    c.gpr[usize::from(s.base)]
+                } else {
+                    0
+                });
                 for e in 0..n {
                     if !(if q { m.u64[e] >> 63 != 0 } else { m.u32[e] >> 31 != 0 }) {
                         continue;
@@ -2093,8 +2325,18 @@ unsafe fn do_avx256_cross(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 write_xmm_zero_hi(cpu, dr, r);
             }
             OP_CVTPS2PD | OP_CVTDQ2PD => {
-                let b = vec_of(if u32::from(s.kind) == OPK_XMM { *xmm(cpu, s.reg) } else { mem_read16(cpu, insn, s, 0) });
-                let cv = |k: usize| if op == OP_CVTPS2PD { f64::from(b.f[k]) } else { f64::from(b.i32[k]) };
+                let b = vec_of(if u32::from(s.kind) == OPK_XMM {
+                    *xmm(cpu, s.reg)
+                } else {
+                    mem_read16(cpu, insn, s, 0)
+                });
+                let cv = |k: usize| {
+                    if op == OP_CVTPS2PD {
+                        f64::from(b.f[k])
+                    } else {
+                        f64::from(b.i32[k])
+                    }
+                };
                 write_ymm(cpu, dr, XVec { d: [cv(0), cv(1)] }, XVec { d: [cv(2), cv(3)] });
             }
             OP_MOVMSKPS | OP_MOVMSKPD | OP_PMOVMSKB => {
@@ -2158,7 +2400,11 @@ unsafe fn do_avx256_cross(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     vec_of(*xmm(cpu, s.reg))
                 } else {
                     let lo = ld(ea(cpu, insn, s), srcbytes.min(8));
-                    let hi = if srcbytes > 8 { ld(ea(cpu, insn, s) + 8, srcbytes - 8) } else { 0 };
+                    let hi = if srcbytes > 8 {
+                        ld(ea(cpu, insn, s) + 8, srcbytes - 8)
+                    } else {
+                        0
+                    };
                     vec_of(Vec128 { lo, hi })
                 };
                 let mut outb = [0u8; 32];
@@ -2173,8 +2419,12 @@ unsafe fn do_avx256_cross(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     };
                     outb[k * out..(k + 1) * out].copy_from_slice(&v.to_le_bytes()[..out]);
                 }
-                let lo = XVec { u8: outb[..16].try_into().unwrap_or_default() };
-                let hi = XVec { u8: outb[16..].try_into().unwrap_or_default() };
+                let lo = XVec {
+                    u8: outb[..16].try_into().unwrap_or_default(),
+                };
+                let hi = XVec {
+                    u8: outb[16..].try_into().unwrap_or_default(),
+                };
                 write_ymm(cpu, dr, lo, hi);
             }
             _ => return EUNSUP,
@@ -2234,11 +2484,17 @@ unsafe fn do_fma(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let order = (idx >> 1) / 10;
         let scalar = kind >= 3 && kind & 1 != 0;
         let l = i32::from(!scalar && u64::from(i.vex) & VEX_L != 0);
-        let n = if scalar { 1 } else { (if l != 0 { 4 } else { 2 }) * if pd { 1 } else { 2 } };
+        let n = if scalar {
+            1
+        } else {
+            (if l != 0 { 4 } else { 2 }) * if pd { 1 } else { 2 }
+        };
         let o1 = reg256(cpu, i32::from(d.reg));
         let o2 = reg256(cpu, i32::from(i.vvvv));
         let o3 = if scalar && u32::from(s.kind) == OPK_MEM {
-            W256 { u64: [ld(ea(cpu, insn, s), if pd { 8 } else { 4 }), 0, 0, 0] }
+            W256 {
+                u64: [ld(ea(cpu, insn, s), if pd { 8 } else { 4 }), 0, 0, 0],
+            }
         } else {
             src256(cpu, insn, s, l)
         };
@@ -2258,10 +2514,22 @@ unsafe fn do_fma(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 _ => kind == 4 || kind == 5 || kind >= 8,
             });
             if pd {
-                let v = fma_elem_d(f64::from_bits(a.u64[k]), f64::from_bits(b.u64[k]), f64::from_bits(c.u64[k]), negmul, negadd);
+                let v = fma_elem_d(
+                    f64::from_bits(a.u64[k]),
+                    f64::from_bits(b.u64[k]),
+                    f64::from_bits(c.u64[k]),
+                    negmul,
+                    negadd,
+                );
                 r.u64[k] = v.to_bits();
             } else {
-                let v = fma_elem_f(f32::from_bits(a.u32[k]), f32::from_bits(b.u32[k]), f32::from_bits(c.u32[k]), negmul, negadd);
+                let v = fma_elem_f(
+                    f32::from_bits(a.u32[k]),
+                    f32::from_bits(b.u32[k]),
+                    f32::from_bits(c.u32[k]),
+                    negmul,
+                    negadd,
+                );
                 r.u32[k] = v.to_bits();
             }
         }
@@ -2343,7 +2611,15 @@ fn vex_is_shift(op: i32) -> i32 {
 fn mmx_packs_halves(op: i32) -> i32 {
     i32::from(matches!(
         op as u32,
-        OP_PACKSSWB | OP_PACKSSDW | OP_PACKUSWB | OP_PHADDW | OP_PHADDD | OP_PHADDSW | OP_PHSUBW | OP_PHSUBD | OP_PHSUBSW
+        OP_PACKSSWB
+            | OP_PACKSSDW
+            | OP_PACKUSWB
+            | OP_PHADDW
+            | OP_PHADDD
+            | OP_PHADDSW
+            | OP_PHSUBW
+            | OP_PHSUBD
+            | OP_PHSUBSW
     ))
 }
 
@@ -2409,7 +2685,10 @@ unsafe fn mmx_exec(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_CVTPI2PD => {
                 let v = mmx_read(cpu, insn, s);
-                c.xmm.0[dr] = XVec { d: [f64::from(v as i32), f64::from((v >> 32) as i32)] }.q;
+                c.xmm.0[dr] = XVec {
+                    d: [f64::from(v as i32), f64::from((v >> 32) as i32)],
+                }
+                .q;
             }
             OP_CVTPS2PI | OP_CVTTPS2PI => {
                 let b = vec_read(cpu, insn, s);
@@ -2427,7 +2706,10 @@ unsafe fn mmx_exec(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 }
                 let has_src = u32::from(s.kind) == OPK_MMX || u32::from(s.kind) == OPK_MEM;
                 let mut a = Vec128 { lo: c.mmx[dr], hi: 0 };
-                let mut bv = Vec128 { lo: if has_src { mmx_read(cpu, insn, s) } else { 0 }, hi: 0 };
+                let mut bv = Vec128 {
+                    lo: if has_src { mmx_read(cpu, insn, s) } else { 0 },
+                    hi: 0,
+                };
                 let mut t = *i;
                 match op {
                     OP_PUNPCKHBW | OP_PUNPCKHWD | OP_PUNPCKHDQ => {
@@ -2657,5 +2939,7 @@ unsafe fn read256p(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand) -
 
 /// A 256-bit register from its halves.
 fn w256_of(lo: Vec128, hi: Vec128) -> W256 {
-    W256 { u64: [lo.lo, lo.hi, hi.lo, hi.hi] }
+    W256 {
+        u64: [lo.lo, lo.hi, hi.lo, hi.hi],
+    }
 }

@@ -653,7 +653,8 @@ pub fn apidb_preload() {
 
 /// Port of C `ocerz_apidb_postfork_child` (src/apidb.c:740).
 pub fn apidb_postfork_child() {
-    todo!("port ocerz_apidb_postfork_child")
+    // SAFETY: the forking thread is the only one in the child.
+    unsafe { *G_AD_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
 }
 
 /// Port of C `ad_default_root` (src/apidb.c:746).

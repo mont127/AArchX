@@ -274,8 +274,7 @@ static CL: crate::util::RacyCell<ClT> =
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `static pthread_once_t g_once` (src/m32_cl.c:84).
-static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
+static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> = crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_loaded` (src/m32_cl.c:85).
 static G_LOADED: AtomicI32 = AtomicI32::new(0);

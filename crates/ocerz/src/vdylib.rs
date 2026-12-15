@@ -733,7 +733,8 @@ static G_VD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
 
 /// Port of C `ocerz_vdylib_postfork_child` (src/vdylib.c:596).
 pub fn vdylib_postfork_child() {
-    todo!("port ocerz_vdylib_postfork_child")
+    // SAFETY: the forking thread is the only one in the child.
+    unsafe { *G_VD_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
 }
 
 /// C `static char ** g_vd_files` (src/vdylib.c:601).

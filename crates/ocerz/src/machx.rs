@@ -95,9 +95,8 @@ pub fn thread_arm_state(port: mach_port_t) -> Option<ArmThreadState64> {
     let mut st = ArmThreadState64::default();
     let mut cnt = (size_of::<ArmThreadState64>() / 4) as mach_msg_type_number_t;
     // SAFETY: thread_get_state(2) into a local of the count given.
-    let kr = unsafe {
-        mach2::thread_act::thread_get_state(port, ARM_THREAD_STATE64, (&raw mut st).cast(), &raw mut cnt)
-    };
+    let kr =
+        unsafe { mach2::thread_act::thread_get_state(port, ARM_THREAD_STATE64, (&raw mut st).cast(), &raw mut cnt) };
     (kr == mach2::kern_return::KERN_SUCCESS).then_some(st)
 }
 

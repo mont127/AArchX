@@ -38,7 +38,10 @@ impl Bplist<'_> {
         if i >= self.nobj {
             return 0;
         }
-        let Some(at) = i.checked_mul(self.off_size as u64).and_then(|v| v.checked_add(self.table)) else {
+        let Some(at) = i
+            .checked_mul(self.off_size as u64)
+            .and_then(|v| v.checked_add(self.table))
+        else {
             return 0;
         };
         if at + self.off_size as u64 > (self.len() - 32) as u64 {
@@ -46,7 +49,11 @@ impl Bplist<'_> {
         }
         let at = at as usize;
         let off = bplist_be(&self.buf[at..at + self.off_size]);
-        if off >= 8 && off < (self.len() - 32) as u64 { off as usize } else { 0 }
+        if off >= 8 && off < (self.len() - 32) as u64 {
+            off as usize
+        } else {
+            0
+        }
     }
 
     /// The count in a marker's low nibble, or the integer object after it when the nibble is 0xF; `pos` moves to

@@ -188,7 +188,14 @@ fn aot_spawn(self_: &CStr, deps: bool, images: &[*mut c_char]) -> i32 {
     let mut status = 0;
     // SAFETY: posix_spawn(2) with a null-terminated argument vector of live strings and the process environment.
     let spawned = unsafe {
-        libc::posix_spawn(&raw mut pid, self_.as_ptr(), core::ptr::null(), core::ptr::null(), args.as_ptr(), environ())
+        libc::posix_spawn(
+            &raw mut pid,
+            self_.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            args.as_ptr(),
+            environ(),
+        )
     };
     // SAFETY: waitpid(2) on the child just spawned.
     let r = spawned != 0
@@ -260,9 +267,13 @@ fn aot_all(self_: &CStr) -> i32 {
     let (mut done, mut skipped, mut failed) = (0, 0, 0);
     setenv(c"OCERZ_AOT_NO_EXECS", c"1");
     for line in text.split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
-        let Some(sp) = line.iter().position(|&c| c == b' ') else { continue };
+        let Some(sp) = line.iter().position(|&c| c == b' ') else {
+            continue;
+        };
         let ident = u64::from_str_radix(core::str::from_utf8(&line[..sp]).unwrap_or("").trim(), 16).unwrap_or(0);
-        let Ok(path) = CString::new(&line[sp + 1..]) else { continue };
+        let Ok(path) = CString::new(&line[sp + 1..]) else {
+            continue;
+        };
         // SAFETY: a NUL-terminated path.
         if realpath(&path).is_none_or(|abs| unsafe { crate::dyld::dyld_file_ident(abs.as_ptr()) } != ident) {
             skipped += 1;
@@ -291,7 +302,11 @@ fn aot_all(self_: &CStr) -> i32 {
 ///
 /// `vm` must be valid; `images` must be NUL-terminated strings.
 unsafe fn aot_main(vm: *mut Vm, images: &mut [*mut c_char], deps: bool, self_: &CStr) -> i32 {
-    let execs = if getenv(c"OCERZ_AOT_NO_EXECS").is_some() { Vec::new() } else { aot_execs(images, 32) };
+    let execs = if getenv(c"OCERZ_AOT_NO_EXECS").is_some() {
+        Vec::new()
+    } else {
+        aot_execs(images, 32)
+    };
     if !execs.is_empty() {
         setenv(c"OCERZ_AOT_NO_EXECS", c"1");
         let mut rc = aot_spawn(self_, deps, images);
@@ -327,7 +342,13 @@ unsafe fn aot_main(vm: *mut Vm, images: &mut [*mut c_char], deps: bool, self_: &
     }
     // SAFETY: per the contract; the snapshot lives for the process.
     unsafe {
-        crate::dyld::dyld_aot(vm, images.len() as i32, images.as_mut_ptr(), i32::from(deps), env_snapshot(environ()))
+        crate::dyld::dyld_aot(
+            vm,
+            images.len() as i32,
+            images.as_mut_ptr(),
+            i32::from(deps),
+            env_snapshot(environ()),
+        )
     }
 }
 
@@ -388,7 +409,9 @@ fn segments(mh: &MachHeader64, buf: &[u8]) -> Vec<SegmentCommand64> {
         if off + lc_size > buf.len() {
             break;
         }
-        let Some(lc) = read_at::<LoadCommand>(buf, off) else { break };
+        let Some(lc) = read_at::<LoadCommand>(buf, off) else {
+            break;
+        };
         if (lc.cmdsize as usize) < lc_size || off + lc.cmdsize as usize > buf.len() {
             break;
         }
@@ -408,15 +431,25 @@ fn segments(mh: &MachHeader64, buf: &[u8]) -> Vec<SegmentCommand64> {
 /// Port of C `has_wine_reserve` (src/main.c:289): whether the x86_64 image in a Mach-O file has a WINE_RESERVE
 /// segment.
 fn has_wine_reserve(path: &CStr) -> bool {
-    x86_header(path, 1 << 16)
-        .is_some_and(|(mh, buf)| segments(&mh, &buf).iter().any(|sc| name16(&sc.segname) == b"WINE_RESERVE"))
+    x86_header(path, 1 << 16).is_some_and(|(mh, buf)| {
+        segments(&mh, &buf)
+            .iter()
+            .any(|sc| name16(&sc.segname) == b"WINE_RESERVE")
+    })
 }
 
 /// Port of C `image_low_vmaddr` (src/main.c:310): the lowest address a static x86_64 image maps, __PAGEZERO
 /// aside; 0 if there is none.
 fn image_low_vmaddr(path: &CStr) -> u64 {
-    let Some((mh, buf)) = x86_header(path, 1 << 16) else { return 0 };
-    segments(&mh, &buf).iter().filter(|sc| !(sc.vmaddr == 0 && sc.initprot == 0)).map(|sc| sc.vmaddr).min().unwrap_or(0)
+    let Some((mh, buf)) = x86_header(path, 1 << 16) else {
+        return 0;
+    };
+    segments(&mh, &buf)
+        .iter()
+        .filter(|sc| !(sc.vmaddr == 0 && sc.initprot == 0))
+        .map(|sc| sc.vmaddr)
+        .min()
+        .unwrap_or(0)
 }
 
 /// Port of C `is_wine_loader` (src/main.c:330).
@@ -482,7 +515,9 @@ unsafe fn mock_keychain_argv(path: &CStr, argc: &mut i32, argv: *mut *mut c_char
 fn has_x86_64(path: &CStr) -> bool {
     use std::os::unix::fs::FileExt;
     let mut buf = [0u8; 4096];
-    let Ok(file) = std::fs::File::open(std::ffi::OsStr::from_bytes(path.to_bytes())) else { return false };
+    let Ok(file) = std::fs::File::open(std::ffi::OsStr::from_bytes(path.to_bytes())) else {
+        return false;
+    };
     let got = file.read_at(&mut buf, 0).unwrap_or(0);
     if got < 8 {
         return false;
@@ -496,9 +531,10 @@ fn has_x86_64(path: &CStr) -> bool {
     }
     let n = read_at::<u32>(&buf, 4).unwrap_or(0).swap_bytes();
     let fa_size = core::mem::size_of::<FatArch>();
-    (0..n as usize)
-        .take_while(|&i| 8 + (i + 1) * fa_size <= got)
-        .any(|i| read_at::<FatArch>(&buf, 8 + i * fa_size).is_some_and(|fa| (fa.cputype as u32).swap_bytes() as i32 == CPU_TYPE_X86_64))
+    (0..n as usize).take_while(|&i| 8 + (i + 1) * fa_size <= got).any(|i| {
+        read_at::<FatArch>(&buf, 8 + i * fa_size)
+            .is_some_and(|fa| (fa.cputype as u32).swap_bytes() as i32 == CPU_TYPE_X86_64)
+    })
 }
 
 /// `execv(2)`; returns only on failure.
@@ -526,7 +562,9 @@ fn execv(path: &CStr, argv: *const *mut c_char) {
 unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -> i32 {
     use std::io::Read;
     let mut text = vec![0u8; 65535];
-    let Ok(mut f) = std::fs::File::open(std::ffi::OsStr::from_bytes(path.to_bytes())) else { return -1 };
+    let Ok(mut f) = std::fs::File::open(std::ffi::OsStr::from_bytes(path.to_bytes())) else {
+        return -1;
+    };
     let got = f.read(&mut text).unwrap_or(0);
     text.truncate(got);
     if got < 2 || text[0] != b'#' || text[1] != b'!' {
@@ -537,7 +575,11 @@ unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -
         text.truncate(z);
     }
     let rest = &text[2..];
-    let line = &rest[..rest.iter().position(|&c| c == b'\r' || c == b'\n').unwrap_or(rest.len()).min(1023)];
+    let line = &rest[..rest
+        .iter()
+        .position(|&c| c == b'\r' || c == b'\n')
+        .unwrap_or(rest.len())
+        .min(1023)];
     // sscanf(line, " %1023[^ \t] %255[^\n]")
     let is_ws = |c: u8| c == b' ' || (b'\t'..=b'\r').contains(&c);
     let mut p = line.iter().position(|&c| !is_ws(c)).unwrap_or(line.len());
@@ -549,7 +591,11 @@ unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -
     while p < line.len() && is_ws(line[p]) {
         p += 1;
     }
-    let mut iarg = if interp.is_empty() { Vec::new() } else { line[p..].iter().take(255).copied().collect::<Vec<_>>() };
+    let mut iarg = if interp.is_empty() {
+        Vec::new()
+    } else {
+        line[p..].iter().take(255).copied().collect::<Vec<_>>()
+    };
     while iarg.last().is_some_and(|&c| c == b' ' || c == b'\t') {
         iarg.pop();
     }
@@ -580,7 +626,9 @@ unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -
         }
     }
     if getenv(c"GAME_DEBUGGER").is_none() {
-        let Some(real) = executable_path().and_then(|s| realpath(&s)) else { return -1 };
+        let Some(real) = executable_path().and_then(|s| realpath(&s)) else {
+            return -1;
+        };
         if real.to_bytes().contains(&b' ') {
             ocerz_fatal!(
                 "{} is a launch script, which starts its game through GAME_DEBUGGER, and ocerz's path has a \
@@ -607,7 +655,9 @@ unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -
 
 /// Port of C `reexec_without_host_insertion` (src/main.c:483): see the module documentation.
 fn reexec_without_host_insertion(argv: *mut *mut c_char) {
-    let Some(list) = getenv(c"DYLD_INSERT_LIBRARIES") else { return };
+    let Some(list) = getenv(c"DYLD_INSERT_LIBRARIES") else {
+        return;
+    };
     if list.is_empty() || getenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES").is_some() {
         return;
     }
@@ -626,7 +676,9 @@ fn reexec_without_host_insertion(argv: *mut *mut c_char) {
 
 /// Port of C `restore_guest_insertion` (src/main.c:500).
 fn restore_guest_insertion() {
-    let Some(list) = getenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES") else { return };
+    let Some(list) = getenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES") else {
+        return;
+    };
     setenv(c"DYLD_INSERT_LIBRARIES", &list.to_owned());
     unsetenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES");
 }
@@ -700,20 +752,32 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
                 "ocerz: HOSTMASK-START[{}] mask={} argv1={}\n",
                 libc::getpid(),
                 Hx(u64::from(hv)),
-                if argc > 1 { arg(argv, 1).to_string_lossy() } else { "".into() }
+                if argc > 1 {
+                    arg(argv, 1).to_string_lossy()
+                } else {
+                    "".into()
+                }
             );
         }
     }
     if getenv(c"OCERZ_EXECLOG").is_some() {
         let mut line = String::new();
         // SAFETY: getpid(2)/getppid(2).
-        line.push_str(&format!("ocerz: EXECSTART[{}<-{}]", unsafe { libc::getpid() }, unsafe { libc::getppid() }));
+        line.push_str(&format!(
+            "ocerz: EXECSTART[{}<-{}]",
+            unsafe { libc::getpid() },
+            unsafe { libc::getppid() }
+        ));
         for k in 0..argc_u {
             // SAFETY: `k < argc`.
             let a = unsafe { *argv.add(k) };
             line.push(' ');
             // SAFETY: a NUL-terminated string.
-            line.push_str(&if a.is_null() { "(null)".into() } else { unsafe { CStr::from_ptr(a) }.to_string_lossy() });
+            line.push_str(&if a.is_null() {
+                "(null)".into()
+            } else {
+                unsafe { CStr::from_ptr(a) }.to_string_lossy()
+            });
         }
         let env = environ();
         let (mut envc, mut noexec, mut reserve, mut socket) = (0i32, -1i32, -1i32, -1i32);
@@ -765,7 +829,11 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
         // SAFETY: `argc == 2`.
         let a = unsafe { arg(argv, 1) };
         if a == c"version" || a == c"-version" || a == c"--version" {
-            println!("{} {}", crate::version::PROJECT.to_string_lossy(), crate::version::VERSION.to_string_lossy());
+            println!(
+                "{} {}",
+                crate::version::PROJECT.to_string_lossy(),
+                crate::version::VERSION.to_string_lossy()
+            );
             return 0;
         }
     }
@@ -848,7 +916,10 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
                 b"native" => MODE.store(MODE_NATIVE as i32, Relaxed),
                 b"cache" => MODE.store(MODE_CACHE as i32, Relaxed),
                 _ => {
-                    ocerz_fatal!("unknown OCERZ_MODE value '{}', want native or cache\n", mode_env.to_string_lossy());
+                    ocerz_fatal!(
+                        "unknown OCERZ_MODE value '{}', want native or cache\n",
+                        mode_env.to_string_lossy()
+                    );
                     return 64;
                 }
             }
@@ -878,7 +949,8 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
         // SAFETY: a fresh VM.
         unsafe { crate::vm::vm_init(avm) };
         avm.jit_enabled = i32::from(!nojit && getenv(c"OCERZ_NOJIT").is_none());
-        avm.jit_plain_mem.store(i32::from(getenv(c"OCERZ_NO_PLAIN_MEM").is_none()), Relaxed);
+        avm.jit_plain_mem
+            .store(i32::from(getenv(c"OCERZ_NO_PLAIN_MEM").is_none()), Relaxed);
         crate::cpu::hwtso_enable();
         // SAFETY: the remaining arguments.
         let images = unsafe { core::slice::from_raw_parts_mut(argv.add(i), argc_u - i) };
@@ -907,12 +979,7 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     // An i386 program has no x86 shared cache to map and crosses into arm64 frameworks on every call, so it runs in
     // native mode unless asked otherwise.  Cache mode's NaN results from FPCR.AH cost it two FPCR writes per call
     // (about 17 ns on an M5), more than the checks they save: Nexuiz's benchmark demo took 8% more cycles.
-    if !mode_from_flag
-        && getenv(c"OCERZ_MODE").is_none_or(|m| m.is_empty())
-        && !native()
-        && peek() == -2
-        && is_i386()
-    {
+    if !mode_from_flag && getenv(c"OCERZ_MODE").is_none_or(|m| m.is_empty()) && !native() && peek() == -2 && is_i386() {
         MODE.store(MODE_NATIVE as i32, Relaxed);
         crate::cpu::afp_enable();
     }
@@ -935,7 +1002,9 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     vm.strace = strace;
     vm.jit_enabled = i32::from(!nojit && getenv(c"OCERZ_NOJIT").is_none() && !engine);
     // SAFETY: written above on this thread.
-    let summary = unsafe { CStr::from_ptr((*CMDLINE_SUMMARY.get()).as_ptr()) }.to_bytes().to_vec();
+    let summary = unsafe { CStr::from_ptr((*CMDLINE_SUMMARY.get()).as_ptr()) }
+        .to_bytes()
+        .to_vec();
     let in_summary = |s: &[u8]| s.is_empty() || summary.windows(s.len()).any(|w| w == s);
     if getenv(c"OCERZ_STRACE_EXE").is_some_and(|sx| !sx.is_empty() && in_summary(sx.to_bytes())) {
         vm.strace = 1;
@@ -943,14 +1012,20 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     if let Some(ev) = getenv(c"OCERZ_EXE_ENV") {
         let spec = &ev.to_bytes()[..ev.to_bytes().len().min(1023)];
         for rule in spec.split(|&c| c == b';').filter(|r| !r.is_empty()) {
-            let Some(colon) = rule.iter().position(|&c| c == b':') else { continue };
+            let Some(colon) = rule.iter().position(|&c| c == b':') else {
+                continue;
+            };
             let (name, kvs) = (&rule[..colon], &rule[colon + 1..]);
             if name.is_empty() || !in_summary(name) {
                 continue;
             }
             for kv in kvs.split(|&c| c == b',').filter(|k| !k.is_empty()) {
-                let Some(eq) = kv.iter().position(|&c| c == b'=') else { continue };
-                let (Ok(k), Ok(v)) = (CString::new(&kv[..eq]), CString::new(&kv[eq + 1..])) else { continue };
+                let Some(eq) = kv.iter().position(|&c| c == b'=') else {
+                    continue;
+                };
+                let (Ok(k), Ok(v)) = (CString::new(&kv[..eq]), CString::new(&kv[eq + 1..])) else {
+                    continue;
+                };
                 setenv(&k, &v);
                 diag!(
                     "ocerz: EXE-ENV {}={} for '{}'\n",
@@ -964,7 +1039,10 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     crate::syscall::bigring_init();
     if getenv(c"OCERZ_NOJIT_EXE").is_some_and(|nx| !nx.is_empty() && in_summary(nx.to_bytes())) {
         vm.jit_enabled = 0;
-        diag!("ocerz: NOJIT-EXE interpreting '{}'\n", String::from_utf8_lossy(&summary));
+        diag!(
+            "ocerz: NOJIT-EXE interpreting '{}'\n",
+            String::from_utf8_lossy(&summary)
+        );
     }
 
     crate::cpu::hwtso_enable(); // after OCERZ_EXE_ENV, before any guest code (cpu.rs)
@@ -990,15 +1068,23 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     if crate::dyld::NATIVE_CHECK.load(Relaxed) != 0 && (!native() || is_i386()) {
         ocerz_fatal!(
             "-check looks at a 64-bit Intel program in native mode; {}\n",
-            if !native() { "it does not apply in cache mode" } else { "this one is 32-bit (m32)" }
+            if !native() {
+                "it does not apply in cache mode"
+            } else {
+                "this one is 32-bit (m32)"
+            }
         );
         return 64;
     }
     if dynamic == 0 && native() {
-        ocerz_fatal!("native mode cannot run the static image {}\n", load_path.to_string_lossy());
+        ocerz_fatal!(
+            "native mode cannot run the static image {}\n",
+            load_path.to_string_lossy()
+        );
         return 64;
     }
-    vm.jit_plain_mem.store(i32::from(getenv(c"OCERZ_NO_PLAIN_MEM").is_none()), Relaxed);
+    vm.jit_plain_mem
+        .store(i32::from(getenv(c"OCERZ_NO_PLAIN_MEM").is_none()), Relaxed);
 
     if dynamic != 0 {
         let mut gargc = gargc;

@@ -36,15 +36,15 @@ use core::sync::atomic::{
 };
 
 use crate::cpu::Cpu;
-use crate::decode::X86Insn;
-use crate::vm::Vm;
 use crate::cpu::{AF, CF, DF, OF, PF, RAX, RBX, RCX, RDI, RDX, RSI, SF, ZF};
+use crate::decode::X86Insn;
 use crate::decode::*;
 use crate::flags::{flag_assign, flags_sub, mask, msb, sext, trunc};
 use crate::interp::STEP_OK;
 use crate::interp_common::{ea, read_gpr, read_op, write_gpr, write_op};
 use crate::mem::{ld, ld128, ocerz_g2h, ocerz_st as st, st128};
 use crate::types::EUNSUP;
+use crate::vm::Vm;
 
 /// Port of C `ext_rcx_read` (src/interp_ext.c:40).
 ///
@@ -121,7 +121,11 @@ unsafe fn ext_host_span(g: u64, len: u64) -> *mut u8 {
     unsafe {
         let h0 = ocerz_g2h(g).cast::<u8>();
         let h1 = ocerz_g2h(end - 1).cast::<u8>();
-        if (h1 as u64).wrapping_sub(h0 as u64) == len - 1 { h0 } else { null }
+        if (h1 as u64).wrapping_sub(h0 as u64) == len - 1 {
+            h0
+        } else {
+            null
+        }
     }
 }
 
@@ -177,7 +181,11 @@ unsafe fn ext_string_bulk(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             return 0;
         }
         let len = n * size;
-        let lim = if i.addrsize == 8 { 0 } else { 1u64 << (u32::from(i.addrsize) * 8) };
+        let lim = if i.addrsize == 8 {
+            0
+        } else {
+            1u64 << (u32::from(i.addrsize) * 8)
+        };
         let d = ext_ptr_read(cpu, insn, RDI);
         let mut s = 0;
         if lim != 0 && d + len > lim {
@@ -234,7 +242,11 @@ unsafe fn ext_string(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     unsafe {
         let i = &*insn;
         let size = i32::from(i.opsize);
-        let step = if (*cpu).rflags & DF != 0 { (-size) as i64 as u64 } else { size as u64 };
+        let step = if (*cpu).rflags & DF != 0 {
+            (-size) as i64 as u64
+        } else {
+            size as u64
+        };
         let rep = u32::from(i.rep);
         let op = u32::from(i.op);
         if rep != REP_NONE && ext_rcx_read(cpu, insn) == 0 {
@@ -323,7 +335,13 @@ unsafe fn ext_bit(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             let val = read_gpr(cpu, u32::from(dst.reg), size, i32::from(dst.high8));
             flag_assign(cpu, CF, ((val >> bit) & 1) as i32);
             if op != OP_BT {
-                write_gpr(cpu, u32::from(dst.reg), size, i32::from(dst.high8), bit_apply(op, val, 1u64 << bit));
+                write_gpr(
+                    cpu,
+                    u32::from(dst.reg),
+                    size,
+                    i32::from(dst.high8),
+                    bit_apply(op, val, 1u64 << bit),
+                );
             }
             return OK;
         }
@@ -401,7 +419,11 @@ unsafe fn ext_scan(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                     flag_assign(cpu, ZF, 1);
                 } else {
                     flag_assign(cpu, ZF, 0);
-                    let r = if u32::from(i.op) == OP_BSF { s.trailing_zeros() } else { 63 - s.leading_zeros() };
+                    let r = if u32::from(i.op) == OP_BSF {
+                        s.trailing_zeros()
+                    } else {
+                        63 - s.leading_zeros()
+                    };
                     write_op(cpu, insn, dst, u64::from(r));
                 }
             }
@@ -521,7 +543,12 @@ unsafe fn ext_bmi(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_RORX => {
                 let c = (o2.imm & u64::from(bits - 1)) as u32;
-                write_op(cpu, insn, o0, if c != 0 { ((a >> c) | (a << (bits - c))) & m } else { a });
+                write_op(
+                    cpu,
+                    insn,
+                    o0,
+                    if c != 0 { ((a >> c) | (a << (bits - c))) & m } else { a },
+                );
                 return OK;
             }
             OP_SHLX | OP_SHRX | OP_SARX => {
@@ -760,7 +787,11 @@ unsafe fn ext_xrstor(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
         let c = &mut *cpu;
         for i in 0..16usize {
             if rfbm & 2 != 0 {
-                c.xmm.0[i] = if bv & 2 != 0 { ld128(a + 160 + i as u64 * 16) } else { core::mem::zeroed() };
+                c.xmm.0[i] = if bv & 2 != 0 {
+                    ld128(a + 160 + i as u64 * 16)
+                } else {
+                    core::mem::zeroed()
+                };
             }
             if rfbm & 4 != 0 {
                 if bv & 4 != 0 {

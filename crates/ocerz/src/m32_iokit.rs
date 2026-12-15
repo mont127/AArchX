@@ -90,8 +90,7 @@ static G_FN: crate::util::RacyCell<[*mut c_void; 16]> =
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `static pthread_once_t g_once` (src/m32_iokit.c:42).
-static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
+static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> = crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `load` (src/m32_iokit.c:44).
 fn load() {

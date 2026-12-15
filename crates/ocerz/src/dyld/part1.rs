@@ -17,8 +17,8 @@ use core::sync::atomic::{
 use crate::apidb::ApiEntry;
 use crate::cache::Cache;
 use crate::cpu::Cpu;
-use crate::vm::Vm;
 use crate::util::{cbuf, cbuf_set, cstr_bytes};
+use crate::vm::Vm;
 
 /// C `DYN_ARENA_SIZE` (src/dyld.c:616).
 pub(super) const DYN_ARENA_SIZE: u64 = 256u64 << 30u64;
@@ -202,7 +202,11 @@ pub(super) unsafe fn select_slice(buf: *const u8, len: usize) -> *const u8 {
     unsafe {
         let magic = rd32(buf);
         if magic == MH_MAGIC_64 {
-            return if len >= 8 && rd32(buf.add(4)) == CPU_TYPE_X86_64 { buf } else { core::ptr::null() };
+            return if len >= 8 && rd32(buf.add(4)) == CPU_TYPE_X86_64 {
+                buf
+            } else {
+                core::ptr::null()
+            };
         }
         if matches!(magic, FAT_MAGIC | FAT_CIGAM | FAT_MAGIC_64 | FAT_CIGAM_64) {
             let swap = magic == FAT_CIGAM || magic == FAT_CIGAM_64;
@@ -216,10 +220,18 @@ pub(super) unsafe fn select_slice(buf: *const u8, len: usize) -> *const u8 {
             for i in 0..nfat as usize {
                 let e = fa.add(i * stride);
                 let mut cputype = rd32(e);
-                let mut off = if is64 { rd64(e.add(8)) } else { u64::from(rd32(e.add(8))) };
+                let mut off = if is64 {
+                    rd64(e.add(8))
+                } else {
+                    u64::from(rd32(e.add(8)))
+                };
                 if swap {
                     cputype = cputype.swap_bytes();
-                    off = if is64 { off.swap_bytes() } else { u64::from((off as u32).swap_bytes()) };
+                    off = if is64 {
+                        off.swap_bytes()
+                    } else {
+                        u64::from((off as u32).swap_bytes())
+                    };
                 }
                 if cputype == CPU_TYPE_X86_64 && off < len as u64 {
                     return buf.add(off as usize);
@@ -635,7 +647,11 @@ pub(super) unsafe fn dimg_index_find(key: *const c_char, by_name: i32) -> *mut D
             }
             s = (s + 1) & m;
         }
-        if best < 0 { core::ptr::null_mut() } else { all.add(best as usize) }
+        if best < 0 {
+            core::ptr::null_mut()
+        } else {
+            all.add(best as usize)
+        }
     }
 }
 
@@ -778,7 +794,11 @@ pub unsafe fn dyld_name_for_addr(addr: u64, base_out: *mut u64) -> *const c_char
         if !base_out.is_null() {
             *base_out = b.load_base;
         }
-        if b.install_name[0] != 0 { b.install_name.as_ptr() } else { b.path.as_ptr() }
+        if b.install_name[0] != 0 {
+            b.install_name.as_ptr()
+        } else {
+            b.path.as_ptr()
+        }
     }
 }
 
@@ -832,7 +852,11 @@ pub(super) unsafe fn dimg_segments_overlap(d: *const DynImage, lo: u64, hi: u64,
         }
         if d.ext_slice == d.slice
             && d.ext_slide == d.slide
-            && if exec_only != 0 { hi <= d.ext_xlo || lo >= d.ext_xhi } else { hi <= d.ext_lo || lo >= d.ext_hi }
+            && if exec_only != 0 {
+                hi <= d.ext_xlo || lo >= d.ext_xhi
+            } else {
+                hi <= d.ext_lo || lo >= d.ext_hi
+            }
         {
             return 0;
         }
@@ -879,7 +903,9 @@ pub unsafe fn dyld_path_containing(addr: u64) -> *const c_char {
     // SAFETY: read as C read it.
     for d in unsafe { dimgs() }.iter() {
         // SAFETY: a live image.
-        if d.is_virtual == 0 && d.path[0] == b'/' as c_char && unsafe { dimg_segments_overlap(d, addr, addr + 1, 0) } != 0
+        if d.is_virtual == 0
+            && d.path[0] == b'/' as c_char
+            && unsafe { dimg_segments_overlap(d, addr, addr + 1, 0) } != 0
         {
             return d.path.as_ptr();
         }
@@ -900,7 +926,11 @@ pub unsafe fn dyld_image_overlapping(lo: u64, hi: u64, exec_only: i32, base_out:
                 if !base_out.is_null() {
                     *base_out = d.load_base;
                 }
-                return if d.install_name[0] != 0 { d.install_name.as_ptr() } else { d.path.as_ptr() };
+                return if d.install_name[0] != 0 {
+                    d.install_name.as_ptr()
+                } else {
+                    d.path.as_ptr()
+                };
             }
         }
     }
@@ -938,7 +968,8 @@ pub(super) unsafe fn dimg_containing(addr: u64) -> *mut DynImage {
 pub(super) unsafe fn ident_mix(h: u64, p: *const c_void, n: usize) -> u64 {
     // SAFETY: per the contract.
     let b = unsafe { core::slice::from_raw_parts(p.cast::<u8>(), n) };
-    b.iter().fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3))
+    b.iter()
+        .fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// Port of C `ocerz_dyld_image_ident` (src/dyld.c:1102).

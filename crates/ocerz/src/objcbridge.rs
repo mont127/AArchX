@@ -3660,8 +3660,7 @@ pub unsafe fn objc_class_set_superclass(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
 }
 
 /// C `static pthread_once_t g_ob_no_once` (src/objcbridge.c:3778).
-static G_OB_NO_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
+static G_OB_NO_ONCE: crate::util::RacyCell<libc::pthread_once_t> = crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static uint64_t g_ob_no` (src/objcbridge.c:3779).
 static G_OB_NO: AtomicU64 = AtomicU64::new(0);
