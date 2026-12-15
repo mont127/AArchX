@@ -4172,7 +4172,7 @@ fn br_logging() -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-unsafe fn br_convert_structs(fn_: *const BridgeFn, cpu: *mut Cpu, copies: [[u64; 16]; 2]) {
+unsafe fn br_convert_structs(fn_: *const BridgeFn, cpu: *mut Cpu, copies: *mut [u64; 16]) {
     todo!("port br_convert_structs")
 }
 
@@ -4206,7 +4206,7 @@ impl Default for BrInplaceSwap {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-unsafe fn br_convert_inplace(fn_: *const BridgeFn, cpu: *mut Cpu, swaps: [BrInplaceSwap; 4]) -> i32 {
+unsafe fn br_convert_inplace(fn_: *const BridgeFn, cpu: *mut Cpu, swaps: *mut BrInplaceSwap) -> i32 {
     todo!("port br_convert_inplace")
 }
 
@@ -4224,7 +4224,7 @@ unsafe fn br_cross_structs(fn_: *const BridgeFn, cpu: *mut Cpu) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-unsafe fn br_trace_str(a: u64, out: [c_char; 320]) -> *const c_char {
+unsafe fn br_trace_str(a: u64, out: *mut c_char) -> *const c_char {
     todo!("port br_trace_str")
 }
 

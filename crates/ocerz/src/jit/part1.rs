@@ -621,7 +621,7 @@ impl Default for CodeRange {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn blk_ranges(b: *const JitBlock, out: [CodeRange; 2]) -> i32 {
+pub(super) unsafe fn blk_ranges(b: *const JitBlock, out: *mut CodeRange) -> i32 {
     todo!("port blk_ranges")
 }
 

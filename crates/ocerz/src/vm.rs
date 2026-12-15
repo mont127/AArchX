@@ -826,7 +826,7 @@ pub fn vm_thread_resume_native(port: u32) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn vm_thread_regs(port: u32, gpr: [u64; 16], rip: *mut u64, rflags: *mut u64) -> i32 {
+pub unsafe fn vm_thread_regs(port: u32, gpr: *mut u64, rip: *mut u64, rflags: *mut u64) -> i32 {
     todo!("port ocerz_vm_thread_regs")
 }
 
@@ -1358,11 +1358,11 @@ pub static ENGINE_LDT: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u6
 
 /// C `int (*)(OcerzCPU *, const void *, uint64_t *) ocerz_engine_gprs_at` (a replaceable hook, set once at startup).
 pub static ENGINE_GPRS_AT: crate::util::RacyCell<
-    Option<unsafe extern "C" fn(*mut Cpu, *const c_void, [u64; 16]) -> i32>,
+    Option<unsafe extern "C" fn(*mut Cpu, *const c_void, *mut u64) -> i32>,
 > = crate::util::RacyCell::new(None);
 
 /// C `void (*)(uint32_t, uint32_t, uint32_t *) ocerz_engine_cpuid` (a replaceable hook, set once at startup).
-pub static ENGINE_CPUID: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u32, [u32; 4])>> =
+pub static ENGINE_CPUID: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u32, *mut u32)>> =
     crate::util::RacyCell::new(None);
 
 /// C `int (*)(const void *) ocerz_engine_pc_in_code` (a replaceable hook, set once at startup).

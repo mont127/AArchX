@@ -213,7 +213,7 @@ unsafe fn slices(path: *const c_char, r: *mut Buf, x86_64: *mut i32, i386: *mut 
 /// Pointer arguments follow the C function's contract.
 unsafe fn run_capture(
     self_: *const c_char,
-    argv: [*mut c_char; 0],
+    argv: *mut *mut c_char,
     err: *mut Buf,
     tee: i32,
     both: i32,

@@ -64,7 +64,7 @@ pub unsafe fn jit_guest_gprs_at(
     host_pc: *const c_void,
     host_x: *const u64,
     cpu: *const Cpu,
-    out: [u64; 16],
+    out: *mut u64,
 ) -> i32 {
     todo!("port ocerz_jit_guest_gprs_at")
 }
@@ -1513,7 +1513,7 @@ pub(super) unsafe fn tier_promote(vm: *mut Vm, jit: *mut Jit, x: *mut JitBlock) 
 }
 
 /// Port of C `ocerz_jit_tier_stats` (src/jit.c:32709).
-pub fn jit_tier_stats(out: [u64; 15]) {
+pub fn jit_tier_stats(out: *mut u64) {
     todo!("port ocerz_jit_tier_stats")
 }
 

@@ -12,6 +12,7 @@ repository = "https://github.com/mont127/AArchX"
 authors = ["AArchX contributors"]
 
 [workspace.dependencies]
+mach2 = "0.8.1"
 libc = { version = "0.2.191", features = ["extra_traits"] }
 objc2 = "0.6.5"
 objc2-foundation = "0.3.2"

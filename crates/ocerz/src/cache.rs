@@ -899,7 +899,7 @@ unsafe fn fnv64_extend(h: u64, s: *const c_char, n: usize) -> u64 {
 }
 
 /// Port of C `bloom_probe_bits` (src/cache.c:1479).
-fn bloom_probe_bits(h: u64, bits: [u32; 4]) {
+fn bloom_probe_bits(h: u64, bits: *mut u32) {
     todo!("port bloom_probe_bits")
 }
 

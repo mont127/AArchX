@@ -571,7 +571,7 @@ pub fn cacheguest_image_at(addr: u64) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn cacheguest_segment(image: i32, n: i32, name: [c_char; 17], vmaddr: *mut u64, vmsize: *mut u64) -> i32 {
+pub unsafe fn cacheguest_segment(image: i32, n: i32, name: *mut c_char, vmaddr: *mut u64, vmsize: *mut u64) -> i32 {
     todo!("port ocerz_cacheguest_segment")
 }
 

@@ -31,6 +31,7 @@ fex = ["dep:cc"]
 
 [dependencies]
 libc.workspace = true
+mach2.workspace = true
 objc2.workspace = true
 block2.workspace = true
 dlmalloc.workspace = true

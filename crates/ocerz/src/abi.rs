@@ -605,7 +605,7 @@ unsafe fn abi_host_indirect(st: *const AbiStruct) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-unsafe fn abi_sysv_classify(st: *const AbiStruct, cls: [c_char; 2], nint: *mut i32, nsse: *mut i32) -> i32 {
+unsafe fn abi_sysv_classify(st: *const AbiStruct, cls: *mut c_char, nint: *mut i32, nsse: *mut i32) -> i32 {
     todo!("port abi_sysv_classify")
 }
 

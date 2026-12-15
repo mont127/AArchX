@@ -390,7 +390,7 @@ unsafe fn objs_done(o: *mut Objs) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-unsafe fn sizes_in(out: [usize; 3], g: u32, n: u32) -> *mut usize {
+unsafe fn sizes_in(out: *mut usize, g: u32, n: u32) -> *mut usize {
     todo!("port sizes_in")
 }
 

@@ -50,7 +50,7 @@ pub unsafe fn signal_before_syscall(cpu: *mut Cpu, insn_rip: u64) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigreturn(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigreturn(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigreturn")
 }
 
@@ -198,7 +198,7 @@ pub unsafe fn guest_deliver_pending(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigpending(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigpending(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigpending")
 }
 
@@ -242,7 +242,7 @@ pub(super) fn unstick_kickable(num: i32) -> i32 {
 pub(super) unsafe fn semwait_kick_retry(
     cpu: *mut Cpu,
     num: i32,
-    a: [u64; 8],
+    a: *mut u64,
     ret2: *mut u64,
     err: *mut i32,
     t0: u64,
@@ -255,7 +255,7 @@ pub(super) unsafe fn semwait_kick_retry(
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn forward_with_scratch(cpu: *mut Cpu, num: i32, a: [u64; 8], dual_ret: i32) -> i32 {
+pub(super) unsafe fn forward_with_scratch(cpu: *mut Cpu, num: i32, a: *mut u64, dual_ret: i32) -> i32 {
     todo!("port forward_with_scratch")
 }
 
@@ -264,7 +264,7 @@ pub(super) unsafe fn forward_with_scratch(cpu: *mut Cpu, num: i32, a: [u64; 8], 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_iov(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8], num: i32) -> i32 {
+pub(super) unsafe fn sys_iov(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8], num: i32) -> i32 {
     todo!("port sys_iov")
 }
 
@@ -273,7 +273,7 @@ pub(super) unsafe fn sys_iov(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8], num: i32) 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_preadv_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8], num: i32) -> i32 {
+pub(super) unsafe fn sys_preadv_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8], num: i32) -> i32 {
     todo!("port sys_preadv_pwritev")
 }
 
@@ -282,7 +282,7 @@ pub(super) unsafe fn sys_preadv_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8],
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_preadv(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_preadv(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_preadv")
 }
 
@@ -291,7 +291,7 @@ pub(super) unsafe fn sys_preadv(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_pwritev")
 }
 
@@ -300,7 +300,7 @@ pub(super) unsafe fn sys_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_preadv_nc(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_preadv_nc(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_preadv_nc")
 }
 
@@ -309,7 +309,7 @@ pub(super) unsafe fn sys_preadv_nc(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_pwritev_nc(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_pwritev_nc(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_pwritev_nc")
 }
 
@@ -414,7 +414,7 @@ pub unsafe fn guest_sigwait(vm: *mut Vm, cpu: *mut Cpu, want: u32) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigsuspend(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigsuspend(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigsuspend")
 }
 
@@ -423,7 +423,7 @@ pub(super) unsafe fn sys_sigsuspend(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigwait(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigwait(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigwait")
 }
 
@@ -432,7 +432,7 @@ pub(super) unsafe fn sys_sigwait(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_identity_only(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8], num: i32, mask: u8) -> i32 {
+pub(super) unsafe fn sys_identity_only(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8], num: i32, mask: u8) -> i32 {
     todo!("port sys_identity_only")
 }
 
@@ -441,7 +441,7 @@ pub(super) unsafe fn sys_identity_only(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8], 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_connectx(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_connectx(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_connectx")
 }
 
@@ -450,7 +450,7 @@ pub(super) unsafe fn sys_connectx(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i3
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sendfile(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sendfile(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sendfile")
 }
 
@@ -459,7 +459,7 @@ pub(super) unsafe fn sys_sendfile(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i3
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_recvmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_recvmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_recvmsg_x")
 }
 
@@ -468,7 +468,7 @@ pub(super) unsafe fn sys_recvmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sendmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sendmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sendmsg_x")
 }
 
@@ -477,7 +477,7 @@ pub(super) unsafe fn sys_sendmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_semctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_semctl(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_semctl")
 }
 
@@ -535,7 +535,7 @@ pub(super) fn shm_slot_release(slot: i32) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_shmat(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_shmat(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_shmat")
 }
 
@@ -544,7 +544,7 @@ pub(super) unsafe fn sys_shmat(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_shmdt(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_shmdt(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_shmdt")
 }
 
@@ -553,7 +553,7 @@ pub(super) unsafe fn sys_shmdt(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_readv(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_readv(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_readv")
 }
 
@@ -562,7 +562,7 @@ pub(super) unsafe fn sys_readv(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_writev(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_writev(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_writev")
 }
 
@@ -571,7 +571,7 @@ pub(super) unsafe fn sys_writev(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_msg(cpu: *mut Cpu, a: [u64; 8], num: i32, is_send: i32) -> i32 {
+pub(super) unsafe fn sys_msg(cpu: *mut Cpu, a: &[u64; 8], num: i32, is_send: i32) -> i32 {
     todo!("port sys_msg")
 }
 
@@ -580,7 +580,7 @@ pub(super) unsafe fn sys_msg(cpu: *mut Cpu, a: [u64; 8], num: i32, is_send: i32)
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_recvmsg(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_recvmsg(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_recvmsg")
 }
 
@@ -589,7 +589,7 @@ pub(super) unsafe fn sys_recvmsg(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sendmsg(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sendmsg(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sendmsg")
 }
 
@@ -598,7 +598,7 @@ pub(super) unsafe fn sys_sendmsg(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_recvmsg_nocancel(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_recvmsg_nocancel(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_recvmsg_nocancel")
 }
 
@@ -607,7 +607,7 @@ pub(super) unsafe fn sys_recvmsg_nocancel(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sendmsg_nocancel(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sendmsg_nocancel(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sendmsg_nocancel")
 }
 
@@ -616,7 +616,7 @@ pub(super) unsafe fn sys_sendmsg_nocancel(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_ioctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_ioctl(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_ioctl")
 }
 
@@ -625,7 +625,7 @@ pub(super) unsafe fn sys_ioctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_fcntl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_fcntl(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_fcntl")
 }
 
@@ -649,7 +649,7 @@ pub(super) unsafe fn sysfail_note(cpu: *mut Cpu, num: i32, eno: i32, orig: *cons
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn strace_bsd(vm: *mut Vm, e: *const OcerzBsdEntry, num: i32, orig: [u64; 8], cpu: *mut Cpu) {
+pub(super) unsafe fn strace_bsd(vm: *mut Vm, e: *const OcerzBsdEntry, num: i32, orig: *mut u64, cpu: *mut Cpu) {
     todo!("port strace_bsd")
 }
 
@@ -663,7 +663,7 @@ pub(super) unsafe fn set_comm_field(g: u64, cap: usize, name: *const c_char) {
 }
 
 /// Port of C `proc_info_self_fixup` (src/syscall.c:6137).
-pub(super) fn proc_info_self_fixup(num: i32, orig: [u64; 8]) {
+pub(super) fn proc_info_self_fixup(num: i32, orig: *mut u64) {
     todo!("port proc_info_self_fixup")
 }
 

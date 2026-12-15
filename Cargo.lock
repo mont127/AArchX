@@ -104,6 +104,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173eb56ebc9c6be115dcacdefc557bd5f7d3692ea44e98dcfc0bd257c6292ab9"
+
+[[package]]
 name = "objc2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -263,6 +269,7 @@ dependencies = [
  "cc",
  "dlmalloc",
  "libc",
+ "mach2",
  "objc2",
 ]
 
@@ -279,6 +286,7 @@ name = "sdkgen"
 version = "1.0.7"
 dependencies = [
  "clang-sys",
+ "libc",
 ]
 
 [[package]]

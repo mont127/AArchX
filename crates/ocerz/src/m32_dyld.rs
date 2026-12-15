@@ -491,7 +491,7 @@ pub fn m32_fixup_all(from: i32) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn m32_run_initializers(vm: *mut Vm, img: *mut M32Image, args: [u32; 5]) {
+pub unsafe fn m32_run_initializers(vm: *mut Vm, img: *mut M32Image, args: *mut u32) {
     todo!("port m32_run_initializers")
 }
 

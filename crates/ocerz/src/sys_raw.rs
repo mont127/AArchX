@@ -19,7 +19,7 @@ use core::sync::atomic::{
 /// Pointer arguments follow the C function's contract: `ret2` and `err` are null or valid for writes, and the
 /// system call `num` with arguments `a` must be sound to make.
 #[inline(always)]
-pub unsafe fn host_syscall(num: i64, a: [u64; 8], ret2: *mut u64, err: *mut i32) -> u64 {
+pub unsafe fn host_syscall(num: i64, a: &[u64; 8], ret2: *mut u64, err: *mut i32) -> u64 {
     let mut r0: u64 = a[0];
     let mut r1: u64 = a[1];
     let carry: u64;
@@ -52,7 +52,7 @@ pub unsafe fn host_syscall(num: i64, a: [u64; 8], ret2: *mut u64, err: *mut i32)
 
 /// Port of C `ocerz_host_mach_trap` (include/ocerz/sys_raw.h).
 #[inline(always)]
-pub fn host_mach_trap(trap: i64, a: [u64; 8]) -> u64 {
+pub fn host_mach_trap(trap: i64, a: &[u64; 8]) -> u64 {
     // SAFETY: null out-pointers are allowed; Mach traps are made by the callers that know their arguments.
     unsafe { host_syscall(-trap, a, core::ptr::null_mut(), core::ptr::null_mut()) }
 }

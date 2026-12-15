@@ -377,7 +377,7 @@ unsafe fn cm(sym: *const c_char) -> *mut c_void {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-unsafe fn modern_desc(desc: *const c_void, out: [u32; 5]) -> *const c_void {
+unsafe fn modern_desc(desc: *const c_void, out: *mut u32) -> *const c_void {
     todo!("port modern_desc")
 }
 

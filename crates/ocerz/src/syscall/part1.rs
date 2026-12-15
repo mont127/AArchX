@@ -408,7 +408,7 @@ pub(super) unsafe fn machdep_err(cpu: *mut Cpu, errno_v: u64) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_exit(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_exit(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     // SAFETY: `vm` and `cpu` are the live emulator and the calling guest cpu; the guest memory reads are
     // bounds-checked against the arena first.
     unsafe {
@@ -492,7 +492,7 @@ pub(super) unsafe fn sys_exit(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_unsupported(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_unsupported(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     crate::interp::STEP_FATAL as i32
 }
 
@@ -501,7 +501,7 @@ pub(super) unsafe fn sys_unsupported(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_abort_payload(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_abort_payload(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     ocerz_log!(
         "guest abort_with_payload: reason_namespace={} reason_code={}\n",
         a[0],
@@ -992,7 +992,7 @@ pub(super) unsafe fn guest_mmap_apply(
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_mmap(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_mmap(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     let mut gaddr = 0u64;
     // SAFETY: `vm` and `cpu` are the live emulator and the calling guest cpu.
     let e = unsafe {
@@ -1021,7 +1021,7 @@ pub(super) unsafe fn sys_mmap(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_munmap(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_munmap(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     // SAFETY: `vm` and `cpu` are the live emulator and the calling guest cpu.
     unsafe {
         image_clobber_check(c"munmap".as_ptr(), cpu, a[0], a[1], 0);
@@ -1093,7 +1093,7 @@ pub(super) unsafe fn guest_mprotect_apply(vm: *mut Vm, cpu: *mut Cpu, addr: u64,
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_mprotect(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_mprotect(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     // SAFETY: `vm` and `cpu` are the live emulator and the calling guest cpu.
     let e = unsafe { guest_mprotect_apply(vm, cpu, a[0], a[1], a[2] as i32) };
     if e != 0 {
@@ -1109,7 +1109,7 @@ pub(super) unsafe fn sys_mprotect(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i3
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_madvise(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_madvise(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     ret_ok(cpu, 0);
     crate::interp::STEP_OK as i32
 }
@@ -1199,7 +1199,7 @@ pub unsafe fn guest_madvise(vm: *mut Vm, cpu: *mut Cpu, addr: u64, len: u64, adv
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_shared_region_check_np(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_shared_region_check_np(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     ret_err(cpu, ENOSYS_V);
     crate::interp::STEP_OK as i32
 }
@@ -1209,7 +1209,7 @@ pub(super) unsafe fn sys_shared_region_check_np(vm: *mut Vm, cpu: *mut Cpu, a: [
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_bsdthread_register(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_bsdthread_register(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     G_PTHREAD_START.store(a[0], Ordering::Release);
     G_WQTHREAD_START.store(a[1], Ordering::Release);
     if crate::util::getenv(c"OCERZ_THREADLOG").is_some() {
@@ -1241,7 +1241,7 @@ pub(super) unsafe fn sys_bsdthread_register(vm: *mut Vm, cpu: *mut Cpu, a: [u64;
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_workq_stub(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_workq_stub(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     ret_ok(cpu, 0);
     crate::interp::STEP_OK as i32
 }
@@ -1251,7 +1251,7 @@ pub(super) unsafe fn sys_workq_stub(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_bsdthread_ctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_bsdthread_ctl(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     if a[0] != 0x800 {
         // SAFETY: forwarded with the caller's arguments.
         return unsafe { sys_workq_stub(vm, cpu, a) };
@@ -1663,7 +1663,7 @@ pub unsafe fn sysctl_x86_mib(name: *const c_char, mib: *mut i32) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     let nlen = a[1];
     static SCLOG2: AtomicI32 = AtomicI32::new(-1);
     let mut sclog2 = SCLOG2.load(Ordering::Relaxed);
@@ -1744,7 +1744,7 @@ pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
             return sysctl_ovr_emit(cpu, &pgo, a[2], a[3]);
         }
     }
-    let mut fa = a;
+    let mut fa = *a;
     for i in 0..8 {
         if (0x1du32 & (1u32 << i)) != 0 && fa[i] != 0 {
             fa[i] = crate::mem::ocerz_g2h(fa[i]) as usize as u64;
@@ -1752,7 +1752,7 @@ pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
     }
     let mut err = 0i32;
     let mut ret2 = 0u64;
-    let r = crate::sys_raw::host_syscall(202, fa, &mut ret2, &mut err);
+    let r = crate::sys_raw::host_syscall(202, &fa, &mut ret2, &mut err);
     if err != 0 {
         ret_err(cpu, r);
     } else {
@@ -1766,7 +1766,7 @@ pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_mac_syscall_log(cpu: *mut Cpu, a: [u64; 8]) {
+pub(super) unsafe fn sys_mac_syscall_log(cpu: *mut Cpu, a: &[u64; 8]) {
     let mut pol = [0u8; 32];
     let mut i = 0;
     while a[0] != 0 && i < 31 {
@@ -1796,7 +1796,7 @@ pub(super) unsafe fn sys_mac_syscall_log(cpu: *mut Cpu, a: [u64; 8]) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     static LOG: AtomicI32 = AtomicI32::new(-1);
     let mut log = LOG.load(Ordering::Relaxed);
     if log < 0 {
@@ -1806,7 +1806,7 @@ pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
     if log != 0 {
         sys_mac_syscall_log(cpu, a);
     }
-    let mut fa = a;
+    let mut fa = *a;
     if fa[0] != 0 {
         fa[0] = crate::mem::ocerz_g2h(fa[0]) as usize as u64;
     }
@@ -1844,7 +1844,7 @@ pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
     }
     let mut err = 0i32;
     let mut ret2 = 0u64;
-    let r = crate::sys_raw::host_syscall(381, fa, &mut ret2, &mut err);
+    let r = crate::sys_raw::host_syscall(381, &fa, &mut ret2, &mut err);
     for k in (0..ns).rev() {
         crate::mem::ocerz_st(slot[k], 8, orig[k]);
     }
@@ -1861,7 +1861,7 @@ pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     let mut name = [0 as c_char; 160];
     let mut nl = a[1];
     if nl >= name.len() as u64 {
@@ -1899,7 +1899,7 @@ pub(super) unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -
     if x86 >= 0 {
         return x86_sysctl_emit(cpu, x86, a[2], a[3]);
     }
-    let mut fa = a;
+    let mut fa = *a;
     for i in 0..8 {
         if (0x1du32 & (1u32 << i)) != 0 && fa[i] != 0 {
             fa[i] = crate::mem::ocerz_g2h(fa[i]) as usize as u64;
@@ -1907,7 +1907,7 @@ pub(super) unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -
     }
     let mut err = 0i32;
     let mut ret2 = 0u64;
-    let r = crate::sys_raw::host_syscall(274, fa, &mut ret2, &mut err);
+    let r = crate::sys_raw::host_syscall(274, &fa, &mut ret2, &mut err);
     if err != 0 {
         ret_err(cpu, r);
     } else {
@@ -2175,7 +2175,7 @@ pub(super) unsafe fn guest_fork_apply(vm: *mut Vm, out: *mut i32) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_fork(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_fork(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_fork")
 }
 
@@ -2475,7 +2475,7 @@ pub(super) unsafe fn guest_exec_apply(path: *const c_char, argv: *const *mut c_c
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_posix_spawn(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_posix_spawn(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_posix_spawn")
 }
 
@@ -2484,7 +2484,7 @@ pub(super) unsafe fn sys_posix_spawn(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_execve(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_execve(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_execve")
 }
 
@@ -2538,7 +2538,7 @@ pub(super) fn async_accept(guest_mask: u64) -> u32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_workq_kernreturn(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_workq_kernreturn(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_workq_kernreturn")
 }
 
@@ -2750,7 +2750,7 @@ pub(super) unsafe fn commpage_timeofday_refresh(tick_out: *mut u64) -> u64 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_gettimeofday(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_gettimeofday(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_gettimeofday")
 }
 
@@ -2983,7 +2983,7 @@ pub(super) unsafe fn hostwq_register(vm: *mut Vm) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_kevent_id(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_kevent_id(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_kevent_id")
 }
 
@@ -2992,7 +2992,7 @@ pub(super) unsafe fn sys_kevent_id(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_kevent_qos(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_kevent_qos(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_kevent_qos")
 }
 
@@ -3001,7 +3001,7 @@ pub(super) unsafe fn sys_kevent_qos(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_bsdthread_create(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_bsdthread_create(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_bsdthread_create")
 }
 
@@ -3044,7 +3044,7 @@ pub(super) unsafe fn exitlog_pe_stack(cpu: *mut Cpu) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_bsdthread_terminate(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_bsdthread_terminate(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_bsdthread_terminate")
 }
 
@@ -3072,7 +3072,7 @@ pub(super) fn guest_sig_catchable(sig: i32) -> i32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigaction(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigaction(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigaction")
 }
 
@@ -3122,7 +3122,7 @@ pub unsafe fn guest_thread_port_kill(vm: *mut Vm, cpu: *mut Cpu, port: u64, sig:
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_pthread_kill(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_pthread_kill(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_pthread_kill")
 }
 
@@ -3154,7 +3154,7 @@ pub(super) unsafe fn guest_sigmask_apply(cpu: *mut Cpu, how: i32, set: u64, oset
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigprocmask(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigprocmask(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigprocmask")
 }
 
@@ -3181,7 +3181,7 @@ pub(super) unsafe fn guest_sigaltstack_apply(cpu: *mut Cpu, ss: u64, oss: u64) -
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigaltstack(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
+pub(super) unsafe fn sys_sigaltstack(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
     todo!("port sys_sigaltstack")
 }
 

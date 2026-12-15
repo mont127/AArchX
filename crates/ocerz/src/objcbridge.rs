@@ -1850,7 +1850,7 @@ fn ob_f80_to_double(mant: u64, se: u16) -> f64 {
 }
 
 /// Port of C `ob_double_to_f80` (src/objcbridge.c:1806).
-fn ob_double_to_f80(v: f64, out: [u8; 10]) {
+fn ob_double_to_f80(v: f64, out: *mut u8) {
     todo!("port ob_double_to_f80")
 }
 
