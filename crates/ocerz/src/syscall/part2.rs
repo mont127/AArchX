@@ -3793,13 +3793,307 @@ pub unsafe fn guest_vm_protect(vm: *mut Vm, _cpu: *mut Cpu, task: u64, addr: u64
     }
 }
 
-/// Port of C `dispatch_mach` (src/syscall.c:7615).
+/// Port of C `dispatch_mach` (src/syscall.c:7615): a Mach trap, its guest pointers made host ones and its
+/// replies made the guest's.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
+#[allow(clippy::too_many_lines)]
 pub(super) unsafe fn dispatch_mach(vm: *mut Vm, cpu: *mut Cpu, num: i32) -> i32 {
-    todo!("port dispatch_mach")
+    use crate::cpu::{R8, R9, R10, RDI, RDX, RSI, RSP};
+    use crate::mem::{addr_readable as rd, ld, ocerz_st as st};
+    use crate::sys_raw::host_mach_trap as trap;
+    // SAFETY: per the contract.
+    unsafe {
+        let pid = libc::getpid();
+        let c = &mut *cpu;
+        {
+            static SCPU: AtomicI64 = AtomicI64::new(i64::MIN);
+            let scpu = env_long(&SCPU, c"OCERZ_STRACE_CPU", -1);
+            if i64::from(c.cpu_number as i32) == scpu {
+                diag!(
+                    "ocerz: SC[{}] cpu#{} mach {} rdi={} rsi={} rdx={} rip={} gs={} gs18={} ic={}\n",
+                    pid,
+                    c.cpu_number as u32,
+                    num,
+                    Hx(c.gpr[RDI as usize]),
+                    Hx(c.gpr[RSI as usize]),
+                    Hx(c.gpr[RDX as usize]),
+                    Hx(c.rip),
+                    Hx(c.gs_base),
+                    Hx(if rd(c.gs_base + 0x18) != 0 { ld(c.gs_base + 0x18, 8) } else { 0 }),
+                    Hx((*vm).insn_count)
+                );
+            }
+        }
+        let mut a = [0u64; 8];
+        a[0] = c.gpr[RDI as usize];
+        a[1] = c.gpr[RSI as usize];
+        a[2] = c.gpr[RDX as usize];
+        a[3] = c.gpr[R10 as usize];
+        a[4] = c.gpr[R8 as usize];
+        a[5] = c.gpr[R9 as usize];
+        let portlog = getenv_set(c"OCERZ_PORTLOG");
+        if portlog && matches!(num, 17 | 18 | 19 | 25) {
+            diag!(
+                "ocerz: PORT-DROP[{}] trap={} name={} a2={} a3={} rip={}\n",
+                pid,
+                num,
+                Hx(a[1]),
+                Hx(a[2]),
+                Hx(a[3]),
+                Hx(c.rip)
+            );
+        }
+        let rw = libc::PROT_READ | libc::PROT_WRITE;
+        match num {
+            10 => mach_ret(cpu, guest_vm_allocate_apply(vm, a[1], a[2], a[3]) as u64),
+            11 => {
+                if a[3] != 0 {
+                    st(a[3], 4, 0);
+                }
+                mach_ret(cpu, MACH_KERN_SUCCESS);
+            }
+            12 => mach_ret(cpu, guest_vm_deallocate_apply(vm, a[1], a[2]) as u64),
+            14 => mach_ret(cpu, guest_vm_protect_apply(vm, a[1], a[2], a[4] as i32) as u64),
+            15 => {
+                let (size, mask, flags) = (a[2], a[3], a[4]);
+                static VMLOGN: AtomicI32 = AtomicI32::new(0);
+                if getenv_set(c"OCERZ_MACHSLOW") && VMLOGN.load(Ordering::Relaxed) < 60 {
+                    VMLOGN.fetch_add(1, Ordering::Relaxed);
+                    diag!(
+                        "ocerz: VMMAP[{}] cpu#{} want={} size={} mask={} flags={} rip={}\n",
+                        pid,
+                        c.cpu_number as u32,
+                        Hx(if a[1] != 0 && flags & 1 == 0 { ld(a[1], 8) } else { 0 }),
+                        Hx(size),
+                        Hx(mask),
+                        Hx(flags),
+                        Hx(c.rip)
+                    );
+                }
+                if flags & 1 == 0 {
+                    use crate::mem::{map_claim_fixed, map_claim_region, mem_register_range};
+                    let ok = crate::types::OK;
+                    let want = if a[1] != 0 { ld(a[1], 8) } else { 0 };
+                    memtrace(c"vm_map".as_ptr(), want, size, 0, flags as i32);
+                    if want == 0
+                        || (map_claim_fixed(want, size, rw) != ok
+                            && map_claim_region(want, size, rw) != ok
+                            && (mem_register_range(want, want + size) != ok || map_claim_region(want, size, rw) != ok))
+                    {
+                        static DN: AtomicU64 = AtomicU64::new(0);
+                        let dlog = getenv_set(c"OCERZ_DENYLOG");
+                        let dcur = DN.fetch_add(1, Ordering::Relaxed) + 1;
+                        if (*vm).strace != 0 || (dlog && (dcur & 0x3ff == 0 || dcur < 8)) {
+                            diag!(
+                                "ocerz: mach_vm_map FIXED denied n={} want={} size={} mask={} flags={} rip={}\n",
+                                dcur,
+                                Hx(want),
+                                Hx(size),
+                                Hx(mask),
+                                Hx(flags),
+                                Hx((*cpu).rip)
+                            );
+                        }
+                        mach_ret(cpu, MACH_KERN_NO_SPACE);
+                    } else {
+                        invalidate_guest_mapping(vm, want, size);
+                        mach_ret(cpu, MACH_KERN_SUCCESS);
+                    }
+                } else {
+                    let gaddr = if mask != 0 {
+                        crate::mem::map_anywhere_aligned(size, rw, mask + 1)
+                    } else {
+                        crate::mem::ocerz_map_anywhere(size, rw)
+                    };
+                    if gaddr == 0 {
+                        mach_ret(cpu, MACH_KERN_NO_SPACE);
+                    } else {
+                        invalidate_guest_mapping(vm, gaddr, size);
+                        if a[1] != 0 {
+                            st(a[1], 8, gaddr);
+                        }
+                        mach_ret(cpu, MACH_KERN_SUCCESS);
+                    }
+                }
+            }
+            16 => {
+                let gname16 = a[2];
+                hp(&mut a, 2);
+                let r16 = trap(i64::from(num), &a);
+                mach_ret(cpu, r16);
+                if portlog && r16 == 0 && gname16 != 0 {
+                    diag!(
+                        "ocerz: PORT-NEW[{}] alloc right={} name={} rip={}\n",
+                        pid,
+                        a[1],
+                        Hx(ld(gname16, 4)),
+                        Hx((*cpu).rip)
+                    );
+                }
+            }
+            24 => {
+                let gname24 = a[3];
+                hp(&mut a, 1);
+                hp(&mut a, 3);
+                let r24 = trap(i64::from(num), &a);
+                mach_ret(cpu, r24);
+                if portlog && r24 == 0 && gname24 != 0 {
+                    diag!("ocerz: PORT-NEW[{}] construct name={} rip={}\n", pid, Hx(ld(gname24, 4)), Hx((*cpu).rip));
+                }
+            }
+            40 => {
+                hp(&mut a, 3);
+                hp(&mut a, 4);
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            18..=23 | 25..=29 | 33..=39 | 50 | 59 | 60 | 61 | 70 => {
+                if num == 70 {
+                    hp(&mut a, 1);
+                    hp(&mut a, 3);
+                }
+                if getenv_set(c"OCERZ_PORTLOG") && matches!(num, 18 | 19) {
+                    diag!(
+                        "ocerz: PORTLOG[{}] {} name={} right={} delta={}\n",
+                        pid,
+                        mach_trap_name(num).unwrap_or("(null)"),
+                        Hx(a[1]),
+                        Hx(a[2]),
+                        Hx(a[3])
+                    );
+                }
+                let c = &mut *cpu;
+                c.block_nokick = i32::from(matches!(num, 36..=39));
+                c.block_since_ns = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+                let rg = trap(i64::from(num), &a);
+                let c = &mut *cpu;
+                c.block_since_ns = 0;
+                c.block_nokick = 0;
+                if getenv_set(c"OCERZ_KICKLOG") && rg == 14 {
+                    diag!(
+                        "ocerz: KICKRET[{}] cpu#{} {} -> ABORTED rip={}\n",
+                        pid,
+                        c.cpu_number as u32,
+                        mach_trap_name(num).unwrap_or("(null)"),
+                        Hx(c.rip)
+                    );
+                }
+                mach_ret(cpu, rg);
+            }
+            31 => mach_msg_trap31(vm, cpu, &mut a),
+            43 | 44 | 45 | 41 | 42 | 76 | 96 => {
+                hp(&mut a, 2);
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            46 | 94 => {
+                hp(&mut a, 1);
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            47 => mach_msg2_trap(vm, cpu, &mut a, num),
+            77 => {
+                a[6] = ld((*cpu).gpr[RSP as usize] + 8, 8);
+                hp(&mut a, 6);
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            89 => {
+                if a[0] != 0 {
+                    st(a[0], 4, 1);
+                    st(a[0] + 4, 4, 1);
+                }
+                mach_ret(cpu, 0);
+            }
+            90 | 91 | 92 | 93 | 95 => {
+                if num == 90 {
+                    a[0] = guest_ns_to_host_ticks(a[0]);
+                } else if num == 93 {
+                    a[1] = guest_ns_to_host_ticks(a[1]);
+                } else if num == 95 {
+                    a[2] = guest_ns_to_host_ticks(a[2]);
+                    a[3] = guest_ns_to_host_ticks(a[3]);
+                }
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            100 => {
+                let rsp = (*cpu).gpr[RSP as usize];
+                a[6] = ld(rsp + 8, 8);
+                a[7] = ld(rsp + 16, 8);
+                let iokr = trap(i64::from(num), &a);
+                if getenv_set(c"OCERZ_IOKITLOG") {
+                    diag!(
+                        "ocerz: IOKIT-TRAP conn={} index={} a={},{},{},{},{},{} -> ret={}\n",
+                        Hx(a[0]),
+                        a[1],
+                        Hx(a[2]),
+                        Hx(a[3]),
+                        Hx(a[4]),
+                        Hx(a[5]),
+                        Hx(a[6]),
+                        Hx(a[7]),
+                        Hx(iokr)
+                    );
+                }
+                mach_ret(cpu, iokr);
+            }
+            13 => {
+                hp(&mut a, 0);
+                hp(&mut a, 1);
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            62 => {
+                hp(&mut a, 4);
+                (*cpu).block_nokick = 1;
+                (*cpu).block_since_ns = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+                let rs = trap(i64::from(num), &a);
+                (*cpu).block_since_ns = 0;
+                (*cpu).block_nokick = 0;
+                mach_ret(cpu, rs);
+            }
+            72 => {
+                hp(&mut a, 2);
+                hp(&mut a, 3);
+                mach_ret(cpu, trap(i64::from(num), &a));
+            }
+            _ => {
+                let nm = mach_trap_name(num).unwrap_or("?");
+                let c = &*cpu;
+                if getenv_set(c"OCERZ_STRICT_SYSCALL") {
+                    ocerz_fatal!(
+                        "unknown Mach trap: class=1 num={} name={} rip={} rdi={} rsi={} rdx={} r10={} ret={}\n",
+                        num,
+                        nm,
+                        Hx(c.rip),
+                        Hx(a[0]),
+                        Hx(a[1]),
+                        Hx(a[2]),
+                        Hx(a[3]),
+                        Hx(ld(c.gpr[RSP as usize], 8))
+                    );
+                    return crate::interp::STEP_FATAL as i32;
+                }
+                static PROBED: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+                if (0..256).contains(&num) && PROBED[num as usize].swap(1, Ordering::Relaxed) == 0 {
+                    diag!(
+                        "ocerz: unimplemented Mach trap num={} name={} -> KERN_INVALID_ARGUMENT rip={}\n",
+                        num,
+                        nm,
+                        Hx(c.rip)
+                    );
+                }
+                mach_ret(cpu, MACH_KERN_INVALID_ARGUMENT);
+            }
+        }
+        if (*vm).strace != 0 {
+            diag!(
+                "ocerz: mach_trap {}(num={}) = {}\n",
+                mach_trap_name(num).unwrap_or("?"),
+                num,
+                Hx((*cpu).gpr[crate::cpu::RAX as usize])
+            );
+        }
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// C `OCERZ_LDT_MAX` (src/syscall.c:8673).
@@ -3843,9 +4137,8 @@ pub(super) static G_LDT: crate::util::RacyCell<[OcerzLdtEntry; 8192]> =
     // SAFETY: all-zero bytes are a valid `[OcerzLdtEntry; 8192]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/syscall.c:8685
 /// C `static int g_ldt_next` (src/syscall.c:8685).
-pub(super) static G_LDT_NEXT: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_LDT_NEXT: AtomicI32 = AtomicI32::new(1);
 
 /// C `static pthread_mutex_t g_ldt_lock` (src/syscall.c:8686).
 pub(super) static G_LDT_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
@@ -3856,179 +4149,919 @@ pub(super) static G_LDT_INSTALLED: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `ocerz_ldt_base` (src/syscall.c:8689).
 pub fn ldt_base(sel: u32) -> u64 {
-    todo!("port ocerz_ldt_base")
+    ldt_entry(sel).map_or(0, |e| if e.present != 0 { e.base } else { 0 })
 }
 
 /// Port of C `ocerz_ldt_is_big` (src/syscall.c:8697).
 pub fn ldt_is_big(sel: u32) -> i32 {
-    todo!("port ocerz_ldt_is_big")
+    ldt_entry(sel).map_or(0, |e| i32::from(e.present != 0 && e.big != 0))
 }
 
 /// Port of C `ocerz_ldt_installed` (src/syscall.c:8705).
 pub fn ldt_installed() -> i32 {
-    todo!("port ocerz_ldt_installed")
+    G_LDT_INSTALLED.load(Ordering::Relaxed)
 }
 
 /// Port of C `ocerz_ldt_is_long` (src/syscall.c:8710).
 pub fn ldt_is_long(sel: u32) -> i32 {
-    todo!("port ocerz_ldt_is_long")
+    ldt_entry(sel).map_or(0, |e| i32::from(e.present != 0 && e.is_long != 0))
 }
 
 /// Port of C `ocerz_ldt_install` (src/syscall.c:8718).
 pub fn ldt_install(sel: u32, base: u64, limit: u32, access: u8, big: i32, is_long: i32, gran: i32) {
-    todo!("port ocerz_ldt_install")
+    let idx = sel >> 3;
+    if sel & 4 == 0 || u64::from(idx) >= LDT_MAX {
+        return;
+    }
+    let _g = locked(&G_LDT_LOCK);
+    // SAFETY: the table is written under the lock just taken.
+    unsafe {
+        let e = &mut (&mut *G_LDT.get())[idx as usize];
+        e.base = base;
+        e.limit = limit;
+        e.access = access;
+        e.big = u8::from(big != 0);
+        e.is_long = u8::from(is_long != 0);
+        e.gran = u8::from(gran != 0);
+        e.present = (access >> 7) & 1;
+        if idx as i32 + 1 > G_LDT_NEXT.load(Ordering::Relaxed) {
+            G_LDT_NEXT.store(idx as i32 + 1, Ordering::Relaxed);
+        }
+        if e.present != 0 {
+            G_LDT_INSTALLED.store(1, Ordering::Relaxed);
+        }
+        ldt_engine_note(idx, e);
+    }
 }
 
-/// Port of C `ocerz_ldt_unpack` (src/syscall.c:8741).
+/// Port of C `ocerz_ldt_unpack` (src/syscall.c:8742): an x86 segment descriptor read into an entry.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `e` writable.
 pub(super) unsafe fn ldt_unpack(d: u64, e: *mut OcerzLdtEntry) {
-    todo!("port ocerz_ldt_unpack")
+    // SAFETY: per the contract.
+    let e = unsafe { &mut *e };
+    e.limit = ((d & 0xffff) | (((d >> 48) & 0xf) << 16)) as u32;
+    e.base = ((d >> 16) & 0xff_ffff) | (((d >> 56) & 0xff) << 24);
+    e.access = ((d >> 40) & 0xff) as u8;
+    e.is_long = ((d >> 53) & 1) as u8;
+    e.big = ((d >> 54) & 1) as u8;
+    e.gran = ((d >> 55) & 1) as u8;
+    e.present = (e.access >> 7) & 1;
 }
 
-/// Port of C `ocerz_ldt_pack` (src/syscall.c:8753).
+/// Port of C `ocerz_ldt_pack` (src/syscall.c:8754): an entry as an x86 segment descriptor.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `e` valid.
 pub(super) unsafe fn ldt_pack(e: *const OcerzLdtEntry) -> u64 {
-    todo!("port ocerz_ldt_pack")
+    // SAFETY: per the contract.
+    let e = unsafe { &*e };
+    let (lim, base) = (u64::from(e.limit), e.base);
+    (lim & 0xffff)
+        | ((base & 0xff_ffff) << 16)
+        | (u64::from(e.access) << 40)
+        | (((lim >> 16) & 0xf) << 48)
+        | (u64::from(e.is_long & 1) << 53)
+        | (u64::from(e.big & 1) << 54)
+        | (u64::from(e.gran & 1) << 55)
+        | (((base >> 24) & 0xff) << 56)
 }
 
-/// Port of C `ocerz_ldt_call` (src/syscall.c:8771).
+/// Port of C `ocerz_ldt_call` (src/syscall.c:8772): i386_set_ldt (machdep 5) and i386_get_ldt (6) on the one
+/// table: the index set answers, or a negated errno; get answers how many entries the table holds, up to the
+/// last one set, as Rosetta does (one entry set at index 16 makes it answer 17), and copies only those.  Cache
+/// mode reaches them as machdep calls, native mode as libSystem's exports of the same names.
 pub fn ldt_call(num: i32, start: i32, descs: u64, count: i32) -> i64 {
-    todo!("port ocerz_ldt_call")
+    let max = LDT_MAX as i32;
+    if count < 0 || count > max || descs == 0 {
+        return -i64::from(libc::EINVAL);
+    }
+    let g = locked(&G_LDT_LOCK);
+    // SAFETY: the table is guarded by the lock just taken.
+    let t = unsafe { &mut *G_LDT.get() };
+    let next = G_LDT_NEXT.load(Ordering::Relaxed);
+    if num == 5 {
+        let idx;
+        if start < 0 {
+            if next + count > max {
+                return -i64::from(libc::ENOMEM);
+            }
+            idx = next;
+            G_LDT_NEXT.store(next + count, Ordering::Relaxed);
+        } else {
+            idx = start;
+            if idx + count > max {
+                return -i64::from(libc::EINVAL);
+            }
+            if idx + count > next {
+                G_LDT_NEXT.store(idx + count, Ordering::Relaxed);
+            }
+        }
+        for i in 0..count {
+            let e = &mut t[(idx + i) as usize];
+            // SAFETY: an entry of the guarded table.
+            unsafe { ldt_unpack(crate::mem::ld(descs + i as u64 * 8, 8), e) };
+            if e.present != 0 {
+                G_LDT_INSTALLED.store(1, Ordering::Relaxed);
+            }
+            // SAFETY: as above.
+            unsafe { ldt_engine_note((idx + i) as u32, e) };
+        }
+        drop(g);
+        if getenv_set(c"OCERZ_LDTLOG") {
+            let e = &t[idx as usize];
+            diag!(
+                "ocerz: LDT set idx={} count={} base={} big={} access={}\n",
+                idx,
+                count,
+                Hx(e.base),
+                e.big,
+                Hx(u64::from(e.access))
+            );
+        }
+        return i64::from(idx);
+    }
+    let idx = start;
+    if idx < 0 || idx + count > max {
+        return -i64::from(libc::EINVAL);
+    }
+    let used = next;
+    let mut i = 0;
+    while i < count && idx + i < used {
+        // SAFETY: an entry of the guarded table.
+        crate::mem::ocerz_st(descs + i as u64 * 8, 8, unsafe { ldt_pack(&t[(idx + i) as usize]) });
+        i += 1;
+    }
+    i64::from(used)
 }
 
 /// Port of C `dispatch_machdep_ldt` (src/syscall.c:8821).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn dispatch_machdep_ldt(cpu: *mut Cpu, num: i32) -> i32 {
-    todo!("port dispatch_machdep_ldt")
+    use crate::cpu::{RDI, RDX, RSI};
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &*cpu;
+        let r = ldt_call(num, c.gpr[RDI as usize] as i32, c.gpr[RSI as usize], c.gpr[RDX as usize] as i32);
+        if r < 0 {
+            machdep_err(cpu, (-r) as u64);
+        } else {
+            machdep_ret(cpu, u64::from(r as u32));
+        }
+    }
+    crate::interp::STEP_OK as i32
 }
 
-/// Port of C `dispatch_machdep` (src/syscall.c:8832).
+/// Port of C `dispatch_machdep` (src/syscall.c:8832): the machine-dependent calls: the LDT and
+/// thread_set_tsd_base (3).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
 pub(super) unsafe fn dispatch_machdep(vm: *mut Vm, cpu: *mut Cpu, num: i32) -> i32 {
-    todo!("port dispatch_machdep")
+    use crate::cpu::{R14, RDI, RSP, gs_is_teb_band};
+    use crate::mem::{ld, ocerz_addr_committed as committed};
+    // SAFETY: per the contract.
+    unsafe {
+        if num == 5 || num == 6 {
+            return dispatch_machdep_ldt(cpu, num);
+        }
+        if num == 3 {
+            let c = &mut *cpu;
+            let pid = libc::getpid();
+            let newgs = c.gpr[RDI as usize];
+            if getenv_set(c"OCERZ_GSSETLOG") {
+                static SEEN: crate::util::RacyCell<([u64; 64], usize)> = crate::util::RacyCell::new(([0; 64], 0));
+                let (seen, nseen) = &mut *SEEN.get();
+                let key = newgs & !0xfff;
+                if !seen[..*nseen].contains(&key) && *nseen < 64 {
+                    seen[*nseen] = key;
+                    *nseen += 1;
+                    diag!(
+                        "ocerz: GSSET[{}] cpu#{} newgs={} oldgs={} rip={}\n",
+                        pid,
+                        c.cpu_number as u32,
+                        Hx(newgs),
+                        Hx(c.gs_base),
+                        Hx(c.rip)
+                    );
+                }
+            }
+            if newgs < 0x10_0000 && c.gs_base >= 0x10_0000 {
+                if getenv_set(c"OCERZ_GSTRACE") {
+                    diag!("ocerz: GS machdep KEEP gs={} (rejected junk {}) rip={}\n", Hx(c.gs_base), Hx(newgs), Hx(c.rip));
+                }
+                machdep_ret(cpu, (*cpu).gs_base);
+                return crate::interp::STEP_OK as i32;
+            }
+            if gs_is_teb_band(newgs) != 0 && gs_is_teb_band(c.gs_base) == 0 {
+                c.unix_gs_base = c.gs_base;
+            }
+            c.gs_base = newgs;
+            if gs_is_teb_band(newgs) != 0 {
+                c.wine_teb_base = newgs;
+            }
+            machdep_ret(cpu, newgs);
+            let c = &*cpu;
+            let gstrace = env_set!(c"OCERZ_GSTRACE");
+            if gstrace {
+                diag!(
+                    "ocerz: GS machdep[{}] cpu#{} gs={} teb={} rip={} icount={}{}\n",
+                    pid,
+                    c.cpu_number as u32,
+                    Hx(c.gs_base),
+                    Hx(c.wine_teb_base),
+                    Hx(c.rip),
+                    Hx((*vm).insn_count),
+                    if c.gs_base < 0x10_0000 { "  <<< SMALL/INVALID" } else { "" }
+                );
+            }
+            if gstrace && c.gs_base < 0x10_0000 {
+                let r14 = c.gpr[R14 as usize];
+                let td = ld(r14, 8);
+                diag!(
+                    "ocerz:   GSBAD caller-ret={} rdi={} r14={} rsp={} [r14]=td={} td_commit={} [td+0x320]={} [td-0]={} [td+8]={}\n",
+                    Hx(ld(c.gpr[RSP as usize], 8)),
+                    Hx(c.gpr[RDI as usize]),
+                    Hx(r14),
+                    Hx(c.gpr[RSP as usize]),
+                    Hx(td),
+                    committed(td),
+                    Hx(if td != 0 { ld(td + 0x320, 8) } else { 0 }),
+                    Hx(if td != 0 { ld(td, 8) } else { 0 }),
+                    Hx(if td != 0 { ld(td + 8, 8) } else { 0 })
+                );
+            }
+            if (*vm).strace != 0 || env_set!(c"OCERZ_SIGTRACE") {
+                diag!(
+                    "ocerz: machdep set_cthread_self gs={} comm(gs)={} comm(gs-8)={} icount={}\n",
+                    Hx(c.gs_base),
+                    committed(c.gs_base),
+                    committed(c.gs_base.wrapping_sub(8)),
+                    Hx((*vm).insn_count)
+                );
+            }
+            return crate::interp::STEP_OK as i32;
+        }
+    }
+    ocerz_fatal!("unknown machine-dependent syscall: class=3 num={}\n", num);
+    crate::interp::STEP_FATAL as i32
 }
 
-/// Port of C `pe_scan_print` (src/syscall.c:8903).
+/// Port of C `pe_scan_print` (src/syscall.c:8908): the code-looking words on a Wine thread's Windows stack, for
+/// WRITETRAP and PAGETRAP.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid; `tag` and `detail` C strings.
 pub(super) unsafe fn pe_scan_print(cpu: *mut Cpu, tag: *const c_char, detail: *const c_char) {
-    todo!("port pe_scan_print")
+    use crate::mem::{addr_readable as rd, ld};
+    // SAFETY: per the contract.
+    unsafe {
+        let gs = (*cpu).gs_base;
+        let teb = if gs != 0 && rd(gs + 0x30) != 0 { ld(gs + 0x30, 8) } else { 0 };
+        let frame = if teb != 0 && rd(teb + 0x378) != 0 { ld(teb + 0x378, 8) } else { 0 };
+        let ursp = if frame != 0 && rd(frame + 0x88) != 0 { ld(frame + 0x88, 8) } else { 0 };
+        let wtid = if teb != 0 && rd(teb + 0x48) != 0 { ld(teb + 0x48, 8) } else { 0 };
+        let mut s = format!(
+            "ocerz: {}[{}] tid={:04x}{} pe-rsp={} scan:",
+            cs(tag),
+            libc::getpid(),
+            wtid,
+            cs(detail),
+            Hx(ursp)
+        );
+        let mut printed = 0;
+        let mut o = 0u64;
+        while ursp != 0 && o < 0x4000 && printed < 48 {
+            if rd(ursp + o) == 0 {
+                break;
+            }
+            let v = ld(ursp + o, 8);
+            if (0x6fff_0000_0000..0x7ffc_0000_0000).contains(&v) || (0x1_0000_0000..0x2_0000_0000).contains(&v) {
+                s.push_str(&format!(" +{:x}:{}", o, Hx(v)));
+                printed += 1;
+            }
+            o += 8;
+        }
+        diag!("{}\n", s);
+    }
 }
 
-/// Port of C `writetrap_check` (src/syscall.c:8920).
+/// Port of C `writetrap_check` (src/syscall.c:8925): OCERZ_WRITETRAP (a string a write carries) and
+/// OCERZ_REQTRAP (a Wine server request `req:handle`) report the Windows stack of the write that matches.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn writetrap_check(cpu: *mut Cpu, num: i32) {
-    todo!("port writetrap_check")
+    use crate::cpu::{RDX, RSI};
+    use crate::mem::{addr_readable as rd, ld};
+    let trap = getenv(c"OCERZ_WRITETRAP").map(|t| t.to_bytes());
+    if trap.is_none() && !env_set!(c"OCERZ_REQTRAP") {
+        return;
+    }
+    // SAFETY: per the contract.
+    let c = unsafe { &*cpu };
+    let contains = |b: u64, l: u64, t: &[u8]| -> bool {
+        // SAFETY: the guest bytes were checked readable at both ends.
+        let h = unsafe { core::slice::from_raw_parts(crate::mem::ocerz_g2h(b).cast::<u8>(), l as usize) };
+        t.is_empty() || h.windows(t.len()).any(|w| w == t)
+    };
+    let mut hit = false;
+    if let Some(t) = trap {
+        if num == 4 {
+            let (buf, len) = (c.gpr[RSI as usize], c.gpr[RDX as usize]);
+            if len != 0 && len < 0x10_0000 && rd(buf) != 0 && rd(buf + len - 1) != 0 {
+                hit = contains(buf, len, t);
+            }
+        } else if num == 121 {
+            let (iov, cnt) = (c.gpr[RSI as usize], c.gpr[RDX as usize]);
+            let mut i = 0;
+            while i < cnt && i < 64 && !hit {
+                if rd(iov + i * 16 + 15) == 0 {
+                    break;
+                }
+                let (b, l) = (ld(iov + i * 16, 8), ld(iov + i * 16 + 8, 8));
+                if l != 0 && l < 0x10_0000 && rd(b) != 0 && rd(b + l - 1) != 0 {
+                    hit = contains(b, l, t);
+                }
+                i += 1;
+            }
+        }
+    }
+    if let Some(rtrap) = getenv(c"OCERZ_REQTRAP")
+        && !hit
+    {
+        static REQ: std::sync::OnceLock<(i32, u32)> = std::sync::OnceLock::new();
+        let &(rreq, rhandle) = REQ.get_or_init(|| {
+            // SAFETY: strtol(3) and strtoul(3) on the NUL-terminated value.
+            unsafe {
+                let p = rtrap.as_ptr();
+                let rreq = libc::strtol(p, core::ptr::null_mut(), 10) as i32;
+                let colon = libc::strchr(p, i32::from(b':'));
+                let rhandle = if colon.is_null() { 0 } else { libc::strtoul(colon.add(1), core::ptr::null_mut(), 16) as u32 };
+                (rreq, rhandle)
+            }
+        });
+        let (mut b, mut l) = (0u64, 0u64);
+        if num == 4 {
+            b = c.gpr[RSI as usize];
+            l = c.gpr[RDX as usize];
+        } else if num == 121 && c.gpr[RDX as usize] >= 1 && rd(c.gpr[RSI as usize] + 15) != 0 {
+            b = ld(c.gpr[RSI as usize], 8);
+            l = ld(c.gpr[RSI as usize] + 8, 8);
+        }
+        if b != 0 && l >= 16 && rd(b + 15) != 0 && ld(b, 4) as i32 == rreq && ld(b + 12, 4) as u32 == rhandle {
+            hit = true;
+        }
+    }
+    if hit {
+        // SAFETY: per the contract.
+        unsafe { pe_scan_print(cpu, c"WRITETRAP".as_ptr(), c"".as_ptr()) };
+    }
 }
 
-/// Port of C `pagetrap_init` (src/syscall.c:8961).
+/// Port of C `pagetrap_init` (src/syscall.c:8960): OCERZ_PAGETRAP=addr[:len] read once (a bare address names its
+/// 16 KB page).
 pub(super) fn pagetrap_init() {
-    todo!("port pagetrap_init")
+    if G_PAGETRAP_LO.load(Ordering::Relaxed) != !0 {
+        return;
+    }
+    G_PAGETRAP_LO.store(0, Ordering::Relaxed);
+    G_PAGETRAP_HI.store(0, Ordering::Relaxed);
+    let Some(e) = getenv(c"OCERZ_PAGETRAP") else { return };
+    // SAFETY: strtoull(3) on the NUL-terminated value, its end pointer into it.
+    let (a, len) = unsafe {
+        let mut end: *mut c_char = core::ptr::null_mut();
+        let a = libc::strtoull(e.as_ptr(), &raw mut end, 0);
+        let len = if !end.is_null() && *end == b':' as c_char { libc::strtoull(end.add(1), core::ptr::null_mut(), 0) } else { 1 };
+        (a, len)
+    };
+    let lo = if len == 1 { a & !0x3fff } else { a };
+    G_PAGETRAP_LO.store(lo, Ordering::Relaxed);
+    G_PAGETRAP_HI.store(if len == 1 { lo + 0x4000 } else { a + len }, Ordering::Relaxed);
 }
 
-/// Port of C `pagetrap_check` (src/syscall.c:8973).
+/// Port of C `pagetrap_check` (src/syscall.c:8972): a munmap, mprotect, madvise or fixed mmap touching the
+/// OCERZ_PAGETRAP range reports the Windows stack.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn pagetrap_check(cpu: *mut Cpu, num: i32) {
-    todo!("port pagetrap_check")
+    use crate::cpu::{R10, RDI, RDX, RSI};
+    pagetrap_init();
+    let hi = G_PAGETRAP_HI.load(Ordering::Relaxed);
+    if hi == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    let c = unsafe { &*cpu };
+    let (a, l) = (c.gpr[RDI as usize], c.gpr[RSI as usize]);
+    let what = match num {
+        73 => "munmap",
+        74 => "mprotect",
+        75 => "madvise",
+        197 => {
+            if c.gpr[R10 as usize] & libc::MAP_FIXED as u64 == 0 {
+                return;
+            }
+            "mmap-fixed"
+        }
+        _ => return,
+    };
+    if !(a < hi && G_PAGETRAP_LO.load(Ordering::Relaxed) < a.wrapping_add(l)) {
+        return;
+    }
+    let d = format!(" {} addr={} len={} a3={} a4={}", what, Hx(a), Hx(l), Hx(c.gpr[RDX as usize]), Hx(c.gpr[R10 as usize]));
+    let d = to_cstring(d.as_bytes());
+    // SAFETY: per the contract.
+    unsafe { pe_scan_print(cpu, c"PAGETRAP".as_ptr(), d.as_ptr()) };
 }
 
-/// Port of C `peekguard` (src/syscall.c:8994).
+/// Port of C `peekguard` (src/syscall.c:8996): OCERZ_PEEKGUARD=addr reports the system call around which the
+/// guest word there changed.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid; `when` a C string.
 pub(super) unsafe fn peekguard(cpu: *mut Cpu, class: i32, num: i32, when: *const c_char) {
-    todo!("port peekguard")
+    use crate::cpu::{RDI, RDX, RSI};
+    static ADDR: AtomicU64 = AtomicU64::new(0);
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static ON: AtomicI32 = AtomicI32::new(-1);
+    let mut on = ON.load(Ordering::Relaxed);
+    if on < 0 {
+        let g = getenv(c"OCERZ_PEEKGUARD");
+        on = i32::from(g.is_some());
+        if let Some(g) = g {
+            // SAFETY: strtoull(3) on the NUL-terminated value.
+            let a = unsafe { libc::strtoull(g.as_ptr(), core::ptr::null_mut(), 0) };
+            ADDR.store(a, Ordering::Relaxed);
+            LAST.store(crate::mem::ld(a, 8), Ordering::Relaxed);
+        }
+        ON.store(on, Ordering::Relaxed);
+    }
+    if on == 0 {
+        return;
+    }
+    let addr = ADDR.load(Ordering::Relaxed);
+    let v = crate::mem::ld(addr, 8);
+    let last = LAST.load(Ordering::Relaxed);
+    if v != last {
+        // SAFETY: per the contract.
+        let c = unsafe { &*cpu };
+        diag!(
+            "ocerz: PEEKGUARD [{}] {} -> {} at {} of sys={}/{} rip={} a0={} a1={} a2={}\n",
+            Hx(addr),
+            Hx(last),
+            Hx(v),
+            // SAFETY: per the contract.
+            unsafe { cs(when) },
+            class,
+            num,
+            Hx(c.rip),
+            Hx(c.gpr[RDI as usize]),
+            Hx(c.gpr[RSI as usize]),
+            Hx(c.gpr[RDX as usize])
+        );
+        LAST.store(v, Ordering::Relaxed);
+    }
 }
 
-/// Port of C `ocerz_bigring_init` (src/syscall.c:9020).
+/// Port of C `ocerz_bigring_init` (src/syscall.c:9022): OCERZ_SYSRING=n (a power of two, at least 64) keeps the
+/// last n system calls of every thread for the crash report.
 pub fn bigring_init() {
-    todo!("port ocerz_bigring_init")
+    let n = getenv(c"OCERZ_SYSRING").map_or(0, |e| {
+        // SAFETY: strtoul(3) on the NUL-terminated value.
+        unsafe { libc::strtoul(e.as_ptr(), core::ptr::null_mut(), 0) }
+    });
+    if n < 64 || n & (n - 1) != 0 {
+        return;
+    }
+    // SAFETY: calloc(3); an all-zero entry is valid.
+    let p: *mut CpuSysring = unsafe { libc::calloc(n as usize, size_of::<CpuSysring>()) }.cast();
+    if !p.is_null() {
+        G_BIGRING.store(p, Ordering::Release);
+        G_BIGRING_MASK.store((n - 1) as u32, Ordering::Release);
+    }
 }
 
-/// Port of C `ocerz_bigring_dump` (src/syscall.c:9031).
+/// Port of C `ocerz_bigring_dump` (src/syscall.c:9033).
 pub fn bigring_dump() {
-    todo!("port ocerz_bigring_dump")
+    let ring = G_BIGRING.load(Ordering::Acquire);
+    if ring.is_null() {
+        return;
+    }
+    let now = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    let n = G_BIGRING_N.load(Ordering::Relaxed);
+    let mask = G_BIGRING_MASK.load(Ordering::Relaxed);
+    let cap = mask + 1;
+    // SAFETY: getpid(2).
+    let pid = unsafe { libc::getpid() };
+    for k in (if n > cap { n - cap } else { 0 })..n {
+        // SAFETY: the ring holds `cap` entries.
+        let e = unsafe { &*ring.add((k & mask) as usize) };
+        diag!(
+            "ocerz: SYSRING[{}] tid=..{:04x} {:10.1}ms {}/{} a0={} a1={} a2={} ret={} peek={}/{}/{}/{}\n",
+            pid,
+            (e.a2 >> 48) as u32,
+            e.t.wrapping_sub(now) as i64 as f64 / 1e6,
+            e.num >> 24,
+            e.num & 0xff_ffff,
+            Hx(e.a0),
+            Hx(e.a1),
+            Hx(e.a2 & 0xffff_ffff),
+            Hx(e.ret),
+            Hx(e.peek),
+            Hx(e.peek2),
+            Hx(e.peek3),
+            Hx(e.peek4)
+        );
+    }
 }
 
-/// Port of C `ocerz_bigring_push` (src/syscall.c:9048).
+/// Port of C `ocerz_bigring_push` (src/syscall.c:9050).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` and `e` valid.
 pub(super) unsafe fn bigring_push(cpu: *mut Cpu, e: *const CpuSysring) {
-    todo!("port ocerz_bigring_push")
+    let ring = G_BIGRING.load(Ordering::Acquire);
+    if ring.is_null() {
+        return;
+    }
+    let k = G_BIGRING_N.fetch_add(1, Ordering::Relaxed) & G_BIGRING_MASK.load(Ordering::Relaxed);
+    // SAFETY: per the contract; `k` is within the ring.
+    unsafe {
+        let d = &mut *ring.add(k as usize);
+        *d = *e;
+        d.a2 = (d.a2 & 0xffff_ffff) | (((*cpu).host_tid & 0xffff) << 48);
+    }
 }
 
-/// Port of C `sysring_enter` (src/syscall.c:9057).
+/// Port of C `sysring_enter` (src/syscall.c:9059): the call recorded in the thread's ring of its last 24.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn sysring_enter(cpu: *mut Cpu, class: i32, num: i32) -> u32 {
-    todo!("port sysring_enter")
+    use crate::cpu::{RDI, RDX, RSI};
+    // SAFETY: per the contract.
+    let c = unsafe { &mut *cpu };
+    let at = c.sysring_n;
+    c.sysring_n = c.sysring_n.wrapping_add(1);
+    let (a0, a1, a2) = (c.gpr[RDI as usize], c.gpr[RSI as usize], c.gpr[RDX as usize]);
+    let e = &mut c.sysring[(at % 24) as usize];
+    e.t = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    e.num = (class << 24) | num;
+    e.a0 = a0;
+    e.a1 = a1;
+    e.a2 = a2;
+    e.ret = !0;
+    e.peek = 0;
+    e.peek2 = 0;
+    e.peek3 = 0;
+    e.peek4 = 0;
+    at
 }
 
-/// Port of C `sysring_exit` (src/syscall.c:9071).
+/// Port of C `sysring_exit` (src/syscall.c:9073): the call's result and the first words of the data it moved.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn sysring_exit(cpu: *mut Cpu, at: u32, class: i32, num: i32) {
-    todo!("port sysring_exit")
+    use crate::mem::{addr_readable as rd, ld};
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        if c.sysring_n.wrapping_sub(at) > 24 {
+            return;
+        }
+        let cf = c.rflags & crate::cpu::CF != 0;
+        let rax = c.gpr[crate::cpu::RAX as usize];
+        let e = &mut c.sysring[(at % 24) as usize];
+        e.ret = rax | if cf { 1 << 63 } else { 0 };
+        let (mut buf, mut len) = (0u64, 0u64);
+        if class == 2 && (num == 3 || num == 4) && !cf && rax >= 8 {
+            buf = e.a1;
+            len = rax;
+        } else if class == 2 && num == 121 && !cf && rd(e.a1 + 31) != 0 {
+            buf = ld(e.a1, 8);
+            len = ld(e.a1 + 8, 8);
+            let b1 = if e.a2 > 1 { ld(e.a1 + 16, 8) } else { 0 };
+            if b1 != 0 && ld(e.a1 + 24, 8) >= 8 && rd(b1) != 0 && rd(b1 + 7) != 0 {
+                e.peek3 = ld(b1, 8);
+            }
+            let b2 = if e.a2 > 2 && rd(e.a1 + 47) != 0 { ld(e.a1 + 32, 8) } else { 0 };
+            if b2 != 0 && ld(e.a1 + 40, 8) >= 8 && rd(b2) != 0 && rd(b2 + 7) != 0 {
+                e.peek4 = ld(b2, 8);
+            }
+        }
+        if buf != 0 && rd(buf) != 0 && rd(buf + 7) != 0 {
+            e.peek = ld(buf, 8);
+        }
+        if class == 2 && (num == 3 || num == 4) && buf != 0 {
+            if len >= 16 && rd(buf + 15) != 0 {
+                e.peek2 = ld(buf + 8, 8);
+            }
+            if len >= 40 && rd(buf + 39) != 0 {
+                e.peek3 = ld(buf + 32, 8);
+            }
+            if len >= 48 && rd(buf + 47) != 0 {
+                e.peek4 = ld(buf + 40, 8);
+            }
+        } else if buf != 0 && len >= 40 && rd(buf + 39) != 0 {
+            e.peek2 = ld(buf + 32, 8);
+        }
+        let e: *const CpuSysring = e;
+        bigring_push(cpu, e);
+    }
 }
 
-/// Port of C `restartable_bsd` (src/syscall.c:9108).
+/// Port of C `restartable_bsd` (src/syscall.c:9113): the calls XNU restarts (ERESTART) when a signal whose
+/// handler has SA_RESTART interrupts them, where select, poll, kevent, the sleeps and the semaphore and ulock
+/// waits return EINTR whatever the handler asked.
 pub(super) fn restartable_bsd(num: i32) -> i32 {
-    todo!("port restartable_bsd")
+    i32::from(matches!(
+        num,
+        3 | 4 | 5 | 7 | 27 | 28 | 29 | 30 | 120 | 121 | 133 | 153 | 154 | 396 | 397 | 398 | 400 | 401 | 402 | 403 | 404 | 411 | 412 | 413 | 414 | 415
+    ))
 }
 
-/// Port of C `ocerz_signals_restart` (src/syscall.c:9121).
+/// Port of C `ocerz_signals_restart` (src/syscall.c:9126): whether every signal ready for the guest (as
+/// deliver_async_signals takes them) has a handler installed with SA_RESTART, so the call they interrupted is
+/// made again once they are handled; native mode's bridge asks too.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub unsafe fn signals_restart(cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_signals_restart")
+    // SAFETY: per the contract.
+    unsafe {
+        let mask = (*cpu).sig_mask;
+        let ready = (atomic_u64(&raw mut (*cpu).sig_pending).load(Ordering::SeqCst) & !mask)
+            | u64::from((crate::vm::ocerz_peek_pending_async_sig() & async_accept(mask)) >> 1);
+        let mut r = ready;
+        while r != 0 {
+            let sig = r.trailing_zeros() as usize + 1;
+            if sig as u64 >= NSIG {
+                return 0;
+            }
+            let s = &(&*GUEST_SIGACT.get())[sig];
+            if s.handler <= 1 || u64::from(s.flags) & DARWIN_SA_RESTART == 0 {
+                return 0;
+            }
+            r &= r - 1;
+        }
+        i32::from(ready != 0)
+    }
 }
 
-/// Port of C `ocerz_guest_syscall` (src/syscall.c:9141).
+/// Port of C `ocerz_guest_syscall` (src/syscall.c:9146): syscall(number, ...) made as a call, which is how a
+/// native-mode guest makes it: libSystem's export is a special record, because the native function would hand
+/// the host kernel the guest's structures and bypass the guest's signal state and address space.  The x86 stub
+/// behind that export only moves the fourth argument from rcx to r10 and makes system call 0, the kernel's
+/// indirect one, which dispatch_bsd_at unpacks; rsp is at the return address here as it is at the stub's syscall
+/// instruction, so the seventh argument is found where it was.  The result is left as the instruction leaves it:
+/// rax, and the carry flag beside an errno in rax.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
 pub unsafe fn guest_syscall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_guest_syscall")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        c.gpr[crate::cpu::R10 as usize] = c.gpr[crate::cpu::RCX as usize];
+        c.rflags &= !crate::cpu::CF;
+        c.cur_sys_class = 2;
+        c.cur_sys_num = (c.gpr[crate::cpu::RDI as usize] & 0xff_ffff) as i32;
+        let rc = dispatch_bsd(vm, cpu, 0);
+        (*cpu).cur_sys_class = -1;
+        rc
+    }
 }
 
-/// Port of C `ocerz_handle_syscall` (src/syscall.c:9152).
+/// Port of C `ocerz_handle_syscall` (src/syscall.c:9159): the guest's syscall instruction: rax's class (Mach 1,
+/// BSD 2, machine-dependent 3) and number dispatched, then an interrupted restartable call set up to be made
+/// again and the signals that are ready delivered.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_lines)]
 pub unsafe extern "C" fn ocerz_handle_syscall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_handle_syscall")
+    use crate::cpu::{R8, R9, R10, RAX, RDI, RDX, RSI, RSP};
+    let ok = crate::interp::STEP_OK as i32;
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        let pid = libc::getpid();
+        let rax = c.gpr[RAX as usize];
+        let class = ((rax >> 24) & 0xff) as i32;
+        let num = (rax & 0xff_ffff) as i32;
+        let args = [c.gpr[RDI as usize], c.gpr[RSI as usize], c.gpr[RDX as usize], c.gpr[R10 as usize], c.gpr[R8 as usize], c.gpr[R9 as usize]];
+        let ring_at = sysring_enter(cpu, class, num);
+        let sr_was = crate::jit::jit_sr_leave();
+        if class == 2 && num == 250 && args[2] as i32 == mach2::vm_inherit::VM_INHERIT_SHARE as i32 {
+            crate::jit::jit_note_inherit_share();
+        }
+        peekguard(cpu, class, num, c"entry".as_ptr());
+        if class == 2 && matches!(num, 4 | 121 | 154 | 397 | 415) {
+            writetrap_check(cpu, if num == 121 { 121 } else { 4 });
+        }
+        if class == 2 && matches!(num, 73 | 74 | 75 | 197) {
+            pagetrap_check(cpu, num);
+        }
+        let c = &mut *cpu;
+        if getenv_set(c"OCERZ_HOSTMASKLOG") {
+            let mut m: libc::sigset_t = core::mem::zeroed();
+            if libc::pthread_sigmask(libc::SIG_BLOCK, core::ptr::null(), &raw mut m) == 0 {
+                let mut v = 0u32;
+                for sg in 1..32 {
+                    if libc::sigismember(&raw const m, sg) == 1 {
+                        v |= 1 << sg;
+                    }
+                }
+                if v != c.host_mask_last {
+                    c.host_mask_changes += 1;
+                    diag!(
+                        "ocerz: HOSTMASK[{}] cpu#{} kport={} mask {} -> {} at sys={}/{} rip={} depth={}\n",
+                        pid,
+                        c.cpu_number as u32,
+                        Hx(u64::from(c.host_kport)),
+                        Hx(u64::from(c.host_mask_last)),
+                        Hx(u64::from(v)),
+                        class,
+                        num,
+                        Hx(c.rip),
+                        c.in_sighandler
+                    );
+                    c.host_mask_last = v;
+                }
+            }
+        }
+        if c.in_sighandler != 0 && env_set!(c"OCERZ_SIGCTXLOG") {
+            diag!(
+                "ocerz: SIGCTX[{}] cpu#{} depth={} sys={}/{} rip={} a0={} a1={} a2={}\n",
+                pid,
+                c.cpu_number as u32,
+                c.in_sighandler,
+                class,
+                num,
+                Hx(c.rip),
+                Hx(c.gpr[RDI as usize]),
+                Hx(c.gpr[RSI as usize]),
+                Hx(c.gpr[RDX as usize])
+            );
+        }
+        let sccount = getenv_set(c"OCERZ_SCCOUNT");
+        if sccount && class == 2 {
+            sccount_note(c, num);
+        }
+        let now = || crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+        let rc;
+        match class {
+            1 => {
+                if getenv_set(c"OCERZ_MACHSLOW") {
+                    let (a0, a1, rip0) = (c.gpr[RDI as usize], c.gpr[RSI as usize], c.rip);
+                    let t0 = now();
+                    c.block_started_ns = t0;
+                    c.block_what = num;
+                    c.cur_sys_class = class;
+                    c.cur_sys_num = num;
+                    rc = dispatch_mach(vm, cpu, num);
+                    let c = &mut *cpu;
+                    c.cur_sys_class = -1;
+                    c.block_started_ns = 0;
+                    let dt = now() - t0;
+                    if dt > 3_000_000_000 {
+                        diag!(
+                            "ocerz: MACHSLOW[{}] cpu#{} trap={} dt={}s rip={} a0={} a1={} rcvname={} kr={}\n",
+                            pid,
+                            c.cpu_number as u32,
+                            num,
+                            dt / 1_000_000_000,
+                            Hx(rip0),
+                            Hx(a0),
+                            Hx(a1),
+                            Hx(c.gpr[R9 as usize] >> 32),
+                            Hx(c.gpr[RAX as usize])
+                        );
+                    }
+                } else {
+                    c.cur_sys_class = class;
+                    c.cur_sys_num = num;
+                    rc = dispatch_mach(vm, cpu, num);
+                    (*cpu).cur_sys_class = -1;
+                }
+            }
+            2 => {
+                if sccount {
+                    let (a0, a1, a2) = (c.gpr[RDI as usize], c.gpr[RSI as usize], c.gpr[RDX as usize]);
+                    let ret = crate::mem::ld(c.gpr[RSP as usize], 8);
+                    let ic0 = (*vm).insn_count;
+                    let t0 = now();
+                    c.block_started_ns = t0;
+                    c.block_what = num;
+                    c.cur_sys_class = class;
+                    c.cur_sys_num = num;
+                    rc = dispatch_bsd(vm, cpu, num);
+                    let c = &mut *cpu;
+                    c.cur_sys_class = -1;
+                    c.block_started_ns = 0;
+                    let dt = now() - t0;
+                    if dt > 20_000_000 {
+                        diag!(
+                            "ocerz: SCSLOW num={} dt={}ms addr={} len={} a2={} ret={} dicount={}\n",
+                            num,
+                            dt / 1_000_000,
+                            Hx(a0),
+                            Hx(a1),
+                            Hx(a2),
+                            Hx(ret),
+                            Hx((*vm).insn_count - ic0)
+                        );
+                    }
+                } else {
+                    c.cur_sys_class = class;
+                    c.cur_sys_num = num;
+                    rc = dispatch_bsd(vm, cpu, num);
+                    (*cpu).cur_sys_class = -1;
+                }
+            }
+            3 => {
+                c.cur_sys_class = class;
+                c.cur_sys_num = num;
+                rc = dispatch_machdep(vm, cpu, num);
+                (*cpu).cur_sys_class = -1;
+            }
+            _ => {
+                use crate::cpu::gs_is_teb_band;
+                if gs_is_teb_band(c.gs_base) == 0 && c.wine_teb_base != 0 && crate::mem::ocerz_addr_committed(c.wine_teb_base) != 0 {
+                    if env_set!(c"OCERZ_GSTRACE") {
+                        diag!("ocerz: SIGSYS gs {} -> TEB {} rip={}\n", Hx(c.gs_base), Hx(c.wine_teb_base), Hx(c.rip));
+                    }
+                    c.unix_gs_base = c.gs_base;
+                    c.gs_base = c.wine_teb_base;
+                }
+                G_OCERZ_DELIVER_SRC.set(2);
+                if sr_was != 0 {
+                    crate::jit::jit_sr_enter();
+                }
+                if ocerz_signal_deliver(cpu, libc::SIGSYS, 0, 0, 0) != 0 {
+                    return ok;
+                }
+                ocerz_fatal!("unknown syscall class={} num={} (rax={}) rip={}\n", class, num, Hx(rax), Hx((*cpu).rip));
+                return crate::interp::STEP_FATAL as i32;
+            }
+        }
+        peekguard(cpu, class, num, c"exit".as_ptr());
+        if sr_was != 0 {
+            crate::jit::jit_sr_enter();
+        }
+        sysring_exit(cpu, ring_at, class, num);
+        // A call a signal interrupted (EINTR), whose handlers asked for SA_RESTART, goes back onto its syscall
+        // instruction with its number and arguments: the handler deliver_async_signals sets up returns there and
+        // the call is made again, as XNU restarts it.  A signal that lands between the guest's last check and the
+        // kernel wait is not run until the unstick monitor (vm.rs) interrupts the wait, and a read whose handler
+        // was installed with SA_RESTART must not see the EINTR that took.
+        let c = &mut *cpu;
+        if rc == ok
+            && class == 2
+            && restartable_bsd(num) != 0
+            && c.rflags & crate::cpu::CF != 0
+            && c.gpr[RAX as usize] == libc::EINTR as u64
+            && signals_restart(cpu) != 0
+        {
+            let c = &mut *cpu;
+            c.gpr[RAX as usize] = rax;
+            c.gpr[RDI as usize] = args[0];
+            c.gpr[RSI as usize] = args[1];
+            c.gpr[RDX as usize] = args[2];
+            c.gpr[R10 as usize] = args[3];
+            c.gpr[R8 as usize] = args[4];
+            c.gpr[R9 as usize] = args[5];
+            // syscall is 0f 05
+            c.rip -= 2;
+        }
+        if rc == ok {
+            let taken = crate::vm::take_pending_async_sig_mask(async_accept((*cpu).sig_mask));
+            deliver_async_signals(vm, cpu, taken);
+        }
+        crate::vm::vm_suspend_point(cpu);
+        rc
+    }
 }
 
 /// The guest iovec array at `giov` copied with host base pointers, at most IOV_MAX of them.
@@ -4344,4 +5377,1006 @@ fn host_entry(a: u64) -> Option<(u64, u64, u32, i32)> {
     let (mut s, mut e, mut o, mut p) = (0u64, 0u64, 0u32, 0i32);
     // SAFETY: local out-parameters.
     (unsafe { host_region_entry(a, &raw mut s, &raw mut e, &raw mut o, &raw mut p) } != 0).then_some((s, e, o, p))
+}
+
+/// `a[i]` made a host pointer when not null.
+fn hp(a: &mut [u64; 8], i: usize) {
+    if a[i] != 0 {
+        a[i] = g2h_u64(a[i]);
+    }
+}
+
+/// The descriptors of a request (at `buf`, `qsize` long, `qdcnt` of them), as IOKITREQ and IOKITMIG print them.
+fn iokit_desc_lines(tag: &str, indent: &str, buf: u64, qdcnt: u32, pid: i32, bytes_tag: &str) {
+    use crate::mem::{addr_readable as rd, ld};
+    let mut qoff = 0x1cu64;
+    for d in 0..qdcnt.min(8) {
+        let ty = ld(buf + qoff + 11, 1) as u8;
+        if (1..=3).contains(&ty) {
+            let ga = ld(buf + qoff, 8);
+            let oolsz = ld(buf + qoff + 12, 4) as u32;
+            let rdb = ga != 0 && rd(ga) != 0;
+            diag!(
+                "ocerz: {}[{}]{}desc[{}] type={} ool ga={} sz={} g2h={} readable={} {}={:08x}\n",
+                tag,
+                pid,
+                indent,
+                d,
+                ty,
+                Hx(ga),
+                Hx(u64::from(oolsz)),
+                Hx(if ga != 0 { g2h_u64(ga) } else { 0 }),
+                i32::from(rdb),
+                bytes_tag,
+                if rdb { ld(ga, 4) as u32 } else { 0 }
+            );
+            qoff += 16;
+        } else if ty == 0 {
+            diag!(
+                "ocerz: {}[{}]{}desc[{}] port={} disp={}\n",
+                tag,
+                pid,
+                indent,
+                d,
+                Hx(ld(buf + qoff, 4)),
+                ld(buf + qoff + 10, 1) as u8
+            );
+            qoff += 12;
+        } else {
+            qoff += 16;
+        }
+    }
+}
+
+/// Case 31 (mach_msg_trap) of C `dispatch_mach` (src/syscall.c:7803).
+///
+/// # Safety
+///
+/// `vm` and `cpu` valid.
+unsafe fn mach_msg_trap31(vm: *mut Vm, cpu: *mut Cpu, a: &mut [u64; 8]) {
+    use crate::mem::ld;
+    // SAFETY: per the contract.
+    unsafe {
+        let gmsg31 = a[0];
+        let mut vm_region_req31 = u64::MAX;
+        if gmsg31 != 0 && a[1] & 0x1 != 0 && ld(gmsg31 + 4, 4) as u32 >= 0x28 {
+            let sid31 = ld(gmsg31 + 0x14, 4) as u32;
+            if sid31 == 4815 || sid31 == 4816 {
+                vm_region_req31 = ld(gmsg31 + 0x20, 8);
+            }
+        }
+        let mut sv31: [OcerzOolSave; 64] = core::mem::zeroed();
+        let mut nsv31 = 0;
+        if gmsg31 != 0 {
+            nsv31 = send_xlate_descriptors(gmsg31, ld(gmsg31 + 4, 4) as u32, sv31.as_mut_ptr(), 64);
+        }
+        let mut tc31: TcPolicySave = core::mem::zeroed();
+        let mut tcget31 = 0;
+        if gmsg31 != 0 && a[1] & 0x1 != 0 {
+            tcget31 = tc_policy_get_request(gmsg31);
+            tc_policy_send(gmsg31, ld(gmsg31 + 4, 4) as u32, &raw mut tc31);
+        }
+        vmmsg_trace(c"REQ".as_ptr(), gmsg31, if gmsg31 != 0 { ld(gmsg31 + 4, 4) as u32 } else { 0 });
+        if a[1] & 0x2 != 0 && gmsg31 != 0 {
+            disarm_guest_buffer(cpu, gmsg31, u64::from(a[3] as u32));
+        }
+        hp(a, 0);
+        let c = &mut *cpu;
+        c.last_rcv_name = if a[1] & 0x2 != 0 { a[4] as u32 } else { 0 };
+        c.block_since_ns = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+        let r31 = crate::sys_raw::host_mach_trap(31, a);
+        (*cpu).block_since_ns = 0;
+        let _ = getenv_set(c"OCERZ_NO_RCV_TIMEOUT_KICK");
+        mach_ret(cpu, r31);
+        if nsv31 != 0 {
+            send_restore_descriptors(gmsg31, sv31.as_ptr(), nsv31);
+        }
+        tc_policy_send_done(&raw const tc31, r31);
+        let got = gmsg31 != 0 && a[1] & 0x2 != 0 && r31 == 0;
+        if tcget31 != 0 && a[1] & 0x2 != 0 && r31 == 0 {
+            tc_policy_get_reply(gmsg31, a[3] as u32);
+        }
+        if got {
+            vmmsg_trace(c"REPLY".as_ptr(), gmsg31, a[3] as u32);
+            reply_xlate_vm_region(gmsg31, a[3] as u32, vm_region_req31);
+            reply_relocate_ool(gmsg31, a[3] as u32, 31);
+            reply_alias_iokit(vm, gmsg31, a[3] as u32);
+            let mut ssz31 = u64::from(ld(gmsg31 + 4, 4) as u32);
+            if a[3] != 0 && ssz31 > u64::from(a[3] as u32) {
+                ssz31 = u64::from(a[3] as u32);
+            }
+            shadow_scan(c"msg31".as_ptr(), u64::from(ld(gmsg31 + 0x14, 4) as u32), gmsg31, ssz31);
+        }
+        if gmsg31 != 0 && mach_err_interesting(r31) != 0 {
+            log_mach_send_err(31, r31, a.as_ptr(), gmsg31, cpu);
+        }
+    }
+}
+
+/// C `THREAD_IDENTIFIER_INFO` (mach/thread_info.h).
+const THREAD_IDENTIFIER_INFO: u32 = 4;
+
+/// Case 47 (mach_msg2_trap) of C `dispatch_mach` (src/syscall.c:7886).
+///
+/// # Safety
+///
+/// `vm` and `cpu` valid.
+#[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+unsafe fn mach_msg2_trap(vm: *mut Vm, cpu: *mut Cpu, a: &mut [u64; 8], num: i32) {
+    use crate::cpu::RSP;
+    use crate::mem::{LOW_LIMIT, addr_readable as rd, ld, ocerz_addr_committed as committed, ocerz_st as st};
+    use mach2::vm_statistics::{VM_FLAGS_ANYWHERE, VM_FLAGS_OVERWRITE};
+    // SAFETY: per the contract.
+    unsafe {
+        let pid = libc::getpid();
+        let msgh_id = (a[4] >> 32) as u32;
+        let reply_buf = a[0];
+        let vector_mode = a[1] & 0x1_0000_0000 != 0;
+        let mut request_buf = reply_buf;
+        if vector_mode && request_buf != 0 {
+            request_buf = ld(request_buf, 8);
+        }
+        let mut thread_info_flavor = 0u32;
+        if request_buf != 0 && msgh_id == 3612 && ld(request_buf + 4, 4) as u32 >= 0x24 {
+            thread_info_flavor = ld(request_buf + 0x20, 4) as u32;
+        }
+        let sc_map_request = msgh_id == 10052;
+        let (mut sc_uid, mut sc_segment) = (0u32, 0u32);
+        let (mut vm_result_size, mut vm_result_alignment) = (0u64, 0u64);
+        if request_buf != 0 && msgh_id == 10054 {
+            sc_uid = ld(request_buf + 0x30, 4) as u32;
+        } else if request_buf != 0 && sc_map_request {
+            sc_uid = ld(request_buf + 0x20, 4) as u32;
+            sc_segment = ld(request_buf + 0x24, 4) as u32;
+        }
+        if request_buf != 0 && msgh_id == 4800 {
+            vm_result_size = ld(request_buf + 0x28, 8);
+        } else if request_buf != 0 && (msgh_id == 4811 || msgh_id == 4813) {
+            vm_result_size = ld(request_buf + 0x38, 8);
+        }
+        let flags4811 = if request_buf != 0 && msgh_id == 4811 { ld(request_buf + 0x48, 4) as u32 as i32 } else { 0 };
+        let vm_fixed_keep = request_buf != 0 && msgh_id == 4811 && flags4811 & (VM_FLAGS_ANYWHERE | VM_FLAGS_OVERWRITE) == 0;
+        if request_buf != 0 && msgh_id == 4811 && flags4811 & VM_FLAGS_ANYWHERE != 0 {
+            let mask = ld(request_buf + 0x40, 8);
+            if mask != 0 && mask < 1 << 37 && mask & (mask + 1) == 0 {
+                vm_result_alignment = mask + 1;
+            }
+        }
+        let mut vm_region_req = u64::MAX;
+        if request_buf != 0 && (msgh_id == 4815 || msgh_id == 4816) && ld(request_buf + 4, 4) as u32 >= 0x28 {
+            vm_region_req = ld(request_buf + 0x20, 8);
+        }
+        let rsp = (*cpu).gpr[RSP as usize];
+        a[6] = ld(rsp + 8, 8);
+        a[7] = ld(rsp + 16, 8);
+        if a[1] & 0x2 != 0 && reply_buf != 0 {
+            if vector_mode {
+                disarm_guest_buffer(cpu, ld(reply_buf + 8, 8), u64::from(ld(reply_buf + 20, 4) as u32));
+            } else {
+                disarm_guest_buffer(cpu, reply_buf, u64::from(a[6] as u32));
+            }
+        }
+        if !vector_mode
+            && request_buf != 0
+            && a[1] & 0x3 == 0x3
+            && matches!(msgh_id, 3603 | 3605 | 3606)
+            && thread_act_emulate(cpu, request_buf, msgh_id, a[6] as u32) != 0
+        {
+            return;
+        }
+        let mut sv47: [OcerzOolSave; 64] = core::mem::zeroed();
+        let mut nsv47 = 0;
+        if reply_buf != 0 {
+            if vector_mode {
+                let sc = if a[1] & 0x1 != 0 { (a[2] >> 32) as u32 } else { 0 };
+                let rc = if a[1] & 0x2 != 0 { a[6] as u32 } else { 0 };
+                nsv47 = send_xlate_vector(
+                    reply_buf,
+                    sc.max(rc),
+                    i32::from(a[1] & 0x1 != 0),
+                    i32::from(a[1] & 0x2 != 0),
+                    sv47.as_mut_ptr(),
+                    64,
+                );
+            } else {
+                nsv47 = send_xlate_descriptors(reply_buf, (a[2] >> 32) as u32, sv47.as_mut_ptr(), 64);
+            }
+        }
+        let mut tc47: TcPolicySave = core::mem::zeroed();
+        let mut tcget47 = 0;
+        if !vector_mode && request_buf != 0 && a[1] & 0x1 != 0 {
+            tcget47 = tc_policy_get_request(request_buf);
+            tc_policy_send(request_buf, (a[2] >> 32) as u32, &raw mut tc47);
+        }
+        hp(a, 0);
+        if getenv_set(c"OCERZ_LSTIMEOUT") && reply_buf != 0 && a[1] & 0x1 != 0 && a[1] & 0x2 != 0 && a[1] & 0x100 == 0 {
+            let mid = (a[4] >> 32) as u32;
+            if (10000..10100).contains(&mid) {
+                a[1] |= 0x100;
+                a[7] = 1500;
+                if getenv_set(c"OCERZ_MACHMSG") {
+                    diag!("ocerz: LSTIMEOUT forcing 1500ms RCV timeout on id={}\n", mid);
+                }
+            }
+        }
+        if env_set!(c"OCERZ_MSGTIMEOUT") {
+            diag!(
+                "ocerz: MSG2 opts={} rcv_timeout_arg={} a6={} rsp={}\n",
+                Hx(a[1]),
+                Hx(a[7]),
+                Hx(a[6]),
+                Hx((*cpu).gpr[RSP as usize])
+            );
+        }
+        if request_buf != 0 {
+            vmmsg_trace(c"REQ".as_ptr(), request_buf, (a[2] >> 32) as u32);
+        }
+        let iokiterr = getenv_set(c"OCERZ_IOKITERR");
+        static IOKITSEL: AtomicI64 = AtomicI64::new(i64::MIN);
+        let iokitsel = {
+            let v = IOKITSEL.load(Ordering::Relaxed);
+            if v == i64::MIN {
+                let v = match getenv(c"OCERZ_IOKITSEL") {
+                    None => -1,
+                    Some(e) if e.to_bytes() == b"all" => 0x7fff_ffff,
+                    Some(e) => i64::from(crate::util::atoi(e)),
+                };
+                IOKITSEL.store(v, Ordering::Relaxed);
+                v
+            } else {
+                v
+            }
+        } as i32;
+        let mut ioreq = [0u8; 0x200 + 8];
+        let mut ioreq_n = 0u32;
+        if (iokiterr || iokitsel >= 0) && request_buf != 0 && a[1] & 0x1 != 0 && ld(request_buf + 0x14, 4) as u32 == 2865 {
+            let n = (a[2] >> 32) as u32;
+            ioreq_n = n.min(0x200);
+            let mut k = 0;
+            while k < ioreq_n {
+                let v = if rd(request_buf + u64::from(k) + 7) != 0 { ld(request_buf + u64::from(k), 8) } else { 0 };
+                ioreq[k as usize..k as usize + 8].copy_from_slice(&v.to_le_bytes());
+                k += 8;
+            }
+        }
+        {
+            static NEEDLE: AtomicI64 = AtomicI64::new(i64::MIN);
+            let needle = env_long(&NEEDLE, c"OCERZ_MSGNEEDLE", 0) as u64;
+            if needle != 0 && request_buf != 0 && a[1] & 0x1 != 0 {
+                let nsize = ((a[2] >> 32) as u32).min(0x10000);
+                let mut off = 0u32;
+                while off + 8 <= nsize {
+                    let at0 = request_buf + u64::from(off);
+                    if rd(at0) == 0 || rd(at0 + 7) == 0 {
+                        break;
+                    }
+                    if ld(at0, 8) == needle {
+                        let mut s = format!(
+                            "ocerz: MSGNEEDLE[{}] id={} size={} off={} bits={} rport={} near:",
+                            pid,
+                            ld(request_buf + 0x14, 4) as u32,
+                            Hx(u64::from(nsize)),
+                            Hx(u64::from(off)),
+                            Hx(ld(request_buf, 4)),
+                            Hx(ld(request_buf + 8, 4))
+                        );
+                        for k in -4i64..6 {
+                            let at = (at0 as i64 + k * 8) as u64;
+                            if at >= request_buf && rd(at) != 0 && rd(at + 7) != 0 {
+                                s.push_str(&format!(" {}{}", if k == 0 { "*" } else { "" }, Hx(ld(at, 8))));
+                            }
+                        }
+                        diag!("{}\n", s);
+                        if ld(request_buf + 0x14, 4) as u32 == 2865 && ld(request_buf, 4) as u32 & 0x8000_0000 == 0 {
+                            let sel = ld(request_buf + 0x20, 4) as u32;
+                            let nsc = ld(request_buf + 0x24, 4) as u32;
+                            let ib = request_buf + 0x28 + 8 * u64::from(nsc);
+                            let nib = ld(ib, 4) as u32;
+                            diag!(
+                                "ocerz: MSGNEEDLE-IOKIT[{}] selector={} scalars={} inband={} needle-at-inband+{}\n",
+                                pid,
+                                sel,
+                                nsc,
+                                nib,
+                                Hx(at0.wrapping_sub(ib + 4))
+                            );
+                        }
+                    }
+                    off += 4;
+                }
+            }
+        }
+        if request_buf != 0 && env_set!(c"OCERZ_MACHMSG") {
+            diag!(
+                "ocerz: MACHMSG-ENTER[{}] opts={} voucher|id={} bits={} rport={} lport={} id={} xlated={}\n",
+                pid,
+                Hx(a[1]),
+                Hx(a[4]),
+                Hx(ld(request_buf, 4)),
+                Hx(ld(request_buf + 8, 4)),
+                Hx(ld(request_buf + 0xc, 4)),
+                ld(request_buf + 0x14, 4) as u32,
+                nsv47
+            );
+        }
+        {
+            static IOMIGQ: AtomicI64 = AtomicI64::new(i64::MIN);
+            let iomigq = {
+                let v = IOMIGQ.load(Ordering::Relaxed);
+                if v == i64::MIN {
+                    let v = getenv(c"OCERZ_IOKITMIG").map_or(0, |e| i64::from(crate::util::atoi(e)));
+                    IOMIGQ.store(v, Ordering::Relaxed);
+                    v
+                } else {
+                    v
+                }
+            };
+            let qid = if request_buf != 0 { ld(request_buf + 0x14, 4) as u32 } else { 0 };
+            if iomigq >= 2 && (2800..2900).contains(&qid) {
+                let qbits = ld(request_buf, 4) as u32;
+                let qsize = ld(request_buf + 4, 4) as u32;
+                let qdcnt = if qbits & 0x8000_0000 != 0 { ld(request_buf + 0x18, 4) as u32 } else { 0 };
+                diag!(
+                    "ocerz: IOKITREQ[{}] id={} dest={} bits={} size={} dcnt={} opts={}\n",
+                    pid,
+                    qid,
+                    Hx(u64::from(a[3] as u32)),
+                    Hx(u64::from(qbits)),
+                    Hx(u64::from(qsize)),
+                    qdcnt,
+                    Hx(a[1])
+                );
+                iokit_desc_lines("IOKITREQ", "   ", request_buf, qdcnt, pid, "head");
+                let mut s = format!("ocerz: IOKITREQ[{pid}]   body:");
+                let mut o = 0x18u64;
+                while o < 0x98 && o + 4 <= u64::from(qsize) {
+                    s.push_str(&format!(" {:08x}", ld(request_buf + o, 4) as u32));
+                    o += 4;
+                }
+                diag!("{}\n", s);
+            }
+        }
+        if request_buf != 0 && env_set!(c"OCERZ_VMMAPPROBE") && ld(request_buf + 0x14, 4) as u32 == 4811 {
+            let mut s = format!(
+                "ocerz: VMMAPREQ id=4811 dcnt={} portname={} raw18:",
+                ld(request_buf + 0x18, 4) as u32,
+                Hx(ld(request_buf + 0x1c, 4))
+            );
+            for k in (0x18..0x60).step_by(4) {
+                s.push_str(&format!(" {:08x}", ld(request_buf + k, 4) as u32));
+            }
+            diag!("{}\n", s);
+        }
+        if request_buf != 0 && env_set!(c"OCERZ_MSGDUMP") {
+            let mut asc = String::new();
+            for k in 0x18..0x158u64 {
+                let ch = ld(request_buf + k, 1) as u8;
+                asc.push(if (0x20..0x7f).contains(&ch) { ch as char } else { '.' });
+            }
+            let dmid = (a[4] >> 32) as u32;
+            if ["com.apple", "apple.", "Server", "font", "WindowServer"].iter().any(|n| asc.contains(n))
+                || (10000..10100).contains(&dmid)
+                || dmid >= 0x4000_0000
+            {
+                diag!("ocerz: MSGDUMP[{}] id={} rport={}: {}\n", pid, dmid, Hx(ld(request_buf + 8, 4)), asc);
+            }
+        }
+        let c = &mut *cpu;
+        c.last_rcv_name = if a[1] & 0x2 != 0 { a[5] as u32 } else { 0 };
+        if (getenv_set(c"OCERZ_MACHSLOW") || getenv_set(c"OCERZ_PORTDUMP")) && a[1] & 0x1 != 0 && request_buf != 0 {
+            let k = (c.sendring_n % 8) as usize;
+            c.sendring_id[k] = (a[4] >> 32) as u32;
+            c.sendring_port[k] = ld(request_buf + 8, 4) as u32;
+            c.sendring_sz[k] = (a[2] >> 32) as u32;
+            c.sendring_n += 1;
+        }
+        c.block_since_ns = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+        let r47 = crate::sys_raw::host_mach_trap(i64::from(num), a);
+        let c = &mut *cpu;
+        c.block_since_ns = 0;
+        if env_set!(c"OCERZ_MACHMSG") {
+            let rb = if vector_mode && reply_buf != 0 { ld(reply_buf + 8, 8) } else { reply_buf };
+            let ok = a[1] & 0x2 != 0 && r47 == 0 && rb != 0;
+            diag!(
+                "ocerz: MACHMSG-EXIT[{}] opts={} kr={} sent_id={} rcv_id={} rcv_size={}\n",
+                pid,
+                Hx(a[1]),
+                Hx(r47),
+                msgh_id,
+                if ok { ld(rb + 0x14, 4) as u32 } else { 0 },
+                Hx(if ok { u64::from(ld(rb + 4, 4) as u32) } else { 0 })
+            );
+        }
+        {
+            static MSN: AtomicU64 = AtomicU64::new(0);
+            if getenv_set(c"OCERZ_MSGSPIN") {
+                let msn = MSN.fetch_add(1, Ordering::Relaxed) + 1;
+                if msn & 0x3ff == 0 {
+                    let (mut sid, mut sdst) = (0u32, 0u32);
+                    if a[1] & 0x1 != 0 && request_buf != 0 {
+                        sid = (a[4] >> 32) as u32;
+                        sdst = ld(request_buf + 8, 4) as u32;
+                    }
+                    if sdst == 0 {
+                        sdst = a[3] as u32;
+                    }
+                    let mut rid = 0u32;
+                    if a[1] & 0x2 != 0 && r47 == 0 && reply_buf != 0 {
+                        let rb = if vector_mode { ld(reply_buf + 8, 8) } else { reply_buf };
+                        if rb != 0 && rd(rb + 0x14) != 0 {
+                            rid = ld(rb + 0x14, 4) as u32;
+                        }
+                    }
+                    let mut s = format!(
+                        "ocerz: MSGSPIN[{}] n={} cpu#{} opt={} kr={} rcvname={} rcvsz={} timeout={} sid={} sdst={} rid={}",
+                        pid,
+                        msn,
+                        c.cpu_number as u32,
+                        Hx(a[1]),
+                        Hx(r47),
+                        Hx(a[5]),
+                        Hx(a[6]),
+                        a[7],
+                        sid,
+                        Hx(u64::from(sdst)),
+                        rid
+                    );
+                    let (sp, mut fp) = (c.gpr[RSP as usize], c.gpr[5]);
+                    if sp != 0 && committed(sp) == 1 {
+                        s.push_str(&format!(" bt={}", Hx(ld(sp, 8))));
+                    }
+                    let mut fi = 0;
+                    while fi < 5 && fp != 0 && committed(fp) == 1 && committed(fp + 8) == 1 {
+                        s.push_str(&format!(",{}", Hx(ld(fp + 8, 8))));
+                        fp = ld(fp, 8);
+                        fi += 1;
+                    }
+                    diag!("{}\n", s);
+                }
+            }
+        }
+        if getenv_set(c"OCERZ_WAKELOG") {
+            if a[1] & 0x1 != 0 && request_buf != 0 {
+                let ssz = (a[2] >> 32) as u32;
+                let sid = (a[4] >> 32) as u32;
+                if ssz <= 0x30 && sid == 0 {
+                    diag!(
+                        "ocerz: WAKESEND[{}] cpu#{} dest={} sz={} -> r={} ic={}\n",
+                        pid,
+                        c.cpu_number as u32,
+                        Hx(u64::from(a[3] as u32)),
+                        Hx(u64::from(ssz)),
+                        Hx(r47),
+                        Hx((*vm).insn_count)
+                    );
+                }
+            }
+            if a[1] & 0x2 != 0 && r47 == 0 && reply_buf != 0 {
+                let mut rb = reply_buf;
+                if vector_mode {
+                    rb = ld(reply_buf + 8, 8);
+                    if rb == 0 {
+                        rb = ld(reply_buf, 8);
+                    }
+                }
+                let rsz = if rb != 0 { ld(rb + 4, 4) as u32 } else { 0 };
+                let rid = if rb != 0 { ld(rb + 0x14, 4) as u32 } else { 1 };
+                if rsz <= 0x30 && rid == 0 {
+                    diag!(
+                        "ocerz: WAKERECV[{}] cpu#{} on={} set={} sz={} ic={}\n",
+                        pid,
+                        c.cpu_number as u32,
+                        Hx(if rb != 0 { ld(rb + 0xc, 4) } else { 0 }),
+                        Hx(a[5] >> 32 & 0xffff_ffff),
+                        Hx(u64::from(rsz)),
+                        Hx((*vm).insn_count)
+                    );
+                }
+            }
+        }
+        {
+            let _ = getenv_set(c"OCERZ_NO_RCV_TIMEOUT_KICK");
+            static ISLOGN: AtomicI32 = AtomicI32::new(0);
+            if getenv_set(c"OCERZ_MACHSLOW") && ISLOGN.load(Ordering::Relaxed) < 12 && (r47 == 0x1000_4003 || r47 == 0x1000_4005) {
+                ISLOGN.fetch_add(1, Ordering::Relaxed);
+                let mut s = format!(
+                    "ocerz: RCVKICK[{}] cpu#{} rcv={} set={} opts={} lastsends:",
+                    pid,
+                    c.cpu_number as u32,
+                    Hx(u64::from(a[5] as u32)),
+                    Hx(a[5] >> 32),
+                    Hx(a[1])
+                );
+                for k in 0..8 {
+                    let j = ((c.sendring_n + k) % 8) as usize;
+                    if c.sendring_id[j] != 0 || c.sendring_port[j] != 0 {
+                        s.push_str(&format!(
+                            " id={} port={} sz={};",
+                            c.sendring_id[j],
+                            Hx(u64::from(c.sendring_port[j])),
+                            Hx(u64::from(c.sendring_sz[j]))
+                        ));
+                    }
+                }
+                diag!("{}\n", s);
+            }
+        }
+        if getenv_set(c"OCERZ_KICKLOG") && (r47 == 0x1000_4005 || r47 == 14 || r47 == 0x1000_4003) {
+            diag!("ocerz: KICKRET[{}] cpu#{} mach47 -> {} rip={}\n", pid, c.cpu_number as u32, Hx(r47), Hx(c.rip));
+        }
+        vmmap_pad_restore();
+        mach_ret(cpu, r47);
+        if nsv47 != 0 {
+            send_restore_descriptors(reply_buf, sv47.as_ptr(), nsv47);
+        }
+        tc_policy_send_done(&raw const tc47, r47);
+        let c = &*cpu;
+        let rd32 = |b: &[u8], o: u32| u32::from_le_bytes(b[o as usize..o as usize + 4].try_into().unwrap_or([0; 4]));
+        let rd64 = |b: &[u8], o: u32| u64::from_le_bytes(b[o as usize..o as usize + 8].try_into().unwrap_or([0; 8]));
+        if ioreq_n >= 0x2c && r47 != 0 {
+            diag!(
+                "ocerz: IOKITERR[{}] mach_msg={} selector={} port={} rip={} rsp={} cpu#{}\n",
+                pid,
+                Hx(r47),
+                rd32(&ioreq, 0x20),
+                Hx(u64::from(rd32(&ioreq, 8))),
+                Hx(c.rip),
+                Hx(c.gpr[RSP as usize]),
+                c.cpu_number as u32
+            );
+        }
+        if ioreq_n >= 0x2c && reply_buf != 0 && r47 == 0 && rd(reply_buf + 0x23) != 0 {
+            let ret = ld(reply_buf + 0x20, 4) as u32;
+            let sel = rd32(&ioreq, 0x20);
+            let nsc = rd32(&ioreq, 0x24);
+            if (iokiterr && (ret == 0xe000_02c8 || ret == 0xe000_02c2))
+                || (iokitsel >= 0 && (sel == iokitsel as u32 || iokitsel == 0x7fff_ffff))
+            {
+                let rport = rd32(&ioreq, 8);
+                let mut s = format!(
+                    "ocerz: IOKITERR[{}] ret={} selector={} scalars={} port={} req:",
+                    pid,
+                    Hx(u64::from(ret)),
+                    sel,
+                    nsc,
+                    Hx(u64::from(rport))
+                );
+                let mut k = 0u32;
+                while k < nsc && k < 8 && 0x28 + 8 * k + 8 <= ioreq_n {
+                    s.push_str(&format!(" s{}={}", k, Hx(rd64(&ioreq, 0x28 + 8 * k))));
+                    k += 1;
+                }
+                let o = 0x28u32.wrapping_add(8u32.wrapping_mul(nsc));
+                let nib = if o.wrapping_add(4) <= ioreq_n && o < ioreq_n { rd32(&ioreq, o) } else { 0 };
+                let q = o.wrapping_add(4).wrapping_add((nib.wrapping_add(3)) & !3);
+                let (mut ool_in, mut ool_in_sz, mut ool_out, mut ool_out_sz, mut ib_out, mut sc_out) = (0u64, 0u64, 0u64, 0u64, 0u32, 0u32);
+                if q.checked_add(0x28).is_some_and(|e| e <= ioreq_n) {
+                    ool_in = rd64(&ioreq, q);
+                    ool_in_sz = rd64(&ioreq, q + 8);
+                    ib_out = rd32(&ioreq, q + 16);
+                    sc_out = rd32(&ioreq, q + 20);
+                    ool_out = rd64(&ioreq, q + 24);
+                    ool_out_sz = rd64(&ioreq, q + 32);
+                }
+                s.push_str(&format!(" size={} inband_in={}:", Hx(u64::from(ioreq_n)), nib));
+                let mut k = 0u32;
+                while k < nib && k < 64 && o.wrapping_add(4).wrapping_add(k) < ioreq_n {
+                    s.push_str(&format!("{:02x}", ioreq[(o + 4 + k) as usize]));
+                    k += 1;
+                }
+                s.push_str(&format!(
+                    " ool_in={}+{} inband_out={} scalar_out={} ool_out={}+{} reply:",
+                    Hx(ool_in),
+                    Hx(ool_in_sz),
+                    ib_out,
+                    sc_out,
+                    Hx(ool_out),
+                    Hx(ool_out_sz)
+                ));
+                let rn = ld(reply_buf + 4, 4) as u32;
+                let mut k = 0x20u32;
+                while k + 4 <= rn && k < 0x180 && rd(reply_buf + u64::from(k) + 3) != 0 {
+                    s.push_str(&format!(" {:08x}", ld(reply_buf + u64::from(k), 4) as u32));
+                    k += 4;
+                }
+                s.push_str(&format!(" rip={} rsp={} cpu#{}\n", Hx(c.rip), Hx(c.gpr[RSP as usize]), c.cpu_number as u32));
+                diag!("{}", s);
+            }
+        }
+        if request_buf != 0 && mach_err_interesting(r47) != 0 {
+            log_mach_send_err(47, r47, a.as_ptr(), request_buf, cpu);
+        }
+        let mut mach_reply_buf = reply_buf;
+        let mut mach_reply_size = a[6] as u32;
+        if reply_buf != 0 && vector_mode {
+            mach_reply_buf = ld(reply_buf + 8, 8);
+            if mach_reply_buf == 0 {
+                mach_reply_buf = ld(reply_buf, 8);
+            }
+            mach_reply_size = ld(reply_buf + 0x14, 4) as u32;
+        }
+        let got = mach_reply_buf != 0 && a[1] & 0x2 != 0 && r47 == 0;
+        if got {
+            vmmsg_trace(c"REPLY".as_ptr(), mach_reply_buf, mach_reply_size);
+            reply_xlate_vm_region(mach_reply_buf, mach_reply_size, vm_region_req);
+        }
+        if mach_reply_buf != 0 && getenv_set(c"OCERZ_MACHLEAK") {
+            let mut msg_size = ld(mach_reply_buf + 4, 4);
+            if mach_reply_size != 0 && msg_size > u64::from(mach_reply_size) {
+                msg_size = u64::from(mach_reply_size);
+            }
+            msg_size = msg_size.min(0x160);
+            let mut off = 0x20u64;
+            while off + 8 <= msg_size {
+                let v = ld(mach_reply_buf + off, 8);
+                if (0x1_0000_1000..LOW_LIMIT).contains(&v) && v & 0xfff == 0 && rd(v) == 0 {
+                    diag!(
+                        "ocerz: MACHLEAK reply_id={} off={} host_val={} icount={}\n",
+                        ld(mach_reply_buf + 0x14, 4) as u32,
+                        Hx(off),
+                        Hx(v),
+                        Hx((*vm).insn_count)
+                    );
+                }
+                off += 4;
+            }
+        }
+        if got {
+            reply_relocate_ool(mach_reply_buf, mach_reply_size, 47);
+        }
+        if tcget47 != 0 && got {
+            tc_policy_get_reply(mach_reply_buf, mach_reply_size);
+        }
+        if got {
+            reply_alias_iokit(vm, mach_reply_buf, mach_reply_size);
+        }
+        msg2_hex_logs(a, request_buf, mach_reply_buf, mach_reply_size, r47, pid);
+        if got && env_set!(c"OCERZ_PORTRECV") {
+            let rb = ld(mach_reply_buf, 4) as u32;
+            let mut rs = ld(mach_reply_buf + 4, 4) as u32;
+            if mach_reply_size != 0 && rs > mach_reply_size {
+                rs = mach_reply_size;
+            }
+            let mut s = format!(
+                "ocerz: PORTRECV[{}] id={} size={} bits={} remote={} local={}",
+                pid,
+                ld(mach_reply_buf + 0x14, 4) as u32,
+                rs,
+                Hx(u64::from(rb)),
+                Hx(ld(mach_reply_buf + 8, 4)),
+                Hx(ld(mach_reply_buf + 0xc, 4))
+            );
+            if rb & 0x8000_0000 != 0 {
+                let dc = ld(mach_reply_buf + 0x18, 4) as u32;
+                let mut off = 0x1cu64;
+                let mut d = 0;
+                while d < dc && d < 8 && off + 12 <= u64::from(rs) {
+                    let ty = ld(mach_reply_buf + off + 11, 1) as u8;
+                    match ty {
+                        0 => {
+                            s.push_str(&format!(
+                                " port[{}]{{name={} disp={}}}",
+                                d,
+                                Hx(ld(mach_reply_buf + off, 4)),
+                                ld(mach_reply_buf + off + 10, 1) as u8
+                            ));
+                            off += 12;
+                        }
+                        1..=3 => {
+                            s.push_str(&format!(
+                                " ool[{}]{{addr={} sz={} ty={}}}",
+                                d,
+                                Hx(ld(mach_reply_buf + off, 8)),
+                                ld(mach_reply_buf + off + 12, 4) as u32,
+                                ty
+                            ));
+                            off += 16;
+                        }
+                        4 => {
+                            s.push_str(&format!(" gport[{}]{{name={}}}", d, Hx(ld(mach_reply_buf + off + 12, 4))));
+                            off += 16;
+                        }
+                        _ => {
+                            s.push_str(&format!(" ?ty={ty}"));
+                            break;
+                        }
+                    }
+                    d += 1;
+                }
+            }
+            diag!("{}\n", s);
+        }
+        if mach_reply_buf != 0 {
+            let rid = ld(mach_reply_buf + 0x14, 4) as u32;
+            let kr_ok = |o: u64| u64::from(ld(mach_reply_buf + o, 4) as u32) == MACH_KERN_SUCCESS;
+            if rid == 4911 && vm_fixed_keep && kr_ok(0x20) {
+                mig_vm_refuse_taken(mach_reply_buf, vm_result_size);
+            }
+            if matches!(rid, 4900 | 4911 | 4913) && kr_ok(0x20) {
+                mig_vm_reply_relocate(vm, mach_reply_buf, 0, vm_result_size, vm_result_alignment);
+            }
+            let rsize = ld(mach_reply_buf + 4, 4) as u32;
+            let rbits = ld(mach_reply_buf, 4) as u32;
+            if rid == 10154 && msgh_id == 10054 && rbits & 0x8000_0000 == 0 && rsize >= 0x30 && kr_ok(0x20) {
+                let universe = ld(mach_reply_buf + 0x24, 8);
+                if universe != 0 && alias_raw_contiguous(vm, universe) == 0 {
+                    let table = ld(universe, 8);
+                    let entries = ld(universe + 0x18, 8);
+                    if alias_raw_region(vm, table) == 0 && (entries == 0 || alias_raw_region(vm, entries) == 0) {
+                        sc_remember_universe(sc_uid, universe);
+                    }
+                }
+            } else if rid == 10152
+                && sc_map_request
+                && rbits & 0x8000_0000 == 0
+                && rsize >= 0x28
+                && kr_ok(0x20)
+                && ld(mach_reply_buf + 0x24, 1) as u8 != 0
+            {
+                let universe = sc_find_universe(sc_uid);
+                if universe != 0 {
+                    let table = ld(universe, 8);
+                    let type_ = (sc_segment >> 29) & 3;
+                    let slot = (sc_segment >> 23) & 0x3f;
+                    let slot_ptr = table + u64::from(type_) * 0x200 + u64::from(slot) * 8;
+                    if committed(slot_ptr) == 1 || g2h_u64(slot_ptr) == slot_ptr {
+                        let segment = ld(slot_ptr, 8);
+                        alias_raw_region(vm, segment);
+                    }
+                }
+            }
+            if rid == 3712
+                && msgh_id == 3612
+                && thread_info_flavor == THREAD_IDENTIFIER_INFO
+                && a[1] & 0x2 != 0
+                && r47 == 0
+                && rsize >= 0x40
+                && kr_ok(0x20)
+                && ld(mach_reply_buf + 0x24, 4) as u32 >= 6
+            {
+                let h = ld(mach_reply_buf + 0x30, 8);
+                let mut g = crate::vm::vm_guest_tsd_for_host(h);
+                if g == 0 && (0x1_4000_0000..LOW_LIMIT).contains(&h) {
+                    g = (*cpu).gs_base;
+                }
+                if g != 0 {
+                    let qa = ld(mach_reply_buf + 0x38, 8);
+                    st(mach_reply_buf + 0x30, 8, g);
+                    st(mach_reply_buf + 0x38, 8, g.wrapping_add(qa.wrapping_sub(h)));
+                    if getenv_set(c"OCERZ_SIGTRACE") {
+                        diag!("ocerz: K1 thread_info handle {} -> gs_base {} (comm={})\n", Hx(h), Hx(g), committed(g));
+                    }
+                }
+            }
+        }
+        if got {
+            let mut ssz47 = u64::from(ld(mach_reply_buf + 4, 4) as u32);
+            if mach_reply_size != 0 && ssz47 > u64::from(mach_reply_size) {
+                ssz47 = u64::from(mach_reply_size);
+            }
+            shadow_scan(c"msg2".as_ptr(), u64::from(ld(mach_reply_buf + 0x14, 4) as u32), mach_reply_buf, ssz47);
+        }
+        if msgh_id == 8000
+            && got
+            && ld(mach_reply_buf + 4, 4) as u32 == 0x24
+            && u64::from(ld(mach_reply_buf + 0x20, 4) as u32) == MACH_KERN_NOT_SUPPORTED
+        {
+            st(mach_reply_buf + 0x20, 4, MACH_KERN_SUCCESS);
+        }
+    }
+}
+
+/// The MSGHEX and IOKITMIG logs of C `dispatch_mach`'s mach_msg2 case (src/syscall.c:8338).
+fn msg2_hex_logs(a: &[u64; 8], request_buf: u64, mach_reply_buf: u64, mach_reply_size: u32, r47: u64, pid: i32) {
+    use crate::mem::{addr_readable as rd, ld};
+    static MSGHEX: AtomicI64 = AtomicI64::new(i64::MIN);
+    let msghex = {
+        let v = MSGHEX.load(Ordering::Relaxed);
+        if v == i64::MIN {
+            let v = match getenv(c"OCERZ_MSGHEX") {
+                None => 0,
+                Some(e) if e.to_bytes() == b"all" => -1,
+                Some(e) => i64::from(crate::util::atoi(e)),
+            };
+            MSGHEX.store(v, Ordering::Relaxed);
+            v
+        } else {
+            v
+        }
+    } as i32;
+    if msghex != 0 && request_buf != 0 {
+        let rid = ld(request_buf + 0x14, 4) as u32;
+        if msghex == -1 || msghex == rid as i32 {
+            let qsize = ld(request_buf + 4, 4) as u32;
+            let mut s = format!(
+                "ocerz: MSGHEX[{}] req id={} bits={} size={} dst={} opts={} kr={}:",
+                pid,
+                rid,
+                Hx(ld(request_buf, 4)),
+                Hx(u64::from(qsize)),
+                Hx(u64::from(a[3] as u32)),
+                Hx(a[1]),
+                Hx(r47)
+            );
+            let mut o = 0x18u64;
+            while o < 0x78 && o + 4 <= u64::from(qsize) {
+                s.push_str(&format!(" {:08x}", ld(request_buf + o, 4) as u32));
+                o += 4;
+            }
+            diag!("{}\n", s);
+            if mach_reply_buf != 0 {
+                let rsize = ld(mach_reply_buf + 4, 4) as u32;
+                let mut s = format!(
+                    "ocerz: MSGHEX[{}]   reply@{} id={} bits={} size={} (rcvsz={}):",
+                    pid,
+                    Hx(mach_reply_buf),
+                    ld(mach_reply_buf + 0x14, 4) as u32,
+                    Hx(ld(mach_reply_buf, 4)),
+                    Hx(u64::from(rsize)),
+                    Hx(u64::from(mach_reply_size))
+                );
+                let mut o = 0x18u64;
+                while o < 0x98 && o + 4 <= u64::from(rsize) {
+                    s.push_str(&format!(" {:08x}", ld(mach_reply_buf + o, 4) as u32));
+                    o += 4;
+                }
+                diag!("{}\n", s);
+            }
+        }
+    }
+    static IOMIG: AtomicI64 = AtomicI64::new(i64::MIN);
+    let iomig = {
+        let v = IOMIG.load(Ordering::Relaxed);
+        if v == i64::MIN {
+            let v = getenv(c"OCERZ_IOKITMIG").map_or(0, |e| match crate::util::atoi(e) {
+                0 => 1,
+                n => i64::from(n),
+            });
+            IOMIG.store(v, Ordering::Relaxed);
+            v
+        } else {
+            v
+        }
+    };
+    if iomig == 0 || request_buf == 0 {
+        return;
+    }
+    let rid = ld(request_buf + 0x14, 4) as u32;
+    if !(2800..3000).contains(&rid) {
+        return;
+    }
+    let mut dport = a[3] as u32;
+    if dport == 0 {
+        dport = ld(request_buf + 8, 4) as u32;
+    }
+    let m = mach_reply_buf;
+    let repid = if m != 0 { ld(m + 0x14, 4) as u32 } else { 0 };
+    let w0 = if m != 0 { ld(m + 0x20, 4) as u32 } else { 0 };
+    let w1 = if m != 0 { ld(m + 0x24, 4) as u32 } else { 0 };
+    let rbits = if m != 0 { ld(m, 4) as u32 } else { 0 };
+    diag!(
+        "ocerz: IOKITMIG[{}] req={} rport={} -> kr={} reply_id={} bits={} w0={} w1={}\n",
+        pid,
+        rid,
+        Hx(u64::from(dport)),
+        Hx(r47),
+        repid,
+        Hx(u64::from(rbits)),
+        Hx(u64::from(w0)),
+        Hx(u64::from(w1))
+    );
+    if r47 == 0x1000_0003 {
+        let mut pt = 0u32;
+        // SAFETY: mach_port_type(3) into a local.
+        let tkr = unsafe { crate::machx::mach_port_type(mach2::traps::mach_task_self(), dport, &raw mut pt) };
+        diag!("ocerz: IOKITMIG[{}]   dest {} host mach_port_type kr={} type={}\n", pid, Hx(u64::from(dport)), tkr, Hx(u64::from(pt)));
+    }
+    if iomig >= 2 && (matches!(rid, 2989 | 2984 | 2988) || r47 != 0) {
+        let qbits = ld(request_buf, 4) as u32;
+        let qsize = ld(request_buf + 4, 4) as u32;
+        let qdcnt = if qbits & 0x8000_0000 != 0 { ld(request_buf + 0x18, 4) as u32 } else { 0 };
+        diag!(
+            "ocerz: IOKITMIG[{}]   req={} qbits={} qsize={} dcnt={} opts={}\n",
+            pid,
+            rid,
+            Hx(u64::from(qbits)),
+            Hx(u64::from(qsize)),
+            qdcnt,
+            Hx(a[1])
+        );
+        iokit_desc_lines("IOKITMIG", "     ", request_buf, qdcnt, pid, "bytes0");
+        let mut s = format!("ocerz: IOKITMIG[{pid}]     body:");
+        let mut o = 0x18u64;
+        while o < 0x58 && o + 4 <= u64::from(qsize) {
+            s.push_str(&format!(" {:08x}", ld(request_buf + o, 4) as u32));
+            o += 4;
+        }
+        diag!("{}\n", s);
+    }
+    if iomig >= 2 && m != 0 && rbits & 0x8000_0000 != 0 {
+        let dcnt = ld(m + 0x18, 4) as u32;
+        let mut doff = 0x1cu64;
+        for d in 0..dcnt.min(16) {
+            let ty = ld(m + doff + 11, 1) as u8;
+            match ty {
+                0 => {
+                    diag!(
+                        "ocerz: IOKITMIG[{}]   reply_id={} port-desc[{}]={} disp={}\n",
+                        pid,
+                        repid,
+                        d,
+                        Hx(ld(m + doff, 4)),
+                        ld(m + doff + 10, 1) as u8
+                    );
+                    doff += 12;
+                }
+                1..=4 => doff += 16,
+                _ => break,
+            }
+        }
+    }
+    let _ = rd;
+}
+
+/// The LDT entry of selector `sel`, when it names one.
+fn ldt_entry(sel: u32) -> Option<&'static OcerzLdtEntry> {
+    let idx = sel >> 3;
+    if sel & 4 == 0 || u64::from(idx) >= LDT_MAX {
+        return None;
+    }
+    // SAFETY: entries are written under the lock and read unlocked, as in C.
+    Some(unsafe { &(&*G_LDT.get())[idx as usize] })
+}
+
+/// The JIT's own copy of LDT entry `idx` brought up to date, when an engine keeps one.
+///
+/// # Safety
+///
+/// `e` valid; called with the LDT lock held.
+unsafe fn ldt_engine_note(idx: u32, e: *const OcerzLdtEntry) {
+    // SAFETY: per the contract; the engine hook is set once at start-up.
+    unsafe {
+        if let Some(f) = *crate::vm::ENGINE_LDT.get() {
+            f(idx, ldt_pack(e));
+        }
+    }
+}
+
+/// OCERZ_SCCOUNT's histogram of BSD calls, reported every 65536 calls (src/syscall.c:9200).
+fn sccount_note(c: &Cpu, num: i32) {
+    use crate::cpu::{RDI, RDX, RSI, RSP};
+    static HIST: [AtomicU64; 640] = [const { AtomicU64::new(0) }; 640];
+    static TOTAL: AtomicU64 = AtomicU64::new(0);
+    if (0..640).contains(&num) {
+        HIST[num as usize].fetch_add(1, Ordering::Relaxed);
+    }
+    let t = TOTAL.fetch_add(1, Ordering::Relaxed) + 1;
+    if t & ((1 << 16) - 1) != 0 {
+        return;
+    }
+    let mut snap: Vec<u64> = HIST.iter().map(|h| h.load(Ordering::Relaxed)).collect();
+    let mut s = format!(
+        "ocerz: SCCOUNT t={}M cur num={} rip={} ret={} a0={} a1={} a2={} | top:",
+        t >> 20,
+        num,
+        Hx(c.rip),
+        Hx(crate::mem::ld(c.gpr[RSP as usize], 8)),
+        Hx(c.gpr[RDI as usize]),
+        Hx(c.gpr[RSI as usize]),
+        Hx(c.gpr[RDX as usize])
+    );
+    for _ in 0..6 {
+        let mut best = None;
+        let mut bestv = 0;
+        for (i, v) in snap.iter().enumerate() {
+            if *v > bestv {
+                bestv = *v;
+                best = Some(i);
+            }
+        }
+        let Some(b) = best else { break };
+        s.push_str(&format!(" [{}]={}M", b, bestv >> 20));
+        snap[b] = 0;
+    }
+    diag!("{}\n", s);
 }
