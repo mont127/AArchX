@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ocerz", "xtask"]
+members = ["crates/ocerz", "crates/ocerz-devtools", "crates/sdkgen", "crates/aarchx-app", "xtask"]
 default-members = ["crates/ocerz"]
 
 [workspace.package]

@@ -1,0 +1,22 @@
+[package]
+name = "sdkgen"
+description = "Generates native mode's API databases (runtime/apis) from the macOS SDK with libclang"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "sdkgen"
+path = "src/bin/sdkgen.rs"
+
+[[bin]]
+name = "steamgen"
+path = "src/bin/steamgen.rs"
+
+[dependencies]
+clang-sys.workspace = true
+
+[lints]
+workspace = true

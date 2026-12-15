@@ -1,0 +1,25 @@
+[package]
+name = "aarchx-app"
+description = "AArchX.app: a window that runs a dropped Intel program under ocerz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "AArchX"
+path = "src/main.rs"
+
+[features]
+# Builds the app without its window, for tests/run_app_tests.sh (was AARCHX_APP_TEST).
+apptest = []
+
+[dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+block2.workspace = true
+
+[lints]
+workspace = true
