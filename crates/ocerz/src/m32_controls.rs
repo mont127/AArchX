@@ -236,11 +236,9 @@ static HI: crate::util::RacyCell<HiT> =
     // SAFETY: all-zero bytes are a valid `HiT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_controls.c:106
 /// C `static pthread_once_t g_once` (src/m32_controls.c:106).
 static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_ok` (src/m32_controls.c:107).
 static G_OK: AtomicI32 = AtomicI32::new(0);

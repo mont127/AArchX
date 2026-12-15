@@ -144,11 +144,9 @@ static AGL: crate::util::RacyCell<AglT> =
     // SAFETY: all-zero bytes are a valid `AglT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_agl.c:74
 /// C `static pthread_once_t g_once` (src/m32_agl.c:74).
 static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_ok` (src/m32_agl.c:75).
 static G_OK: AtomicI32 = AtomicI32::new(0);
@@ -283,11 +281,9 @@ static G_DRAWABLES: crate::util::RacyCell<[GDrawablesT; 64]> =
     // SAFETY: all-zero bytes are a valid `[GDrawablesT; 64]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_agl.c:157
 /// C `static pthread_mutex_t g_lock` (src/m32_agl.c:157).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `remember` (src/m32_agl.c:159).
 ///

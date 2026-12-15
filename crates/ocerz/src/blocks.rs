@@ -299,11 +299,9 @@ impl Default for BlkMap {
     }
 }
 
-// TODO(port): initializer at src/blocks.c:165
 /// C `static pthread_mutex_t g_blk_lock` (src/blocks.c:165).
 static G_BLK_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static BlkMap g_blk_live_native` (src/blocks.c:166).
 static G_BLK_LIVE_NATIVE: crate::util::RacyCell<BlkMap> =

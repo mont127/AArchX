@@ -105,11 +105,9 @@ static G_DIR: crate::util::RacyCell<[c_char; 1024]> =
 /// C `static int g_dir_chosen` (src/m32_db.c:34).
 static G_DIR_CHOSEN: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/m32_db.c:35
 /// C `static pthread_mutex_t g_lock` (src/m32_db.c:35).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `choose_dir` (src/m32_db.c:37).
 fn choose_dir() {

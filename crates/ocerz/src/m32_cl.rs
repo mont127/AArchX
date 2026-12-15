@@ -273,11 +273,9 @@ static CL: crate::util::RacyCell<ClT> =
     // SAFETY: all-zero bytes are a valid `ClT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_cl.c:84
 /// C `static pthread_once_t g_once` (src/m32_cl.c:84).
 static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_loaded` (src/m32_cl.c:85).
 static G_LOADED: AtomicI32 = AtomicI32::new(0);
@@ -293,11 +291,9 @@ fn cl_load() {
 
 // TODO(port): C function-like macro `NEED` at src/m32_cl.c:107
 
-// TODO(port): initializer at src/m32_cl.c:111
 /// C `static pthread_mutex_t g_lock` (src/m32_cl.c:111).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static uint32_t * g_objs` (src/m32_cl.c:112).
 static G_OBJS: core::sync::atomic::AtomicPtr<u32> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

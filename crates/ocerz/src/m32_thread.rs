@@ -39,11 +39,9 @@ const ATTR_MAGIC: u64 = 0x4d334154u64;
 
 // TODO(port): C function-like macro `RETI` at src/m32_thread.c:34
 
-// TODO(port): initializer at src/m32_thread.c:36
 /// C `static pthread_mutex_t g_lock` (src/m32_thread.c:36).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `twin` (src/m32_thread.c:38).
 ///
@@ -343,11 +341,9 @@ unsafe fn sp_rwlockattr_getpshared(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port sp_rwlockattr_getpshared")
 }
 
-// TODO(port): initializer at src/m32_thread.c:274
 /// C `static pthread_mutex_t g_queue_lock` (src/m32_thread.c:274).
 static G_QUEUE_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `sp_OSAtomicEnqueue` (src/m32_thread.c:276).
 ///
@@ -385,11 +381,9 @@ unsafe fn sp_osatomic_fifo_dequeue(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port sp_OSAtomicFifoDequeue")
 }
 
-// TODO(port): initializer at src/m32_thread.c:324
 /// C `static pthread_mutex_t g_once_lock` (src/m32_thread.c:324).
 static G_ONCE_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `sp_once` (src/m32_thread.c:325).
 ///

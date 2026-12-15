@@ -700,11 +700,9 @@ static G_RMEMO: crate::util::RacyCell<[ResolveMemo; 65536]> =
     // SAFETY: all-zero bytes are a valid `[ResolveMemo; 65536]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/cache.c:1185
 /// C `static pthread_mutex_t g_rmemo_lock` (src/cache.c:1185).
 static G_RMEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `rmemo_hash` (src/cache.c:1187).
 ///
@@ -818,11 +816,9 @@ static G_FMEMO: crate::util::RacyCell<[FromMemo; 32768]> =
     // SAFETY: all-zero bytes are a valid `[FromMemo; 32768]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/cache.c:1311
 /// C `static pthread_mutex_t g_fmemo_lock` (src/cache.c:1311).
 static G_FMEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `fmemo_find` (src/cache.c:1313).
 ///

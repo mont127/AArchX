@@ -174,11 +174,9 @@ static G_QBUFS: crate::util::RacyCell<[QueueBuffer; 512]> =
     // SAFETY: all-zero bytes are a valid `[QueueBuffer; 512]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_audio.c:156
 /// C `static pthread_mutex_t g_qlock` (src/m32_audio.c:156).
 static G_QLOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `QueueOut` (m32_audio.c:157).
 #[repr(C)]
@@ -339,11 +337,9 @@ static G_AC: crate::util::RacyCell<[*mut c_void; 256]> =
 /// C `static int g_nac` (src/m32_audio.c:324).
 static G_NAC: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/m32_audio.c:325
 /// C `static pthread_mutex_t g_aclock` (src/m32_audio.c:325).
 static G_ACLOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ac_note` (src/m32_audio.c:326).
 ///

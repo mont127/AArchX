@@ -2007,11 +2007,9 @@ pub(super) static G_AL_MARKS: crate::util::RacyCell<[u64; 262144]> =
     // SAFETY: all-zero bytes are a valid `[u64; 262144]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/jit.c:1872
 /// C `static pthread_mutex_t jit_lock` (src/jit.c:1872).
 pub(super) static JIT_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 // TODO(port): initializer at src/jit.c:1874
 /// C `static int g_jl_log` (src/jit.c:1874).
@@ -2933,11 +2931,9 @@ thread_local! {
 /// C `static pthread_key_t g_jit_thr_key` (src/jit.c:2506).
 pub(super) static G_JIT_THR_KEY: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/jit.c:2507
 /// C `static pthread_once_t g_jit_thr_once` (src/jit.c:2507).
 pub(super) static G_JIT_THR_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static uint64_t g_flush_gen` (src/jit.c:2508).
 pub(super) static G_FLUSH_GEN: AtomicU64 = AtomicU64::new(0);

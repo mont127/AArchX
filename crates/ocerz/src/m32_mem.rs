@@ -13,11 +13,9 @@ use core::sync::atomic::{
     AtomicUsize,
 };
 
-// TODO(port): initializer at src/m32_mem.c:17
 /// C `static pthread_mutex_t g_static_lock` (src/m32_mem.c:17).
 static G_STATIC_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `Pool` (m32_mem.c:18).
 #[repr(C)]

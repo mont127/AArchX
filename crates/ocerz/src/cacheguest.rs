@@ -350,11 +350,9 @@ static G_CG: crate::util::RacyCell<GCgT> =
     // SAFETY: all-zero bytes are a valid `GCgT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/cacheguest.c:183
 /// C `static pthread_mutex_t g_cg_lock` (src/cacheguest.c:183).
 static G_CG_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `cg_rd32` (src/cacheguest.c:185).
 ///

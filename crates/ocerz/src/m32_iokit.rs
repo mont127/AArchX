@@ -89,11 +89,9 @@ static G_FN: crate::util::RacyCell<[*mut c_void; 16]> =
     // SAFETY: all-zero bytes are a valid `[*mut c_void; 16]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_iokit.c:42
 /// C `static pthread_once_t g_once` (src/m32_iokit.c:42).
 static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `load` (src/m32_iokit.c:44).
 fn load() {

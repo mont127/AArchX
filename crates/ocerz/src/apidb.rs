@@ -619,11 +619,9 @@ impl Default for AdSlot {
     }
 }
 
-// TODO(port): initializer at src/apidb.c:720
 /// C `static pthread_mutex_t g_ad_lock` (src/apidb.c:720).
 static G_AD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static _Atomic(AdSlot *) g_ad_slots` (src/apidb.c:721).
 static G_AD_SLOTS: crate::util::RacyCell</* _Atomic AdSlot * */ AtomicU64> =

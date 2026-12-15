@@ -761,17 +761,13 @@ pub unsafe fn jit_signal_unstop(vm: *mut Vm, cpu: *mut Cpu) {
     todo!("port ocerz_jit_signal_unstop")
 }
 
-// TODO(port): initializer at src/jit.c:30948
 /// C `static pthread_mutex_t g_sr_lock` (src/jit.c:30948).
 pub(super) static G_SR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-// TODO(port): initializer at src/jit.c:30949
 /// C `static pthread_mutex_t g_sr_nudge_lock` (src/jit.c:30949).
 pub(super) static G_SR_NUDGE_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static uint64_t g_sr_switches` (src/jit.c:30950).
 pub(super) static G_SR_SWITCHES: AtomicU64 = AtomicU64::new(0);
@@ -870,11 +866,9 @@ pub(super) static G_SR_HOLD_NS: AtomicU64 = AtomicU64::new(0);
 /// C `static uint64_t g_sr_flip_at` (src/jit.c:31155).
 pub(super) static G_SR_FLIP_AT: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/jit.c:31156
 /// C `static pthread_cond_t g_sr_cv` (src/jit.c:31156).
 pub(super) static G_SR_CV: crate::util::RacyCell<libc::pthread_cond_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_cond_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
 /// C `static int g_sr_flipper` (src/jit.c:31157).
 pub(super) static G_SR_FLIPPER: AtomicI32 = AtomicI32::new(0);

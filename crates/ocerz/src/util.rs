@@ -102,3 +102,100 @@ pub fn env_int(name: &core::ffi::CStr) -> Option<i64> {
     // SAFETY: atol reads the NUL-terminated string getenv returned.
     getenv(name).map(|v| unsafe { libc::atol(v.as_ptr()) })
 }
+
+/// Locks a C mutex static.
+pub fn mutex_lock(m: &RacyCell<libc::pthread_mutex_t>) {
+    // SAFETY: the static holds an initialized mutex for the life of the process.
+    unsafe { libc::pthread_mutex_lock(m.get()) };
+}
+
+/// Unlocks a C mutex static the calling thread holds.
+pub fn mutex_unlock(m: &RacyCell<libc::pthread_mutex_t>) {
+    // SAFETY: as `mutex_lock`; the caller holds the lock.
+    unsafe { libc::pthread_mutex_unlock(m.get()) };
+}
+
+/// A held C mutex, unlocked when dropped.
+pub struct MutexGuard<'a>(&'a RacyCell<libc::pthread_mutex_t>);
+
+impl Drop for MutexGuard<'_> {
+    fn drop(&mut self) {
+        mutex_unlock(self.0);
+    }
+}
+
+/// Locks a C mutex static until the returned guard is dropped.
+pub fn locked(m: &RacyCell<libc::pthread_mutex_t>) -> MutexGuard<'_> {
+    mutex_lock(m);
+    MutexGuard(m)
+}
+
+/// The atomic view of a plain `i32` field that other threads access with C's `__atomic` builtins.
+///
+/// # Safety
+///
+/// `p` must be valid, aligned and live for `'a`, and every concurrent access to it must be atomic.
+pub unsafe fn atomic_i32<'a>(p: *mut i32) -> &'a core::sync::atomic::AtomicI32 {
+    // SAFETY: per the contract.
+    unsafe { core::sync::atomic::AtomicI32::from_ptr(p) }
+}
+
+/// As `atomic_i32`, for a `u32`.
+///
+/// # Safety
+///
+/// As `atomic_i32`.
+pub unsafe fn atomic_u32<'a>(p: *mut u32) -> &'a core::sync::atomic::AtomicU32 {
+    // SAFETY: per the contract.
+    unsafe { core::sync::atomic::AtomicU32::from_ptr(p) }
+}
+
+/// As `atomic_i32`, for a `u64`.
+///
+/// # Safety
+///
+/// As `atomic_i32`.
+pub unsafe fn atomic_u64<'a>(p: *mut u64) -> &'a core::sync::atomic::AtomicU64 {
+    // SAFETY: per the contract.
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(p) }
+}
+
+/// As `atomic_i32`, for a pointer.
+///
+/// # Safety
+///
+/// As `atomic_i32`.
+pub unsafe fn atomic_ptr<'a, T>(p: *mut *mut T) -> &'a core::sync::atomic::AtomicPtr<T> {
+    // SAFETY: per the contract.
+    unsafe { core::sync::atomic::AtomicPtr::from_ptr(p) }
+}
+
+/// `pthread_cond_timedwait` on a C condition static with a deadline `ns` nanoseconds of real time from now.
+pub fn cond_wait_ns(c: &RacyCell<libc::pthread_cond_t>, m: &RacyCell<libc::pthread_mutex_t>, ns: i64) {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime(2) into a live record; the condition and mutex are initialized statics and the caller
+    // holds the mutex.
+    unsafe {
+        libc::clock_gettime(libc::CLOCK_REALTIME, &raw mut ts);
+        ts.tv_nsec += ns;
+        while ts.tv_nsec >= 1_000_000_000 {
+            ts.tv_sec += 1;
+            ts.tv_nsec -= 1_000_000_000;
+        }
+        libc::pthread_cond_timedwait(c.get(), m.get(), &raw const ts);
+    }
+}
+
+unsafe extern "C" {
+    /// `clock_gettime_nsec_np(3)`.
+    pub safe fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
+}
+
+/// C's `ENV_SET(name)`: whether a variable is set, read once per call site.
+#[macro_export]
+macro_rules! env_set {
+    ($name:literal) => {{
+        static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SET.get_or_init(|| $crate::util::getenv($name).is_some())
+    }};
+}

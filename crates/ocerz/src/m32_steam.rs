@@ -171,11 +171,9 @@ impl Default for Flagged {
     }
 }
 
-// TODO(port): initializer at src/m32_steam.c:47
 /// C `static pthread_mutex_t g_lock` (src/m32_steam.c:47).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static Iface * g_ifaces` (src/m32_steam.c:48).
 static G_IFACES: core::sync::atomic::AtomicPtr<Iface> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

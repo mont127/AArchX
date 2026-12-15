@@ -688,11 +688,9 @@ static G_ABI_TIMEBASE: crate::util::RacyCell<crate::sys_raw::MachTimebaseInfo> =
     // SAFETY: all-zero bytes are a valid `crate::sys_raw::MachTimebaseInfo`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/abi.c:794
 /// C `static pthread_once_t g_abi_timebase_once` (src/abi.c:794).
 static G_ABI_TIMEBASE_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `abi_timebase_init` (src/abi.c:796).
 fn abi_timebase_init() {
@@ -1000,11 +998,9 @@ static G_ABI_CB_BUCKET: crate::util::RacyCell<[u32; 16384]> =
     // SAFETY: all-zero bytes are a valid `[u32; 16384]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/abi.c:1388
 /// C `static pthread_mutex_t g_abi_cb_lock` (src/abi.c:1388).
 static G_ABI_CB_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ocerz_abi_postfork_child` (src/abi.c:1390).
 pub fn abi_postfork_child() {

@@ -185,11 +185,9 @@ static G_NTAGS: AtomicU32 = AtomicU32::new(0);
 /// C `static uint32_t g_tag_cap` (src/m32_cross.c:273).
 static G_TAG_CAP: AtomicU32 = AtomicU32::new(0);
 
-// TODO(port): initializer at src/m32_cross.c:274
 /// C `static pthread_mutex_t g_tag_lock` (src/m32_cross.c:274).
 static G_TAG_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `m32_tag_guest` (src/m32_cross.c:276).
 pub fn m32_tag_guest(host: u64) -> u32 {
@@ -464,11 +462,9 @@ unsafe fn float_array_count(f: *const FloatArray, esp: u32, out: *mut i32) -> i3
     todo!("port float_array_count")
 }
 
-// TODO(port): initializer at src/m32_cross.c:621
 /// C `static pthread_mutex_t g_sig_lock` (src/m32_cross.c:621).
 static G_SIG_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `log_glerr` (src/m32_cross.c:625).
 ///

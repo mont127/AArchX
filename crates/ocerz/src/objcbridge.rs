@@ -1555,11 +1555,9 @@ static G_OB_SENDS: crate::util::RacyCell<[/* _Atomic ObSend * */ AtomicU64; 4096
     // SAFETY: all-zero bytes are a valid `[/* _Atomic ObSend * */ AtomicU64; 4096]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/objcbridge.c:1361
 /// C `static pthread_mutex_t g_ob_lock` (src/objcbridge.c:1361).
 static G_OB_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static _Atomic(uint64_t) g_ob_generation` (src/objcbridge.c:1362).
 static G_OB_GENERATION: crate::util::RacyCell<AtomicU64> =
@@ -2022,11 +2020,9 @@ static G_OB_IMP_PAGES: crate::util::RacyCell<[AtomicU64; 64]> =
     // SAFETY: all-zero bytes are a valid `[AtomicU64; 64]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/objcbridge.c:2082
 /// C `static pthread_mutex_t g_ob_imp_lock` (src/objcbridge.c:2082).
 static G_OB_IMP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static _Atomic(void *) g_ob_sel_methodFor` (src/objcbridge.c:2084).
 static G_OB_SEL_METHODFOR: crate::util::RacyCell</* _Atomic void * */ AtomicU64> =
@@ -3092,11 +3088,9 @@ static G_OB_GUEST_HANDLER_NATIVE: crate::util::RacyCell</* _Atomic void * */ Ato
     // SAFETY: all-zero bytes are a valid `/* _Atomic void * */ AtomicU64`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/objcbridge.c:3068
 /// C `static pthread_once_t g_ob_uncaught_once` (src/objcbridge.c:3068).
 static G_OB_UNCAUGHT_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `ob_exception_text` (src/objcbridge.c:3070).
 ///
@@ -3200,11 +3194,9 @@ static G_OB_EH_MISSED_AT: crate::util::RacyCell<AtomicU32> =
     // SAFETY: all-zero bytes are a valid `AtomicU32`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/objcbridge.c:3162
 /// C `static pthread_mutex_t g_ob_eh_lock` (src/objcbridge.c:3162).
 static G_OB_EH_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static _Atomic(uint64_t) g_ob_eh_vtable_page` (src/objcbridge.c:3163).
 static G_OB_EH_VTABLE_PAGE: crate::util::RacyCell<AtomicU64> =
@@ -3491,11 +3483,9 @@ const OB_BLOCK_IMP_BYTES: u64 = 32u64;
 /// C `OB_BLOCK_IMPS` (src/objcbridge.c:3551).
 const OB_BLOCK_IMPS: u64 = 4096u64;
 
-// TODO(port): initializer at src/objcbridge.c:3553
 /// C `static pthread_mutex_t g_ob_block_imp_lock` (src/objcbridge.c:3553).
 static G_OB_BLOCK_IMP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static uint64_t g_ob_block_imp_page` (src/objcbridge.c:3554).
 static G_OB_BLOCK_IMP_PAGE: AtomicU64 = AtomicU64::new(0);
@@ -3669,11 +3659,9 @@ pub unsafe fn objc_class_set_superclass(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port ocerz_objc_class_setSuperclass")
 }
 
-// TODO(port): initializer at src/objcbridge.c:3778
 /// C `static pthread_once_t g_ob_no_once` (src/objcbridge.c:3778).
 static G_OB_NO_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static uint64_t g_ob_no` (src/objcbridge.c:3779).
 static G_OB_NO: AtomicU64 = AtomicU64::new(0);
@@ -3721,11 +3709,9 @@ impl Default for ObHook {
     }
 }
 
-// TODO(port): initializer at src/objcbridge.c:3810
 /// C `static pthread_mutex_t g_ob_hook_lock` (src/objcbridge.c:3810).
 static G_OB_HOOK_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 // TODO(port): initializer at src/objcbridge.c:3811
 /// C `static ObHook g_ob_getclass` (src/objcbridge.c:3811).

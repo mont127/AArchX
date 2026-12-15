@@ -429,11 +429,9 @@ static G_VD_TRAMP_PAGE: crate::util::RacyCell<AtomicU64> =
     // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/vdylib.c:377
 /// C `static pthread_mutex_t g_vd_tramp_lock` (src/vdylib.c:377).
 static G_VD_TRAMP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `VdFiller` (vdylib.c:379).
 #[repr(C)]
@@ -535,11 +533,9 @@ unsafe fn vd_fill_fe_dfl_daz_env(slot: *mut u8, size: u32) {
 /// C `VD_GSS_OID_X86` (src/vdylib.c:438).
 const VD_GSS_OID_X86: u64 = 12u64;
 
-// TODO(port): initializer at src/vdylib.c:440
 /// C `static pthread_mutex_t g_vd_gss_lock` (src/vdylib.c:440).
 static G_VD_GSS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static uint64_t g_vd_gss_page` (src/vdylib.c:441).
 static G_VD_GSS_PAGE: AtomicU64 = AtomicU64::new(0);
@@ -731,11 +727,9 @@ static G_VD_LIBS: crate::util::RacyCell<[/* _Atomic VdLib * */ AtomicU64; 4096]>
     // SAFETY: all-zero bytes are a valid `[/* _Atomic VdLib * */ AtomicU64; 4096]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/vdylib.c:594
 /// C `static pthread_mutex_t g_vd_lock` (src/vdylib.c:594).
 static G_VD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ocerz_vdylib_postfork_child` (src/vdylib.c:596).
 pub fn vdylib_postfork_child() {

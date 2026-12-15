@@ -941,11 +941,9 @@ impl Default for OcDead {
     }
 }
 
-// TODO(port): initializer at src/objcclass.c:826
 /// C `static pthread_mutex_t g_oc_lock` (src/objcclass.c:826).
 static G_OC_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static OcMap g_oc_images` (src/objcclass.c:827).
 static G_OC_IMAGES: crate::util::RacyCell<OcMap> =
@@ -982,11 +980,9 @@ static G_OC_TWINS: crate::util::RacyCell<OcMap> =
     // SAFETY: all-zero bytes are a valid `OcMap`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/objcclass.c:834
 /// C `static pthread_mutex_t g_oc_twin_lock` (src/objcclass.c:834).
 static G_OC_TWIN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static _Atomic(int) g_oc_twin_count` (src/objcclass.c:835).
 static G_OC_TWIN_COUNT: crate::util::RacyCell<AtomicI32> =

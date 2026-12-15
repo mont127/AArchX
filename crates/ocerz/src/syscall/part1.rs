@@ -2083,11 +2083,9 @@ pub(super) static G_ACTIVE_WL: crate::util::RacyCell<[u64; 128]> =
     // SAFETY: all-zero bytes are a valid `[u64; 128]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/syscall.c:1552
 /// C `static pthread_mutex_t g_wl_lock` (src/syscall.c:1552).
 pub(super) static G_WL_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `wl_try_acquire` (src/syscall.c:1554).
 pub(super) fn wl_try_acquire(id: u64) -> i32 {
@@ -2142,11 +2140,9 @@ pub(super) fn fork_child() {
     todo!("port ocerz_fork_child")
 }
 
-// TODO(port): initializer at src/syscall.c:1734
 /// C `static pthread_once_t g_fork_atfork_once` (src/syscall.c:1734).
 pub(super) static G_FORK_ATFORK_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_fork_atfork_error` (src/syscall.c:1735).
 pub(super) static G_FORK_ATFORK_ERROR: AtomicI32 = AtomicI32::new(0);
@@ -2602,11 +2598,9 @@ thread_local! {
 /// C `static pthread_key_t g_hostwq_exit_key` (src/syscall.c:2749).
 pub(super) static G_HOSTWQ_EXIT_KEY: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/syscall.c:2750
 /// C `static pthread_once_t g_hostwq_exit_once` (src/syscall.c:2750).
 pub(super) static G_HOSTWQ_EXIT_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `ocerz_hostwq_exit_key_init` (src/syscall.c:2754).
 pub(super) fn hostwq_exit_key_init() {

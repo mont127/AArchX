@@ -140,11 +140,9 @@ fn block_copy(blk: u32) -> u32 {
     todo!("port block_copy")
 }
 
-// TODO(port): initializer at src/m32_blocks.c:72
 /// C `static pthread_mutex_t g_lock` (src/m32_blocks.c:72).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `m32_is_guest_block` (src/m32_blocks.c:74).
 pub fn m32_is_guest_block(g: u32) -> i32 {

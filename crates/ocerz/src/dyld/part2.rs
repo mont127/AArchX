@@ -191,11 +191,9 @@ pub(super) static G_HOST_CACHE_REAL_PATH: crate::util::RacyCell<
     // SAFETY: all-zero bytes are a valid `Option<unsafe extern "C" fn(*const c_char) -> *const c_char>`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:4567
 /// C `static pthread_once_t g_host_cache_real_path_once` (src/dyld.c:4567).
 pub(super) static G_HOST_CACHE_REAL_PATH_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `host_cache_real_path_init` (src/dyld.c:4569).
 pub(super) fn host_cache_real_path_init() {
@@ -545,11 +543,9 @@ pub unsafe fn canon_dylib_path(path: *const c_char, out: *mut c_char, outsz: usi
     todo!("port ocerz_canon_dylib_path")
 }
 
-// TODO(port): initializer at src/dyld.c:5472
 /// C `static pthread_mutex_t g_load_lock` (src/dyld.c:5472).
 pub(super) static G_LOAD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `cache_dlopen_hit` (src/dyld.c:5474).
 ///
@@ -649,11 +645,9 @@ pub(super) unsafe fn symtab_all_build(mh: *const u8) -> *mut SymIndex {
     todo!("port symtab_all_build")
 }
 
-// TODO(port): initializer at src/dyld.c:5826
 /// C `static pthread_mutex_t g_symtab_ix_lock` (src/dyld.c:5826).
 pub(super) static G_SYMTAB_IX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `image_symtab_resolve` (src/dyld.c:5828).
 ///
@@ -783,11 +777,9 @@ impl Default for NdlErr {
 /// C `static pthread_key_t g_ndl_err_key` (src/dyld.c:6032).
 pub(super) static G_NDL_ERR_KEY: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/dyld.c:6033
 /// C `static pthread_once_t g_ndl_err_once` (src/dyld.c:6033).
 pub(super) static G_NDL_ERR_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `ndl_err_release` (src/dyld.c:6035).
 ///
@@ -942,11 +934,9 @@ pub(super) static G_NDL_SEGS: crate::util::RacyCell<GNdlSegsT> =
     // SAFETY: all-zero bytes are a valid `GNdlSegsT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:6177
 /// C `static pthread_mutex_t g_ndl_segs_lock` (src/dyld.c:6177).
 pub(super) static G_NDL_SEGS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ndl_seg_cmp` (src/dyld.c:6179).
 ///
@@ -1088,11 +1078,9 @@ pub(super) static G_NDL_DEPS: crate::util::RacyCell<[NdlDeps; 2048]> =
     // SAFETY: all-zero bytes are a valid `[NdlDeps; 2048]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:6461
 /// C `static pthread_mutex_t g_ndl_deps_lock` (src/dyld.c:6461).
 pub(super) static G_NDL_DEPS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ndl_search_deps` (src/dyld.c:6463).
 ///
@@ -1140,11 +1128,9 @@ pub(super) static G_NDL_MEMO: crate::util::RacyCell<[NdlMemo; 16384]> =
     // SAFETY: all-zero bytes are a valid `[NdlMemo; 16384]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:6516
 /// C `static pthread_mutex_t g_ndl_memo_lock` (src/dyld.c:6516).
 pub(super) static G_NDL_MEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ndl_memo_hash` (src/dyld.c:6518).
 ///
@@ -1280,11 +1266,9 @@ pub(super) static G_NDL_SYMS: crate::util::RacyCell<[/* _Atomic NdlSyms * */ Ato
     // SAFETY: all-zero bytes are a valid `[/* _Atomic NdlSyms * */ AtomicU64; 2048]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:6719
 /// C `static pthread_mutex_t g_ndl_syms_lock` (src/dyld.c:6719).
 pub(super) static G_NDL_SYMS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ndl_syms_add` (src/dyld.c:6721).
 ///
@@ -1377,11 +1361,9 @@ pub(super) static G_NDL_NEAR: crate::util::RacyCell<[/* _Atomic NdlNear * */ Ato
     // SAFETY: all-zero bytes are a valid `[/* _Atomic NdlNear * */ AtomicU64; 2049]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:6808
 /// C `static pthread_mutex_t g_ndl_near_lock` (src/dyld.c:6808).
 pub(super) static G_NDL_NEAR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ndl_near_cmp` (src/dyld.c:6810).
 ///
@@ -1805,11 +1787,9 @@ pub(super) static G_NDL_HOST: crate::util::RacyCell<NdlHostDyld> =
     // SAFETY: all-zero bytes are a valid `NdlHostDyld`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyld.c:7666
 /// C `static pthread_once_t g_ndl_host_once` (src/dyld.c:7666).
 pub(super) static G_NDL_HOST_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `ndl_host_init` (src/dyld.c:7668).
 pub(super) fn ndl_host_init() {

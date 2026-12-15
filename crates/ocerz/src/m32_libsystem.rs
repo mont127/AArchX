@@ -498,11 +498,9 @@ unsafe fn sp_fstatfs64(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port sp_fstatfs64")
 }
 
-// TODO(port): initializer at src/m32_libsystem.c:312
 /// C `static pthread_mutex_t g_dir_lock` (src/m32_libsystem.c:312).
 static G_DIR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/m32_libsystem.c:313:8)` (m32_libsystem.c:313).
 #[repr(C)]
@@ -874,11 +872,9 @@ static G_AIO: crate::util::RacyCell<[AioSlot; 1024]> =
     // SAFETY: all-zero bytes are a valid `[AioSlot; 1024]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_libsystem.c:560
 /// C `static pthread_mutex_t g_aio_lock` (src/m32_libsystem.c:560).
 static G_AIO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `aio_host` (src/m32_libsystem.c:562).
 ///
@@ -1996,17 +1992,13 @@ unsafe fn sp_bootstrap_check_in(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port sp_bootstrap_check_in")
 }
 
-// TODO(port): initializer at src/m32_libsystem.c:1482
 /// C `static pthread_mutex_t g_once_lock` (src/m32_libsystem.c:1482).
 static G_ONCE_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-// TODO(port): initializer at src/m32_libsystem.c:1483
 /// C `static pthread_cond_t g_once_done` (src/m32_libsystem.c:1483).
 static G_ONCE_DONE: crate::util::RacyCell<libc::pthread_cond_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_cond_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
 /// Port of C `once_run` (src/m32_libsystem.c:1484).
 ///
@@ -2163,11 +2155,9 @@ unsafe fn sp_posix_spawnp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port sp_posix_spawnp")
 }
 
-// TODO(port): initializer at src/m32_libsystem.c:1725
 /// C `static pthread_mutex_t g_keymgr_lock` (src/m32_libsystem.c:1725).
 static G_KEYMGR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/m32_libsystem.c:1726:8)` (m32_libsystem.c:1726).
 #[repr(C)]
@@ -2519,11 +2509,9 @@ static G_SPECIAL_IX: core::sync::atomic::AtomicPtr<*const M32SpecialEntry> =
 /// C `static uint32_t g_special_mask` (src/m32_libsystem.c:2187).
 static G_SPECIAL_MASK: AtomicU32 = AtomicU32::new(0);
 
-// TODO(port): initializer at src/m32_libsystem.c:2188
 /// C `static pthread_once_t g_special_once` (src/m32_libsystem.c:2188).
 static G_SPECIAL_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `special_hash` (src/m32_libsystem.c:2190).
 ///

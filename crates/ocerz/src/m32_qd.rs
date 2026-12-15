@@ -400,11 +400,9 @@ static NSBEEP_: crate::util::RacyCell<Option<unsafe extern "C" fn()>> =
 /// C `static const HIViewID * content_id_` (src/m32_qd.c:92).
 static CONTENT_ID_: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-// TODO(port): initializer at src/m32_qd.c:94
 /// C `static pthread_once_t g_once` (src/m32_qd.c:94).
 static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_ok` (src/m32_qd.c:95).
 static G_OK: AtomicI32 = AtomicI32::new(0);
@@ -492,11 +490,9 @@ impl Default for QdPort {
     }
 }
 
-// TODO(port): initializer at src/m32_qd.c:149
 /// C `static pthread_mutex_t g_lock` (src/m32_qd.c:149).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static QdPort ** g_ports` (src/m32_qd.c:150).
 static G_PORTS: core::sync::atomic::AtomicPtr<*mut QdPort> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

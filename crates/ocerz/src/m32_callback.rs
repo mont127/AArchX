@@ -50,11 +50,9 @@ impl Default for M32Cb {
     }
 }
 
-// TODO(port): initializer at src/m32_callback.c:29
 /// C `static pthread_mutex_t g_lock` (src/m32_callback.c:29).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static M32Cb *[65536] g_cbs` (src/m32_callback.c:30).
 static G_CBS: crate::util::RacyCell<[*mut M32Cb; 65536]> =

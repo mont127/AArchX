@@ -418,11 +418,9 @@ impl Default for PcIndex {
 /// C `static PcIndex * g_pcidx` (src/dyldapi.c:471).
 static G_PCIDX: core::sync::atomic::AtomicPtr<PcIndex> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-// TODO(port): initializer at src/dyldapi.c:472
 /// C `static pthread_mutex_t g_pcidx_lock` (src/dyldapi.c:472).
 static G_PCIDX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `pcrange_cmp` (src/dyldapi.c:474).
 ///
@@ -655,11 +653,9 @@ static G_BULK_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_bulk_reported` (src/dyldapi.c:1077).
 static G_BULK_REPORTED: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/dyldapi.c:1078
 /// C `static pthread_mutex_t g_bulk_lock` (src/dyldapi.c:1078).
 static G_BULK_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `bulk_call` (src/dyldapi.c:1080).
 ///
@@ -827,11 +823,9 @@ static G_SELIDX: core::sync::atomic::AtomicPtr<*const c_char> =
 /// C `static uint32_t g_selidx_cap` (src/dyldapi.c:1612).
 static G_SELIDX_CAP: AtomicU32 = AtomicU32::new(0);
 
-// TODO(port): initializer at src/dyldapi.c:1613
 /// C `static pthread_mutex_t g_selidx_lock` (src/dyldapi.c:1613).
 static G_SELIDX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `selhash` (src/dyldapi.c:1615).
 ///
@@ -929,11 +923,9 @@ static G_MEMFN_BUILT: crate::util::RacyCell<AtomicI32> =
     // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/dyldapi.c:1780
 /// C `static pthread_mutex_t g_memfn_lock` (src/dyldapi.c:1780).
 static G_MEMFN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/dyldapi.c:1782:14)` (dyldapi.c:1782).
 #[repr(C)]

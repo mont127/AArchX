@@ -304,11 +304,9 @@ static K_COLOR: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::Atom
 /// C `static CFStringRef k_underline` (src/m32_atsu.c:67).
 static K_UNDERLINE: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-// TODO(port): initializer at src/m32_atsu.c:69
 /// C `static pthread_once_t g_once` (src/m32_atsu.c:69).
 static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_once_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// C `static int g_ok` (src/m32_atsu.c:70).
 static G_OK: AtomicI32 = AtomicI32::new(0);
@@ -342,11 +340,9 @@ static G_FONTS: crate::util::RacyCell<[*const c_void; 512]> =
 /// C `static int g_nfonts` (src/m32_atsu.c:126).
 static G_NFONTS: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/m32_atsu.c:127
 /// C `static pthread_mutex_t g_font_lock` (src/m32_atsu.c:127).
 static G_FONT_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `font_id` (src/m32_atsu.c:129).
 ///

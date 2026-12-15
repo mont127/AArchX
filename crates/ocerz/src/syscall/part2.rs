@@ -63,11 +63,9 @@ pub(super) static NATIVE_SIGTRAMP_CODE: crate::util::RacyCell<[u8; 47]> =
 /// C `static uint64_t g_native_sigtramp` (src/syscall.c:4887).
 pub(super) static G_NATIVE_SIGTRAMP: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/syscall.c:4888
 /// C `static pthread_mutex_t g_native_sigtramp_lock` (src/syscall.c:4888).
 pub(super) static G_NATIVE_SIGTRAMP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ocerz_native_sigtramp` (src/syscall.c:4890).
 ///
@@ -344,11 +342,9 @@ pub(super) static G_GUEST_WAITERS: crate::util::RacyCell<[GGuestWaitersT; 64]> =
     // SAFETY: all-zero bytes are a valid `[GGuestWaitersT; 64]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/syscall.c:5197
 /// C `static pthread_mutex_t g_guest_waiters_lock` (src/syscall.c:5197).
 pub(super) static G_GUEST_WAITERS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `guest_waiter` (src/syscall.c:5199).
 ///
@@ -514,11 +510,9 @@ pub(super) static G_SHM_ATTACH: crate::util::RacyCell<[GShmAttachT; 64]> =
     // SAFETY: all-zero bytes are a valid `[GShmAttachT; 64]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/syscall.c:5418
 /// C `static pthread_mutex_t g_shm_lock` (src/syscall.c:5418).
 pub(super) static G_SHM_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `shm_slot_reserve` (src/syscall.c:5420).
 pub(super) fn shm_slot_reserve() -> i32 {
@@ -725,11 +719,9 @@ pub(super) static G_SC_UNIVERSES: crate::util::RacyCell<[OcerzScUniverse; 16]> =
     // SAFETY: all-zero bytes are a valid `[OcerzScUniverse; 16]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/syscall.c:6786
 /// C `static pthread_mutex_t g_sc_universes_lock` (src/syscall.c:6786).
 pub(super) static G_SC_UNIVERSES_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `ocerz_sc_remember_universe` (src/syscall.c:6788).
 pub(super) fn sc_remember_universe(uid: u32, address: u64) {
@@ -798,11 +790,9 @@ pub(super) static G_ALIAS_REG_N: AtomicU32 = AtomicU32::new(0);
 /// C `static uint32_t g_alias_reg_next` (src/syscall.c:6869).
 pub(super) static G_ALIAS_REG_NEXT: AtomicU32 = AtomicU32::new(0);
 
-// TODO(port): initializer at src/syscall.c:6870
 /// C `static pthread_mutex_t g_alias_reg_lock` (src/syscall.c:6870).
 pub(super) static G_ALIAS_REG_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `alias_reg_add` (src/syscall.c:6872).
 pub(super) fn alias_reg_add(lo: u64, hi: u64, obj: u32) {
@@ -1086,11 +1076,9 @@ pub(super) static G_LDT: crate::util::RacyCell<[OcerzLdtEntry; 8192]> =
 /// C `static int g_ldt_next` (src/syscall.c:8685).
 pub(super) static G_LDT_NEXT: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/syscall.c:8686
 /// C `static pthread_mutex_t g_ldt_lock` (src/syscall.c:8686).
 pub(super) static G_LDT_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static volatile int g_ldt_installed` (src/syscall.c:8687).
 pub(super) static G_LDT_INSTALLED: AtomicI32 = AtomicI32::new(0);

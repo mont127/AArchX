@@ -46,11 +46,9 @@ impl Default for Map {
     }
 }
 
-// TODO(port): initializer at src/m32_handle.c:22
 /// C `static pthread_mutex_t g_lock` (src/m32_handle.c:22).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static void ** g_host` (src/m32_handle.c:23).
 static G_HOST: core::sync::atomic::AtomicPtr<*mut c_void> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

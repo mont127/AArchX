@@ -253,11 +253,9 @@ static G_INDEX: crate::util::RacyCell<[EhIndex; 256]> =
     // SAFETY: all-zero bytes are a valid `[EhIndex; 256]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_unwind.c:129
 /// C `static pthread_mutex_t g_lock` (src/m32_unwind.c:129).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `fde_cmp` (src/m32_unwind.c:131).
 ///

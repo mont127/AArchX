@@ -104,11 +104,9 @@ pub(super) static G_RF: crate::util::RacyCell<[GRfT; 1024]> =
 /// C `static int g_rf_n` (src/dyld.c:639).
 pub(super) static G_RF_N: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/dyld.c:640
 /// C `static pthread_mutex_t g_rf_lock` (src/dyld.c:640).
 pub(super) static G_RF_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `read_file` (src/dyld.c:642).
 ///

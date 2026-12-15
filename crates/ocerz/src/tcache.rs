@@ -381,11 +381,9 @@ impl Default for TcStored {
     }
 }
 
-// TODO(port): initializer at src/tcache.c:208
 /// C `static pthread_mutex_t g_lock` (src/tcache.c:208).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 // TODO(port): initializer at src/tcache.c:209
 /// C `static int g_mode` (src/tcache.c:209).
@@ -468,23 +466,17 @@ static G_ZSCRATCH: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::Atomi
 /// C `static uint8_t * g_dscratch` (src/tcache.c:227).
 static G_DSCRATCH: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-// TODO(port): initializer at src/tcache.c:228
 /// C `static pthread_mutex_t g_qlock` (src/tcache.c:228).
 static G_QLOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-// TODO(port): initializer at src/tcache.c:229
 /// C `static pthread_cond_t g_qwork` (src/tcache.c:229).
 static G_QWORK: crate::util::RacyCell<libc::pthread_cond_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_cond_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
-// TODO(port): initializer at src/tcache.c:230
 /// C `static pthread_cond_t g_qdone` (src/tcache.c:230).
 static G_QDONE: crate::util::RacyCell<libc::pthread_cond_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_cond_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/tcache.c:231:8)` (tcache.c:231).
 #[repr(C)]
@@ -1101,8 +1093,7 @@ unsafe fn profile_lines_read(name: *const c_char) -> *mut c_char {
 // TODO(port): initializer at src/tcache.c:1503
 /// C `static os_unfair_lock g_plock` (src/tcache.c:1503).
 static G_PLOCK: crate::util::RacyCell<libc::os_unfair_lock_s> =
-    // SAFETY: all-zero bytes are a valid `libc::os_unfair_lock_s`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::OS_UNFAIR_LOCK_INIT);
 
 /// C `static uint64_t * g_pset` (src/tcache.c:1504).
 static G_PSET: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

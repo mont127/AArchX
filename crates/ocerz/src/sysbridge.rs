@@ -1279,11 +1279,9 @@ pub unsafe fn sys_posix_spawnp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port ocerz_sys_posix_spawnp")
 }
 
-// TODO(port): initializer at src/sysbridge.c:1335
 /// C `static pthread_mutex_t g_sb_system_lock` (src/sysbridge.c:1335).
 static G_SB_SYSTEM_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static int g_sb_system_count` (src/sysbridge.c:1336).
 static G_SB_SYSTEM_COUNT: AtomicI32 = AtomicI32::new(0);
@@ -1361,11 +1359,9 @@ impl Default for SbPopen {
 /// C `static SbPopen * g_sb_popen` (src/sysbridge.c:1424).
 static G_SB_POPEN: core::sync::atomic::AtomicPtr<SbPopen> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-// TODO(port): initializer at src/sysbridge.c:1425
 /// C `static pthread_mutex_t g_sb_popen_lock` (src/sysbridge.c:1425).
 static G_SB_POPEN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `sb_popen` (src/sysbridge.c:1427).
 ///
@@ -1442,11 +1438,9 @@ static G_SB_RESERVED: crate::util::RacyCell<[SbKey; 256]> =
 /// C `static unsigned int g_sb_key_next` (src/sysbridge.c:1569).
 static G_SB_KEY_NEXT: AtomicU32 = AtomicU32::new(0);
 
-// TODO(port): initializer at src/sysbridge.c:1570
 /// C `static pthread_mutex_t g_sb_key_lock` (src/sysbridge.c:1570).
 static G_SB_KEY_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `sb_key` (src/sysbridge.c:1572).
 ///

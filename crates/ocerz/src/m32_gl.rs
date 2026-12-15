@@ -75,11 +75,9 @@ static G_SHADOWS: crate::util::RacyCell<[Shadow; 256]> =
     // SAFETY: all-zero bytes are a valid `[Shadow; 256]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_gl.c:40
 /// C `static pthread_mutex_t g_lock` (src/m32_gl.c:40).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/m32_gl.c:42:8)` (m32_gl.c:42).
 #[repr(C)]
@@ -166,11 +164,9 @@ static G_BINDS: crate::util::RacyCell<[Binds; 64]> =
     // SAFETY: all-zero bytes are a valid `[Binds; 64]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/m32_gl.c:89
 /// C `static pthread_mutex_t g_bind_lock` (src/m32_gl.c:89).
 static G_BIND_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 thread_local! {
     /// C `static __thread Binds * t_binds` (src/m32_gl.c:90).

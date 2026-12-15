@@ -506,11 +506,9 @@ const DL_SYSTEM_MAGIC: u64 = 0x4d33534cu64;
 
 // TODO(port): C macro RTLD_MAIN32 = 0xfffffffbu (src/m32_dyld.c:1223)
 
-// TODO(port): initializer at src/m32_dyld.c:1225
 /// C `static pthread_mutex_t g_dl_lock` (src/m32_dyld.c:1225).
 static G_DL_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static char *[256] g_syslibs` (src/m32_dyld.c:1226).
 static G_SYSLIBS: crate::util::RacyCell<[*mut c_char; 256]> =

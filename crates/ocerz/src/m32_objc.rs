@@ -146,11 +146,9 @@ unsafe fn map_put(m: *mut Map, k: u64, v: u64) {
     todo!("port map_put")
 }
 
-// TODO(port): initializer at src/m32_objc.c:74
 /// C `static pthread_mutex_t g_lock` (src/m32_objc.c:74).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 // TODO(port): C function-like macro `LOCK` at src/m32_objc.c:75
 
@@ -518,11 +516,9 @@ static G_CLASS_IMAGES: crate::util::RacyCell<[GClassImagesT; 8192]> =
 /// C `static int g_nclass_images` (src/m32_objc.c:450).
 static G_NCLASS_IMAGES: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/m32_objc.c:451
 /// C `static pthread_mutex_t g_class_image_lock` (src/m32_objc.c:451).
 static G_CLASS_IMAGE_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// C `static objc_hook_getImageName g_prev_image_name` (src/m32_objc.c:452).
 static G_PREV_IMAGE_NAME: crate::util::RacyCell<Option<unsafe extern "C" fn(*mut c_void, *mut *const c_char) -> bool>> =
@@ -731,11 +727,9 @@ static G_CHOSE_HIDPI: crate::util::RacyCell<[*mut c_void; 256]> =
 /// C `static int g_nchose_hidpi` (src/m32_objc.c:919).
 static G_NCHOSE_HIDPI: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/m32_objc.c:920
 /// C `static pthread_mutex_t g_hidpi_lock` (src/m32_objc.c:920).
 static G_HIDPI_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `chose_hidpi` (src/m32_objc.c:921).
 ///

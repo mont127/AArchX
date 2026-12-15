@@ -594,23 +594,17 @@ static G_BR_MADE: crate::util::RacyCell</* _Atomic struct OcerzBridgeFn * */ Ato
     // SAFETY: all-zero bytes are a valid `/* _Atomic struct OcerzBridgeFn * */ AtomicU64`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/bridge.c:484
 /// C `static pthread_mutex_t g_br_libs_lock` (src/bridge.c:484).
 static G_BR_LIBS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-// TODO(port): initializer at src/bridge.c:485
 /// C `static pthread_mutex_t g_br_fn_lock` (src/bridge.c:485).
 static G_BR_FN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-// TODO(port): initializer at src/bridge.c:486
 /// C `static pthread_mutex_t g_br_host_lock` (src/bridge.c:486).
 static G_BR_HOST_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `br_exitlog` (src/bridge.c:488).
 ///
@@ -771,11 +765,9 @@ static G_BR_THUNK_PAGE: crate::util::RacyCell<AtomicU64> =
     // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/bridge.c:634
 /// C `static pthread_mutex_t g_br_thunk_lock` (src/bridge.c:634).
 static G_BR_THUNK_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `br_thunk_page_locked` (src/bridge.c:636).
 fn br_thunk_page_locked() -> u64 {
@@ -847,11 +839,9 @@ static G_BR_VIEWS_N: crate::util::RacyCell<AtomicU32> =
     // SAFETY: all-zero bytes are a valid `AtomicU32`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/bridge.c:729
 /// C `static pthread_mutex_t g_br_views_lock` (src/bridge.c:729).
 static G_BR_VIEWS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `br_view_find` (src/bridge.c:731).
 ///
@@ -1176,11 +1166,9 @@ static G_BR_EFF_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_br_eff_seeded` (src/bridge.c:996).
 static G_BR_EFF_SEEDED: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/bridge.c:997
 /// C `static pthread_mutex_t g_br_zones_lock` (src/bridge.c:997).
 static G_BR_ZONES_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `br_zone_seed_locked` (src/bridge.c:999).
 fn br_zone_seed_locked() {
@@ -2581,11 +2569,9 @@ static BR_AU_INSTANCES: crate::util::RacyCell<[BrAuInstance; 128]> =
 /// C `static uint64_t br_au_instance_sequence` (src/bridge.c:2581).
 static BR_AU_INSTANCE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/bridge.c:2582
 /// C `static pthread_mutex_t br_au_lock` (src/bridge.c:2582).
 static BR_AU_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_mutex_t`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
 /// Port of C `br_au_instance_add_locked` (src/bridge.c:2584).
 ///
