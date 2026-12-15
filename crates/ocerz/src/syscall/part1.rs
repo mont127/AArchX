@@ -1953,12 +1953,12 @@ impl Default for OcerzKeventQosS {
     }
 }
 
-/// Port of C `ocerz_kev_stride` (src/syscall.c:1479).
+/// Port of C `ocerz_kev_stride` (src/syscall.c:1479): the guest's kevent_qos_s stride, 0x48, or 0x40 under
+/// OCERZ_STRIDE40.
 pub(super) fn kev_stride() -> u64 {
-    todo!("port ocerz_kev_stride")
+    if env_set!(c"OCERZ_STRIDE40") { 0x40 } else { 0x48 }
 }
 
-// TODO(port): C macro OCERZ_KEVENT_QOS_S = ( ocerz_kev_stride ( ) ) (src/syscall.c:1486)
 
 /// C `OCERZ_WQ_KEVENT_LIST_LEN` (src/syscall.c:1488).
 pub(super) const WQ_KEVENT_LIST_LEN: u64 = 16u64;
@@ -1994,9 +1994,19 @@ pub(super) const WQ_FLAG_COOPERATIVE: u64 = 0x01000000u64;
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `tag` must be a C string.
 pub(super) unsafe fn wl_dqdump(tag: *const c_char, id: u64, cpun: u32, kp: u32) {
-    todo!("port wl_dqdump")
+    if id == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    let mut s = format!("ocerz: DQ {:<6} id={} cpu#{} kport={} |", unsafe { cs(tag) }, Hx(id), cpun, Hx(u64::from(kp)));
+    let mut off = 0u64;
+    while off <= 0x48 {
+        s.push_str(&format!(" +{:02x}={:016x}", off, crate::mem::ld(id + off, 8)));
+        off += 8;
+    }
+    diag!("{}\n", s);
 }
 
 thread_local! {
@@ -2039,13 +2049,22 @@ impl Default for OcerzWorkerPub {
     }
 }
 
-/// Port of C `cpu_fresh_thread_state` (src/syscall.c:1530).
+/// Port of C `cpu_fresh_thread_state` (src/syscall.c:1530): the per-thread state a copied cpu must not inherit.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `c` must be valid.
 pub(super) unsafe fn cpu_fresh_thread_state(c: *mut Cpu) {
-    todo!("port cpu_fresh_thread_state")
+    // SAFETY: per the contract.
+    let c = unsafe { &mut *c };
+    c.suspend_count = 0;
+    c.susp_parked = 0;
+    c.susp_host = 0;
+    c.susp_have_gpr = 0;
+    c.block_since_ns = 0;
+    c.block_started_ns = 0;
+    c.block_nokick = 0;
+    c.unix_gs_base = 0;
 }
 
 /// C `ocerz_worker` (syscall.c:1542).
@@ -2087,57 +2106,192 @@ pub(super) static G_ACTIVE_WL: crate::util::RacyCell<[u64; 128]> =
 pub(super) static G_WL_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `wl_try_acquire` (src/syscall.c:1554).
+/// Port of C `wl_try_acquire` (src/syscall.c:1554): claims a workloop for one worker; 0 when another has it or
+/// the table is full.
 pub(super) fn wl_try_acquire(id: u64) -> i32 {
-    todo!("port wl_try_acquire")
+    if id == 0 {
+        return 0;
+    }
+    let _g = locked(&G_WL_LOCK);
+    // SAFETY: under G_WL_LOCK.
+    let wl = unsafe { &mut *G_ACTIVE_WL.get() };
+    if wl.contains(&id) {
+        return 0;
+    }
+    match wl.iter().position(|&w| w == 0) {
+        Some(slot) => {
+            wl[slot] = id;
+            1
+        }
+        None => 0,
+    }
 }
 
 /// Port of C `wl_release` (src/syscall.c:1577).
 pub(super) fn wl_release(id: u64) {
-    todo!("port wl_release")
+    if id == 0 {
+        return;
+    }
+    let _g = locked(&G_WL_LOCK);
+    // SAFETY: under G_WL_LOCK.
+    let wl = unsafe { &mut *G_ACTIVE_WL.get() };
+    if let Some(w) = wl.iter_mut().find(|w| **w == id) {
+        *w = 0;
+    }
 }
 
-/// Port of C `ocerz_cpu_count` (src/syscall.c:1590).
+/// Port of C `ocerz_cpu_count` (src/syscall.c:1590): hw.activecpu, at least 1.
 pub(super) fn cpu_count() -> i32 {
-    todo!("port ocerz_cpu_count")
+    static N: AtomicI32 = AtomicI32::new(0);
+    let cur = N.load(Ordering::Relaxed);
+    if cur != 0 {
+        return cur;
+    }
+    let mut v = 0i32;
+    let mut sz = size_of::<i32>();
+    // SAFETY: sysctlbyname(3) into a live integer.
+    if unsafe { libc::sysctlbyname(c"hw.activecpu".as_ptr(), (&raw mut v).cast(), &raw mut sz, core::ptr::null_mut(), 0) }
+        != 0
+        || v < 1
+    {
+        v = 1;
+    }
+    N.store(v, Ordering::Relaxed);
+    v
 }
 
 /// Port of C `ocerz_next_cpu_number` (src/syscall.c:1604).
 pub(super) fn next_cpu_number() -> i32 {
-    todo!("port ocerz_next_cpu_number")
+    static SEQ: AtomicI32 = AtomicI32::new(0);
+    let idx = SEQ.fetch_add(1, Ordering::SeqCst);
+    let ncpu = cpu_count();
+    1 + idx % if ncpu > 1 { ncpu - 1 } else { 1 }
 }
 
-/// Port of C `ocerz_worker_entry` (src/syscall.c:1614).
+/// Port of C `ocerz_worker_entry` (src/syscall.c:1614): a workqueue worker's host thread.
+pub(super) extern "C" fn worker_entry(p: *mut c_void) -> *mut c_void {
+    let w = p.cast::<OcerzWorker>();
+    crate::mem::init_gate_wait();
+    // SAFETY: the worker record spawn_worker made, owned by this thread from here on.
+    unsafe {
+        let kp = mach2::mach_init::mach_thread_self();
+        let cpu = &raw mut (*w).cpu;
+        (*cpu).gpr[crate::cpu::RSI as usize] = u64::from(kp);
+        crate::mem::ocerz_st((*cpu).gpr[crate::cpu::RDI as usize] + 0xf8, 4, u64::from(kp));
+        if !(*w).pub_.is_null() {
+            let p = (*w).pub_;
+            (*w).pub_ = core::ptr::null_mut();
+            libc::pthread_mutex_lock(&raw mut (*p).m);
+            (*p).published = 1;
+            libc::pthread_cond_signal(&raw mut (*p).c);
+            libc::pthread_mutex_unlock(&raw mut (*p).m);
+        }
+        if getenv_set(c"OCERZ_THREADLOG") {
+            diag!(
+                "ocerz: THREADSTART[{}] cpu#{} rip={} pth={} kp={}\n",
+                libc::getpid(),
+                (*cpu).cpu_number as u32,
+                Hx((*cpu).rip),
+                Hx((*cpu).gpr[crate::cpu::RDI as usize]),
+                Hx(u64::from(kp))
+            );
+        }
+        let mut wrc = crate::vm::vm_run_cpu((*w).vm, cpu);
+        if getenv_set(c"OCERZ_THREADLOG") {
+            diag!(
+                "ocerz: THREADDONE[{}] cpu#{} rip={} rc={}\n",
+                libc::getpid(),
+                (*cpu).cpu_number as u32,
+                Hx((*cpu).rip),
+                wrc
+            );
+        }
+        if wrc == 125 {
+            worker_fatal((*cpu).cpu_number as u32);
+        }
+        if (*w).counts_wq != 0 && (*cpu).wq_returned != 0 && (*(*w).vm).exited == 0 {
+            wrc = wq_run_exit((*w).vm, cpu, (*cpu).gs_base - 0xe0, kp);
+            if wrc == 125 {
+                worker_fatal((*cpu).cpu_number as u32);
+            }
+        }
+        mach2::mach_port::mach_port_deallocate(mach2::traps::mach_task_self(), kp);
+        if (*w).counts_wq != 0 {
+            wl_release((*cpu).wq_workloop_id);
+            G_WQ_RUNNING.fetch_sub(1, Ordering::SeqCst);
+        }
+        libc::free(w.cast());
+    }
+    core::ptr::null_mut()
+}
+
+/// Port of C `ocerz_spawn_worker` (src/syscall.c:1662): a new workqueue worker running a copy of `tmpl`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn worker_entry(p: *mut c_void) -> *mut c_void {
-    todo!("port ocerz_worker_entry")
-}
-
-/// Port of C `ocerz_spawn_worker` (src/syscall.c:1662).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `vm` must live for the process and `tmpl` be valid.
 pub(super) unsafe fn spawn_worker(vm: *mut Vm, tmpl: *const Cpu) -> i32 {
-    todo!("port ocerz_spawn_worker")
+    // SAFETY: per the contract; the record is handed to the new thread.
+    unsafe {
+        crate::jit::jit_thread_appears(vm);
+        let w: *mut OcerzWorker = libc::calloc(1, size_of::<OcerzWorker>()).cast();
+        if w.is_null() {
+            return -1;
+        }
+        (*w).vm = vm;
+        core::ptr::copy_nonoverlapping(tmpl, &raw mut (*w).cpu, 1);
+        cpu_fresh_thread_state(&raw mut (*w).cpu);
+        (*w).counts_wq = 1;
+        (*w).cpu.ras_top = 0;
+        (*w).cpu.ras = core::mem::zeroed();
+        if !spawn_thread(worker_entry, w.cast(), 16 << 20) {
+            libc::free(w.cast());
+            return -1;
+        }
+        crate::vm::unstick_start();
+    }
+    0
 }
 
 /// Port of C `ocerz_fork_prepare` (src/syscall.c:1694).
-pub(super) fn fork_prepare() {
-    todo!("port ocerz_fork_prepare")
+pub(super) extern "C" fn fork_prepare() {
+    crate::mem::init_gate_prefork();
+    crate::vm::vm_atfork_prepare();
+    crate::util::mutex_lock(&G_WL_LOCK);
+    crate::jit::jit_prefork();
+    crate::mem::mem_prefork();
+    crate::cache::cache_prefork();
 }
 
 /// Port of C `ocerz_fork_parent` (src/syscall.c:1704).
-pub(super) fn fork_parent() {
-    todo!("port ocerz_fork_parent")
+pub(super) extern "C" fn fork_parent() {
+    crate::mem::mem_postfork();
+    crate::jit::jit_postfork();
+    crate::util::mutex_unlock(&G_WL_LOCK);
+    crate::vm::vm_atfork_parent();
+    crate::mem::init_gate_postfork_parent();
+    crate::cache::cache_postfork();
 }
 
 /// Port of C `ocerz_fork_child` (src/syscall.c:1714).
-pub(super) fn fork_child() {
-    todo!("port ocerz_fork_child")
+pub(super) extern "C" fn fork_child() {
+    crate::cpu::hwtso_postfork_child();
+    crate::mem::mem_pin_refresh();
+    crate::mem::mem_postfork();
+    crate::jit::jit_postfork();
+    crate::jit::jit_postfork_child();
+    crate::bridge::bridge_postfork_child();
+    crate::tcache::tcache_child();
+    crate::abi::abi_postfork_child();
+    crate::apidb::apidb_postfork_child();
+    crate::vdylib::vdylib_postfork_child();
+    // SAFETY: the child is single-threaded here and holds G_WL_LOCK from fork_prepare.
+    unsafe { *G_ACTIVE_WL.get() = [0; 128] };
+    crate::util::mutex_unlock(&G_WL_LOCK);
+    crate::vm::vm_atfork_child();
+    G_WQ_RUNNING.store(0, Ordering::SeqCst);
+    crate::mem::init_gate_postfork_child();
+    crate::cache::cache_postfork();
 }
 
 /// C `static pthread_once_t g_fork_atfork_once` (src/syscall.c:1734).
@@ -2148,58 +2302,153 @@ pub(super) static G_FORK_ATFORK_ONCE: crate::util::RacyCell<libc::pthread_once_t
 pub(super) static G_FORK_ATFORK_ERROR: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `ocerz_fork_register_atfork` (src/syscall.c:1737).
-pub(super) fn fork_register_atfork() {
-    todo!("port ocerz_fork_register_atfork")
+pub(super) extern "C" fn fork_register_atfork() {
+    // SAFETY: pthread_atfork(3) with handlers of this module.
+    let e = unsafe { libc::pthread_atfork(Some(fork_prepare), Some(fork_parent), Some(fork_child)) };
+    G_FORK_ATFORK_ERROR.store(e, Ordering::Relaxed);
 }
 
 /// Port of C `ocerz_fork_register` (src/syscall.c:1743).
 pub fn fork_register() {
-    todo!("port ocerz_fork_register")
+    // SAFETY: pthread_once(3) on a static once.
+    unsafe { libc::pthread_once(G_FORK_ATFORK_ONCE.get(), Some(fork_register_atfork)) };
 }
 
-/// Port of C `guest_fork_apply` (src/syscall.c:1748).
+/// Port of C `guest_fork_apply` (src/syscall.c:1748): fork(2) for the guest; 0 or an errno.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` must be valid and `out` writable.
 pub(super) unsafe fn guest_fork_apply(vm: *mut Vm, out: *mut i32) -> i32 {
-    todo!("port guest_fork_apply")
+    // SAFETY: per the contract.
+    unsafe {
+        crate::jit::jit_fork_appears(vm);
+        let once_error = libc::pthread_once(G_FORK_ATFORK_ONCE.get(), Some(fork_register_atfork));
+        let ae = G_FORK_ATFORK_ERROR.load(Ordering::Relaxed);
+        if once_error != 0 || ae != 0 {
+            return if once_error != 0 { once_error } else { ae };
+        }
+        let pid = libc::fork();
+        if pid == 0 && getenv_set(c"OCERZ_HOSTMASKLOG") {
+            let mut hm: libc::sigset_t = core::mem::zeroed();
+            let mut hv = 0u32;
+            if libc::pthread_sigmask(libc::SIG_BLOCK, core::ptr::null(), &raw mut hm) == 0 {
+                for sg in 1..32 {
+                    if libc::sigismember(&raw const hm, sg) != 0 {
+                        hv |= 1 << sg;
+                    }
+                }
+            }
+            diag!("ocerz: HOSTMASK-FORKCHILD[{}] mask={}\n", libc::getpid(), Hx(u64::from(hv)));
+        }
+        if pid < 0 {
+            return errno();
+        }
+        *out = pid;
+    }
+    0
 }
 
 /// Port of C `sys_fork` (src/syscall.c:1769).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_fork(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_fork")
+/// `vm` and `cpu` valid.
+pub(super) unsafe fn sys_fork(vm: *mut Vm, cpu: *mut Cpu, _a: &[u64; 8]) -> i32 {
+    let mut pid = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let e = guest_fork_apply(vm, &raw mut pid);
+        if e != 0 {
+            ret_err(cpu, e as u64);
+        } else if pid == 0 {
+            ret_ok2(cpu, 0, 1);
+        } else {
+            ret_ok2(cpu, pid as u64, 0);
+        }
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// Port of C `ocerz_guest_fork` (src/syscall.c:1786).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn guest_fork(vm: *mut Vm, cpu: *mut Cpu, pid_out: *mut i32) -> i32 {
-    todo!("port ocerz_guest_fork")
+/// `vm` valid and `pid_out` writable.
+pub unsafe fn guest_fork(vm: *mut Vm, _cpu: *mut Cpu, pid_out: *mut i32) -> i32 {
+    let mut pid = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let e = guest_fork_apply(vm, &raw mut pid);
+        if e == 0 {
+            *pid_out = pid;
+        }
+        e
+    }
 }
 
-/// Port of C `ocerz_self_path` (src/syscall.c:1796).
+/// Port of C `ocerz_self_path` (src/syscall.c:1796): the ocerz executable's path, or null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The result lives for the process.
 pub(super) unsafe fn self_path() -> *const c_char {
-    todo!("port ocerz_self_path")
+    // SAFETY: the buffer is filled once, by the first caller, as in C.
+    unsafe {
+        let buf = &mut *SELF_PATH.get();
+        if buf[0] == 0 {
+            let mut sz = buf.len() as u32;
+            if _NSGetExecutablePath(buf.as_mut_ptr(), &raw mut sz) != 0 {
+                buf[0] = 0;
+            }
+        }
+        if buf[0] != 0 { buf.as_ptr() } else { core::ptr::null() }
+    }
 }
 
-/// Port of C `env_inject_lowbase` (src/syscall.c:1807).
+/// Port of C `env_inject_lowbase` (src/syscall.c:1807): the variables a guest child needs to lay its memory out
+/// as this process did, appended to `henv[..m]`; the new count.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn env_inject_lowbase(henv: *mut *mut c_char, m: i32, cap: i32) -> i32 {
-    todo!("port env_inject_lowbase")
+/// `henv` must hold `cap` slots, the first `m` C strings.
+pub(super) unsafe fn env_inject_lowbase(henv: *mut *mut c_char, mut m: i32, cap: i32) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let (mut have_low, mut have_top, mut have_nano, mut have_mode) = (false, false, false, false);
+        for i in 0..m as usize {
+            let e = cstr_bytes(*henv.add(i));
+            have_low |= e.starts_with(b"OCERZ_LOWBASE=");
+            have_top |= e.starts_with(b"OCERZ_TOPBASE=");
+            have_nano |= e.starts_with(b"MallocNanoZone=");
+            have_mode |= e.starts_with(b"OCERZ_MODE=");
+        }
+        if !have_nano && m < cap {
+            *henv.add(m as usize) = c"MallocNanoZone=0".as_ptr().cast_mut();
+            m += 1;
+        }
+        if crate::globals::MODE.load(Ordering::Relaxed) == crate::mode::MODE_NATIVE as i32 && !have_mode && m < cap {
+            *henv.add(m as usize) = c"OCERZ_MODE=native".as_ptr().cast_mut();
+            m += 1;
+        }
+        let low = crate::mem::LOW_BASE.load(Ordering::Relaxed);
+        if low == 0 {
+            return m;
+        }
+        if !have_low && m < cap {
+            let kv = &mut *LOWBASE_KV.get();
+            crate::util::cbuf_set(kv, format!("OCERZ_LOWBASE={}", Hx(low)).as_bytes());
+            *henv.add(m as usize) = kv.as_mut_ptr();
+            m += 1;
+        }
+        if !have_top && m < cap {
+            let kv = &mut *TOPBASE_KV.get();
+            crate::util::cbuf_set(kv, format!("OCERZ_TOPBASE={}", Hx(crate::mem::TOP_BASE.load(Ordering::Relaxed))).as_bytes());
+            *henv.add(m as usize) = kv.as_mut_ptr();
+            m += 1;
+        }
+        m
+    }
 }
 
 /// C `PSFA_STRIDE` (src/syscall.c:1842).
@@ -2228,35 +2477,52 @@ pub(super) const PSFA_FCHDIR: i64 = 6;
 
 // TODO(port): C macro SPAWN_FLAGS_PUBLIC = 0x44cf (src/syscall.c:1844)
 
-/// Port of C `spawn_guest_path` (src/syscall.c:1846).
+/// Port of C `spawn_guest_path` (src/syscall.c:1846): a guest path string, or null when it has no NUL within
+/// PATH_MAX bytes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `g` must be mapped guest memory.
 pub(super) unsafe fn spawn_guest_path(g: u64) -> *const c_char {
-    todo!("port spawn_guest_path")
+    // SAFETY: per the contract.
+    unsafe {
+        let p = crate::mem::ocerz_g2h(g).cast::<c_char>();
+        if libc::memchr(p.cast(), 0, libc::PATH_MAX as usize).is_null() { core::ptr::null() } else { p }
+    }
 }
 
-/// Port of C `spawn_attr_sanitized` (src/syscall.c:1852).
+/// Port of C `spawn_attr_sanitized` (src/syscall.c:1852): a spawn attribute from the guest's flags, default set,
+/// mask and process group, with ocerz's own fault and wakeup signals left unblocked in the child.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `at` must be writable and `def` valid.
 pub(super) unsafe fn spawn_attr_sanitized(
     at: *mut *mut c_void,
     flags: i16,
     def: *const libc::sigset_t,
-    mask: libc::sigset_t,
+    mut mask: libc::sigset_t,
     pgroup: i32,
 ) {
-    todo!("port spawn_attr_sanitized")
+    // SAFETY: per the contract.
+    unsafe {
+        for sig in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGTRAP, libc::SIGFPE, libc::SIGUSR1, libc::SIGEMT] {
+            libc::sigdelset(&raw mut mask, sig);
+        }
+        libc::posix_spawnattr_init(at);
+        libc::posix_spawnattr_setflags(at, flags & SPAWN_FLAGS_PUBLIC);
+        libc::posix_spawnattr_setsigdefault(at, def);
+        libc::posix_spawnattr_setsigmask(at, &raw const mask);
+        libc::posix_spawnattr_setpgroup(at, pgroup);
+    }
 }
 
-/// Port of C `spawn_guest_args` (src/syscall.c:1865).
+/// Port of C `spawn_guest_args` (src/syscall.c:1865): the guest's posix_spawn attribute and file actions (as
+/// libsystem_kernel lays them out for the trap) rebuilt as host objects; 0 or an errno.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The out pointers must be writable; `adesc` null or mapped guest memory.
 pub(super) unsafe fn spawn_guest_args(
     adesc: u64,
     at: *mut *mut c_void,
@@ -2264,122 +2530,491 @@ pub(super) unsafe fn spawn_guest_args(
     fa: *mut *mut c_void,
     have_fa: *mut i32,
 ) -> i32 {
-    todo!("port spawn_guest_args")
+    use crate::mem::ld;
+    static ADD_FILEPORT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static ADD_CHDIR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static ADD_FCHDIR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    // SAFETY: per the contract; the guest's descriptor is read through the guest-memory helpers.
+    unsafe {
+        *have_at = 0;
+        *have_fa = 0;
+        if adesc == 0 {
+            return 0;
+        }
+        let (attr_size, attrp) = (ld(adesc, 8), ld(adesc + 8, 8));
+        let (fa_size, fap) = (ld(adesc + 16, 8), ld(adesc + 24, 8));
+        if attrp != 0 && attr_size >= 16 {
+            let def = ld(attrp + 4, 4) as libc::sigset_t;
+            let mask = ld(attrp + 8, 4) as libc::sigset_t;
+            spawn_attr_sanitized(at, ld(attrp, 2) as i16, &raw const def, mask, ld(attrp + 12, 4) as i32);
+            *have_at = 1;
+        }
+        if fap == 0 || fa_size < 8 {
+            return 0;
+        }
+        let count = ld(fap + 4, 4) as u32;
+        if 8 + u64::from(count) * PSFA_STRIDE > fa_size {
+            return libc::EINVAL;
+        }
+        libc::posix_spawn_file_actions_init(fa);
+        *have_fa = 1;
+        for i in 0..u64::from(count) {
+            let act = fap + 8 + i * PSFA_STRIDE;
+            let (ty, fd, arg) = (ld(act, 4) as i32, ld(act + 4, 4) as i32, ld(act + 8, 4) as i32);
+            let rc = match i64::from(ty) {
+                PSFA_OPEN => {
+                    let path = spawn_guest_path(act + 14);
+                    if path.is_null() {
+                        libc::EINVAL
+                    } else {
+                        libc::posix_spawn_file_actions_addopen(fa, fd, path, arg, ld(act + 12, 2) as libc::mode_t)
+                    }
+                }
+                PSFA_CLOSE => libc::posix_spawn_file_actions_addclose(fa, fd),
+                PSFA_DUP2 => libc::posix_spawn_file_actions_adddup2(fa, fd, arg),
+                PSFA_INHERIT => posix_spawn_file_actions_addinherit_np(fa, fd),
+                PSFA_FILEPORT_DUP2 => {
+                    let f = dlsym_once(&ADD_FILEPORT, c"posix_spawn_file_actions_add_fileportdup2_np");
+                    if f == 0 {
+                        libc::ENOTSUP
+                    } else {
+                        let f: unsafe extern "C" fn(*mut *mut c_void, u32, i32) -> i32 = core::mem::transmute(f);
+                        f(fa, fd as u32, arg)
+                    }
+                }
+                PSFA_CHDIR | PSFA_FCHDIR => {
+                    let add_chdir = dlsym_once(&ADD_CHDIR, c"posix_spawn_file_actions_addchdir_np");
+                    let add_fchdir = dlsym_once(&ADD_FCHDIR, c"posix_spawn_file_actions_addfchdir_np");
+                    if i64::from(ty) == PSFA_FCHDIR {
+                        if add_fchdir == 0 {
+                            libc::ENOTSUP
+                        } else {
+                            let f: unsafe extern "C" fn(*mut *mut c_void, i32) -> i32 = core::mem::transmute(add_fchdir);
+                            f(fa, fd)
+                        }
+                    } else {
+                        let path = spawn_guest_path(act + 8);
+                        if path.is_null() {
+                            libc::EINVAL
+                        } else if add_chdir == 0 {
+                            libc::ENOTSUP
+                        } else {
+                            let f: unsafe extern "C" fn(*mut *mut c_void, *const c_char) -> i32 =
+                                core::mem::transmute(add_chdir);
+                            f(fa, path)
+                        }
+                    }
+                }
+                _ => {
+                    diag!("ocerz: posix_spawn: skipping unknown file action {}\n", ty);
+                    0
+                }
+            };
+            if rc != 0 {
+                return rc;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `file_has_slice` (src/syscall.c:1944).
+/// Port of C `file_has_slice` (src/syscall.c:1944): whether a Mach-O (thin or fat) has code for `cputype`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub(super) unsafe fn file_has_slice(path: *const c_char, cputype: u32) -> i32 {
-    todo!("port file_has_slice")
+    let mut h = [0u8; 4096];
+    // SAFETY: per the contract; read(2) into a local buffer.
+    let n = unsafe {
+        let fd = libc::open(path, libc::O_RDONLY);
+        if fd < 0 {
+            return 0;
+        }
+        let n = libc::read(fd, h.as_mut_ptr().cast(), h.len());
+        libc::close(fd);
+        n
+    };
+    if n < 8 {
+        return 0;
+    }
+    let n = n as usize;
+    let be = |o: usize| u32::from_be_bytes([h[o], h[o + 1], h[o + 2], h[o + 3]]);
+    let m = be(0);
+    if m == 0xcafe_babe || m == 0xcafe_babf {
+        let nf = be(4);
+        let esz = if m == 0xcafe_babf { 32 } else { 20 };
+        let mut off = 8;
+        let mut i = 0;
+        while i < nf && off + esz <= n {
+            if be(off) == cputype {
+                return 1;
+            }
+            i += 1;
+            off += esz;
+        }
+        return 0;
+    }
+    if m == 0xcffa_edfe {
+        return i32::from(u32::from_le_bytes([h[4], h[5], h[6], h[7]]) == cputype);
+    }
+    0
 }
 
 /// Port of C `file_has_x86_slice` (src/syscall.c:1970).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub(super) unsafe fn file_has_x86_slice(path: *const c_char) -> i32 {
-    todo!("port file_has_x86_slice")
+    // SAFETY: per the contract.
+    unsafe { file_has_slice(path, 0x0100_0007) }
 }
 
-/// Port of C `file_links_xcselect` (src/syscall.c:1975).
+/// Port of C `file_links_xcselect` (src/syscall.c:1975): whether a binary names libxcselect.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub(super) unsafe fn file_links_xcselect(path: *const c_char) -> i32 {
-    todo!("port file_links_xcselect")
+    const WANT: &[u8] = b"/usr/lib/libxcselect.dylib";
+    // SAFETY: per the contract; the file is mapped read-only for the search.
+    unsafe {
+        let fd = libc::open(path, libc::O_RDONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return 0;
+        }
+        let mut st: libc::stat = core::mem::zeroed();
+        let mut found = 0;
+        if libc::fstat(fd, &raw mut st) == 0 && st.st_size > 0 && st.st_size <= 8 << 20 {
+            let len = st.st_size as usize;
+            let map = libc::mmap(core::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, fd, 0);
+            if map != libc::MAP_FAILED {
+                let b = core::slice::from_raw_parts(map.cast::<u8>(), len);
+                found = i32::from(b.windows(WANT.len()).any(|w| w == WANT));
+                libc::munmap(map, len);
+            }
+        }
+        libc::close(fd);
+        found
+    }
 }
 
-/// Port of C `guest_child_runs_native` (src/syscall.c:1994).
+/// Port of C `guest_child_runs_native` (src/syscall.c:1994): whether a spawned binary runs as itself rather than
+/// under ocerz (see the module notes).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be null or a C string.
 pub(super) unsafe fn guest_child_runs_native(path: *const c_char) -> i32 {
-    todo!("port guest_child_runs_native")
+    const ROOTS: [&[u8]; 5] = [b"/usr/", b"/bin/", b"/sbin/", b"/System/", b"/Library/Apple/"];
+    const LAUNCHERS: [&[u8]; 20] = [
+        b"sh", b"bash", b"zsh", b"dash", b"ksh", b"csh", b"tcsh", b"env", b"xargs", b"nohup", b"nice", b"time",
+        b"script", b"sudo", b"arch", b"caffeinate", b"perl", b"python3", b"ruby", b"osascript",
+    ];
+    if env_set!(c"OCERZ_NO_NATIVE_CHILDREN") || path.is_null() {
+        return 0;
+    }
+    let mut real = [0 as c_char; libc::PATH_MAX as usize];
+    // SAFETY: per the contract; realpath(3) into a PATH_MAX buffer.
+    unsafe {
+        if libc::realpath(path, real.as_mut_ptr()).is_null() {
+            return 0;
+        }
+        let rp = real.as_ptr();
+        if file_has_x86_slice(rp) == 0 && file_has_slice(rp, 0x0100_000c) != 0 {
+            return 1;
+        }
+        let r = crate::util::cbuf(&real);
+        if r.starts_with(b"/usr/local/") {
+            return 0;
+        }
+        if !ROOTS.iter().any(|root| r.starts_with(root)) {
+            return 0;
+        }
+        if file_has_slice(rp, 0x0100_000c) != 0 && file_links_xcselect(rp) != 0 {
+            return 1;
+        }
+        if crate::globals::MODE.load(Ordering::Relaxed) != crate::mode::MODE_NATIVE as i32 {
+            return 0;
+        }
+        let leaf = r.rsplit(|&c| c == b'/').next().unwrap_or(r);
+        if LAUNCHERS.contains(&leaf) {
+            return 0;
+        }
+        file_has_slice(rp, 0x0100_000c)
+    }
 }
 
-/// Port of C `extract_plist_path` (src/syscall.c:2030).
+/// Port of C `extract_plist_path` (src/syscall.c:2030): the quoted `.plist` path in a shell command.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cmd` must be a C string and `out` hold `outsz` bytes.
 pub(super) unsafe fn extract_plist_path(cmd: *const c_char, out: *mut c_char, outsz: usize) -> i32 {
-    todo!("port extract_plist_path")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = cstr_bytes(cmd);
+        let Some(dot) = c.windows(6).position(|w| w == b".plist") else { return 0 };
+        let end = dot + 6;
+        let Some(q) = (1..=dot).rev().find(|&i| c[i - 1] == b'\'' || c[i - 1] == b'"') else { return 0 };
+        let len = end - q;
+        if len == 0 || len >= outsz {
+            return 0;
+        }
+        core::ptr::copy_nonoverlapping(c[q..].as_ptr().cast::<c_char>(), out, len);
+        *out.add(len) = 0;
+    }
+    1
 }
 
-/// Port of C `launchctl_enable_label` (src/syscall.c:2046).
+/// Port of C `launchctl_enable_label` (src/syscall.c:2046): `launchctl enable gui/<uid>/<label>`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `label` must be null or a C string.
 pub(super) unsafe fn launchctl_enable_label(label: *const c_char) {
-    todo!("port launchctl_enable_label")
+    // SAFETY: per the contract.
+    unsafe {
+        if label.is_null() || *label == 0 {
+            return;
+        }
+        let target = crate::util::to_cstring(format!("gui/{}/{}", libc::getuid(), cs(label)).as_bytes());
+        let argv =
+            [c"launchctl".as_ptr().cast_mut(), c"enable".as_ptr().cast_mut(), target.as_ptr().cast_mut(), core::ptr::null_mut()];
+        spawn_wait(c"/bin/launchctl", &argv, core::ptr::null());
+    }
 }
 
-/// Port of C `plistbuddy` (src/syscall.c:2062).
+/// Port of C `plistbuddy` (src/syscall.c:2062): runs `PlistBuddy -c cmd path`; with `out`, its first output
+/// line is stored there.  1 on success.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` and `cmd` must be C strings; `out` null or `outsz` bytes.
 pub(super) unsafe fn plistbuddy(path: *const c_char, cmd: *const c_char, out: *mut c_char, outsz: usize) -> i32 {
-    todo!("port plistbuddy")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut tmpl = *b"/tmp/ocerz_plb.XXXXXX\0";
+        let mut fd = -1;
+        if !out.is_null() {
+            fd = libc::mkstemp(tmpl.as_mut_ptr().cast());
+            if fd < 0 {
+                return 0;
+            }
+        }
+        let argv = [c"PlistBuddy".as_ptr().cast_mut(), c"-c".as_ptr().cast_mut(), cmd.cast_mut(), path.cast_mut(), core::ptr::null_mut()];
+        let mut fa: libc::posix_spawn_file_actions_t = core::ptr::null_mut();
+        let have_fa = fd >= 0;
+        if have_fa {
+            libc::posix_spawn_file_actions_init(&raw mut fa);
+            libc::posix_spawn_file_actions_adddup2(&raw mut fa, fd, 1);
+        }
+        let status = spawn_wait(c"/usr/libexec/PlistBuddy", &argv, if have_fa { &raw const fa } else { core::ptr::null() });
+        if have_fa {
+            libc::posix_spawn_file_actions_destroy(&raw mut fa);
+        }
+        if fd >= 0 {
+            libc::close(fd);
+        }
+        let Some(status) = status else {
+            if fd >= 0 {
+                libc::unlink(tmpl.as_ptr().cast());
+            }
+            return 0;
+        };
+        let mut ok = libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
+        if fd >= 0 {
+            if ok {
+                let r = libc::open(tmpl.as_ptr().cast(), libc::O_RDONLY);
+                if r >= 0 {
+                    let n = libc::read(r, out.cast(), outsz - 1);
+                    libc::close(r);
+                    if n > 0 {
+                        *out.add(n as usize) = 0;
+                        let nl = libc::strchr(out, b'\n' as i32);
+                        if !nl.is_null() {
+                            *nl = 0;
+                        }
+                    } else {
+                        ok = false;
+                    }
+                } else {
+                    ok = false;
+                }
+            }
+            libc::unlink(tmpl.as_ptr().cast());
+        }
+        i32::from(ok)
+    }
 }
 
-/// Port of C `file_contains` (src/syscall.c:2120).
+/// Port of C `file_contains` (src/syscall.c:2120): whether a file of at most 1 MB holds `needle`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` and `needle` must be C strings.
 pub(super) unsafe fn file_contains(path: *const c_char, needle: *const c_char) -> i32 {
-    todo!("port file_contains")
+    // SAFETY: per the contract.
+    unsafe {
+        let fd = libc::open(path, libc::O_RDONLY);
+        if fd < 0 {
+            return 0;
+        }
+        let mut st: libc::stat = core::mem::zeroed();
+        if libc::fstat(fd, &raw mut st) != 0 || st.st_size <= 0 || st.st_size > 1 << 20 {
+            libc::close(fd);
+            return 0;
+        }
+        let mut buf = vec![0u8; st.st_size as usize];
+        let n = libc::read(fd, buf.as_mut_ptr().cast(), buf.len());
+        libc::close(fd);
+        let nd = cstr_bytes(needle);
+        i32::from(n > 0 && (nd.is_empty() || buf[..n as usize].windows(nd.len()).any(|w| w == nd)))
+    }
 }
 
-/// Port of C `launchd_plist_mode` (src/syscall.c:2142).
+/// Port of C `launchd_plist_mode` (src/syscall.c:2142): the plist's OCERZ_MODE made to match this process's.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub(super) unsafe fn launchd_plist_mode(path: *const c_char) {
-    todo!("port launchd_plist_mode")
+    let mut cur = [0 as c_char; 64];
+    // SAFETY: per the contract.
+    unsafe {
+        let has = plb(path, "Print :EnvironmentVariables:OCERZ_MODE", cur.as_mut_ptr(), cur.len()) && cur[0] != 0;
+        if crate::globals::MODE.load(Ordering::Relaxed) != crate::mode::MODE_NATIVE as i32 {
+            if has {
+                plb(path, "Delete :EnvironmentVariables:OCERZ_MODE", core::ptr::null_mut(), 0);
+            }
+            return;
+        }
+        if has && crate::util::cbuf(&cur) == b"native" {
+            return;
+        }
+        plb(path, "Add :EnvironmentVariables dict", core::ptr::null_mut(), 0);
+        if !plb(path, "Add :EnvironmentVariables:OCERZ_MODE string native", core::ptr::null_mut(), 0) {
+            plb(path, "Set :EnvironmentVariables:OCERZ_MODE native", core::ptr::null_mut(), 0);
+        }
+    }
 }
 
-/// Port of C `rewrite_launchd_plist_for_ocerz` (src/syscall.c:2158).
+/// Port of C `rewrite_launchd_plist_for_ocerz` (src/syscall.c:2158): a Steam launchd job made to start its
+/// x86-64 program under this ocerz.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` and `self_` must be C strings.
 pub(super) unsafe fn rewrite_launchd_plist_for_ocerz(path: *const c_char, self_: *const c_char) {
-    todo!("port rewrite_launchd_plist_for_ocerz")
+    let null = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        let mut label = [0 as c_char; 256];
+        if plb(path, "Print :Label", label.as_mut_ptr(), label.len()) {
+            launchctl_enable_label(label.as_ptr());
+        }
+        if file_contains(path, self_) != 0 {
+            launchd_plist_mode(path);
+            return;
+        }
+        let mut exe = [0 as c_char; 1024];
+        let had_args = plb(path, "Print :ProgramArguments:0", exe.as_mut_ptr(), exe.len()) && exe[0] != 0;
+        if !had_args && (!plb(path, "Print :Program", exe.as_mut_ptr(), exe.len()) || exe[0] == 0) {
+            return;
+        }
+        if libc::strcmp(exe.as_ptr(), self_) == 0 || file_has_x86_slice(exe.as_ptr()) == 0 {
+            return;
+        }
+        let me = cs(self_);
+        let exe_s = String::from_utf8_lossy(crate::util::cbuf(&exe)).into_owned();
+        if !had_args {
+            plb(path, "Delete :ProgramArguments", null, 0);
+            if !plb(path, "Add :ProgramArguments array", null, 0) {
+                return;
+            }
+        }
+        if !plb(path, &format!("Add :ProgramArguments:0 string {me}"), null, 0) {
+            return;
+        }
+        if !had_args {
+            plb(path, &format!("Add :ProgramArguments:1 string {exe_s}"), null, 0);
+        }
+        plb(path, &format!("Add :Program string {me}"), null, 0);
+        plb(path, &format!("Set :Program {me}"), null, 0);
+        launchd_plist_mode(path);
+        if getenv_set(c"OCERZ_IPCLOG") {
+            plb(path, "Add :StandardErrorPath string /tmp/ocerz_ipcserver.err", null, 0);
+            plb(path, "Set :StandardErrorPath /tmp/ocerz_ipcserver.err", null, 0);
+            plb(path, "Add :StandardOutPath string /tmp/ocerz_ipcserver.err", null, 0);
+            plb(path, "Set :StandardOutPath /tmp/ocerz_ipcserver.err", null, 0);
+        }
+    }
 }
 
 /// Port of C `spawn_rewrite_launchd` (src/syscall.c:2199).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `hargv` must hold `n` entries, each null or a C string.
 pub(super) unsafe fn spawn_rewrite_launchd(hargv: *const *mut c_char, n: i32, self_: *const c_char) {
-    todo!("port spawn_rewrite_launchd")
+    // SAFETY: per the contract.
+    unsafe {
+        for k in 0..n.max(0) as usize {
+            let a = *hargv.add(k);
+            if a.is_null() {
+                continue;
+            }
+            let ab = cstr_bytes(a);
+            let has = |s: &[u8]| ab.windows(s.len()).any(|w| w == s);
+            if !has(b"launchctl") || !has(b".plist") {
+                continue;
+            }
+            let mut pp = [0 as c_char; 1200];
+            if extract_plist_path(a, pp.as_mut_ptr(), pp.len()) != 0
+                && crate::util::cbuf(&pp).windows(19).any(|w| w == b"valvesoftware.steam")
+            {
+                rewrite_launchd_plist_for_ocerz(pp.as_ptr(), self_);
+            }
+        }
+    }
 }
 
-/// Port of C `spawn_mock_keychain` (src/syscall.c:2211).
+/// Port of C `spawn_mock_keychain` (src/syscall.c:2211): `--use-mock-keychain` inserted before a Steam Helper's
+/// arguments; the new count.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `hargv` must hold at least `n + 1` slots.
 pub(super) unsafe fn spawn_mock_keychain(hargv: *mut *mut c_char, n: i32, at: i32, gpath: *const c_char) -> i32 {
-    todo!("port spawn_mock_keychain")
+    // SAFETY: per the contract.
+    unsafe {
+        let g = cstr_bytes(gpath);
+        let base = g.rsplit(|&c| c == b'/').next().unwrap_or(g);
+        if base != b"Steam Helper" || getenv_set(c"OCERZ_NO_MOCK_KEYCHAIN") || n >= 259 || at > n {
+            return n;
+        }
+        for k in at..n {
+            let a = *hargv.add(k as usize);
+            if !a.is_null() {
+                let ab = cstr_bytes(a);
+                if ab == b"--use-mock-keychain" || ab.starts_with(b"--type=crashpad-handler") {
+                    return n;
+                }
+            }
+        }
+        core::ptr::copy(hargv.add(at as usize), hargv.add(at as usize + 1), (n - at) as usize);
+        *hargv.add(at as usize) = c"--use-mock-keychain".as_ptr().cast_mut();
+        n + 1
+    }
 }
 
-/// Port of C `shebang_split` (src/syscall.c:2226).
+/// Port of C `shebang_split` (src/syscall.c:2226): a script's `#!` line split into interpreter and one argument,
+/// both pointing into `line`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string, `line` hold `cap` bytes, the out pointers writable.
 pub(super) unsafe fn shebang_split(
     path: *const c_char,
     line: *mut c_char,
@@ -2387,14 +3022,56 @@ pub(super) unsafe fn shebang_split(
     interp: *mut *const c_char,
     arg: *mut *const c_char,
 ) -> i32 {
-    todo!("port shebang_split")
+    // SAFETY: per the contract.
+    unsafe {
+        *interp = core::ptr::null();
+        *arg = core::ptr::null();
+        let fd = libc::open(path, libc::O_RDONLY);
+        if fd < 0 {
+            return 0;
+        }
+        let n = libc::read(fd, line.cast(), cap - 1);
+        libc::close(fd);
+        if n < 2 || *line != b'#' as c_char || *line.add(1) != b'!' as c_char {
+            return 0;
+        }
+        *line.add(n as usize) = 0;
+        let nl = libc::strchr(line, b'\n' as i32);
+        if !nl.is_null() {
+            *nl = 0;
+        }
+        let blank = |p: *const c_char| *p == b' ' as c_char || *p == b'\t' as c_char;
+        let mut p = line.add(2);
+        while blank(p) {
+            p = p.add(1);
+        }
+        if *p == 0 {
+            return 0;
+        }
+        *interp = p;
+        while *p != 0 && !blank(p) {
+            p = p.add(1);
+        }
+        if *p != 0 {
+            *p = 0;
+            p = p.add(1);
+            while blank(p) {
+                p = p.add(1);
+            }
+            if *p != 0 {
+                *arg = p;
+            }
+        }
+    }
+    1
 }
 
-/// Port of C `guest_child_argv` (src/syscall.c:2260).
+/// Port of C `guest_child_argv` (src/syscall.c:2260): the host argv that runs a guest binary (or the
+/// interpreter of a guest script) under this ocerz.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `hargv` must hold `cap` slots; `argv` null or a NULL-terminated vector; `shline` `shcap` bytes.
 pub(super) unsafe fn guest_child_argv(
     hargv: *mut *mut c_char,
     cap: i32,
@@ -2404,34 +3081,111 @@ pub(super) unsafe fn guest_child_argv(
     shline: *mut c_char,
     shcap: usize,
 ) -> i32 {
-    todo!("port guest_child_argv")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut n = 0usize;
+        macro_rules! push {
+            ($p:expr) => {{
+                *hargv.add(n) = ($p) as *mut c_char;
+                n += 1;
+            }};
+        }
+        push!(self_);
+        push!(c"-path".as_ptr());
+        let (mut interp, mut iarg) = (core::ptr::null(), core::ptr::null());
+        let cap = cap as usize;
+        if shebang_split(path, shline, shcap, &raw mut interp, &raw mut iarg) != 0 {
+            push!(interp);
+            push!(c"--".as_ptr());
+            push!(interp);
+            if !iarg.is_null() {
+                push!(iarg);
+            }
+            push!(path);
+            if !argv.is_null() && !(*argv).is_null() {
+                let mut k = 1;
+                while !(*argv.add(k)).is_null() && n < cap - 2 {
+                    push!(*argv.add(k));
+                    k += 1;
+                }
+            }
+        } else {
+            push!(path);
+            push!(c"--".as_ptr());
+            let first = n;
+            if !argv.is_null() {
+                let mut k = 0;
+                while !(*argv.add(k)).is_null() && n < cap - 2 {
+                    push!(*argv.add(k));
+                    k += 1;
+                }
+            }
+            if n == first {
+                push!(path);
+            }
+            n = spawn_mock_keychain(hargv, n as i32, first as i32 + 1, path) as usize;
+        }
+        *hargv.add(n) = core::ptr::null_mut();
+        n as i32
+    }
 }
 
 /// Port of C `guest_child_env` (src/syscall.c:2290).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `henv` must hold `cap` slots; `envp` null or a NULL-terminated vector.
 pub(super) unsafe fn guest_child_env(henv: *mut *mut c_char, cap: i32, envp: *const *mut c_char) {
-    todo!("port guest_child_env")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut m = 0;
+        if !envp.is_null() {
+            while !(*envp.add(m as usize)).is_null() && m < cap - 2 {
+                *henv.add(m as usize) = *envp.add(m as usize);
+                m += 1;
+            }
+        }
+        m = env_inject_lowbase(henv, m, cap - 2);
+        *henv.add(m as usize) = core::ptr::null_mut();
+    }
 }
 
 /// Port of C `guest_child_profile` (src/syscall.c:2299).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub(super) unsafe fn guest_child_profile(path: *const c_char) {
-    todo!("port guest_child_profile")
+    let mut abspath = [0 as c_char; libc::PATH_MAX as usize];
+    // SAFETY: per the contract.
+    unsafe {
+        let p = if libc::realpath(path, abspath.as_mut_ptr()).is_null() { path } else { abspath.as_ptr() };
+        crate::tcache::tcache_profile_exec(p);
+    }
 }
 
-/// Port of C `guest_vector` (src/syscall.c:2305).
+/// Port of C `guest_vector` (src/syscall.c:2305): a guest string vector as host pointers, NULL-terminated.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `out` must hold `cap` slots; `gv` null or mapped guest memory.
 pub(super) unsafe fn guest_vector(gv: u64, out: *mut *mut c_char, cap: i32) -> i32 {
-    todo!("port guest_vector")
+    let mut n = 0;
+    let mut at = gv;
+    // SAFETY: per the contract.
+    unsafe {
+        while gv != 0 && n < cap - 1 {
+            let p = crate::mem::ld(at, 8);
+            if p == 0 {
+                break;
+            }
+            *out.add(n as usize) = crate::mem::ocerz_g2h(p).cast();
+            n += 1;
+            at += 8;
+        }
+        *out.add(n as usize) = core::ptr::null_mut();
+    }
+    n
 }
 
 /// C `GUEST_ARGV_MAX` (src/syscall.c:2315).
@@ -2440,11 +3194,11 @@ pub(super) const GUEST_ARGV_MAX: u64 = 256u64;
 /// C `GUEST_ENV_MAX` (src/syscall.c:2316).
 pub(super) const GUEST_ENV_MAX: u64 = 512u64;
 
-/// Port of C `guest_spawn_apply` (src/syscall.c:2318).
+/// Port of C `guest_spawn_apply` (src/syscall.c:2318): posix_spawn for the guest; 0 or an errno.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid, `pid` writable, the rest null or valid as posix_spawn takes them.
 pub(super) unsafe fn guest_spawn_apply(
     vm: *mut Vm,
     pid: *mut i32,
@@ -2454,59 +3208,199 @@ pub(super) unsafe fn guest_spawn_apply(
     argv: *const *mut c_char,
     envp: *const *mut c_char,
 ) -> i32 {
-    todo!("port guest_spawn_apply")
+    // SAFETY: per the contract.
+    unsafe {
+        let self_ = self_path();
+        if self_.is_null() || path.is_null() {
+            return libc::EINVAL;
+        }
+        if libc::access(path, libc::X_OK) != 0 {
+            return errno();
+        }
+        if guest_child_runs_native(path) != 0 {
+            let mut count = 0;
+            while !argv.is_null() && !(*argv.add(count)).is_null() {
+                count += 1;
+            }
+            spawn_rewrite_launchd(argv, count as i32, self_);
+            return libc::posix_spawn(pid, path, fa, at, argv.cast(), envp.cast());
+        }
+        const AC: usize = GUEST_ARGV_MAX as usize + 12;
+        const EC: usize = GUEST_ENV_MAX as usize + 8;
+        let mut hargv = [core::ptr::null_mut::<c_char>(); AC];
+        let mut shline = [0 as c_char; 1024];
+        let n = guest_child_argv(hargv.as_mut_ptr(), AC as i32, self_, path, argv, shline.as_mut_ptr(), shline.len());
+        spawn_rewrite_launchd(hargv.as_ptr(), n, self_);
+        let mut henv = [core::ptr::null_mut::<c_char>(); EC];
+        guest_child_env(henv.as_mut_ptr(), EC as i32, envp);
+        crate::jit::jit_thread_appears(vm);
+        guest_child_profile(path);
+        let mut sf: i16 = 0;
+        if !at.is_null() && libc::posix_spawnattr_getflags(at, &raw mut sf) == 0 && sf & libc::POSIX_SPAWN_SETEXEC as i16 != 0
+        {
+            crate::tcache::tcache_flush();
+        }
+        libc::posix_spawn(pid, self_, fa, at, hargv.as_ptr().cast(), henv.as_ptr().cast())
+    }
 }
 
-/// Port of C `guest_exec_apply` (src/syscall.c:2348).
+/// Port of C `guest_exec_apply` (src/syscall.c:2348): execve for the guest; returns only with an errno.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string, `argv` and `envp` NULL-terminated vectors (envp may be null).
 pub(super) unsafe fn guest_exec_apply(path: *const c_char, argv: *const *mut c_char, envp: *const *mut c_char) -> i32 {
-    todo!("port guest_exec_apply")
+    // SAFETY: per the contract.
+    unsafe {
+        let self_ = self_path();
+        if self_.is_null() || path.is_null() || argv.is_null() {
+            return libc::EINVAL;
+        }
+        if getenv_set(c"OCERZ_HOSTMASKLOG") {
+            diag!("ocerz: HOSTMASK-EXEC[{}] mask={} path={}\n", libc::getpid(), Hx(u64::from(host_mask_bits())), cs(path));
+        }
+        if libc::access(path, libc::X_OK) != 0 {
+            return errno();
+        }
+        if guest_child_runs_native(path) == 0 {
+            guest_child_profile(path);
+        }
+        crate::tcache::tcache_flush();
+        if guest_child_runs_native(path) != 0 {
+            libc::execve(path, argv.cast(), envp.cast());
+            return errno();
+        }
+        const AC: usize = GUEST_ARGV_MAX as usize + 12;
+        const EC: usize = GUEST_ENV_MAX as usize + 8;
+        let mut hargv = [core::ptr::null_mut::<c_char>(); AC];
+        let mut shline = [0 as c_char; 1024];
+        let n = guest_child_argv(hargv.as_mut_ptr(), AC as i32, self_, path, argv, shline.as_mut_ptr(), shline.len());
+        let mut henv = [core::ptr::null_mut::<c_char>(); EC];
+        guest_child_env(henv.as_mut_ptr(), EC as i32, envp);
+        if getenv_set(c"OCERZ_EXECLOG") {
+            let mut s = String::from("ocerz: EXECLOG ->");
+            for &h in &hargv[..n as usize] {
+                s.push(' ');
+                s.push_str(&cs(h));
+            }
+            diag!("{}\n", s);
+        }
+        libc::execve(self_, hargv.as_ptr().cast(), henv.as_ptr().cast());
+        let exec_errno = errno();
+        if getenv_set(c"OCERZ_EXECLOG") {
+            diag!(
+                "ocerz: EXECFAIL[{}] {}: {} ({})\n",
+                libc::getpid(),
+                cs(self_),
+                cs(libc::strerror(exec_errno)),
+                exec_errno
+            );
+        }
+        exec_errno
+    }
 }
 
 /// Port of C `sys_posix_spawn` (src/syscall.c:2387).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
 pub(super) unsafe fn sys_posix_spawn(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_posix_spawn")
+    // SAFETY: per the contract.
+    unsafe {
+        if a[1] == 0 {
+            ret_err(cpu, libc::EINVAL as u64);
+            return crate::interp::STEP_OK as i32;
+        }
+        let mut argv = [core::ptr::null_mut::<c_char>(); GUEST_ARGV_MAX as usize];
+        let mut envp = [core::ptr::null_mut::<c_char>(); GUEST_ENV_MAX as usize];
+        guest_vector(a[3], argv.as_mut_ptr(), GUEST_ARGV_MAX as i32);
+        guest_vector(a[4], envp.as_mut_ptr(), GUEST_ENV_MAX as i32);
+        let mut at: libc::posix_spawnattr_t = core::ptr::null_mut();
+        let mut fa: libc::posix_spawn_file_actions_t = core::ptr::null_mut();
+        let (mut have_at, mut have_fa) = (0, 0);
+        let mut hpid = 0;
+        let mut rc = spawn_guest_args(a[2], &raw mut at, &raw mut have_at, &raw mut fa, &raw mut have_fa);
+        if rc == 0 {
+            rc = guest_spawn_apply(
+                vm,
+                &raw mut hpid,
+                crate::mem::ocerz_g2h(a[1]).cast(),
+                if have_fa != 0 { &raw const fa } else { core::ptr::null() },
+                if have_at != 0 { &raw const at } else { core::ptr::null() },
+                if a[3] != 0 { argv.as_ptr() } else { core::ptr::null() },
+                if a[4] != 0 { envp.as_ptr() } else { core::ptr::null() },
+            );
+        }
+        if have_fa != 0 {
+            libc::posix_spawn_file_actions_destroy(&raw mut fa);
+        }
+        if have_at != 0 {
+            libc::posix_spawnattr_destroy(&raw mut at);
+        }
+        if rc != 0 {
+            ret_err(cpu, rc as u64);
+            return crate::interp::STEP_OK as i32;
+        }
+        if a[0] != 0 {
+            crate::mem::ocerz_st(a[0], 4, u64::from(hpid as u32));
+        }
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// Port of C `sys_execve` (src/syscall.c:2418).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_execve(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_execve")
+/// `cpu` valid.
+pub(super) unsafe fn sys_execve(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        if a[0] == 0 || a[1] == 0 {
+            ret_err(cpu, libc::EINVAL as u64);
+            return crate::interp::STEP_OK as i32;
+        }
+        let mut argv = [core::ptr::null_mut::<c_char>(); GUEST_ARGV_MAX as usize];
+        let mut envp = [core::ptr::null_mut::<c_char>(); GUEST_ENV_MAX as usize];
+        guest_vector(a[1], argv.as_mut_ptr(), GUEST_ARGV_MAX as i32);
+        guest_vector(a[2], envp.as_mut_ptr(), GUEST_ENV_MAX as i32);
+        let e = guest_exec_apply(
+            crate::mem::ocerz_g2h(a[0]).cast(),
+            argv.as_ptr(),
+            if a[2] != 0 { envp.as_ptr() } else { core::ptr::null() },
+        );
+        ret_err(cpu, e as u64);
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// Port of C `ocerz_guest_execve` (src/syscall.c:2432).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As `guest_exec_apply`.
 pub unsafe fn guest_execve(
-    vm: *mut Vm,
-    cpu: *mut Cpu,
+    _vm: *mut Vm,
+    _cpu: *mut Cpu,
     path: *const c_char,
     argv: *const *mut c_char,
     envp: *const *mut c_char,
 ) -> i32 {
-    todo!("port ocerz_guest_execve")
+    // SAFETY: per the contract.
+    unsafe { guest_exec_apply(path, argv, envp) }
 }
 
-/// Port of C `ocerz_guest_posix_spawn` (src/syscall.c:2440).
+/// Port of C `ocerz_guest_posix_spawn` (src/syscall.c:2440): posix_spawn from a bridged call, whose attribute is
+/// a host one, sanitized like the guest's.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As `guest_spawn_apply`.
 pub unsafe fn guest_posix_spawn(
     vm: *mut Vm,
-    cpu: *mut Cpu,
+    _cpu: *mut Cpu,
     pid: *mut i32,
     path: *const c_char,
     fa: *const *mut c_void,
@@ -2514,28 +3408,213 @@ pub unsafe fn guest_posix_spawn(
     argv: *const *mut c_char,
     envp: *const *mut c_char,
 ) -> i32 {
-    todo!("port ocerz_guest_posix_spawn")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut at: libc::posix_spawnattr_t = core::ptr::null_mut();
+        let mut have_at = false;
+        if !attr.is_null() && !(*attr).is_null() {
+            let mut flags: i16 = 0;
+            let mut def: libc::sigset_t = 0;
+            let mut mask: libc::sigset_t = 0;
+            let mut pgroup = 0;
+            libc::posix_spawnattr_getflags(attr, &raw mut flags);
+            libc::posix_spawnattr_getsigdefault(attr, &raw mut def);
+            libc::posix_spawnattr_getsigmask(attr, &raw mut mask);
+            libc::posix_spawnattr_getpgroup(attr, &raw mut pgroup);
+            spawn_attr_sanitized(&raw mut at, flags, &raw const def, mask, pgroup);
+            have_at = true;
+        }
+        let mut hpid = 0;
+        let rc = guest_spawn_apply(
+            vm,
+            &raw mut hpid,
+            path,
+            if !fa.is_null() && !(*fa).is_null() { fa } else { core::ptr::null() },
+            if have_at { &raw const at } else { core::ptr::null() },
+            argv,
+            envp,
+        );
+        if have_at {
+            libc::posix_spawnattr_destroy(&raw mut at);
+        }
+        if rc == 0 && !pid.is_null() {
+            *pid = hpid;
+        }
+        rc
+    }
 }
 
-// TODO(port): C macro OCERZ_PTHREAD_COOKIE = 0x7ff8436bd690ull (src/syscall.c:2470)
 
 /// C `OCERZ_WQ_GUARD_SIZE` (src/syscall.c:2471).
 pub(super) const WQ_GUARD_SIZE: u64 = 0x1000u64;
 
-/// Port of C `async_accept` (src/syscall.c:2475).
+/// Port of C `async_accept` (src/syscall.c:2475): the host-signal bits a guest mask lets through.
 pub(super) fn async_accept(guest_mask: u64) -> u32 {
-    todo!("port async_accept")
+    !((guest_mask as u32) << 1) & !1
 }
 
-// TODO(port): C function-like macro `OCERZ_ENV_ON` at src/syscall.c:2481
 
 /// Port of C `sys_workq_kernreturn` (src/syscall.c:2483).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
+#[allow(clippy::too_many_lines)]
 pub(super) unsafe fn sys_workq_kernreturn(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_workq_kernreturn")
+    use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
+    use crate::mem::{ld, ocerz_st as st};
+    // SAFETY: per the contract.
+    unsafe {
+        let op = a[0];
+        let c = &mut *cpu;
+        if env_set!(c"OCERZ_WQLOG") {
+            diag!(
+                "WQ cpu#{} op={} a1={} a2={} a3={} hostwq={}\n",
+                c.cpu_number as u32,
+                Hx(op),
+                Hx(a[1]),
+                Hx(a[2]),
+                Hx(a[3]),
+                hostwq_on()
+            );
+        }
+        if op == 0x4 {
+            c.wq_returned = 1;
+            c.terminated = 1;
+            ret_ok(cpu, 0);
+            return crate::interp::STEP_OK as i32;
+        }
+        if op == 0x40 || op == 0x100 {
+            let rstride = if env_set!(c"OCERZ_REARM40") { 0x40 } else { KEVENT_QOS_REARM };
+            let evp = G_HOSTWQ_TL_EVENTS.get();
+            let nvp = G_HOSTWQ_TL_NEVENTS.get();
+            if !evp.is_null() && !nvp.is_null() {
+                let mut n = (a[2] as i64 as i32).max(0);
+                let evcap = G_HOSTWQ_TL_EVCAP.get();
+                if env_set!(c"OCERZ_KRLOG") {
+                    let mut s = format!(
+                        "ocerz: KRET cpu#{} op={} n={} evcap={}{} |",
+                        c.cpu_number as u32,
+                        Hx(op),
+                        n,
+                        evcap,
+                        if n > evcap { "  **TRUNCATED**" } else { "" }
+                    );
+                    for i in 0..n.min(8) {
+                        let k = a[1] + i as u64 * rstride;
+                        let wl = ld(k, 8);
+                        s.push_str(&format!(
+                            " [{}]{{id={} filt={} fl={} fflags={} dqs+38={}}}{}",
+                            i,
+                            Hx(wl),
+                            ld(k + 0x08, 2) as i16,
+                            Hx(ld(k + 0x0a, 2)),
+                            Hx(ld(k + 0x18, 4)),
+                            Hx(if wl != 0 { ld(wl + 0x38, 8) } else { 0 }),
+                            if i >= evcap { "<<DROPPED" } else { "" }
+                        ));
+                    }
+                    diag!("{}\n", s);
+                }
+                if n > evcap {
+                    diag!(
+                        "ocerz: BUG: workq_kernreturn re-arm list n={} exceeds kernel buffer capacity {} (op={}) -- \
+                         libdispatch's ddi_maxevents contract is broken on this OS build; re-arms are being DROPPED\n",
+                        n,
+                        evcap,
+                        Hx(op)
+                    );
+                    n = evcap;
+                }
+                let hbuf = *evp;
+                if !hbuf.is_null() && a[1] != 0 {
+                    for i in 0..n as u64 {
+                        core::ptr::copy_nonoverlapping(
+                            crate::mem::ocerz_g2h(a[1] + i * rstride).cast::<u8>(),
+                            hbuf.cast::<u8>().add((i * rstride) as usize),
+                            rstride as usize,
+                        );
+                    }
+                    kev_timer_to_host(hbuf, n);
+                } else {
+                    n = 0;
+                }
+                *nvp = n;
+                G_HOSTWQ_TL_EVENTS.set(core::ptr::null_mut());
+                G_HOSTWQ_TL_NEVENTS.set(core::ptr::null_mut());
+            }
+            c.wq_returned = 1;
+            c.terminated = 1;
+            ret_ok(cpu, 0);
+            return crate::interp::STEP_OK as i32;
+        }
+        // 0x20 asks for threads; 0x30 (REQTHREADS2) is how libdispatch asks for cooperative ones, and dropping it
+        // left every Swift task unrun: Hearts of Iron IV's main thread waited forever in NSSpeechSynthesizer's init
+        // for one that AXCoreUtilities runs synchronously.
+        if op == 0x20 || op == 0x30 {
+            if hostwq_on() != 0 {
+                hostwq_register(vm);
+                let fa = *a;
+                let (mut r2, mut err) = (0u64, 0i32);
+                let result = crate::sys_raw::host_syscall(368, &fa, &raw mut r2, &raw mut err);
+                if err != 0 {
+                    ret_err(cpu, i64::from(result as i32) as u64);
+                } else {
+                    ret_ok(cpu, result);
+                }
+                return crate::interp::STEP_OK as i32;
+            }
+            let reqcount = (a[2] as i32).max(1);
+            let prio = a[3];
+            let cookie = ld(PTHREAD_COOKIE, 8);
+            let wqthread_start = G_WQTHREAD_START.load(Ordering::Acquire);
+            if wqthread_start == 0 {
+                ret_err(cpu, ENOTSUP_V);
+                return crate::interp::STEP_OK as i32;
+            }
+            let running = G_WQ_RUNNING.load(Ordering::SeqCst);
+            let mut want = reqcount.min(8);
+            if running + want > 32 {
+                want = 32 - running;
+            }
+            for _ in 0..want {
+                let region = crate::mem::ocerz_map_anywhere(0x20_0000, libc::PROT_READ | libc::PROT_WRITE);
+                if region == 0 {
+                    break;
+                }
+                G_WQ_RUNNING.fetch_add(1, Ordering::SeqCst);
+                let pth = region + 0x1f_0000;
+                st(pth, 8, pth ^ cookie);
+                st(pth + 0xe0, 8, pth);
+                let mut t: Cpu = core::ptr::read(cpu);
+                t.terminated = 0;
+                t.cpu_number = next_cpu_number();
+                t.rip = wqthread_start;
+                t.gpr[RSP as usize] = pth - 0x100;
+                t.gpr[RDI as usize] = pth;
+                t.gpr[RSI as usize] = 0;
+                t.gpr[RDX as usize] = region + WQ_GUARD_SIZE;
+                t.gpr[RCX as usize] = 0;
+                t.gpr[R8 as usize] = 0x40000
+                    | 0x20_0000
+                    | 0x4000
+                    | qos_index(prio)
+                    | if prio & PTHREAD_PRIORITY_OVERCOMMIT != 0 { WQ_FLAG_OVERCOMMIT } else { 0 }
+                    | if prio & PTHREAD_PRIORITY_COOPERATIVE != 0 { WQ_FLAG_COOPERATIVE } else { 0 };
+                t.gpr[R9 as usize] = 0;
+                t.gs_base = pth + 0xe0;
+                worker_signals_reset(&mut t);
+                if spawn_worker(vm, &raw const t) != 0 {
+                    G_WQ_RUNNING.fetch_sub(1, Ordering::SeqCst);
+                    break;
+                }
+            }
+            ret_ok(cpu, 0);
+            return crate::interp::STEP_OK as i32;
+        }
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// C `OCERZ_WQ_FLAG_BASE` (src/syscall.c:2639).
@@ -2556,21 +3635,24 @@ pub(super) const WQ_FLAG_EVENT_MANAGER: u64 = 0x100000u64;
 /// C `OCERZ_PTHREAD_PRIORITY_EVENT_MANAGER` (src/syscall.c:2646).
 pub(super) const PTHREAD_PRIORITY_EVENT_MANAGER: u64 = 0x02000000u64;
 
-// TODO(port): C macro OCERZ_PTHREAD_TSD_SLOT_QOS = ( ( pthread_key_t ) 4 ) (src/syscall.c:2647)
 
-/// Port of C `ocerz_hostwq_is_manager` (src/syscall.c:2649).
+/// Port of C `ocerz_hostwq_is_manager` (src/syscall.c:2649): whether this host workqueue thread is the event
+/// manager.
 pub(super) fn hostwq_is_manager() -> i32 {
-    todo!("port ocerz_hostwq_is_manager")
+    // SAFETY: pthread_getspecific(3) of libpthread's QoS slot.
+    let pri = unsafe { libc::pthread_getspecific(PTHREAD_TSD_SLOT_QOS) } as u64;
+    i32::from(pri & PTHREAD_PRIORITY_EVENT_MANAGER != 0)
 }
 
 /// C `OCERZ_EVFILT_WORKLOOP` (src/syscall.c:2655).
 pub(super) const EVFILT_WORKLOOP: i64 = -17i64;
 
-/// Port of C `ocerz_spawn_workloop_worker` (src/syscall.c:2657).
+/// Port of C `ocerz_spawn_workloop_worker` (src/syscall.c:2657): a worker for the workloop events of a
+/// changelist, without the host workqueue; -1 when there are none or it could not be started.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid; `changelist` mapped guest memory.
 pub(super) unsafe fn spawn_workloop_worker(
     vm: *mut Vm,
     cpu: *const Cpu,
@@ -2578,7 +3660,72 @@ pub(super) unsafe fn spawn_workloop_worker(
     changelist: u64,
     nchanges: i32,
 ) -> i32 {
-    todo!("port ocerz_spawn_workloop_worker")
+    use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
+    use crate::mem::{ld, ocerz_st as st};
+    let stride = kev_stride();
+    let nchanges = nchanges.min(16).max(0) as u64;
+    let is_wl = |i: u64| ld(changelist + i * stride + 8, 2) as i16 as i64 == EVFILT_WORKLOOP;
+    if !(0..nchanges).any(is_wl) {
+        return -1;
+    }
+    let cookie = ld(PTHREAD_COOKIE, 8);
+    let wqthread_start = G_WQTHREAD_START.load(Ordering::Acquire);
+    if wqthread_start == 0 {
+        return -1;
+    }
+    let region = crate::mem::ocerz_map_anywhere(0x20_0000, libc::PROT_READ | libc::PROT_WRITE);
+    if region == 0 {
+        return -1;
+    }
+    let pth = region + 0x1f_0000;
+    let evbuf = pth + 0x8000;
+    st(evbuf - 8, 8, workloop_id);
+    let mut nev = 0u64;
+    let mut prio = 0u64;
+    for i in 0..nchanges {
+        let src = changelist + i * stride;
+        if !is_wl(i) {
+            continue;
+        }
+        let dst = evbuf + nev * stride;
+        let mut off = 0;
+        while off < stride {
+            st(dst + off, 8, ld(src + off, 8));
+            off += 8;
+        }
+        let fl = ld(dst + 0x0a, 2) as u16 & !(0x0001 | 0x0004);
+        st(dst + 0x0a, 2, u64::from(fl));
+        if nev == 0 {
+            prio = ld(src + 0x0c, 4) as u32 as u64;
+        }
+        nev += 1;
+    }
+    G_WQ_RUNNING.fetch_add(1, Ordering::SeqCst);
+    st(pth, 8, pth ^ cookie);
+    st(pth + 0xe0, 8, pth);
+    // SAFETY: per the contract.
+    unsafe {
+        let mut t: Cpu = core::ptr::read(cpu);
+        t.terminated = 0;
+        t.cpu_number = next_cpu_number();
+        t.rip = wqthread_start;
+        t.gpr[..16].fill(0);
+        t.gpr[RSP as usize] = pth - 0x100;
+        t.gpr[RDI as usize] = pth;
+        t.gpr[RSI as usize] = 0;
+        t.gpr[RDX as usize] = region + WQ_GUARD_SIZE;
+        t.gpr[RCX as usize] = evbuf;
+        t.gpr[R8 as usize] = WQ_FLAG_BASE | WQ_FLAG_WORKLOOP | WQ_FLAG_KEVENT | qos_index(prio);
+        t.gpr[R9 as usize] = nev;
+        t.gs_base = pth + 0xe0;
+        t.wq_workloop_id = workloop_id;
+        worker_signals_reset(&mut t);
+        if spawn_worker(vm, &raw const t) != 0 {
+            G_WQ_RUNNING.fetch_sub(1, Ordering::SeqCst);
+            return -1;
+        }
+    }
+    0
 }
 
 /// C `static OcerzVM * g_hostwq_vm` (src/syscall.c:2744).
@@ -2603,34 +3750,68 @@ pub(super) static G_HOSTWQ_EXIT_ONCE: crate::util::RacyCell<libc::pthread_once_t
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `ocerz_hostwq_exit_key_init` (src/syscall.c:2754).
-pub(super) fn hostwq_exit_key_init() {
-    todo!("port ocerz_hostwq_exit_key_init")
+pub(super) extern "C" fn hostwq_exit_key_init() {
+    let mut k: libc::pthread_key_t = 0;
+    // SAFETY: pthread_key_create(3) with a destructor of this module.
+    unsafe { libc::pthread_key_create(&raw mut k, Some(hostwq_thread_exit)) };
+    G_HOSTWQ_EXIT_KEY.store(k as u64, Ordering::Relaxed);
 }
 
-/// Port of C `ocerz_hostwq_mark_region` (src/syscall.c:2759).
+/// Port of C `ocerz_hostwq_mark_region` (src/syscall.c:2759): the worker's guest region, freed when its host
+/// thread exits.
 pub(super) fn hostwq_mark_region(region: u64) {
-    todo!("port ocerz_hostwq_mark_region")
+    // SAFETY: pthread_once(3) and pthread_setspecific(3) on this module's key.
+    unsafe {
+        libc::pthread_once(G_HOSTWQ_EXIT_ONCE.get(), Some(hostwq_exit_key_init));
+        libc::pthread_setspecific(G_HOSTWQ_EXIT_KEY.load(Ordering::Relaxed) as libc::pthread_key_t, region as *const c_void);
+    }
 }
 
 /// Port of C `ocerz_no_stackbounds` (src/syscall.c:2765).
 pub(super) fn no_stackbounds() -> i32 {
-    todo!("port ocerz_no_stackbounds")
+    i32::from(env_set!(c"OCERZ_NO_STACKBOUNDS"))
 }
 
-/// Port of C `ocerz_shadow_scan` (src/syscall.c:2772).
+/// Port of C `ocerz_shadow_scan` (src/syscall.c:2772): OCERZ_MACHLEAK's report of host shadow addresses in a
+/// message handed to the guest.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `tag` must be a C string; `gaddr` mapped for `len` bytes.
 pub(super) unsafe fn shadow_scan(tag: *const c_char, id: u64, gaddr: u64, len: u64) {
-    todo!("port ocerz_shadow_scan")
+    let low = crate::mem::LOW_BASE.load(Ordering::Relaxed);
+    if !env_set!(c"OCERZ_MACHLEAK") || low == 0 || gaddr == 0 {
+        return;
+    }
+    let len = len.min(0x2000);
+    let mut hits = 0;
+    let mut off = 0u64;
+    while off + 8 <= len && hits < 8 {
+        let v = crate::mem::ld(gaddr + off, 8);
+        if v.wrapping_sub(low) < crate::mem::LOW_LIMIT {
+            diag!(
+                "ocerz: SHADOWLEAK[{}] {} id={} off={} addr={} val={} guest={}\n",
+                // SAFETY: getpid(2); per the contract.
+                unsafe { libc::getpid() },
+                unsafe { cs(tag) },
+                id,
+                Hx(off),
+                Hx(gaddr + off),
+                Hx(v),
+                Hx(v.wrapping_sub(low))
+            );
+            hits += 1;
+        }
+        off += 4;
+    }
 }
 
-/// Port of C `ocerz_release_received_ool` (src/syscall.c:2795).
+/// Port of C `ocerz_release_received_ool` (src/syscall.c:2795): an out-of-line region (or port array) the
+/// kernel gave the host for a message the guest got as a copy.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `descriptor` must point to the 16-byte descriptor; `address` and `bytes` describe what the kernel mapped.
 pub(super) unsafe fn release_received_ool(
     descriptor: *const c_void,
     type_: u8,
@@ -2638,30 +3819,179 @@ pub(super) unsafe fn release_received_ool(
     bytes: u64,
     keep_port_rights: i32,
 ) {
-    todo!("port ocerz_release_received_ool")
+    if address == 0 || bytes == 0 || env_set!(c"OCERZ_KEEP_RAW_OOL") {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        if type_ == MACH_MSG_OOL_PORTS_DESCRIPTOR && keep_port_rights == 0 {
+            // header (24) + body (4) + one OOL ports descriptor (16), as the C struct lays them out.
+            #[repr(C, packed(4))]
+            struct Msg {
+                bits: u32,
+                size: u32,
+                remote: u32,
+                local: u32,
+                voucher: u32,
+                id: i32,
+                dcount: u32,
+                desc: [u8; 16],
+            }
+            let mut m: Msg = core::mem::zeroed();
+            m.bits = 0x8000_0000;
+            m.size = size_of::<Msg>() as u32;
+            m.dcount = 1;
+            core::ptr::copy_nonoverlapping(descriptor.cast::<u8>(), m.desc.as_mut_ptr(), 16);
+            mach_msg_destroy((&raw mut m).cast());
+            return;
+        }
+        mach2::vm::mach_vm_deallocate(mach2::traps::mach_task_self(), address, bytes);
+    }
 }
 
-/// Port of C `ocerz_bridge_mach_msg` (src/syscall.c:2819).
+/// Port of C `ocerz_bridge_mach_msg` (src/syscall.c:2819): a message the host received copied into guest memory,
+/// with its out-of-line regions copied too; the guest buffer, or 0.
 pub(super) fn bridge_mach_msg(hbuf: u64, sz: u64) -> u64 {
-    todo!("port ocerz_bridge_mach_msg")
+    if hbuf == 0 || sz == 0 || sz > 0x10_0000 {
+        return 0;
+    }
+    let rd32 = |p: *const u8| -> u32 {
+        // SAFETY: inside the message buffers.
+        unsafe { p.cast::<u32>().read_unaligned() }
+    };
+    let mut total = sz;
+    if !env_set!(c"OCERZ_NO_AUXTAIL") {
+        let h = hbuf as usize as *const u8;
+        // SAFETY: the receive buffer holds the trailer words after the message, as C read them.
+        let (a0, a1) = unsafe { (rd32(h.add(sz as usize)), rd32(h.add(sz as usize + 4))) };
+        if (8..=0x4000).contains(&a0) && a0 & 7 == 0 && a1 == 0 {
+            total = sz + u64::from(a0);
+        }
+    }
+    let gbuf = crate::mem::ocerz_map_anywhere((total + 0x3fff) & !0x3fff, libc::PROT_READ | libc::PROT_WRITE);
+    if gbuf == 0 {
+        return 0;
+    }
+    // SAFETY: the new guest buffer holds `total` bytes; the host buffer as C read it.
+    unsafe {
+        let g = crate::mem::ocerz_g2h(gbuf).cast::<u8>();
+        core::ptr::copy_nonoverlapping(hbuf as usize as *const u8, g, total as usize);
+        let mm_log = env_set!(c"OCERZ_MACHMSG");
+        let (mut mm_ool, mut mm_oolfail, mut mm_unhandled) = (0, 0, 0);
+        let bits = rd32(g);
+        if bits & 0x8000_0000 != 0 {
+            let dcnt = rd32(g.add(0x18));
+            let mut off = 0x1cu64;
+            let mut d = 0;
+            while d < dcnt && off + 12 <= sz {
+                let ty = *g.add(off as usize + 11);
+                if ty == 0 {
+                    off += 12;
+                    d += 1;
+                    continue;
+                }
+                if ty == 4 {
+                    off += 16;
+                    d += 1;
+                    continue;
+                }
+                if ty == 1 || ty == 2 || ty == 3 {
+                    if off + 16 > sz {
+                        break;
+                    }
+                    let ool_addr = g.add(off as usize).cast::<u64>().read_unaligned();
+                    let ool_n = rd32(g.add(off as usize + 12));
+                    let bytes = if ty == 2 { u64::from(ool_n) * 4 } else { u64::from(ool_n) };
+                    if mm_log {
+                        diag!("ocerz: BRIDGE-OOL type={} ool_addr={} bytes={}\n", ty, Hx(ool_addr), Hx(bytes));
+                    }
+                    if ool_addr != 0 && bytes != 0 {
+                        let ogb = if bytes <= OOL_COPY_MAX {
+                            crate::mem::ocerz_map_anywhere((bytes + 0x3fff) & !0x3fff, libc::PROT_READ | libc::PROT_WRITE)
+                        } else {
+                            0
+                        };
+                        if ogb != 0 {
+                            core::ptr::copy_nonoverlapping(
+                                ool_addr as usize as *const u8,
+                                crate::mem::ocerz_g2h(ogb).cast::<u8>(),
+                                bytes as usize,
+                            );
+                            g.add(off as usize).cast::<u64>().write_unaligned(ogb);
+                            mm_ool += 1;
+                        } else {
+                            g.add(off as usize).cast::<u64>().write_unaligned(0);
+                            g.add(off as usize + 12).cast::<u32>().write_unaligned(0);
+                            mm_oolfail += 1;
+                        }
+                    }
+                    off += 16;
+                    d += 1;
+                    continue;
+                }
+                if mm_log {
+                    diag!(
+                        "ocerz: BRIDGE unknown desc type={} off={} dcnt={} (walk aborts; rest un-relocated)\n",
+                        ty,
+                        Hx(off),
+                        dcnt
+                    );
+                }
+                mm_unhandled = 1;
+                break;
+            }
+        }
+        if mm_log {
+            let msgh_size = rd32(g.add(4));
+            let msgh_id = rd32(g.add(0x14));
+            let dcnt2 = if bits & 0x8000_0000 != 0 { rd32(g.add(0x18)) } else { 0 };
+            diag!(
+                "ocerz: BRIDGE-MSG recv_sz={} msgh_size={} bits={} id={} dcnt={} ool={} oolfail={} unhandled={}{}\n",
+                Hx(sz),
+                Hx(u64::from(msgh_size)),
+                Hx(u64::from(bits)),
+                msgh_id,
+                dcnt2,
+                mm_ool,
+                mm_oolfail,
+                mm_unhandled,
+                if u64::from(msgh_size) > sz { " **MSGH_SIZE>RECV**" } else { "" }
+            );
+        }
+        shadow_scan(c"bridge".as_ptr(), crate::mem::ld(gbuf + 0x14, 4) as u32 as u64, gbuf, total);
+    }
+    gbuf
 }
 
 /// Port of C `ocerz_mach_err_interesting` (src/syscall.c:2906).
 pub(super) fn mach_err_interesting(r: u64) -> i32 {
-    todo!("port ocerz_mach_err_interesting")
+    if r & 0xffff_f000 == 0x1000_0000 {
+        return 1;
+    }
+    if r & 0xffff_f000 == 0x1000_4000 {
+        return i32::from(r != 0x1000_4003 && r != 0x1000_4004);
+    }
+    0
 }
 
 /// Port of C `ocerz_guest_ns_to_host_ticks` (src/syscall.c:2915).
 pub(super) fn guest_ns_to_host_ticks(ns: u64) -> u64 {
-    todo!("port ocerz_guest_ns_to_host_ticks")
+    let (numer, denom) = timebase();
+    if numer == denom || ns == 0 {
+        return ns;
+    }
+    (u128::from(ns) * u128::from(denom) / u128::from(numer)) as u64
 }
 
 /// Port of C `ocerz_host_ticks_to_guest_ns` (src/syscall.c:2932).
 pub(super) fn host_ticks_to_guest_ns(ticks: u64) -> u64 {
-    todo!("port ocerz_host_ticks_to_guest_ns")
+    let (numer, denom) = timebase();
+    if numer == denom || ticks == 0 {
+        return ticks;
+    }
+    (u128::from(ticks) * u128::from(numer) / u128::from(denom)) as u64
 }
 
-// TODO(port): C function-like macro `TC_POLICY_FLAVOR` at src/syscall.c:2960
 
 /// C `tc_policy_save` (syscall.c:2961).
 #[repr(C)]
@@ -2690,80 +4020,326 @@ impl Default for TcPolicySave {
 
 /// Port of C `tc_policy_xlate_off` (src/syscall.c:2963).
 pub(super) fn tc_policy_xlate_off() -> i32 {
-    todo!("port tc_policy_xlate_off")
+    i32::from(env_set!(c"OCERZ_NO_TC_XLATE"))
 }
 
-/// Port of C `tc_policy_send` (src/syscall.c:2970).
+/// Port of C `tc_policy_send` (src/syscall.c:2970): a thread_policy_set request's time-constraint values
+/// converted from nanoseconds to host ticks, the originals saved in `ts`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `ts` must be writable; `gmsg` null or a mapped guest message.
 pub(super) unsafe fn tc_policy_send(gmsg: u64, send_size: u32, ts: *mut TcPolicySave) {
-    todo!("port tc_policy_send")
+    use crate::mem::{ld, ocerz_st as st};
+    // SAFETY: per the contract.
+    let ts = unsafe { &mut *ts };
+    ts.n = 0;
+    if gmsg == 0 || tc_policy_xlate_off() != 0 || ld(gmsg + 0x14, 4) as u32 != 3617 || ld(gmsg, 4) as u32 & 0x8000_0000 != 0
+    {
+        return;
+    }
+    let msz = ld(gmsg + 4, 4) as u32;
+    let (flavor, cnt) = (ld(gmsg + 0x20, 4) as u32, ld(gmsg + 0x24, 4) as u32);
+    if msz < 0x28 + 12 || (send_size != 0 && send_size < msz) || !tc_policy_flavor(flavor) || !(3..=16).contains(&cnt) || 0x28 + cnt * 4 > msz {
+        return;
+    }
+    ts.msg = gmsg;
+    for i in 0..3u64 {
+        ts.orig[i as usize] = ld(gmsg + 0x28 + 4 * i, 4) as u32;
+        let t = guest_ns_to_host_ticks(u64::from(ts.orig[i as usize]));
+        st(gmsg + 0x28 + 4 * i, 4, t.min(u64::from(u32::MAX)));
+    }
+    ts.n = 3;
+    if env_set!(c"OCERZ_POLICYLOG") {
+        diag!(
+            "ocerz: TCPOLICY[{}] set flavor={} ns {}/{}/{} -> ticks {}/{}/{}\n",
+            // SAFETY: getpid(2).
+            unsafe { libc::getpid() },
+            flavor,
+            ts.orig[0],
+            ts.orig[1],
+            ts.orig[2],
+            ld(gmsg + 0x28, 4) as u32,
+            ld(gmsg + 0x2c, 4) as u32,
+            ld(gmsg + 0x30, 4) as u32
+        );
+    }
 }
 
-/// Port of C `tc_policy_send_done` (src/syscall.c:2995).
+/// Port of C `tc_policy_send_done` (src/syscall.c:2995): the request put back when its send failed.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `ts` must be valid.
 pub(super) unsafe fn tc_policy_send_done(ts: *const TcPolicySave, kr: u64) {
-    todo!("port tc_policy_send_done")
+    // SAFETY: per the contract.
+    let ts = unsafe { &*ts };
+    if ts.n == 0 || kr & 0xffff_f000 != 0x1000_0000 {
+        return;
+    }
+    for i in 0..3u64 {
+        crate::mem::ocerz_st(ts.msg + 0x28 + 4 * i, 4, u64::from(ts.orig[i as usize]));
+    }
 }
 
 /// Port of C `tc_policy_get_request` (src/syscall.c:3003).
 pub(super) fn tc_policy_get_request(gmsg: u64) -> i32 {
-    todo!("port tc_policy_get_request")
+    use crate::mem::ld;
+    i32::from(
+        gmsg != 0
+            && tc_policy_xlate_off() == 0
+            && ld(gmsg + 0x14, 4) as u32 == 3618
+            && ld(gmsg + 4, 4) as u32 >= 0x2c
+            && tc_policy_flavor(ld(gmsg + 0x20, 4) as u32),
+    )
 }
 
-/// Port of C `tc_policy_get_reply` (src/syscall.c:3010).
+/// Port of C `tc_policy_get_reply` (src/syscall.c:3010): a thread_policy_get reply's values back in nanoseconds.
 pub(super) fn tc_policy_get_reply(reply: u64, rcv_size: u32) {
-    todo!("port tc_policy_get_reply")
+    use crate::mem::{ld, ocerz_st as st};
+    if reply == 0 || ld(reply + 0x14, 4) as u32 != 3718 {
+        return;
+    }
+    let rsize = ld(reply + 4, 4) as u32;
+    if rcv_size != 0 && rsize > rcv_size {
+        return;
+    }
+    let cnt = ld(reply + 0x24, 4) as u32;
+    if rsize < 0x28 + 12 || ld(reply + 0x20, 4) != 0 || !(3..=16).contains(&cnt) || 0x28 + cnt * 4 > rsize {
+        return;
+    }
+    for i in 0..3u64 {
+        let ns = host_ticks_to_guest_ns(ld(reply + 0x28 + 4 * i, 4) as u32 as u64);
+        st(reply + 0x28 + 4 * i, 4, ns.min(u64::from(u32::MAX)));
+    }
 }
 
-/// Port of C `tod_block_ns` (src/syscall.c:3042).
+/// Port of C `tod_block_ns` (src/syscall.c:3042): the time a commpage time-of-day block gives for `tick`, or 0.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `q` must point to the block's five words.
 pub(super) unsafe fn tod_block_ns(q: *const u64, tick: u64) -> u64 {
-    todo!("port tod_block_ns")
+    // SAFETY: per the contract; the words are read as C read them.
+    let (t0, q1, q2, q3) = unsafe { (*q, *q.add(1), *q.add(2), *q.add(3)) };
+    if t0 == 0 || tick < t0 {
+        return 0;
+    }
+    let f = u128::from(q2) + u128::from(q3) * u128::from(tick - t0);
+    let sec = q1.wrapping_add((f >> 64) as u64);
+    sec.wrapping_mul(1_000_000_000).wrapping_add(((u128::from(f as u64) * 1_000_000_000) >> 64) as u64)
 }
 
-/// Port of C `commpage_timeofday_refresh` (src/syscall.c:3052).
+/// Port of C `commpage_timeofday_refresh` (src/syscall.c:3052): refills the commpage's time-of-day block (see
+/// the note above `tod_block_ns`); the time it holds, or 0 when another thread is refilling it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `tick_out` must be writable.
 pub(super) unsafe fn commpage_timeofday_refresh(tick_out: *mut u64) -> u64 {
-    todo!("port commpage_timeofday_refresh")
+    let nominal = ((1u128 << 64) / 1_000_000_000) as u64;
+    let cp = crate::mem::COMMPAGE.load(Ordering::Relaxed);
+    if cp.is_null() || env_set!(c"OCERZ_NO_COMMPAGE_TOD") || TOD_BUSY.swap(true, Ordering::Acquire) {
+        return 0;
+    }
+    let (mut t1, mut t2, mut real) = (0u64, 0u64, 0u64);
+    for _ in 0..8 {
+        // SAFETY: clock reads.
+        unsafe {
+            t1 = mach_absolute_time();
+            real = crate::util::clock_gettime_nsec_np(libc::CLOCK_REALTIME);
+            t2 = mach_absolute_time();
+        }
+        if host_ticks_to_guest_ns(t2 - t1) <= 1000 {
+            break;
+        }
+    }
+    let tick = host_ticks_to_guest_ns(t1 + (t2 - t1) / 2);
+    let (prev_tick, prev_real, scale) =
+        (TOD_PREV_TICK.load(Ordering::Relaxed), TOD_PREV_REAL.load(Ordering::Relaxed), TOD_SCALE.load(Ordering::Relaxed));
+    let mut new_scale = scale;
+    if scale == 0 || prev_tick == 0 || real < prev_real || tick < prev_tick {
+        new_scale = nominal;
+        TOD_PREV_TICK.store(tick, Ordering::Relaxed);
+        TOD_PREV_REAL.store(real, Ordering::Relaxed);
+    } else if tick - prev_tick >= 200_000_000 {
+        let sc = (u128::from(real - prev_real) << 64) / (u128::from(tick - prev_tick) * 1_000_000_000);
+        let lo = u128::from(nominal - nominal / 2000);
+        let hi = u128::from(nominal + nominal / 2000);
+        new_scale = if sc > lo && sc < hi { sc as u64 } else { nominal };
+        TOD_PREV_TICK.store(tick, Ordering::Relaxed);
+        TOD_PREV_REAL.store(real, Ordering::Relaxed);
+    }
+    TOD_SCALE.store(new_scale, Ordering::Relaxed);
+    // SAFETY: the commpage's time-of-day block, written by one refresher at a time (TOD_BUSY).
+    unsafe {
+        let q = cp.add(0xd0).cast::<u64>();
+        let mut now = real;
+        let old = tod_block_ns(q, tick);
+        if old > now && old - now < 1_000_000 {
+            now = old;
+        }
+        let w = |i: usize| AtomicU64::from_ptr(q.add(i));
+        w(0).store(0, Ordering::Release);
+        w(1).store(now / 1_000_000_000, Ordering::Relaxed);
+        w(2).store(((u128::from(now % 1_000_000_000) << 64) / 1_000_000_000) as u64, Ordering::Relaxed);
+        w(3).store(new_scale, Ordering::Relaxed);
+        w(4).store(1_000_000_000, Ordering::Relaxed);
+        w(0).store(tick, Ordering::Release);
+        TOD_BUSY.store(false, Ordering::Release);
+        *tick_out = tick;
+        now
+    }
 }
 
 /// Port of C `sys_gettimeofday` (src/syscall.c:3093).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_gettimeofday(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_gettimeofday")
+/// `cpu` valid.
+pub(super) unsafe fn sys_gettimeofday(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
+    use crate::mem::{ld, ocerz_st as st};
+    let mut fa = *a;
+    for f in fa.iter_mut().take(3) {
+        if *f != 0 {
+            // SAFETY: address arithmetic.
+            *f = unsafe { crate::mem::ocerz_g2h(*f) } as u64;
+        }
+    }
+    let (mut ret2, mut err) = (0u64, 0i32);
+    // SAFETY: per the contract.
+    unsafe {
+        let r = crate::sys_raw::host_syscall(116, &fa, &raw mut ret2, &raw mut err);
+        if err != 0 {
+            ret_err(cpu, r);
+            return crate::interp::STEP_OK as i32;
+        }
+        let mut tick = 0;
+        let now = commpage_timeofday_refresh(&raw mut tick);
+        if now != 0 {
+            if a[0] != 0 {
+                st(a[0], 8, now / 1_000_000_000);
+                st(a[0] + 8, 4, (now % 1_000_000_000) / 1000);
+            }
+            if a[2] != 0 {
+                st(a[2], 8, tick);
+            }
+        } else if a[2] != 0 {
+            st(a[2], 8, host_ticks_to_guest_ns(ld(a[2], 8)));
+        }
+        ret_ok(cpu, r);
+    }
+    crate::interp::STEP_OK as i32
 }
 
-/// Port of C `ocerz_kev_timer_to_host` (src/syscall.c:3123).
+/// Port of C `ocerz_kev_timer_to_host` (src/syscall.c:3123): EVFILT_TIMER events in mach time units converted
+/// from the guest's nanoseconds to host ticks.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `hev` must hold `nev` events of `kev_stride()` bytes.
 pub(super) unsafe fn kev_timer_to_host(hev: *mut c_void, nev: i32) {
-    todo!("port ocerz_kev_timer_to_host")
+    if hev.is_null() || nev <= 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for i in 0..nev as usize {
+            let e = hev.cast::<u8>().add(i * kev_stride() as usize);
+            if i64::from(e.add(0x08).cast::<i16>().read_unaligned()) != EVFILT_TIMER {
+                continue;
+            }
+            let fflags = u64::from(e.add(0x18).cast::<u32>().read_unaligned());
+            if fflags & NOTE_MACHTIME == 0 {
+                continue;
+            }
+            let p = e.add(0x20).cast::<u64>();
+            p.write_unaligned(guest_ns_to_host_ticks(p.read_unaligned()));
+            if fflags & NOTE_LEEWAY != 0 {
+                let p = e.add(0x30).cast::<u64>();
+                p.write_unaligned(guest_ns_to_host_ticks(p.read_unaligned()));
+            }
+        }
+    }
 }
 
-/// Port of C `ocerz_log_mach_send_err` (src/syscall.c:3149).
+/// Port of C `ocerz_log_mach_send_err` (src/syscall.c:3149): OCERZ_MACHMSG's report of a failed send.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` must hold 6 arguments, `cpu` be valid; `gmsg` mapped guest memory.
 pub(super) unsafe fn log_mach_send_err(trap: i32, kr: u64, a: *const u64, gmsg: u64, cpu: *const Cpu) {
-    todo!("port ocerz_log_mach_send_err")
+    use crate::mem::ld;
+    if !env_set!(c"OCERZ_MACHMSG") {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let a = core::slice::from_raw_parts(a, 6);
+        let rbits = a[2] as u32;
+        let rsize = (a[2] >> 32) as u32;
+        let rdcnt = a[5] as u32;
+        let complex = if trap == 47 { rbits & 0x8000_0000 != 0 } else { ld(gmsg, 4) as u32 & 0x8000_0000 != 0 };
+        let mut dc = if complex { if trap == 47 { rdcnt } else { ld(gmsg + 0x18, 4) as u32 } } else { 0 };
+        let mut s = format!(
+            "ocerz: MACH-SEND-ERR(t{})[{}] kr={} opt={} REG{{bits={} size={} ports={} dcnt={}}} BUF{{bits={} size={}}} complex={}",
+            trap,
+            libc::getpid(),
+            Hx(kr),
+            Hx(a[1]),
+            Hx(u64::from(rbits)),
+            Hx(u64::from(rsize)),
+            Hx(a[3]),
+            rdcnt,
+            Hx(ld(gmsg, 4) as u32 as u64),
+            Hx(ld(gmsg + 4, 4) as u32 as u64),
+            i32::from(complex)
+        );
+        dc = dc.min(8);
+        for di in 0..u64::from(dc) {
+            let doff = gmsg + 0x1c + di * 16;
+            let da = ld(doff, 8);
+            let dt = ld(doff + 11, 1) as u8;
+            s.push_str(&format!(
+                " d{}{{addr={} type={} committed={} low={}}}",
+                di,
+                Hx(da),
+                dt,
+                crate::mem::ocerz_addr_committed(da),
+                i32::from(da < crate::mem::LOW_LIMIT)
+            ));
+        }
+        s.push_str(" buf:");
+        let mut k = 0;
+        while k < 0x30 {
+            s.push_str(&format!(" {:016x}", ld(gmsg + k, 8)));
+            k += 8;
+        }
+        let dest = if trap == 47 { a[3] as u32 } else { ld(gmsg + 8, 4) as u32 };
+        let mut pt: u32 = 0;
+        let pkr = crate::machx::mach_port_type(mach2::traps::mach_task_self(), dest, &raw mut pt);
+        let c = &*cpu;
+        s.push_str(&format!(
+            " dest={} type_kr={} type={} rip={} ret0={} bt:",
+            Hx(u64::from(dest)),
+            pkr,
+            Hx(u64::from(pt)),
+            Hx(c.rip),
+            Hx(ld(c.gpr[crate::cpu::RSP as usize], 8))
+        ));
+        let mut fp = c.gpr[crate::cpu::RBP as usize];
+        let mut d = 0;
+        while d < 6 && fp > 0x1000 {
+            s.push_str(&format!(" {}", Hx(ld(fp + 8, 8))));
+            let nf = ld(fp, 8);
+            if nf <= fp {
+                break;
+            }
+            fp = nf;
+            d += 1;
+        }
+        diag!("{}\n", s);
+    }
 }
 
 /// C `ocerz_ool_save` (syscall.c:3196).
@@ -2789,7 +4365,6 @@ impl Default for OcerzOolSave {
     }
 }
 
-// TODO(port): initializer at src/syscall.c:3198
 /// C `static int g_sendxlate_off` (src/syscall.c:3198).
 pub(super) static G_SENDXLATE_OFF: AtomicI32 = AtomicI32::new(0);
 
@@ -2827,81 +4402,439 @@ impl Default for GVmmapPadT {
 }
 
 thread_local! {
-    /// C `static __thread struct (unnamed struct at /Users/maitr/AArchX/src/syscall.c:3200:17) g_vmmap_pad` (src/syscall.c:3205).
-    pub(super) static G_VMMAP_PAD: core::cell::RefCell<GVmmapPadT> = const { core::cell::RefCell::new(unsafe { core::mem::zeroed() }) };
+    /// C `static __thread struct {...} g_vmmap_pad` (src/syscall.c:3200).
+    pub(super) static G_VMMAP_PAD: core::cell::Cell<GVmmapPadT> =
+        // SAFETY: all-zero bytes are a valid `GVmmapPadT`, as for the C thread-local.
+        const { core::cell::Cell::new(unsafe { core::mem::zeroed() }) };
 }
 
-/// Port of C `vmmap_pad_take` (src/syscall.c:3207).
+/// Port of C `vmmap_pad_take` (src/syscall.c:3207): a malloc'd copy of guest bytes `lo..lo+n`, or null when any
+/// of it is unreadable.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Reads guest memory it has checked.
 pub(super) unsafe fn vmmap_pad_take(lo: u64, n: u64) -> *mut u8 {
-    todo!("port vmmap_pad_take")
+    use crate::mem::GUEST_PAGE_SIZE as PS;
+    if n == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: malloc(3); the copies are of pages checked readable.
+    unsafe {
+        let b: *mut u8 = libc::malloc(n as usize).cast();
+        if b.is_null() {
+            return b;
+        }
+        let mut i = 0;
+        while i < n {
+            let a = lo + i;
+            let c = (PS - (a & (PS - 1))).min(n - i);
+            if crate::mem::addr_readable(a) == 0
+                && !(crate::cache::ocerz_cache_region(a as usize) != 0
+                    && crate::cache::ocerz_cache_region((a + c - 1) as usize) != 0)
+            {
+                libc::free(b.cast());
+                return core::ptr::null_mut();
+            }
+            core::ptr::copy_nonoverlapping(crate::mem::ocerz_g2h(a).cast::<u8>(), b.add(i as usize), c as usize);
+            i += c;
+        }
+        core::sync::atomic::fence(Ordering::Acquire);
+        b
+    }
 }
 
-/// Port of C `vmmap_pad_save` (src/syscall.c:3231).
+/// Port of C `vmmap_pad_save` (src/syscall.c:3231): for a vm_map request at a fixed address that is not on a
+/// host page boundary, the guest bytes the host mapping will cover beyond the request, kept to put back.
 pub(super) fn vmmap_pad_save(gmsg: u64, send_size: u32) {
-    todo!("port vmmap_pad_save")
+    use crate::mem::{HOST_PAGE_SIZE as HP, ld};
+    let mut p = G_VMMAP_PAD.get();
+    p.armed = 0;
+    G_VMMAP_PAD.set(p);
+    if send_size != 0 && send_size < 0x4c {
+        return;
+    }
+    let flags = ld(gmsg + 0x48, 4) as u32;
+    if flags & 0x1 != 0 || flags & 0x4000 == 0 {
+        return;
+    }
+    let (addr, size) = (ld(gmsg + 0x30, 8), ld(gmsg + 0x38, 8));
+    if addr == 0 || size == 0 || size > 1 << 30 {
+        return;
+    }
+    let lo = addr & !(HP - 1);
+    let hi = (addr + size + HP - 1) & !(HP - 1);
+    if lo == addr && hi == addr + size {
+        return;
+    }
+    p.head_lo = lo;
+    p.head_n = addr - lo;
+    p.tail_lo = addr + size;
+    p.tail_n = hi - (addr + size);
+    // SAFETY: checked reads of guest memory.
+    unsafe {
+        p.head = vmmap_pad_take(p.head_lo, p.head_n);
+        p.tail = vmmap_pad_take(p.tail_lo, p.tail_n);
+    }
+    p.armed = i32::from(!p.head.is_null() || !p.tail.is_null());
+    G_VMMAP_PAD.set(p);
+    if p.armed != 0 && env_set!(c"OCERZ_VMMAPLOG") {
+        diag!(
+            "ocerz: VMMAP-PAD save addr={} size={} head={}+{} tail={}+{}\n",
+            Hx(addr),
+            Hx(size),
+            Hx(p.head_lo),
+            Hx(p.head_n),
+            Hx(p.tail_lo),
+            Hx(p.tail_n)
+        );
+    }
 }
 
 /// Port of C `vmmap_pad_restore` (src/syscall.c:3262).
 pub(super) fn vmmap_pad_restore() {
-    todo!("port vmmap_pad_restore")
+    let mut p = G_VMMAP_PAD.get();
+    if p.armed == 0 {
+        return;
+    }
+    p.armed = 0;
+    // SAFETY: the copies vmmap_pad_save made, of the lengths it recorded.
+    unsafe {
+        if !p.head.is_null() {
+            for i in 0..p.head_n {
+                crate::mem::ocerz_st(p.head_lo + i, 1, u64::from(*p.head.add(i as usize)));
+            }
+            libc::free(p.head.cast());
+            p.head = core::ptr::null_mut();
+        }
+        if !p.tail.is_null() {
+            for i in 0..p.tail_n {
+                crate::mem::ocerz_st(p.tail_lo + i, 1, u64::from(*p.tail.add(i as usize)));
+            }
+            libc::free(p.tail.cast());
+            p.tail = core::ptr::null_mut();
+        }
+    }
+    G_VMMAP_PAD.set(p);
 }
 
-/// Port of C `peer_g2h` (src/syscall.c:3281).
+/// Port of C `peer_g2h` (src/syscall.c:3281): a guest address as the host address it has in another ocerz
+/// process laid out by this one's OCERZ_LOWBASE and OCERZ_TOPBASE.
 pub(super) fn peer_g2h(ga: u64) -> u64 {
-    todo!("port peer_g2h")
+    static BASES: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+    let (low, top) = *BASES.get_or_init(|| {
+        // SAFETY: strtoull(3) of NUL-terminated strings.
+        let p = |n: &core::ffi::CStr| getenv(n).map_or(0, |v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) });
+        (p(c"OCERZ_LOWBASE"), p(c"OCERZ_TOPBASE"))
+    });
+    if low != 0 && ga < crate::mem::LOW_LIMIT {
+        return ga + low;
+    }
+    if top != 0 && ga.wrapping_sub(crate::mem::TOP_LO) < crate::mem::TOP_HI - crate::mem::TOP_LO {
+        return ga - crate::mem::TOP_LO + top;
+    }
+    ga
 }
 
-/// Port of C `xlate_task_vm_request` (src/syscall.c:3298).
+/// Port of C `xlate_task_vm_request` (src/syscall.c:3298): the address of a mach_vm_read/write/copy request
+/// on a task port made a host address.
 pub(super) fn xlate_task_vm_request(gmsg: u64, send_size: u32, msg_id: u32) {
-    todo!("port xlate_task_vm_request")
+    use crate::mem::{ld, ocerz_st as st};
+    if env_set!(c"OCERZ_NO_PEER_VM") {
+        return;
+    }
+    let aoff = if msg_id == 4806 { 0x34 } else { 0x20 };
+    let need = match msg_id {
+        4806 => 0x40,
+        4808 => 0x38,
+        _ => 0x30,
+    };
+    if send_size != 0 && send_size < need {
+        return;
+    }
+    // SAFETY: mach_task_self(3).
+    let self_ = ld(gmsg + 8, 4) as u32 == unsafe { mach2::traps::mach_task_self() };
+    let ga = ld(gmsg + aoff, 8);
+    let ha = if self_ { g2h_u64(ga) } else { peer_g2h(ga) };
+    if ha != ga {
+        st(gmsg + aoff, 8, ha);
+    }
+    if msg_id == 4808 {
+        let local = ld(gmsg + 0x30, 8);
+        let hl = g2h_u64(local);
+        if hl != local {
+            st(gmsg + 0x30, 8, hl);
+        }
+    }
 }
 
-/// Port of C `xlate_gpu_nocopy_buffer` (src/syscall.c:3322).
+/// Port of C `xlate_gpu_nocopy_buffer` (src/syscall.c:3322): the buffer of an IOGPU no-copy resource request made
+/// a host address; the number of saved words.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `saved` must hold two entries.
 pub(super) unsafe fn xlate_gpu_nocopy_buffer(gmsg: u64, send_size: u32, saved: *mut OcerzOolSave) -> i32 {
-    todo!("port xlate_gpu_nocopy_buffer")
+    use crate::mem::{LOW_LIMIT, addr_readable, ld, ocerz_st as st};
+    if env_set!(c"OCERZ_NO_GPU_NOCOPY_XLATE") {
+        return 0;
+    }
+    if ld(gmsg + 0x20, 4) as u32 != 9 || ld(gmsg + 0x24, 4) as u32 != 0 {
+        return 0;
+    }
+    let ib = gmsg + 0x2c;
+    if ld(gmsg + 0x28, 4) as u32 != 104 || (send_size != 0 && 0x2c + 104 > send_size) {
+        return 0;
+    }
+    let (a0, a1, len) = (ld(ib + 0x38, 8), ld(ib + 0x40, 8), ld(ib + 0x48, 8));
+    if a0 == 0 || a0 != a1 || a0 >= LOW_LIMIT || len == 0 || len > LOW_LIMIT - a0 {
+        return 0;
+    }
+    let ha = g2h_u64(a0);
+    if ha == a0 || addr_readable(a0) == 0 || addr_readable(a0 + len - 1) == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for k in 0..2 {
+            let s = &mut *saved.add(k);
+            s.off = 0x2c + 0x38 + 8 * k as u64;
+            s.orig = a0;
+            st(gmsg + s.off, 8, ha);
+        }
+    }
+    if env_set!(c"OCERZ_MIGTRACE") {
+        // SAFETY: getpid(2).
+        diag!("ocerz: GPU-NOCOPY[{}] buffer {}+{} -> host {}\n", unsafe { libc::getpid() }, Hx(a0), Hx(len), Hx(ha));
+    }
+    2
 }
 
-/// Port of C `ocerz_send_xlate_descriptors` (src/syscall.c:3351).
+/// Port of C `ocerz_send_xlate_descriptors` (src/syscall.c:3351): the guest addresses a message carries for the
+/// kernel (out-of-line descriptors and the in-line addresses of the MIG requests that take them) made host
+/// addresses, each change saved to undo after the send; the number saved.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn send_xlate_descriptors(
-    gmsg: u64,
-    send_size: u32,
-    saved: *mut OcerzOolSave,
-    max_saved: i32,
-) -> i32 {
-    todo!("port ocerz_send_xlate_descriptors")
+/// `saved` must hold `max_saved` entries; `gmsg` null or a mapped guest message.
+#[allow(clippy::too_many_lines)]
+pub(super) unsafe fn send_xlate_descriptors(gmsg: u64, send_size: u32, saved: *mut OcerzOolSave, max_saved: i32) -> i32 {
+    use crate::mem::{LOW_LIMIT, TOP_LO, ld, ocerz_st as st};
+    if env_set!(c"OCERZ_NO_SENDXLATE") || gmsg == 0 {
+        return 0;
+    }
+    let low = crate::mem::LOW_BASE.load(Ordering::Relaxed);
+    let bits = ld(gmsg, 4) as u32;
+    let msg_id = ld(gmsg + 0x14, 4) as u32;
+    let mut n = 0i32;
+    // SAFETY: per the contract.
+    let mut save = |n: &mut i32, off: u64, orig: u64, ha: u64| unsafe {
+        let s = &mut *saved.add(*n as usize);
+        s.off = off;
+        s.orig = orig;
+        *n += 1;
+        st(gmsg + off, 8, ha);
+    };
+    let fits = |msz: u32| send_size == 0 || msz <= send_size;
+    if (msg_id == 2888 || msg_id == 2889) && n < max_saved {
+        let msz = ld(gmsg + 4, 4) as u32;
+        if msz >= 0x30 && fits(msz) {
+            let poff = u64::from(msz) - 0x10;
+            let ga = ld(gmsg + poff, 8);
+            if ga != 0 {
+                let ha = g2h_u64(ga);
+                if ha != ga {
+                    save(&mut n, poff, ga, ha);
+                }
+            }
+        }
+    }
+    if (msg_id == 2865 || msg_id == 2866) && n + 2 <= max_saved {
+        let msz = ld(gmsg + 4, 4) as u32;
+        if msz >= 0x28 + 0x28 && fits(msz) {
+            for off in [u64::from(msz) - 0x28, u64::from(msz) - 0x10] {
+                let ga = ld(gmsg + off, 8);
+                if ga == 0 {
+                    continue;
+                }
+                let ha = g2h_u64(ga);
+                if ha != ga {
+                    save(&mut n, off, ga, ha);
+                }
+            }
+        }
+    }
+    if msg_id == 2865 && low != 0 && bits & 0x8000_0000 == 0 && n + 2 <= max_saved {
+        // SAFETY: two free entries remain.
+        n += unsafe { xlate_gpu_nocopy_buffer(gmsg, send_size, saved.add(n as usize)) };
+    }
+    if matches!(msg_id, 4802 | 4804 | 4806 | 4808 | 4809) {
+        xlate_task_vm_request(gmsg, send_size, msg_id);
+    }
+    if msg_id == 4811 {
+        if (send_size == 0 || send_size >= 0x4c) && env_set!(c"OCERZ_VMMAPLOG") {
+            diag!(
+                "ocerz: VMMAP-REQ addr={} size={} mask={} flags={}\n",
+                Hx(ld(gmsg + 0x30, 8)),
+                Hx(ld(gmsg + 0x38, 8)),
+                Hx(ld(gmsg + 0x40, 8)),
+                Hx(ld(gmsg + 0x48, 4))
+            );
+        }
+        vmmap_pad_save(gmsg, send_size);
+    }
+    if msg_id == 4811
+        && low != 0
+        && bits & 0x8000_0000 != 0
+        && (send_size == 0 || send_size >= 0x4c)
+        && !env_set!(c"OCERZ_NO_VMMAP_STEER")
+    {
+        let flags = ld(gmsg + 0x48, 4) as u32;
+        let size = ld(gmsg + 0x38, 8);
+        let mask = ld(gmsg + 0x40, 8);
+        if flags & 0x1 != 0 && size != 0 && size < 1 << 32 && mask < 1 << 30 {
+            let align = if mask != 0 { mask + 1 } else { 0x4000 }.max(0x4000);
+            let rsz = (size + 0x3fff) & !0x3fff;
+            let g = crate::mem::map_anywhere_aligned(rsz, libc::PROT_READ | libc::PROT_WRITE, align);
+            if g != 0 && g >= LOW_LIMIT && g < TOP_LO && g2h_u64(g) == g {
+                st(gmsg + 0x30, 8, g);
+                st(gmsg + 0x48, 4, u64::from((flags & !0x1) | 0x4000));
+                if env_set!(c"OCERZ_MIGTRACE") {
+                    diag!(
+                        "ocerz: VMMAP-STEER[{}] size={} mask={} -> guest identity {}\n",
+                        // SAFETY: getpid(2).
+                        unsafe { libc::getpid() },
+                        Hx(size),
+                        Hx(mask),
+                        Hx(g)
+                    );
+                }
+            }
+        }
+    }
+    if (msg_id == 4815 || msg_id == 4816) && (send_size == 0 || send_size >= 0x28) && n < max_saved {
+        let ga = ld(gmsg + 0x20, 8);
+        let ha = if low != 0 { low } else { g2h_u64(ga) };
+        if ha != ga {
+            save(&mut n, 0x20, ga, ha);
+        }
+    }
+    if bits & 0x8000_0000 == 0 {
+        return n;
+    }
+    let dcnt = ld(gmsg + 0x18, 4) as u32;
+    if dcnt == 0 || dcnt > 4096 {
+        return n;
+    }
+    let mut off = 0x1cu64;
+    for _ in 0..dcnt {
+        if send_size != 0 && off + 12 > u64::from(send_size) {
+            break;
+        }
+        let ty = ld(gmsg + off + 11, 1) as u8;
+        if ty == 0 {
+            off += 12;
+            continue;
+        }
+        if ty == 1 || ty == 2 || ty == 3 {
+            if send_size != 0 && off + 16 > u64::from(send_size) {
+                break;
+            }
+            let ga = ld(gmsg + off, 8);
+            if ga != 0 {
+                let ha = g2h_u64(ga);
+                if ha != ga && n < max_saved {
+                    save(&mut n, off, ga, ha);
+                }
+            }
+            off += 16;
+            continue;
+        }
+        if ty == 4 {
+            off += 16;
+            continue;
+        }
+        break;
+    }
+    n
 }
 
 /// Port of C `ocerz_send_restore_descriptors` (src/syscall.c:3473).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `saved` must hold `n` entries.
 pub(super) unsafe fn send_restore_descriptors(gmsg: u64, saved: *const OcerzOolSave, n: i32) {
-    todo!("port ocerz_send_restore_descriptors")
+    // SAFETY: per the contract.
+    let saved = unsafe { core::slice::from_raw_parts(saved, n.max(0) as usize) };
+    for s in saved {
+        if crate::mem::ld(gmsg + s.off, 8) == g2h_u64(s.orig) {
+            crate::mem::ocerz_st(gmsg + s.off, 8, s.orig);
+        }
+    }
 }
 
-/// Port of C `ocerz_reply_xlate_vm_region` (src/syscall.c:3482).
+/// Port of C `ocerz_reply_xlate_vm_region` (src/syscall.c:3482): a mach_vm_region reply answered for the guest's
+/// own view of its memory (for a request on its own task), or its host address made a guest one.
 pub(super) fn reply_xlate_vm_region(reply_buf: u64, recv_size: u32, req_addr: u64) {
-    todo!("port ocerz_reply_xlate_vm_region")
+    use crate::mem::{ld, ocerz_st as st};
+    if reply_buf == 0 {
+        return;
+    }
+    let bits = ld(reply_buf, 4) as u32;
+    let mut size = ld(reply_buf + 4, 4) as u32;
+    if recv_size != 0 && size > recv_size {
+        size = recv_size;
+    }
+    let reply_id = ld(reply_buf + 0x14, 4) as u32;
+    let address_off = match reply_id {
+        4915 => {
+            if bits & 0x8000_0000 != 0 || size < 0x2c || ld(reply_buf + 0x20, 4) as u32 as u64 != MACH_KERN_SUCCESS {
+                return;
+            }
+            0x24
+        }
+        4916 => {
+            if bits & 0x8000_0000 == 0 || size < 0x38 {
+                return;
+            }
+            0x30
+        }
+        _ => return,
+    };
+    if req_addr != u64::MAX {
+        let (mut ga, mut gsz, mut prot, mut maxprot) = (req_addr, 0u64, 0u32, 0u32);
+        // SAFETY: out pointers to locals.
+        unsafe { crate::mem::guest_vm_region(&raw mut ga, &raw mut gsz, &raw mut prot, &raw mut maxprot) };
+        if !(crate::mem::LOW_BASE.load(Ordering::Relaxed) == 0 && prot == 0 && maxprot == 0) {
+            st(reply_buf + address_off, 8, ga);
+            st(reply_buf + address_off + 8, 8, gsz);
+            if reply_id == 4915 && size >= 0x44 {
+                st(reply_buf + 0x34, 4, 0);
+                st(reply_buf + 0x3c, 4, u64::from(prot));
+                st(reply_buf + 0x40, 4, u64::from(maxprot));
+            } else if reply_id == 4916 && size >= 0x4c {
+                st(reply_buf + 0x44, 4, u64::from(prot));
+                st(reply_buf + 0x48, 4, u64::from(maxprot));
+            }
+            return;
+        }
+    }
+    let haddr = ld(reply_buf + address_off, 8);
+    // SAFETY: address arithmetic.
+    unsafe {
+        if crate::mem::host_in_guest_space(haddr as usize as *const c_void) != 0 {
+            st(reply_buf + address_off, 8, crate::mem::h2g(haddr as usize as *const c_void));
+        }
+    }
 }
 
-/// Port of C `ocerz_send_xlate_vector` (src/syscall.c:3532).
+/// Port of C `ocerz_send_xlate_vector` (src/syscall.c:3532): the guest addresses of a mach_msg2 vector made host
+/// addresses (and the first segment's message translated as a whole), saved to undo.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `saved` must hold `max_saved` entries.
 pub(super) unsafe fn send_xlate_vector(
     gvec: u64,
     count: u32,
@@ -2910,164 +4843,1021 @@ pub(super) unsafe fn send_xlate_vector(
     saved: *mut OcerzOolSave,
     max_saved: i32,
 ) -> i32 {
-    todo!("port ocerz_send_xlate_vector")
+    use crate::mem::{ld, ocerz_st as st};
+    if env_set!(c"OCERZ_NO_SENDXLATE") || gvec == 0 || count == 0 || count > 64 {
+        return 0;
+    }
+    let vlog = env_set!(c"OCERZ_MACHMSG");
+    let seg0 = ld(gvec, 8);
+    let seg0_size = ld(gvec + 0x10, 4) as u32;
+    let mut n = 0i32;
+    // SAFETY: per the contract.
+    unsafe {
+        for i in 0..u64::from(count) {
+            let e = gvec + i * 24;
+            if vlog && i < 4 {
+                diag!(
+                    "ocerz: VEC[{}] data={} rcv_addr={} ssize={} rsize={}\n",
+                    i,
+                    Hx(ld(e, 8)),
+                    Hx(ld(e + 8, 8)),
+                    Hx(ld(e + 0x10, 4)),
+                    Hx(ld(e + 0x14, 4))
+                );
+            }
+            for f in [0u64, 8] {
+                let rcv_addr = ld(e + 8, 8);
+                if if f == 0 { sending == 0 && !(receiving != 0 && rcv_addr == 0) } else { receiving == 0 } {
+                    continue;
+                }
+                let ga = ld(e + f, 8);
+                if ga == 0 {
+                    continue;
+                }
+                let ha = g2h_u64(ga);
+                if ha != ga && n < max_saved {
+                    let s = &mut *saved.add(n as usize);
+                    s.off = e + f - gvec;
+                    s.orig = ga;
+                    n += 1;
+                    st(e + f, 8, ha);
+                }
+            }
+        }
+        if sending != 0 && seg0 != 0 && crate::mem::ocerz_addr_committed(seg0) == 1 {
+            let mut segsv = [OcerzOolSave::default(); 32];
+            let segn = send_xlate_descriptors(seg0, seg0_size, segsv.as_mut_ptr(), 32);
+            for sv in &segsv[..segn as usize] {
+                if n >= max_saved {
+                    break;
+                }
+                let s = &mut *saved.add(n as usize);
+                s.off = seg0 + sv.off - gvec;
+                s.orig = sv.orig;
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
-/// Port of C `ocerz_hostwq_bridge` (src/syscall.c:3582).
+/// Port of C `ocerz_hostwq_bridge` (src/syscall.c:3582): runs a host workqueue callback's events on a guest
+/// worker thread of this host thread.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `hev` must hold `nev` kevents of `kev_stride()` bytes.
+#[allow(clippy::too_many_lines)]
 pub(super) unsafe fn hostwq_bridge(extra_r8: u64, workloop_id: u64, hev: *const c_void, nev: i32) {
-    todo!("port ocerz_hostwq_bridge")
+    use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
+    use crate::mem::{ld, ocerz_st as st};
+    let vm = G_HOSTWQ_VM.load(Ordering::Relaxed);
+    if vm.is_null() || nev <= 0 || hev.is_null() {
+        return;
+    }
+    let wqthread_start = G_WQTHREAD_START.load(Ordering::Acquire);
+    if wqthread_start == 0 {
+        return;
+    }
+    let nev = nev.min(WQ_KEVENT_LIST_LEN as i32);
+    let stride = kev_stride();
+    let cookie = ld(PTHREAD_COOKIE, 8);
+    let mut region = G_HOSTWQ_TL_REGION.get();
+    if region == 0 {
+        region = crate::mem::ocerz_map_anywhere(0x20_0000, libc::PROT_READ | libc::PROT_WRITE);
+        if region == 0 {
+            return;
+        }
+        G_HOSTWQ_TL_REGION.set(region);
+        hostwq_mark_region(region);
+    }
+    let pth = region + 0x1f_0000;
+    let evbuf = pth + 0x8000;
+    st(evbuf - 8, 8, workloop_id);
+    if nev > 1 && env_set!(c"OCERZ_NEVLOG") {
+        let mut s = format!("ocerz: HOSTWQ-NEV nev={} filters=", nev);
+        for i in 0..nev as u64 {
+            if i != 0 {
+                s.push(',');
+            }
+            s.push_str(&(ld(evbuf + i * stride + 8, 2) as i16).to_string());
+        }
+        diag!("{}\n", s);
+    }
+    // SAFETY: per the contract; the event buffer is in the worker's own guest region.
+    unsafe {
+        for i in 0..nev as u64 {
+            core::ptr::copy_nonoverlapping(
+                hev.cast::<u8>().add((i * stride) as usize),
+                crate::mem::ocerz_g2h(evbuf + i * stride).cast::<u8>(),
+                stride as usize,
+            );
+        }
+        if env_set!(c"OCERZ_WSIG") {
+            for i in 0..nev as usize {
+                let e = hev.cast::<u8>().add(i * stride as usize);
+                let r8 = |o: usize| e.add(o).cast::<u64>().read_unaligned();
+                diag!(
+                    "ocerz: HOSTWQ-EV[{}] filt={} flags={} ident={} udata={} data={} ext0={} ext1={}\n",
+                    i,
+                    e.add(8).cast::<i16>().read_unaligned(),
+                    Hx(u64::from(e.add(0x0a).cast::<u16>().read_unaligned())),
+                    Hx(r8(0)),
+                    Hx(r8(0x10)),
+                    Hx(r8(0x20)),
+                    Hx(r8(0x28)),
+                    Hx(r8(0x30))
+                );
+            }
+        }
+        if !env_set!(c"OCERZ_NO_MACHBRIDGE") {
+            for i in 0..nev as u64 {
+                let dst = evbuf + i * stride;
+                if ld(dst + 0x08, 2) as i16 != -8 {
+                    continue;
+                }
+                let hbuf = ld(dst + 0x28, 8);
+                let sz = ld(dst + 0x30, 8);
+                let gbuf = bridge_mach_msg(hbuf, sz);
+                if gbuf != 0 {
+                    st(dst + 0x28, 8, gbuf);
+                } else if hbuf != 0 {
+                    st(dst + 0x28, 8, 0);
+                }
+                if gbuf != 0 && env_set!(c"OCERZ_WSIG") {
+                    diag!(
+                        "ocerz: MACHBRIDGE ev[{}] hbuf={} sz={} -> gbuf={}{}\n",
+                        i,
+                        Hx(hbuf),
+                        Hx(sz),
+                        Hx(gbuf),
+                        if core::ptr::read_volatile(hbuf as usize as *const u32) & 0x8000_0000 != 0 { " COMPLEX" } else { "" }
+                    );
+                }
+            }
+        }
+        shadow_scan(c"wqev".as_ptr(), nev as u64, evbuf, nev as u64 * stride);
+        let kp = mach2::mach_init::mach_thread_self();
+        if G_HOSTWQ_TL_FATAL.get() != 0 || !env_set!(c"OCERZ_NO_DDIRESET") {
+            st(pth + 0x1c8, 8, 0);
+            st(pth + 0x1b8, 8, 0);
+            G_HOSTWQ_TL_FATAL.set(0);
+        }
+        let registered = ld(pth + 0xd8, 8) != 0;
+        if !registered {
+            st(pth, 8, pth ^ cookie);
+            st(pth + 0xe0, 8, pth);
+        }
+        st(pth + 0xf8, 4, u64::from(kp));
+        if no_stackbounds() == 0 {
+            st(pth + 0xb0, 8, pth);
+            st(pth + 0xb8, 8, region + WQ_GUARD_SIZE);
+        }
+        let tb: *mut Cpu = Box::into_raw(Box::<Cpu>::new_zeroed().assume_init());
+        let t = &mut *tb;
+        t.vm = vm;
+        t.mxcsr = 0x1f80;
+        t.fcw = 0x037f;
+        t.cpu_number = next_cpu_number();
+        t.rip = wqthread_start;
+        t.gpr[RSP as usize] = pth - 0x100;
+        t.gpr[RDI as usize] = pth;
+        t.gpr[RSI as usize] = u64::from(kp);
+        t.gpr[RDX as usize] = region + WQ_GUARD_SIZE;
+        t.gpr[RCX as usize] = evbuf;
+        let mgr = if hostwq_is_manager() != 0 && !env_set!(c"OCERZ_NO_MGRFLAG") { WQ_FLAG_EVENT_MANAGER } else { 0 };
+        t.gpr[R8 as usize] =
+            WQ_FLAG_BASE | extra_r8 | mgr | if mgr != 0 { 0 } else { 4 } | if registered { WQ_FLAG_REUSE } else { 0 };
+        if mgr != 0 && env_set!(c"OCERZ_ULOCKLOG") {
+            diag!("ocerz: WQ-MANAGER delivery nev={} guest_tsd_qos={}\n", nev, Hx(ld(pth + 0xe0 + 4 * 8, 8)));
+        }
+        t.gpr[R9 as usize] = nev as u64;
+        t.gs_base = pth + 0xe0;
+        if env_set!(c"OCERZ_GSTRACE") {
+            diag!(
+                "ocerz: HOSTWQ worker enter region={} pth={} gs={} rsp={} nev={}\n",
+                Hx(region),
+                Hx(pth),
+                Hx(t.gs_base),
+                Hx(t.gpr[RSP as usize]),
+                nev
+            );
+        }
+        crate::mem::init_gate_wait();
+        let flt0 = if nev > 0 { i32::from(ld(evbuf + 0x08, 2) as i16) } else { 0 };
+        let ident0 = if nev > 0 { ld(evbuf, 8) } else { 0 };
+        if env_set!(c"OCERZ_ULOCKLOG") {
+            diag!(
+                "ocerz: WQ-ENTER cpu#{} kport={} nev={} flt0={} ident0={}\n",
+                t.cpu_number as u32,
+                Hx(u64::from(kp)),
+                nev,
+                flt0,
+                Hx(ident0)
+            );
+        }
+        let dqdump = env_set!(c"OCERZ_DQDUMP");
+        if dqdump {
+            wl_dqdump(c"ENTER".as_ptr(), workloop_id, t.cpu_number as u32, kp);
+        }
+        let wrc = crate::vm::vm_run_cpu(vm, tb);
+        let t = &mut *tb;
+        if dqdump {
+            wl_dqdump(if wrc == 125 { c"FATAL" } else { c"EXIT" }.as_ptr(), workloop_id, t.cpu_number as u32, kp);
+        }
+        if wrc == 125 {
+            G_HOSTWQ_TL_FATAL.set(1);
+            let gs = t.gs_base;
+            let ddi = ld(gs + 0xe8, 8) & !2;
+            let sdq = if ddi != 0 { ld(ddi + 8, 8) } else { 0 };
+            diag!(
+                "ocerz: WQ-FATAL cpu#{} kport={} wlid={} rsp_base={} | wlh(gs:0xd8)={} ddi(gs:0xe8)={} tid(gs:0x18)={} \
+                 stashed_dq={} dq_state={}\n",
+                t.cpu_number as u32,
+                Hx(u64::from(kp)),
+                Hx(workloop_id),
+                Hx(pth - 0x100),
+                Hx(ld(gs + 0xd8, 8)),
+                Hx(ddi),
+                Hx(ld(gs + 0x18, 8)),
+                Hx(sdq),
+                Hx(if sdq != 0 { ld(sdq + 0x38, 8) } else { 0 })
+            );
+        }
+        if env_set!(c"OCERZ_ULOCKLOG") {
+            diag!("ocerz: WQ-EXIT  cpu#{} kport={} rc={}\n", t.cpu_number as u32, Hx(u64::from(kp)), wrc);
+        }
+        if env_set!(c"OCERZ_WQHIST") && wrc == 125 {
+            let mut rh = [0u64; 32];
+            let rn = crate::vm::vm_riphist(rh.as_mut_ptr(), 32);
+            let mut s = format!(
+                "ocerz: WQ-HIST cpu#{} flt0={} ident0={} rip={} hist:",
+                t.cpu_number as u32,
+                flt0,
+                Hx(ident0),
+                Hx(t.rip)
+            );
+            for &r in &rh[..rn as usize] {
+                s.push_str(&format!(" {}", Hx(r)));
+            }
+            diag!("{}\n", s);
+        }
+        drop(Box::from_raw(tb));
+        mach2::mach_port::mach_port_deallocate(mach2::traps::mach_task_self(), kp);
+    }
 }
 
-/// Port of C `ocerz_hostwq_queue_cb` (src/syscall.c:3738).
-pub(super) fn hostwq_queue_cb(pri: u64) {
-    todo!("port ocerz_hostwq_queue_cb")
+/// Port of C `ocerz_hostwq_queue_cb` (src/syscall.c:3738): the host workqueue's thread request, run as a guest
+/// workqueue thread.
+pub(super) extern "C" fn hostwq_queue_cb(pri: u64) {
+    use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
+    use crate::mem::{ld, ocerz_st as st};
+    let vm = G_HOSTWQ_VM.load(Ordering::Relaxed);
+    if vm.is_null() {
+        return;
+    }
+    let wqthread_start = G_WQTHREAD_START.load(Ordering::Acquire);
+    if wqthread_start == 0 {
+        return;
+    }
+    let cookie = ld(PTHREAD_COOKIE, 8);
+    let region = hostwq_region();
+    if region == 0 {
+        return;
+    }
+    let pth = region + 0x1f_0000;
+    if G_HOSTWQ_TL_FATAL.get() != 0 || !env_set!(c"OCERZ_NO_DDIRESET") {
+        st(pth + 0x1c8, 8, 0);
+        st(pth + 0x1b8, 8, 0);
+        G_HOSTWQ_TL_FATAL.set(0);
+    }
+    // SAFETY: mach_thread_self(3).
+    let kp = unsafe { mach2::mach_init::mach_thread_self() };
+    let registered = ld(pth + 0xd8, 8) != 0;
+    if !registered {
+        st(pth, 8, pth ^ cookie);
+        st(pth + 0xe0, 8, pth);
+    }
+    st(pth + 0xf8, 4, u64::from(kp));
+    if no_stackbounds() == 0 {
+        st(pth + 0xb0, 8, pth);
+        st(pth + 0xb8, 8, region + WQ_GUARD_SIZE);
+    }
+    let mut t = fresh_worker_cpu(vm);
+    t.rip = wqthread_start;
+    t.gpr[RSP as usize] = pth - 0x100;
+    t.gpr[RDI as usize] = pth;
+    t.gpr[RSI as usize] = u64::from(kp);
+    t.gpr[RDX as usize] = region + WQ_GUARD_SIZE;
+    t.gpr[RCX as usize] = 0;
+    t.gpr[R8 as usize] = WQ_FLAG_BASE
+        | qos_index(pri)
+        | if registered { WQ_FLAG_REUSE } else { 0 }
+        | if pri & PTHREAD_PRIORITY_OVERCOMMIT != 0 { WQ_FLAG_OVERCOMMIT } else { 0 }
+        | if pri & PTHREAD_PRIORITY_COOPERATIVE != 0 { WQ_FLAG_COOPERATIVE } else { 0 };
+    if env_set!(c"OCERZ_WQLOG") {
+        diag!("WQCB pri={} r8={}\n", Hx(pri), Hx(t.gpr[R8 as usize]));
+    }
+    t.gpr[R9 as usize] = 0;
+    t.gs_base = pth + 0xe0;
+    crate::mem::init_gate_wait();
+    // SAFETY: the VM lives for the process; the cpu is this thread's own.
+    if unsafe { crate::vm::vm_run_cpu(vm, &raw mut *t) } == 125 {
+        G_HOSTWQ_TL_FATAL.set(1);
+    }
+    // SAFETY: the send right mach_thread_self gave.
+    unsafe { mach2::mach_port::mach_port_deallocate(mach2::traps::mach_task_self(), kp) };
 }
 
-/// Port of C `ocerz_wq_run_exit` (src/syscall.c:3807).
+/// Port of C `ocerz_wq_run_exit` (src/syscall.c:3807): a workqueue thread that returned to the kernel re-entered
+/// so libpthread can run its exit path.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `t` valid.
 pub(super) unsafe fn wq_run_exit(vm: *mut Vm, t: *mut Cpu, pth: u64, kp: u32) -> i32 {
-    todo!("port ocerz_wq_run_exit")
+    use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
+    let wqthread_start = G_WQTHREAD_START.load(Ordering::Acquire);
+    if wqthread_start == 0 || pth == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *t;
+        c.terminated = 0;
+        c.wq_returned = 0;
+        c.ras_top = 0;
+        c.ras = core::mem::zeroed();
+        c.rip = wqthread_start;
+        c.gpr[RSP as usize] = pth - 0x100;
+        c.gpr[RDI as usize] = pth;
+        c.gpr[RSI as usize] = u64::from(kp);
+        c.gpr[RDX as usize] = pth - 0x1f_0000 + WQ_GUARD_SIZE;
+        c.gpr[RCX as usize] = 0;
+        c.gpr[R8 as usize] = WQ_FLAG_BASE | 4 | WQ_FLAG_REUSE;
+        c.gpr[R9 as usize] = 0xffff_ffff;
+        c.gs_base = pth + 0xe0;
+        crate::mem::init_gate_wait();
+        crate::vm::vm_run_cpu(vm, t)
+    }
 }
 
-/// Port of C `ocerz_hostwq_thread_exit` (src/syscall.c:3829).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn hostwq_thread_exit(arg: *mut c_void) {
-    todo!("port ocerz_hostwq_thread_exit")
+/// Port of C `ocerz_hostwq_thread_exit` (src/syscall.c:3829): a host workqueue thread's guest thread run through
+/// its exit when the host thread goes away.
+pub(super) unsafe extern "C" fn hostwq_thread_exit(arg: *mut c_void) {
+    let region = arg as u64;
+    let vm = G_HOSTWQ_VM.load(Ordering::Relaxed);
+    // SAFETY: the VM lives for the process.
+    if vm.is_null() || unsafe { (*vm).exited } != 0 || region == 0 {
+        return;
+    }
+    let pth = region + 0x1f_0000;
+    if crate::mem::ld(pth + 0xd8, 8) == 0 {
+        return;
+    }
+    // SAFETY: mach_thread_self(3); a cpu of this thread.
+    unsafe {
+        let kp = mach2::mach_init::mach_thread_self();
+        crate::mem::ocerz_st(pth + 0xf8, 4, u64::from(kp));
+        let mut t = fresh_worker_cpu(vm);
+        wq_run_exit(vm, &raw mut *t, pth, kp);
+        mach2::mach_port::mach_port_deallocate(mach2::traps::mach_task_self(), kp);
+    }
 }
 
 /// Port of C `ocerz_hostwq_kevent_cb` (src/syscall.c:3850).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn hostwq_kevent_cb(events: *mut *mut c_void, nevents: *mut i32) {
-    todo!("port ocerz_hostwq_kevent_cb")
+pub(super) extern "C" fn hostwq_kevent_cb(events: *mut *mut c_void, nevents: *mut i32) {
+    G_HOSTWQ_TL_EVENTS.set(events);
+    G_HOSTWQ_TL_NEVENTS.set(nevents);
+    G_HOSTWQ_TL_EVCAP.set(WQ_KEVENT_LIST_LEN as i32);
+    // SAFETY: the kernel's event list for this callback.
+    unsafe {
+        hostwq_bridge(
+            WQ_FLAG_KEVENT,
+            0,
+            if events.is_null() { core::ptr::null() } else { *events },
+            if nevents.is_null() { 0 } else { *nevents },
+        );
+        if !G_HOSTWQ_TL_NEVENTS.get().is_null() {
+            if !nevents.is_null() {
+                *nevents = 0;
+            }
+            G_HOSTWQ_TL_EVENTS.set(core::ptr::null_mut());
+            G_HOSTWQ_TL_NEVENTS.set(core::ptr::null_mut());
+        }
+        if env_set!(c"OCERZ_REARMLOG") && !nevents.is_null() && *nevents > 0 && !events.is_null() && !(*events).is_null() {
+            for i in 0..*nevents as usize {
+                let e = (*events).cast::<u8>().add(i * kev_stride() as usize);
+                let r = |o: usize| e.add(o);
+                diag!(
+                    "ocerz: REARM[{}] filt={} ident={} flags={} fflags={} data={} udata={}\n",
+                    i,
+                    r(8).cast::<i16>().read_unaligned(),
+                    Hx(r(0).cast::<u64>().read_unaligned()),
+                    Hx(u64::from(r(0x0a).cast::<u16>().read_unaligned())),
+                    Hx(u64::from(r(0x18).cast::<u32>().read_unaligned())),
+                    r(0x20).cast::<i64>().read_unaligned(),
+                    Hx(r(0x10).cast::<u64>().read_unaligned())
+                );
+            }
+        }
+    }
 }
 
 /// Port of C `ocerz_hostwq_workloop_cb` (src/syscall.c:3882).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn hostwq_workloop_cb(workloop_id: *mut u64, events: *mut *mut c_void, nevents: *mut i32) {
-    todo!("port ocerz_hostwq_workloop_cb")
+pub(super) extern "C" fn hostwq_workloop_cb(workloop_id: *mut u64, events: *mut *mut c_void, nevents: *mut i32) {
+    // SAFETY: the kernel's arguments for this callback.
+    unsafe {
+        let wlid = if workloop_id.is_null() { 0 } else { *workloop_id };
+        if env_set!(c"OCERZ_ULOCKLOG") || env_set!(c"OCERZ_KEVID") {
+            diag!("ocerz: HOSTWQ-WORKLOOP wlid={}\n", Hx(wlid));
+        }
+        G_HOSTWQ_TL_EVENTS.set(events);
+        G_HOSTWQ_TL_NEVENTS.set(nevents);
+        G_HOSTWQ_TL_EVCAP.set(WQ_KEVENT_LIST_LEN as i32);
+        if env_set!(c"OCERZ_SPINLOG") {
+            static DISP: AtomicU64 = AtomicU64::new(0);
+            let d = DISP.fetch_add(1, Ordering::SeqCst) + 1;
+            if d % 5000 == 0 {
+                let ne = if nevents.is_null() { 0 } else { *nevents };
+                let ev: *const u8 = if events.is_null() { core::ptr::null() } else { (*events).cast() };
+                let (mut f0, mut id0, mut dt0, mut ff0) = (0i16, 0u64, 0u64, 0u32);
+                if !ev.is_null() && ne > 0 {
+                    id0 = ev.cast::<u64>().read_unaligned();
+                    f0 = ev.add(8).cast::<i16>().read_unaligned();
+                    ff0 = ev.add(0x0c).cast::<u32>().read_unaligned();
+                    dt0 = ev.add(0x20).cast::<u64>().read_unaligned();
+                }
+                diag!(
+                    "ocerz: SPINLOG disp={} wlid={} dq={} nev={} ev0{{filt={} fflags={} id={} data={}}}\n",
+                    d,
+                    Hx(wlid),
+                    Hx(if wlid != 0 { crate::mem::ld(wlid + 0x38, 8) } else { 0 }),
+                    ne,
+                    f0,
+                    Hx(u64::from(ff0)),
+                    Hx(id0),
+                    Hx(dt0)
+                );
+            }
+        }
+        hostwq_bridge(
+            WQ_FLAG_WORKLOOP | WQ_FLAG_KEVENT,
+            wlid,
+            if events.is_null() { core::ptr::null() } else { *events },
+            if nevents.is_null() { 0 } else { *nevents },
+        );
+        if !G_HOSTWQ_TL_NEVENTS.get().is_null() {
+            if !nevents.is_null() {
+                *nevents = 0;
+            }
+            G_HOSTWQ_TL_EVENTS.set(core::ptr::null_mut());
+            G_HOSTWQ_TL_NEVENTS.set(core::ptr::null_mut());
+        }
+    }
 }
 
-/// Port of C `ocerz_hostwq_register` (src/syscall.c:3921).
+/// Port of C `ocerz_hostwq_register` (src/syscall.c:3921): the host workqueue's callbacks registered once.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` must live for the process.
 pub(super) unsafe fn hostwq_register(vm: *mut Vm) {
-    todo!("port ocerz_hostwq_register")
+    static DONE: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let mut done = DONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !*done {
+        // SAFETY: per the contract.
+        unsafe { crate::jit::jit_thread_appears(vm) };
+        *done = true;
+        G_HOSTWQ_VM.store(vm, Ordering::Relaxed);
+        // SAFETY: libpthread's registration with callbacks of this module.
+        let rc = unsafe { _pthread_workqueue_init_with_workloop(hostwq_queue_cb, hostwq_kevent_cb, hostwq_workloop_cb, 0, 0) };
+        if rc == 0 {
+            crate::vm::unstick_start();
+        }
+        if getenv_set(c"OCERZ_HOSTWQ_LOG") {
+            diag!("ocerz: HOSTWQ registered rc={}\n", rc);
+        }
+    }
 }
 
 /// Port of C `sys_kevent_id` (src/syscall.c:3940).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
+#[allow(clippy::too_many_lines)]
 pub(super) unsafe fn sys_kevent_id(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_kevent_id")
+    use crate::mem::ld;
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        let stride = kev_stride();
+        if hostwq_on() != 0 {
+            hostwq_register(vm);
+            let mut fa = *a;
+            let rsp = c.gpr[crate::cpu::RSP as usize];
+            fa[6] = ld(rsp + 8, 8);
+            fa[7] = ld(rsp + 16, 8);
+            if env_set!(c"OCERZ_WSIG") && a[1] != 0 && a[2] as i32 > 0 {
+                for i in 0..(a[2] as i32).min(8) as u64 {
+                    let k = a[1] + i * stride;
+                    let filt = ld(k + 0x08, 2) as i16;
+                    if filt != -8 && filt != -7 {
+                        continue;
+                    }
+                    diag!(
+                        "ocerz: KEVREG[{}] filt={} flags={} fflags={} ident={} udata={} ext0={} ext1={} (ext0 g={})\n",
+                        i,
+                        filt,
+                        Hx(ld(k + 0x0a, 2)),
+                        Hx(ld(k + 0x18, 4)),
+                        Hx(ld(k, 8)),
+                        Hx(ld(k + 0x10, 8)),
+                        Hx(ld(k + 0x28, 8)),
+                        Hx(ld(k + 0x30, 8)),
+                        crate::mem::ocerz_addr_committed(ld(k + 0x28, 8))
+                    );
+                }
+            }
+            for i in [1, 3, 5, 6] {
+                if fa[i] != 0 {
+                    fa[i] = g2h_u64(fa[i]);
+                }
+            }
+            let (mut ret2, mut err) = (0u64, 0i32);
+            let kid_log = env_set!(c"OCERZ_ULOCKLOG");
+            let (mut chg0f, mut chg0fl, mut chg0id) = (0i32, 0u32, 0u64);
+            if kid_log && a[1] != 0 && a[2] as i32 > 0 {
+                chg0f = i32::from(ld(a[1] + 0x08, 2) as i16);
+                chg0fl = u32::from(ld(a[1] + 0x0a, 2) as u16);
+                chg0id = ld(a[1], 8);
+            }
+            if env_set!(c"OCERZ_KEVLOG") && a[2] as i32 == 0 && a[4] as i64 > 0 {
+                diag!(
+                    "ocerz: KEVIDWAIT-ENTER[{}] cpu#{} id={} nev={} flags={} caller={}\n",
+                    libc::getpid(),
+                    c.cpu_number as u32,
+                    Hx(a[0]),
+                    a[4] as i64,
+                    Hx(fa[7]),
+                    Hx(ld(rsp, 8))
+                );
+            }
+            c.block_since_ns = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+            let r = crate::sys_raw::host_syscall(375, &fa, &raw mut ret2, &raw mut err);
+            c.block_since_ns = 0;
+            if kid_log {
+                diag!(
+                    "ocerz: KEVID[{}] cpu#{} id={} nchg={} nev={} flags={} chg0{{id={} filt={} fl={}}} -> r={} err={}\n",
+                    libc::getpid(),
+                    c.cpu_number as u32,
+                    Hx(a[0]),
+                    a[2] as i64,
+                    a[4] as i64,
+                    Hx(fa[7]),
+                    Hx(chg0id),
+                    chg0f,
+                    Hx(u64::from(chg0fl)),
+                    r as i64,
+                    err
+                );
+            }
+            if env_set!(c"OCERZ_DQDUMP") && chg0f == -17 {
+                wl_dqdump(c"ARM".as_ptr(), a[0], c.cpu_number as u32, 0);
+            }
+            if err == 0 && r as i64 > 0 && a[3] != 0 {
+                bridge_event_msgs(a[3], r, c"kevid");
+            }
+            if err != 0 {
+                ret_err(cpu, r);
+            } else {
+                ret_ok(cpu, r);
+            }
+            return crate::interp::STEP_OK as i32;
+        }
+        if getenv_set(c"OCERZ_KEVENT_WORKER") {
+            let changelist = a[1];
+            let nchanges = a[2] as i32;
+            if nchanges > 0 && changelist != 0 && G_WQ_RUNNING.load(Ordering::SeqCst) == 0 && wl_try_acquire(a[0]) != 0
+            {
+                if spawn_workloop_worker(vm, cpu, a[0], changelist, nchanges) != 0 {
+                    wl_release(a[0]);
+                }
+            }
+        }
+        if env_set!(c"OCERZ_MACHMSG") {
+            let some = a[1] != 0 && a[2] as i32 > 0;
+            let filt0 = if some { i32::from(ld(a[1] + 0x08, 2) as i16) } else { 0 };
+            let id0 = if some { ld(a[1], 8) } else { 0 };
+            diag!(
+                "ocerz: KEVID-STUB[{}] wl={} nchg={} nev={} filt0={} ident0={} (dropped)\n",
+                libc::getpid(),
+                Hx(a[0]),
+                a[2] as i64,
+                a[4] as i64,
+                filt0,
+                Hx(id0)
+            );
+        }
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// Port of C `sys_kevent_qos` (src/syscall.c:4043).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
 pub(super) unsafe fn sys_kevent_qos(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_kevent_qos")
+    use crate::mem::ld;
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        let rsp = c.gpr[crate::cpu::RSP as usize];
+        let kq_flags = ld(rsp + 16, 8);
+        if getenv_set(c"OCERZ_MGRPROBE") && kq_flags & 0x20 != 0 {
+            let nch = a[2] as i32;
+            let cl = a[1];
+            let mut s = format!("ocerz: KQWORKQ[{}] flags={} nchg={} nev={}", libc::getpid(), Hx(kq_flags), nch, a[4] as i64);
+            let mut i = 0;
+            while i < nch && i < 4 && cl != 0 {
+                let k = cl + i as u64 * kev_stride();
+                s.push_str(&format!(
+                    " [{}]{{id={} filt={} fl={} qos={} fflags={}}}",
+                    i,
+                    Hx(ld(k, 8)),
+                    ld(k + 0x08, 2) as i16,
+                    Hx(ld(k + 0x0a, 2) as u16 as u64),
+                    Hx(ld(k + 0x0c, 4) as u32 as u64),
+                    Hx(ld(k + 0x18, 4) as u32 as u64)
+                ));
+                i += 1;
+            }
+            diag!("{}\n", s);
+        }
+        let fwd_workq = !env_set!(c"OCERZ_NO_FWD_WORKQ");
+        if hostwq_on() != 0 && (kq_flags & 0x20 == 0 || fwd_workq) {
+            hostwq_register(vm);
+            let mut fa = *a;
+            fa[6] = ld(rsp + 8, 8);
+            fa[7] = kq_flags;
+            for i in [1, 3, 5, 6] {
+                if fa[i] != 0 {
+                    fa[i] = g2h_u64(fa[i]);
+                }
+            }
+            let (mut ret2, mut err) = (0u64, 0i32);
+            c.block_since_ns = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+            let r = crate::sys_raw::host_syscall(374, &fa, &raw mut ret2, &raw mut err);
+            c.block_since_ns = 0;
+            if err == 0 && r as i64 > 0 && a[3] != 0 {
+                bridge_event_msgs(a[3], r, c"kevqos");
+            }
+            if err != 0 {
+                ret_err(cpu, r);
+            } else {
+                ret_ok(cpu, r);
+            }
+            return crate::interp::STEP_OK as i32;
+        }
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_bsdthread_create` (src/syscall.c:4107).
+/// Port of C `sys_bsdthread_create` (src/syscall.c:4107): a guest pthread on a new host thread; returns once the
+/// new thread has published its kernel port.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
+#[allow(clippy::too_many_lines)]
 pub(super) unsafe fn sys_bsdthread_create(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_bsdthread_create")
+    use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
+    // SAFETY: per the contract; the worker record goes to the new thread, which takes `pub_` off it before
+    // signalling, so the publication record on this stack outlives its use.
+    unsafe {
+        if getenv_set(c"OCERZ_HOSTMASKLOG") {
+            let cv = host_mask_bits();
+            if cv != 0 {
+                diag!(
+                    "ocerz: HOSTMASK-CREATOR[{}] cpu#{} creating a thread with {} blocked rip={}\n",
+                    libc::getpid(),
+                    (*cpu).cpu_number as u32,
+                    Hx(u64::from(cv)),
+                    Hx((*cpu).rip)
+                );
+            }
+        }
+        let (func, funarg, stack, pth, flags) = (a[0], a[1], a[2], a[3], a[4]);
+        let pthread_start = G_PTHREAD_START.load(Ordering::Acquire);
+        if pthread_start == 0 {
+            ret_err(cpu, ENOTSUP_V);
+            return crate::interp::STEP_OK as i32;
+        }
+        crate::jit::jit_thread_appears(vm);
+        let w: *mut OcerzWorker = libc::calloc(1, size_of::<OcerzWorker>()).cast();
+        if w.is_null() {
+            ret_err(cpu, ENOMEM_V);
+            return crate::interp::STEP_OK as i32;
+        }
+        (*w).vm = vm;
+        core::ptr::copy_nonoverlapping(cpu, &raw mut (*w).cpu, 1);
+        let t = &mut (*w).cpu;
+        cpu_fresh_thread_state(t);
+        t.ras_top = 0;
+        t.ras = core::mem::zeroed();
+        t.terminated = 0;
+        t.cpu_number = next_cpu_number();
+        t.rip = pthread_start;
+        t.gpr[RSP as usize] = stack;
+        t.gpr[RDI as usize] = pth;
+        t.gpr[RSI as usize] = 0;
+        t.gpr[RDX as usize] = func;
+        t.gpr[RCX as usize] = funarg;
+        t.gpr[R8 as usize] = stack;
+        t.gpr[R9 as usize] = flags | 0x1000_0000;
+        t.gs_base = pth + 0xe0;
+        if env_set!(c"OCERZ_TERMLOG") {
+            diag!(
+                "ocerz: TCREATE[{}] cpu#{} stack={} pth={} gs={}\n",
+                libc::getpid(),
+                t.cpu_number as u32,
+                Hx(stack),
+                Hx(pth),
+                Hx(t.gs_base)
+            );
+        }
+        t.sig_altstack_sp = 0;
+        t.sig_altstack_size = 0;
+        t.sig_pending = 0;
+        t.sig_stop_n = 0;
+        t.sig_on_stack = 0;
+        t.sig_last_fault = 0;
+        t.sig_repeat = 0;
+        if getenv_set(c"OCERZ_SIGTRACE") || getenv_set(c"OCERZ_THREADLOG") {
+            diag!(
+                "ocerz: THREADCREATE start={} func={} arg={} pth={} comm(pth)={} stack={} flags={} icount={}\n",
+                Hx(pthread_start),
+                Hx(func),
+                Hx(funarg),
+                Hx(pth),
+                crate::mem::ocerz_addr_committed(pth),
+                Hx(stack),
+                Hx(flags),
+                Hx((*vm).insn_count)
+            );
+        }
+        crate::mem::ocerz_st(pth + 0xe0, 8, pth);
+        let mut pub_: OcerzWorkerPub = core::mem::zeroed();
+        libc::pthread_mutex_init(&raw mut pub_.m, core::ptr::null());
+        libc::pthread_cond_init(&raw mut pub_.c, core::ptr::null());
+        pub_.published = 0;
+        (*w).pub_ = &raw mut pub_;
+        if !spawn_thread(worker_entry, w.cast(), 16 << 20) {
+            libc::free(w.cast());
+            ret_err(cpu, ENOMEM_V);
+            return crate::interp::STEP_OK as i32;
+        }
+        libc::pthread_mutex_lock(&raw mut pub_.m);
+        while core::ptr::read_volatile(&raw const pub_.published) == 0 {
+            libc::pthread_cond_wait(&raw mut pub_.c, &raw mut pub_.m);
+        }
+        libc::pthread_mutex_unlock(&raw mut pub_.m);
+        libc::pthread_mutex_destroy(&raw mut pub_.m);
+        libc::pthread_cond_destroy(&raw mut pub_.c);
+        crate::vm::unstick_start();
+        ret_ok(cpu, pth);
+    }
+    crate::interp::STEP_OK as i32
 }
 
-/// C `OCERZ_UL_UNFAIR_LOCK` (src/syscall.c:4201).
-pub(super) const UL_UNFAIR_LOCK: u64 = 0x00000002u64;
+/// C `OCERZ_UL_UNFAIR_LOCK`, `OCERZ_ULF_WAKE_ALL` and `OCERZ_ULF_WAKE_ALLOW_NON_OWNER` (src/syscall.c:4201).
+const UL_UNFAIR_LOCK: u64 = 0x2;
 
-/// C `OCERZ_ULF_WAKE_ALL` (src/syscall.c:4202).
-pub(super) const ULF_WAKE_ALL: u64 = 0x00000100u64;
+const ULF_WAKE_ALL: u64 = 0x100;
 
-/// C `OCERZ_ULF_WAKE_ALLOW_NON_OWNER` (src/syscall.c:4203).
-pub(super) const ULF_WAKE_ALLOW_NON_OWNER: u64 = 0x00000400u64;
+const ULF_WAKE_ALLOW_NON_OWNER: u64 = 0x400;
 
 /// Port of C `ocerz_bsdthread_sema_is_port` (src/syscall.c:4205).
 pub(super) fn bsdthread_sema_is_port(value: u64) -> i32 {
-    todo!("port ocerz_bsdthread_sema_is_port")
+    i32::from(value == u64::from(value as u32) && value & 3 == 3)
 }
 
-/// Port of C `ocerz_pe_stack_dump` (src/syscall.c:4210).
+/// Port of C `ocerz_pe_stack_dump` (src/syscall.c:4210): a Wine thread's Windows stack, by module, from its
+/// TEB's syscall frame.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid and `tag` a C string.
 pub unsafe fn pe_stack_dump(cpu: *mut Cpu, tag: *const c_char) {
-    todo!("port ocerz_pe_stack_dump")
+    use crate::mem::ld;
+    // SAFETY: per the contract.
+    let c = unsafe { &*cpu };
+    let tsd = c.gs_base;
+    if tsd == 0 {
+        return;
+    }
+    let bad = |t: u64| !(0x10000..=0x7fff_ffff_ffff).contains(&t) || t & 0xfff != 0;
+    let mut teb = ld(tsd + 0x30, 8);
+    if bad(teb) {
+        teb = c.wine_teb_base;
+    }
+    if bad(teb) || ld(teb + 0x30, 8) != teb {
+        return;
+    }
+    let wtid = ld(teb + 0x48, 8);
+    let sbase = ld(teb + 8, 8);
+    let sf = ld(teb + 0x378, 8);
+    // SAFETY: per the contract.
+    let mut line = format!("ocerz: {}[{}] cpu#{} wtid={}", unsafe { cs(tag) }, unsafe { libc::getpid() }, c.cpu_number as u32, Hx(wtid));
+    if sf == 0 {
+        line.push_str(" no-syscall-frame\n");
+        diag!("{}", line);
+        return;
+    }
+    let (rsp, rip) = (ld(sf + 0x88, 8), ld(sf + 0x70, 8));
+    let (rcx, rdx) = (ld(sf + 0x10, 8), ld(sf + 0x18, 8));
+    let sid = ld(sf + 0xb0, 4) as u32;
+    let mut mods: Vec<(u64, u64, String)> = Vec::new();
+    let peb = ld(teb + 0x60, 8);
+    let ldr = if peb != 0 { ld(peb + 0x18, 8) } else { 0 };
+    if ldr != 0 {
+        let head = ldr + 0x10;
+        let mut e = ld(head, 8);
+        while e != 0 && e != head && mods.len() < 160 {
+            let base = ld(e + 0x30, 8);
+            let size = ld(e + 0x40, 8) & 0xffff_ffff;
+            let len = ld(e + 0x58, 2) as u32 / 2;
+            let buf = ld(e + 0x60, 8);
+            let mut name = String::new();
+            let mut k = 0;
+            while k < len && k < 23 && buf != 0 {
+                let ch = ld(buf + 2 * u64::from(k), 2) as u32;
+                name.push(if (0x20..0x7f).contains(&ch) { ch as u8 as char } else { '?' });
+                k += 1;
+            }
+            mods.push((base, size, name));
+            e = ld(e, 8);
+        }
+    }
+    line.push_str(&format!(" sid={} rcx={} rdx={} rsp={}", Hx(u64::from(sid)), Hx(rcx), Hx(rdx), Hx(rsp)));
+    let mut hits = 0;
+    let mut i = -1i64;
+    while i < 400 && hits < 48 {
+        let w = if i < 0 {
+            rip
+        } else {
+            let at = rsp + 8 * i as u64;
+            if sbase != 0 && at >= sbase {
+                break;
+            }
+            ld(at, 8)
+        };
+        if let Some((base, _, name)) = mods.iter().find(|(b, s, _)| w >= *b && w < b + s) {
+            line.push_str(&format!(" {}{}+{}", if i < 0 { "rip=" } else { "" }, name, Hx(w - base)));
+            hits += 1;
+        }
+        i += 1;
+    }
+    line.push('\n');
+    if line.len() > 4095 {
+        line.truncate(4094);
+        line.push('\n');
+    }
+    diag!("{}", line);
 }
 
-// TODO(port): C macro PEOUT = ( ... ) do { if ( pos < ( int ) sizeof ( line ) - 1 ) pos += snprintf ( line + pos , sizeof ( line ) - ( size_t ) pos , __VA_ARGS__ ) ; } while ( 0 ) (src/syscall.c:4223)
 
 /// Port of C `exitlog_pe_stack` (src/syscall.c:4274).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn exitlog_pe_stack(cpu: *mut Cpu) {
-    todo!("port exitlog_pe_stack")
+    // SAFETY: per the contract.
+    unsafe { pe_stack_dump(cpu, c"THREADEXIT-PE".as_ptr()) };
 }
 
 /// Port of C `sys_bsdthread_terminate` (src/syscall.c:4279).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid.
 pub(super) unsafe fn sys_bsdthread_terminate(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_bsdthread_terminate")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        if getenv_set(c"OCERZ_EXITLOG") {
+            diag!(
+                "ocerz: THREADEXIT[{}] cpu#{} rip={} free={}+{} kport={} sema={} gs={} quit={}/{} usr1={}/{} bt:{}\n",
+                libc::getpid(),
+                c.cpu_number as u32,
+                Hx(c.rip),
+                Hx(a[0]),
+                Hx(a[1]),
+                Hx(a[2]),
+                Hx(a[3]),
+                Hx(c.gs_base),
+                c.sig_host_rcvd[libc::SIGQUIT as usize],
+                c.sig_delivered[libc::SIGQUIT as usize],
+                c.sig_host_rcvd[libc::SIGUSR1 as usize],
+                c.sig_delivered[libc::SIGUSR1 as usize],
+                fp_chain(c.gpr[crate::cpu::RBP as usize], 8, false)
+            );
+            exitlog_pe_stack(cpu);
+        }
+        if env_set!(c"OCERZ_TERMLOG") {
+            diag!(
+                "ocerz: TERM[{}] cpu#{} freeaddr={} freesize={} kport={} sema={}\n",
+                libc::getpid(),
+                c.cpu_number as u32,
+                Hx(a[0]),
+                Hx(a[1]),
+                Hx(a[2]),
+                Hx(a[3])
+            );
+        }
+        let sema_or_ulock = a[3];
+        if sema_or_ulock != 0 && bsdthread_sema_is_port(sema_or_ulock) != 0 {
+            semaphore_signal(sema_or_ulock as u32);
+        } else if sema_or_ulock != 0 {
+            crate::mem::ocerz_st(sema_or_ulock, 4, u64::from(a[2] as u32 & !3));
+            let wa = [UL_UNFAIR_LOCK | ULF_WAKE_ALL | ULF_WAKE_ALLOW_NON_OWNER, g2h_u64(sema_or_ulock), 0, 0, 0, 0, 0, 0];
+            let mut err = 0;
+            crate::sys_raw::host_syscall(516, &wa, core::ptr::null_mut(), &raw mut err);
+        }
+        if a[0] != 0 && a[1] != 0 && a[0].wrapping_add(a[1]) > a[0] {
+            invalidate_guest_mapping(vm, a[0], a[1]);
+            crate::mem::unmap(a[0], a[1]);
+        }
+        c.terminated = 1;
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// Port of C `guest_sigact_store_user` (src/syscall.c:4332).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sa` valid.
 pub(super) unsafe fn guest_sigact_store_user(oact: u64, sa: *const GuestSigact) {
-    todo!("port guest_sigact_store_user")
+    // SAFETY: per the contract.
+    let sa = unsafe { &*sa };
+    crate::mem::ocerz_st(oact, 8, sa.handler);
+    crate::mem::ocerz_st(oact + 8, 4, u64::from(sa.mask as u32));
+    crate::mem::ocerz_st(oact + 12, 4, u64::from(sa.flags));
 }
 
 /// Port of C `guest_sigact_install` (src/syscall.c:4339).
 pub(super) fn guest_sigact_install(sig: i32, handler: u64, tramp: u64, mask: u32, flags: u32) {
-    todo!("port guest_sigact_install")
+    // SAFETY: the table is written by sigaction calls, as in C.
+    let s = unsafe { &mut (*GUEST_SIGACT.get())[sig as usize] };
+    s.handler = handler;
+    s.tramp = tramp;
+    s.mask = u64::from(mask);
+    s.flags = flags;
+    crate::vm::vm_mirror_host_signal(sig, match handler {
+        0 => 0,
+        1 => 1,
+        _ => 2,
+    });
 }
 
 /// Port of C `guest_sig_catchable` (src/syscall.c:4349).
 pub(super) fn guest_sig_catchable(sig: i32) -> i32 {
-    todo!("port guest_sig_catchable")
+    if sig <= 0 || sig as u64 >= NSIG {
+        return 0;
+    }
+    // SAFETY: read as C read it.
+    let s = unsafe { &(*GUEST_SIGACT.get())[sig as usize] };
+    i32::from(s.handler > 1 && s.tramp != 0)
 }
 
 /// Port of C `sys_sigaction` (src/syscall.c:4355).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigaction(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_sigaction")
+/// `cpu` valid.
+pub(super) unsafe fn sys_sigaction(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
+    use crate::mem::ld;
+    let sig = a[0] as i32;
+    let (act, oact) = (a[1], a[2]);
+    let in_range = sig >= 0 && (sig as u64) < NSIG;
+    // SAFETY: per the contract; the table is indexed in range.
+    unsafe {
+        if oact != 0 && in_range {
+            guest_sigact_store_user(oact, &raw const (*GUEST_SIGACT.get())[sig as usize]);
+        }
+        if act != 0 && in_range {
+            guest_sigact_install(sig, ld(act, 8), ld(act + 8, 8), ld(act + 16, 4) as u32, ld(act + 20, 4) as u32);
+        }
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// C `GUEST_SELFSIG_HOST` (src/syscall.c:4374).
@@ -3081,102 +5871,293 @@ pub(super) const GUEST_SELFSIG_DELIVERED: u64 = 2u64;
 
 /// Port of C `guest_selfkill_routed` (src/syscall.c:4378).
 pub(super) fn guest_selfkill_routed() -> i32 {
-    todo!("port guest_selfkill_routed")
+    i32::from(!env_set!(c"OCERZ_NO_GUEST_SELFKILL"))
 }
 
 /// Port of C `guest_abort_note` (src/syscall.c:4385).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn guest_abort_note(cpu: *mut Cpu) {
-    todo!("port guest_abort_note")
+    // SAFETY: per the contract.
+    let c = unsafe { &*cpu };
+    diag!(
+        "ocerz: GUEST-ABORT[{}] cpu#{} rip={} bt:{}\n",
+        // SAFETY: getpid(2).
+        unsafe { libc::getpid() },
+        c.cpu_number as u32,
+        Hx(c.rip),
+        fp_chain(c.gpr[crate::cpu::RBP as usize], 10, true)
+    );
 }
 
-/// Port of C `guest_self_signal` (src/syscall.c:4400).
+/// Port of C `guest_self_signal` (src/syscall.c:4400): a signal a guest thread sends itself, made pending,
+/// delivered, or (for an uncaught fatal one) the end of the process.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn guest_self_signal(cpu: *mut Cpu, signo: i32, defer: i32) -> i32 {
-    todo!("port guest_self_signal")
+    let bit = 1u64 << (signo - 1);
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        if c.sig_mask & bit != 0 || (defer != 0 && guest_sig_catchable(signo) != 0) {
+            atomic_u64(&raw mut c.sig_pending).fetch_or(bit, Ordering::SeqCst);
+            return GUEST_SELFSIG_PENDING as i32;
+        }
+        if defer == 0 && ocerz_signal_deliver(cpu, signo, 0, 0, 0) != 0 {
+            return GUEST_SELFSIG_DELIVERED as i32;
+        }
+        if matches!(signo, 3 | 4 | 5 | 6 | 7 | 8 | 10 | 11) {
+            crate::vm::peek_dump("guest-abort");
+            diag!(
+                "ocerz: guest self-signal {} rip={} bt:{}\n",
+                signo,
+                Hx(c.rip),
+                fp_chain(c.gpr[crate::cpu::RBP as usize], 16, true)
+            );
+            diag!("ocerz: guest self-signal {}, no handler; exiting {}\n", signo, 128 + signo);
+            libc::_exit(128 + signo);
+        }
+    }
+    GUEST_SELFSIG_HOST as i32
 }
 
-/// Port of C `ocerz_guest_thread_port_kill` (src/syscall.c:4434).
+/// Port of C `ocerz_guest_thread_port_kill` (src/syscall.c:4440): pthread_kill by thread port from a bridged
+/// call; 0, or -1 with the errno in `err`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid, `err` writable.
 pub unsafe fn guest_thread_port_kill(vm: *mut Vm, cpu: *mut Cpu, port: u64, sig: i32, err: *mut i32) -> i32 {
-    todo!("port ocerz_guest_thread_port_kill")
+    let a = [port, u64::from(sig as u32), 0, 0, 0, 0, 0, 0];
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        let (saved_rax, saved_flags) = (c.gpr[crate::cpu::RAX as usize], c.rflags);
+        sys_pthread_kill(vm, cpu, &a);
+        let c = &mut *cpu;
+        *err = if c.rflags & 1 != 0 { c.gpr[crate::cpu::RAX as usize] as i32 } else { 0 };
+        c.gpr[crate::cpu::RAX as usize] = saved_rax;
+        c.rflags = saved_flags;
+        if *err != 0 { -1 } else { 0 }
+    }
 }
 
-/// Port of C `sys_pthread_kill` (src/syscall.c:4445).
+/// Port of C `sys_pthread_kill` (src/syscall.c:4452).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_pthread_kill(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_pthread_kill")
+/// `cpu` valid.
+pub(super) unsafe fn sys_pthread_kill(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
+    let signo = a[1];
+    // SAFETY: per the contract.
+    unsafe {
+        if getenv_set(c"OCERZ_PTKILL") {
+            let selfport = crate::sys_raw::host_mach_trap(27, a);
+            diag!(
+                "ocerz: PTKILL[{}] target={} signo={} self={} cross={} handler={}\n",
+                libc::getpid(),
+                Hx(a[0]),
+                signo,
+                Hx(selfport),
+                i32::from(a[0] != 0 && a[0] != selfport),
+                Hx(if signo < NSIG { (*GUEST_SIGACT.get())[signo as usize].handler } else { 0 })
+            );
+        }
+        if signo == 6 {
+            guest_abort_note(cpu);
+        }
+        let route = guest_selfkill_routed();
+        let self_ = mach2::mach_init::mach_thread_self();
+        let is_self = a[0] == 0 || a[0] == u64::from(self_);
+        if self_ != 0 {
+            mach2::mach_port::mach_port_deallocate(mach2::traps::mach_task_self(), self_);
+        }
+        if route != 0 && is_self && signo > 0 && signo < NSIG {
+            ret_ok(cpu, 0);
+            let how = guest_self_signal(cpu, signo as i32, 0);
+            if how == GUEST_SELFSIG_PENDING as i32 || how == GUEST_SELFSIG_DELIVERED as i32 {
+                return crate::interp::STEP_OK as i32;
+            }
+        }
+        let mut err = 0;
+        let r = crate::sys_raw::host_syscall(328, a, core::ptr::null_mut(), &raw mut err);
+        if err != 0 {
+            ret_err(cpu, r);
+        } else {
+            ret_ok(cpu, r);
+        }
+    }
+    crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sigmask_trace_addr` (src/syscall.c:4482).
-pub(super) fn sigmask_trace_addr(a: u64) {
-    todo!("port sigmask_trace_addr")
+/// Port of C `sigmask_trace_addr` (src/syscall.c:4482): an address by image and offset, for SIGMASK lines.
+pub(super) fn sigmask_trace_addr(a: u64) -> String {
+    let mut base = 0u64;
+    // SAFETY: a lookup in the image list; the name is NUL-terminated.
+    let n = unsafe { crate::dyld::dyld_name_for_addr(a, &raw mut base) };
+    if n.is_null() {
+        return format!(" {}", Hx(a));
+    }
+    // SAFETY: as above.
+    let nb = unsafe { cstr_bytes(n) };
+    let leaf = nb.rsplit(|&c| c == b'/').next().unwrap_or(nb);
+    format!(" {}+{}", String::from_utf8_lossy(leaf), Hx(a.wrapping_sub(base)))
 }
 
-/// Port of C `sigmask_trace` (src/syscall.c:4493).
+/// Port of C `sigmask_trace` (src/syscall.c:4493): OCERZ_SIGMASKLOG's report of a change to a wide mask.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid and `how` a C string.
 pub(super) unsafe fn sigmask_trace(cpu: *mut Cpu, how: *const c_char, old: u64, now: u64) {
-    todo!("port sigmask_trace")
+    use crate::mem::{addr_readable as rd, ld};
+    if !env_set!(c"OCERZ_SIGMASKLOG") || old == now || (now & 0xffff_ffff).count_ones() < 16 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &*cpu;
+        let mut s = format!(
+            "ocerz: SIGMASK[{}] cpu#{} tid={} {} {} -> {} at",
+            libc::getpid(),
+            c.cpu_number as u32,
+            Hx(c.host_tid),
+            cs(how),
+            Hx(old),
+            Hx(now)
+        );
+        s.push_str(&sigmask_trace_addr(c.rip));
+        let (sp, mut fp) = (c.gpr[crate::cpu::RSP as usize], c.gpr[crate::cpu::RBP as usize]);
+        if rd(sp) != 0 && rd(sp + 7) != 0 {
+            s.push_str(" ret:");
+            s.push_str(&sigmask_trace_addr(ld(sp, 8)));
+        }
+        s.push_str(" chain:");
+        let mut d = 0;
+        while d < 12 && fp > 0x1000 && fp & 7 == 0 && rd(fp + 15) != 0 {
+            s.push_str(&sigmask_trace_addr(ld(fp + 8, 8)));
+            let nf = ld(fp, 8);
+            if nf <= fp {
+                break;
+            }
+            fp = nf;
+            d += 1;
+        }
+        diag!("{}\n", s);
+        pe_stack_dump(cpu, c"SIGMASK-PE".as_ptr());
+    }
 }
 
-/// Port of C `guest_sigmask_apply` (src/syscall.c:4520).
+/// Port of C `guest_sigmask_apply` (src/syscall.c:4519): sigprocmask on the guest's own mask.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn guest_sigmask_apply(cpu: *mut Cpu, how: i32, set: u64, oset: u64) {
-    todo!("port guest_sigmask_apply")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        let before = c.sig_mask;
+        if oset != 0 {
+            crate::mem::ocerz_st(oset, 4, u64::from(c.sig_mask as u32));
+        }
+        if set != 0 {
+            let v = crate::mem::ld(set, 4) as u32 as u64;
+            match how {
+                1 => c.sig_mask |= v,
+                2 => c.sig_mask &= !v,
+                _ => c.sig_mask = v,
+            }
+        }
+        let name = match how {
+            1 => c"BLOCK",
+            2 => c"UNBLOCK",
+            _ => c"SETMASK",
+        };
+        sigmask_trace(cpu, name.as_ptr(), before, (*cpu).sig_mask);
+    }
 }
 
-/// Port of C `sys_sigprocmask` (src/syscall.c:4537).
+/// Port of C `sys_sigprocmask` (src/syscall.c:4536).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigprocmask(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_sigprocmask")
+/// `cpu` valid.
+pub(super) unsafe fn sys_sigprocmask(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        guest_sigmask_apply(cpu, a[0] as i32, a[1], a[2]);
+        ret_ok(cpu, 0);
+    }
+    crate::interp::STEP_OK as i32
 }
 
-/// Port of C `guest_altstack_flags` (src/syscall.c:4545).
+/// Port of C `guest_altstack_flags` (src/syscall.c:4544): SS_ONSTACK and SS_DISABLE as the guest sees them.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn guest_altstack_flags_local(cpu: *const Cpu) -> u32 {
-    todo!("port guest_altstack_flags")
+    // SAFETY: per the contract.
+    let c = unsafe { &*cpu };
+    u32::from(c.sig_on_stack != 0) | if c.sig_altstack_sp == 0 && c.sig_altstack_size == 0 { 0x4 } else { 0 }
 }
 
-/// Port of C `guest_sigaltstack_apply` (src/syscall.c:4551).
+/// Port of C `guest_sigaltstack_apply` (src/syscall.c:4550); 0 or an errno.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 pub(super) unsafe fn guest_sigaltstack_apply(cpu: *mut Cpu, ss: u64, oss: u64) -> i32 {
-    todo!("port guest_sigaltstack_apply")
+    use crate::mem::{ld, ocerz_st as st};
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        if oss != 0 {
+            st(oss, 8, c.sig_altstack_sp);
+            st(oss + 8, 8, c.sig_altstack_size);
+            st(oss + 16, 4, u64::from(guest_altstack_flags_local(cpu)));
+        }
+        if ss != 0 {
+            let flags = ld(ss + 16, 4) as u32;
+            if flags & 0x4 != 0 {
+                c.sig_altstack_sp = 0;
+                c.sig_altstack_size = 0;
+            } else {
+                if ld(ss + 8, 8) < u64::from(DARWIN_MINSIGSTKSZ) {
+                    return libc::ENOMEM;
+                }
+                c.sig_altstack_sp = ld(ss, 8);
+                c.sig_altstack_size = ld(ss + 8, 8);
+                if c.sig_altstack_sp != 0 && c.sig_altstack_size != 0 {
+                    crate::mem::protect(c.sig_altstack_sp, c.sig_altstack_size, 3);
+                }
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `sys_sigaltstack` (src/syscall.c:4577).
+/// Port of C `sys_sigaltstack` (src/syscall.c:4578).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn sys_sigaltstack(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
-    todo!("port sys_sigaltstack")
+/// `cpu` valid.
+pub(super) unsafe fn sys_sigaltstack(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let err = guest_sigaltstack_apply(cpu, a[0], a[1]);
+        if err != 0 {
+            ret_err(cpu, err as u64);
+        } else {
+            ret_ok(cpu, 0);
+        }
+    }
+    crate::interp::STEP_OK as i32
 }
 
 /// C `OCERZ_MCTX_SIZE` (src/syscall.c:4588).
@@ -3232,14 +6213,143 @@ thread_local! {
     pub static G_OCERZ_DELIVER_SRC: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// Port of C `ocerz_signal_deliver` (src/syscall.c:4607).
+/// Port of C `ocerz_signal_deliver` (src/syscall.c:4610): builds the x86-64 signal frame (siginfo, ucontext,
+/// mcontext) on the guest's stack or alternate stack and enters the handler's trampoline; 0 when the guest has
+/// no handler for `sig`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid; its stack mapped.
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_lines)]
 pub unsafe extern "C" fn ocerz_signal_deliver(cpu: *mut Cpu, sig: i32, fault_addr: u64, si_code: i32, err: u32) -> i32 {
-    todo!("port ocerz_signal_deliver")
+    use crate::cpu::{R8, R9, R10, R11, R12, R13, R14, R15, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
+    use crate::mem::{ocerz_st as st, st128};
+    // SAFETY: per the contract.
+    unsafe {
+        if (*cpu).mode32 != 0 && crate::m32::M32_ACTIVE.load(Ordering::Relaxed) != 0 {
+            return crate::m32_libsystem::m32_signal_fault(cpu, sig, fault_addr, si_code, err);
+        }
+        if guest_sig_catchable(sig) == 0 {
+            return 0;
+        }
+        let sa = (*GUEST_SIGACT.get())[sig as usize];
+        let c = &mut *cpu;
+        let src = G_OCERZ_DELIVER_SRC.get();
+        G_OCERZ_DELIVER_SRC.set(0);
+        if env_set!(c"OCERZ_WSIG") && c.sig_altstack_sp == 0 && crate::cpu::gs_is_teb_band(c.gs_base) == 0 {
+            diag!(
+                "ocerz: WSIG sig={} src={} faddr={} code={} gs={} rsp={} rip={} handler={} wteb={}\n",
+                sig,
+                src,
+                Hx(fault_addr),
+                si_code,
+                Hx(c.gs_base),
+                Hx(c.gpr[RSP as usize]),
+                Hx(c.rip),
+                Hx(sa.handler),
+                Hx(c.wine_teb_base)
+            );
+        }
+        let (asp, asz) = (c.sig_altstack_sp, c.sig_altstack_size);
+        let sp_on_alt = asp != 0 && c.gpr[RSP as usize].wrapping_sub(asp) < asz;
+        let old_on_stack = c.sig_on_stack;
+        let use_alt = u64::from(sa.flags) & DARWIN_SA_ONSTACK != 0 && asp != 0 && old_on_stack == 0;
+        if env_set!(c"OCERZ_SIGTRACE") {
+            diag!(
+                "ocerz:   altstk sig={} flags={} ONSTACK={} altsp={} altsz={} on_stack={} sp_on_alt={} -> use_alt={}\n",
+                sig,
+                Hx(u64::from(sa.flags)),
+                i32::from(u64::from(sa.flags) & DARWIN_SA_ONSTACK != 0),
+                Hx(c.sig_altstack_sp),
+                Hx(c.sig_altstack_size),
+                c.sig_on_stack,
+                i32::from(sp_on_alt),
+                i32::from(use_alt)
+            );
+        }
+        let full = ldt_installed() != 0;
+        let mcsize = if full { MCTX_FULL_SIZE } else { MCTX_SIZE };
+        let fpoff = if full { MCTX_FULL_FP_OFF } else { MCTX_FP_OFF };
+        let top = if use_alt { c.sig_altstack_sp + c.sig_altstack_size } else { c.gpr[RSP as usize] } - REDZONE;
+        let mc = (top - mcsize) & !15;
+        let uc = (mc - UCTX_SIZE) & !15;
+        let si = (uc - SIGINFO_SIZE) & !15;
+        let newsp = si - 8;
+        core::ptr::write_bytes(crate::mem::ocerz_g2h(mc).cast::<u8>(), 0, mcsize as usize);
+        core::ptr::write_bytes(crate::mem::ocerz_g2h(uc).cast::<u8>(), 0, UCTX_SIZE as usize);
+        core::ptr::write_bytes(crate::mem::ocerz_g2h(si).cast::<u8>(), 0, SIGINFO_SIZE as usize);
+        let trapno: u32 = if sig == libc::SIGSEGV || sig == libc::SIGBUS {
+            14
+        } else if sig == libc::SIGILL {
+            6
+        } else if sig == libc::SIGTRAP {
+            3
+        } else {
+            0
+        };
+        st(mc, 4, u64::from(trapno));
+        st(mc + 4, 4, u64::from(err));
+        st(mc + 8, 8, fault_addr);
+        for (k, r) in [RAX, RBX, RCX, RDX, RDI, RSI, RBP, RSP, R8, R9, R10, R11, R12, R13, R14, R15].into_iter().enumerate() {
+            st(mc + 16 + 8 * k as u64, 8, c.gpr[r as usize]);
+        }
+        st(mc + 144, 8, c.rip);
+        // A block can leave its flags as a record (cc_op) for the block after it, as a side exit does with the
+        // compare its jcc tested, and a signal delivered between two blocks finds them there.  The frame takes
+        // them as rflags: the handler's own blocks replace the record, and sigreturn gives back only the frame.
+        crate::flags::ocerz_flags_materialize(cpu);
+        let c = &mut *cpu;
+        st(mc + 152, 8, c.rflags);
+        st(mc + 160, 8, u64::from(c.cs_sel));
+        if full {
+            st(mc + MCTX_FULL_DS_OFF, 8, SEL_USER_DS64);
+            st(mc + MCTX_FULL_DS_OFF + 8, 8, SEL_USER_DS64);
+            st(mc + MCTX_FULL_DS_OFF + 16, 8, SEL_USER_DS64);
+            st(mc + MCTX_FULL_DS_OFF + 24, 8, c.gs_base);
+        }
+        st(mc + fpoff + FP_MXCSR_OFF, 4, u64::from(c.mxcsr));
+        for i in 0..16 {
+            st128(mc + fpoff + FP_XMM_OFF + i as u64 * 16, c.xmm.0[i]);
+        }
+        for i in 0..16 {
+            st128(mc + fpoff + FP_YMMH_OFF + i as u64 * 16, c.ymmh.0[i]);
+        }
+        let old_mask = c.sig_mask;
+        st(uc, 4, u64::from(old_on_stack != 0));
+        st(uc + 4, 4, u64::from(old_mask as u32));
+        st(uc + 8, 8, c.sig_altstack_sp);
+        st(uc + 16, 8, c.sig_altstack_size);
+        st(uc + 24, 4, u64::from(c.sig_on_stack != 0));
+        st(uc + 40, 8, mcsize);
+        st(uc + 48, 8, mc);
+        st(uc + 56, 8, c.gs_base);
+        st(uc + 64, 8, c.fs_base);
+        st(uc + 72, 8, UCTX_SEGBASE_COOKIE);
+        st(si, 4, u64::from(sig as u32));
+        st(si + 8, 4, u64::from(si_code as u32));
+        st(si + 24, 8, fault_addr);
+        c.gpr[RDI as usize] = sa.handler;
+        c.gpr[RDX as usize] = u64::from(sig as u32);
+        c.gpr[RCX as usize] = si;
+        c.gpr[R8 as usize] = uc;
+        c.gpr[R9 as usize] = uc;
+        c.gpr[RSP as usize] = newsp;
+        c.rip = sa.tramp;
+        c.mode32 = 0;
+        c.cs_sel = SEL_USER_CS64 as u16;
+        c.seg_sel[crate::decode::SREG_CS as usize] = SEL_USER_CS64 as u16;
+        if use_alt {
+            c.sig_on_stack = 1;
+        }
+        c.sig_mask = old_mask | sa.mask;
+        if u64::from(sa.flags) & DARWIN_SA_NODEFER == 0 && sig > 0 {
+            c.sig_mask |= 1u64 << (sig - 1);
+        }
+        let now = c.sig_mask;
+        sigmask_trace(cpu, if sig == 30 { c"DELIVER-USR1" } else { c"DELIVER" }.as_ptr(), old_mask, now);
+    }
+    1
 }
 
 /// C `static SysRingEntry * g_bigring` (src/syscall.c:4731).
@@ -3251,3 +6361,260 @@ pub(super) static G_BIGRING_N: AtomicU32 = AtomicU32::new(0);
 
 /// C `static uint32_t g_bigring_mask` (src/syscall.c:4732).
 pub(super) static G_BIGRING_MASK: AtomicU32 = AtomicU32::new(0);
+
+/// The fatal message of a guest thread whose run ended in a fatal step; the process exits 125.
+fn worker_fatal(cpu_number: u32) -> ! {
+    // SAFETY: getpid(2); the summary is a NUL-terminated buffer set at startup.
+    unsafe {
+        diag!(
+            "ocerz: fatal on guest thread cpu#{}; exiting process {} \"{}\"\n",
+            cpu_number,
+            libc::getpid(),
+            cs(crate::globals::CMDLINE_SUMMARY.get().cast::<c_char>())
+        );
+        libc::exit(125)
+    }
+}
+
+/// A detached host thread with a stack of `stack` bytes running `f(arg)`; false when it could not be made.
+///
+/// # Safety
+///
+/// `arg` must stay valid for `f`.
+pub(super) unsafe fn spawn_thread(f: extern "C" fn(*mut c_void) -> *mut c_void, arg: *mut c_void, stack: usize) -> bool {
+    // SAFETY: pthread_attr(3) and pthread_create(3) with a live attribute; per the contract.
+    unsafe {
+        let mut attr: libc::pthread_attr_t = core::mem::zeroed();
+        libc::pthread_attr_init(&raw mut attr);
+        libc::pthread_attr_setstacksize(&raw mut attr, stack);
+        libc::pthread_attr_setdetachstate(&raw mut attr, libc::PTHREAD_CREATE_DETACHED);
+        let mut th: libc::pthread_t = core::mem::zeroed();
+        let rc = libc::pthread_create(&raw mut th, &raw const attr, f, arg);
+        libc::pthread_attr_destroy(&raw mut attr);
+        rc == 0
+    }
+}
+
+/// C `static char buf[1024]` of `ocerz_self_path`.
+static SELF_PATH: crate::util::RacyCell<[c_char; 1024]> = crate::util::RacyCell::new([0; 1024]);
+
+unsafe extern "C" {
+    fn _NSGetExecutablePath(buf: *mut c_char, bufsize: *mut u32) -> i32;
+    fn posix_spawn_file_actions_addinherit_np(fa: *mut libc::posix_spawn_file_actions_t, fd: i32) -> i32;
+    static mut environ: *const *const c_char;
+}
+
+/// C `static char lowbase_kv[40]`, `topbase_kv[40]` and `mode_kv[]` of `env_inject_lowbase`.
+static LOWBASE_KV: crate::util::RacyCell<[c_char; 40]> = crate::util::RacyCell::new([0; 40]);
+
+static TOPBASE_KV: crate::util::RacyCell<[c_char; 40]> = crate::util::RacyCell::new([0; 40]);
+
+/// C `SPAWN_FLAGS_PUBLIC` (src/syscall.c:1844).
+const SPAWN_FLAGS_PUBLIC: i16 = 0x44cf;
+
+/// A libc function looked up once by name (C's lazily set static function pointers).
+fn dlsym_once(cell: &std::sync::OnceLock<usize>, name: &core::ffi::CStr) -> usize {
+    // SAFETY: dlsym(3) in the default namespace.
+    *cell.get_or_init(|| unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) } as usize)
+}
+
+/// Spawns `path` with `argv` (and the given file actions), waits for it, and returns its wait status, or None
+/// when it could not be started.
+///
+/// # Safety
+///
+/// `argv` must be a NULL-terminated vector of C strings; `fa` null or initialised.
+unsafe fn spawn_wait(path: &core::ffi::CStr, argv: &[*mut c_char], fa: *const libc::posix_spawn_file_actions_t) -> Option<i32> {
+    // SAFETY: per the contract.
+    unsafe {
+        let mut pid: libc::pid_t = 0;
+        if libc::posix_spawn(&raw mut pid, path.as_ptr(), fa, core::ptr::null(), argv.as_ptr(), environ.cast())
+            != 0
+            || pid <= 0
+        {
+            return None;
+        }
+        let mut status = 0;
+        while libc::waitpid(pid, &raw mut status, 0) < 0 && errno() == libc::EINTR {}
+        Some(status)
+    }
+}
+
+/// A PlistBuddy command built from Rust text.
+///
+/// # Safety
+///
+/// `path` must be a C string; `out` null or `outsz` bytes.
+unsafe fn plb(path: *const c_char, cmd: &str, out: *mut c_char, outsz: usize) -> bool {
+    let c = crate::util::to_cstring(cmd.as_bytes());
+    // SAFETY: per the contract.
+    unsafe { plistbuddy(path, c.as_ptr(), out, outsz) != 0 }
+}
+
+/// The host's signal mask as a bit set of signals 1..31 (the HOSTMASK diagnostics).
+pub(super) fn host_mask_bits() -> u32 {
+    let mut hv = 0u32;
+    // SAFETY: pthread_sigmask(3) reading into a local set.
+    unsafe {
+        let mut hm: libc::sigset_t = core::mem::zeroed();
+        if libc::pthread_sigmask(libc::SIG_BLOCK, core::ptr::null(), &raw mut hm) == 0 {
+            for sg in 1..32 {
+                if libc::sigismember(&raw const hm, sg) != 0 {
+                    hv |= 1 << sg;
+                }
+            }
+        }
+    }
+    hv
+}
+
+/// C `OCERZ_PTHREAD_COOKIE` (src/syscall.c:2470).
+pub(super) const PTHREAD_COOKIE: u64 = 0x7ff8_436b_d690;
+
+/// C `OCERZ_PTHREAD_TSD_SLOT_QOS` (src/syscall.c:2647).
+const PTHREAD_TSD_SLOT_QOS: libc::pthread_key_t = 4;
+
+/// The QoS index (1..=6) a pthread priority carries; 4 when it carries none.
+fn qos_index(prio: u64) -> u64 {
+    let qosbits = ((prio >> 8) & 0x3fff) as u32;
+    let i = if qosbits != 0 { qosbits.trailing_zeros() + 1 } else { 4 };
+    u64::from(i.clamp(1, 6))
+}
+
+/// A worker's cpu started from `cpu` with fresh signal state.
+fn worker_signals_reset(t: &mut Cpu) {
+    t.sig_altstack_sp = 0;
+    t.sig_altstack_size = 0;
+    t.sig_mask = 0;
+    t.sig_pending = 0;
+    t.sig_stop_n = 0;
+    t.sig_on_stack = 0;
+    t.sig_last_fault = 0;
+    t.sig_repeat = 0;
+}
+
+unsafe extern "C" {
+    fn _pthread_workqueue_init_with_workloop(
+        queue_func: extern "C" fn(u64),
+        kevent_func: extern "C" fn(*mut *mut c_void, *mut i32),
+        workloop_func: extern "C" fn(*mut u64, *mut *mut c_void, *mut i32),
+        offset: i32,
+        flags: i32,
+    ) -> i32;
+}
+
+/// `MACH_MSG_OOL_PORTS_DESCRIPTOR`.
+const MACH_MSG_OOL_PORTS_DESCRIPTOR: u8 = 2;
+
+unsafe extern "C" {
+    fn mach_msg_destroy(msg: *mut c_void);
+}
+
+/// The host timebase as (numer, denom), 1/1 when it cannot be read.
+fn timebase() -> (u64, u64) {
+    static TB: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+    *TB.get_or_init(|| {
+        let mut tb = mach2::mach_time::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: mach_timebase_info(3) into a local record.
+        if unsafe { mach2::mach_time::mach_timebase_info(&raw mut tb) } != 0 || tb.numer == 0 || tb.denom == 0 {
+            (1, 1)
+        } else {
+            (u64::from(tb.numer), u64::from(tb.denom))
+        }
+    })
+}
+
+/// C `TC_POLICY_FLAVOR(f)` (src/syscall.c:2960): THREAD_TIME_CONSTRAINT_POLICY and its _WITH_PRIORITY form.
+fn tc_policy_flavor(f: u32) -> bool {
+    f == 2 || f == 10
+}
+
+unsafe extern "C" {
+    fn mach_absolute_time() -> u64;
+}
+
+/// C `commpage_timeofday_refresh`'s statics.
+static TOD_BUSY: AtomicBool = AtomicBool::new(false);
+
+static TOD_PREV_TICK: AtomicU64 = AtomicU64::new(0);
+
+static TOD_PREV_REAL: AtomicU64 = AtomicU64::new(0);
+
+static TOD_SCALE: AtomicU64 = AtomicU64::new(0);
+
+/// The host address of a guest address.
+fn g2h_u64(ga: u64) -> u64 {
+    // SAFETY: address arithmetic.
+    unsafe { crate::mem::ocerz_g2h(ga) as u64 }
+}
+
+/// A zeroed worker cpu of `vm` with the reset FPU state C gave its stack copy.
+fn fresh_worker_cpu(vm: *mut Vm) -> Box<Cpu> {
+    // SAFETY: all-zero bytes are a valid `Cpu`.
+    let mut t = unsafe { Box::<Cpu>::new_zeroed().assume_init() };
+    t.vm = vm;
+    t.mxcsr = 0x1f80;
+    t.fcw = 0x037f;
+    t.cpu_number = next_cpu_number();
+    t
+}
+
+/// The worker region of this host thread, mapped on first use and freed at thread exit.
+fn hostwq_region() -> u64 {
+    let mut region = G_HOSTWQ_TL_REGION.get();
+    if region == 0 {
+        region = crate::mem::ocerz_map_anywhere(0x20_0000, libc::PROT_READ | libc::PROT_WRITE);
+        if region == 0 {
+            return 0;
+        }
+        G_HOSTWQ_TL_REGION.set(region);
+        hostwq_mark_region(region);
+    }
+    region
+}
+
+/// The mach messages that arrived as kevents of a host kevent call copied into guest memory.
+fn bridge_event_msgs(evs: u64, r: u64, tag: &core::ffi::CStr) {
+    use crate::mem::{ld, ocerz_st as st};
+    let stride = kev_stride();
+    let got = (r as i64).min(64) as u64;
+    for i in 0..got {
+        let ev = evs + i * stride;
+        if ld(ev + 0x08, 2) as i16 != -8 {
+            continue;
+        }
+        let hb = ld(ev + 0x28, 8);
+        let s = ld(ev + 0x30, 8);
+        let gb = bridge_mach_msg(hb, s);
+        if gb != 0 {
+            st(ev + 0x28, 8, gb);
+        } else if hb != 0 {
+            st(ev + 0x28, 8, 0);
+        }
+    }
+    // SAFETY: a C string literal.
+    unsafe { shadow_scan(tag.as_ptr(), r, evs, got * stride) };
+}
+
+unsafe extern "C" {
+    fn semaphore_signal(semaphore: u32) -> i32;
+}
+
+/// The return addresses of the frame-pointer chain from `fp`, as " 0x..." words: at most `max`, stopping at a
+/// frame at or below 0x1000 or one that does not move up.
+pub(super) fn fp_chain(mut fp: u64, max: usize, check_readable: bool) -> String {
+    use crate::mem::ld;
+    let mut s = String::new();
+    for _ in 0..max {
+        if fp <= 0x1000 || (check_readable && crate::mem::addr_readable(fp + 8) == 0) {
+            break;
+        }
+        s.push_str(&format!(" {}", Hx(ld(fp + 8, 8))));
+        let nf = ld(fp, 8);
+        if nf <= fp {
+            break;
+        }
+        fp = nf;
+    }
+    s
+}

@@ -199,3 +199,41 @@ macro_rules! env_set {
         *SET.get_or_init(|| $crate::util::getenv($name).is_some())
     }};
 }
+
+/// The bytes of a NUL-terminated C `char` array, up to its NUL (all of it when there is none).
+pub fn cbuf(b: &[core::ffi::c_char]) -> &[u8] {
+    // SAFETY: `c_char` and `u8` have the same size and alignment.
+    let b = unsafe { core::slice::from_raw_parts(b.as_ptr().cast::<u8>(), b.len()) };
+    b.iter().position(|&c| c == 0).map_or(b, |n| &b[..n])
+}
+
+/// C's `snprintf(b, sizeof b, "%s", s)`: `s` copied into a `char` array, cut to fit, always NUL-terminated.
+pub fn cbuf_set(b: &mut [core::ffi::c_char], s: &[u8]) {
+    if b.is_empty() {
+        return;
+    }
+    let n = s.len().min(b.len() - 1);
+    for (d, &c) in b.iter_mut().zip(&s[..n]) {
+        *d = c as core::ffi::c_char;
+    }
+    b[n] = 0;
+}
+
+/// The bytes of a C string, up to its NUL; empty for null.
+///
+/// # Safety
+///
+/// `p` must be null or point to a NUL-terminated string that lives for `'a`.
+pub unsafe fn cstr_bytes<'a>(p: *const core::ffi::c_char) -> &'a [u8] {
+    if p.is_null() {
+        return &[];
+    }
+    // SAFETY: per the contract.
+    unsafe { core::ffi::CStr::from_ptr(p) }.to_bytes()
+}
+
+/// `s` as an owned C string, cut at the first NUL.
+pub fn to_cstring(s: &[u8]) -> std::ffi::CString {
+    let n = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+    std::ffi::CString::new(&s[..n]).unwrap_or_default()
+}

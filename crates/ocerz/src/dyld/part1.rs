@@ -18,6 +18,7 @@ use crate::apidb::ApiEntry;
 use crate::cache::Cache;
 use crate::cpu::Cpu;
 use crate::vm::Vm;
+use crate::util::{cbuf, cbuf_set, cstr_bytes};
 
 /// C `DYN_ARENA_SIZE` (src/dyld.c:616).
 pub(super) const DYN_ARENA_SIZE: u64 = 256u64 << 30u64;
@@ -38,36 +39,40 @@ pub(super) static G_DYNLOOKUP_MISS: AtomicU64 = AtomicU64::new(0);
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` must be readable for 4 bytes.
 pub(super) unsafe fn rd32(p: *const u8) -> u32 {
-    todo!("port rd32")
+    // SAFETY: per the contract.
+    unsafe { p.cast::<u32>().read_unaligned() }
 }
 
 /// Port of C `rd64` (src/dyld.c:624).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` must be readable for 8 bytes.
 pub(super) unsafe fn rd64(p: *const u8) -> u64 {
-    todo!("port rd64")
+    // SAFETY: per the contract.
+    unsafe { p.cast::<u64>().read_unaligned() }
 }
 
 /// Port of C `wr64` (src/dyld.c:625).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` must be writable for 8 bytes.
 pub(super) unsafe fn wr64(p: *mut u8, v: u64) {
-    todo!("port wr64")
+    // SAFETY: per the contract.
+    unsafe { p.cast::<u64>().write_unaligned(v) }
 }
 
 /// Port of C `rd16` (src/dyld.c:626).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` must be readable for 2 bytes.
 pub(super) unsafe fn rd16(p: *const u8) -> u16 {
-    todo!("port rd16")
+    // SAFETY: per the contract.
+    unsafe { p.cast::<u16>().read_unaligned() }
 }
 
 /// C `RF_MAX` (src/dyld.c:637).
@@ -108,40 +113,161 @@ pub(super) static G_RF_N: AtomicI32 = AtomicI32::new(0);
 pub(super) static G_RF_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `read_file` (src/dyld.c:642).
+/// Port of C `read_file` (src/dyld.c:642): a file's bytes, mapped (or read when the map table is full or
+/// OCERZ_NO_MAP_FILES is set); null when it cannot be read or is empty.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string and `len_out` writable.
 pub(super) unsafe fn read_file(path: *const c_char, len_out: *mut usize) -> *mut u8 {
-    todo!("port read_file")
+    // SAFETY: per the contract; the map table is changed under G_RF_LOCK.
+    unsafe {
+        let fd = libc::open(path, libc::O_RDONLY);
+        if fd < 0 {
+            return core::ptr::null_mut();
+        }
+        let sz = libc::lseek(fd, 0, libc::SEEK_END);
+        if sz <= 0 {
+            libc::close(fd);
+            return core::ptr::null_mut();
+        }
+        let sz = sz as usize;
+        let mut buf = libc::MAP_FAILED.cast::<u8>();
+        {
+            let _g = locked(&G_RF_LOCK);
+            let n = G_RF_N.load(Relaxed);
+            if (n as u64) < RF_MAX && getenv(c"OCERZ_NO_MAP_FILES").is_none() {
+                buf = libc::mmap(
+                    core::ptr::null_mut(),
+                    sz,
+                    libc::PROT_READ,
+                    libc::MAP_PRIVATE | MAP_RESILIENT_CODESIGN,
+                    fd,
+                    0,
+                )
+                .cast();
+            }
+            if buf != libc::MAP_FAILED.cast() {
+                (*G_RF.get())[n as usize] = GRfT { p: buf, n: sz };
+                G_RF_N.store(n + 1, Relaxed);
+            }
+        }
+        if buf == libc::MAP_FAILED.cast() {
+            buf = libc::malloc(sz).cast();
+            if buf.is_null() || libc::pread(fd, buf.cast(), sz, 0) != sz as isize {
+                libc::free(buf.cast());
+                libc::close(fd);
+                return core::ptr::null_mut();
+            }
+        }
+        libc::close(fd);
+        *len_out = sz;
+        buf
+    }
 }
 
 /// Port of C `free_file` (src/dyld.c:675).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` must be null or a buffer `read_file` returned.
 pub(super) unsafe fn free_file(p: *mut c_void) {
-    todo!("port free_file")
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: per the contract; the map table is changed under G_RF_LOCK.
+    unsafe {
+        {
+            let _g = locked(&G_RF_LOCK);
+            let rf = &mut *G_RF.get();
+            let n = G_RF_N.load(Relaxed) as usize;
+            if let Some(i) = (0..n).rev().find(|&i| rf[i].p.cast() == p) {
+                libc::munmap(p, rf[i].n);
+                rf[i] = rf[n - 1];
+                G_RF_N.store(n as i32 - 1, Relaxed);
+                return;
+            }
+        }
+        libc::free(p);
+    }
 }
 
-/// Port of C `select_slice` (src/dyld.c:691).
+/// Port of C `select_slice` (src/dyld.c:691): the x86-64 Mach-O in a thin or fat file, or null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `buf` must be readable for `len` bytes, and `len` at least 8.
 pub(super) unsafe fn select_slice(buf: *const u8, len: usize) -> *const u8 {
-    todo!("port select_slice")
+    // SAFETY: per the contract; fat headers are read inside the buffer as C read them.
+    unsafe {
+        let magic = rd32(buf);
+        if magic == MH_MAGIC_64 {
+            return if len >= 8 && rd32(buf.add(4)) == CPU_TYPE_X86_64 { buf } else { core::ptr::null() };
+        }
+        if matches!(magic, FAT_MAGIC | FAT_CIGAM | FAT_MAGIC_64 | FAT_CIGAM_64) {
+            let swap = magic == FAT_CIGAM || magic == FAT_CIGAM_64;
+            let is64 = magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64;
+            let mut nfat = rd32(buf.add(4));
+            if swap {
+                nfat = nfat.swap_bytes();
+            }
+            let fa = buf.add(8);
+            let stride = if is64 { 32 } else { 20 };
+            for i in 0..nfat as usize {
+                let e = fa.add(i * stride);
+                let mut cputype = rd32(e);
+                let mut off = if is64 { rd64(e.add(8)) } else { u64::from(rd32(e.add(8))) };
+                if swap {
+                    cputype = cputype.swap_bytes();
+                    off = if is64 { off.swap_bytes() } else { u64::from((off as u32).swap_bytes()) };
+                }
+                if cputype == CPU_TYPE_X86_64 && off < len as u64 {
+                    return buf.add(off as usize);
+                }
+            }
+        }
+        core::ptr::null()
+    }
 }
 
-/// Port of C `ocerz_peek_dynamic` (src/dyld.c:719).
+/// Port of C `ocerz_peek_dynamic` (src/dyld.c:719): 1 for an executable dyld loads, 0 for a static one, -1 when
+/// it cannot be read, -2 when it has no x86-64 slice.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub unsafe fn peek_dynamic(path: *const c_char) -> i32 {
-    todo!("port ocerz_peek_dynamic")
+    let mut flen = 0usize;
+    // SAFETY: per the contract; load commands are walked as C walked them.
+    unsafe {
+        let buf = read_file(path, &raw mut flen);
+        if buf.is_null() {
+            return -1;
+        }
+        let slice = select_slice(buf, flen);
+        if slice.is_null() {
+            free_file(buf.cast());
+            return -2;
+        }
+        let ncmds = rd32(slice.add(16));
+        let mut lc = slice.add(MH64);
+        let (mut dynamic, mut has_thread, mut has_dylinker) = (-1, false, false);
+        for _ in 0..ncmds {
+            let cmd = rd32(lc);
+            if cmd == LC_MAIN {
+                dynamic = 1;
+                break;
+            }
+            has_thread |= cmd == LC_UNIXTHREAD;
+            has_dylinker |= cmd == LC_LOAD_DYLINKER;
+            lc = lc.add(rd32(lc.add(4)) as usize);
+        }
+        if dynamic < 0 && has_thread {
+            dynamic = i32::from(has_dylinker);
+        }
+        free_file(buf.cast());
+        dynamic
+    }
 }
 
 /// C `DYN_SEG_MAX` (src/dyld.c:751).
@@ -306,13 +432,28 @@ pub static MAIN_MH: AtomicU64 = AtomicU64::new(0);
 pub(super) static G_RUN_CACHE: core::sync::atomic::AtomicPtr<Cache> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_dyld_resolve_guest_sym` (src/dyld.c:820).
+/// Port of C `ocerz_dyld_resolve_guest_sym` (src/dyld.c:817).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` must be null or a C string.
 pub unsafe fn dyld_resolve_guest_sym(name: *const c_char) -> u64 {
-    todo!("port ocerz_dyld_resolve_guest_sym")
+    if name.is_null() {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        if crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32 {
+            let mut found = 0;
+            let mut hit: *const c_char = core::ptr::null();
+            return virt_flat_resolve_ex(name, core::ptr::null(), &raw mut found, &raw mut hit);
+        }
+        let cache = G_RUN_CACHE.load(Relaxed);
+        if cache.is_null() {
+            return 0;
+        }
+        crate::cache::cache_resolve(cache, name)
+    }
 }
 
 /// C `static struct OcerzVM * g_run_vm` (src/dyld.c:831).
@@ -330,14 +471,16 @@ pub(super) static G_RUN_INIT_READY: AtomicI32 = AtomicI32::new(0);
 /// C `static uint64_t g_dlerror_g` (src/dyld.c:834).
 pub(super) static G_DLERROR_G: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `dimg_changed` (src/dyld.c:836).
+/// Port of C `dimg_changed` (src/dyld.c:834).
 pub(super) fn dimg_changed() {
-    todo!("port dimg_changed")
+    // SAFETY: a static atomic.
+    unsafe { &*G_DIMGS_GEN.get() }.fetch_add(1, AcqRel);
 }
 
-/// Port of C `dimg_gen` (src/dyld.c:841).
+/// Port of C `dimg_gen` (src/dyld.c:839).
 pub(super) fn dimg_gen() -> u64 {
-    todo!("port dimg_gen")
+    // SAFETY: a static atomic.
+    (u64::from(unsafe { &*G_DIMGS_GEN.get() }.load(Acquire)) << 32) | u64::from(G_DIMGS_N.load(Relaxed) as u32)
 }
 
 /// C `DIMGIDX_BITS` (src/dyld.c:850).
@@ -391,154 +534,411 @@ pub(super) static G_DIMGIDX: crate::util::RacyCell<[GDimgidxT; 16384]> =
 /// C `static unsigned int g_dimgidx_n` (src/dyld.c:853).
 pub(super) static G_DIMGIDX_N: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `dimg_key` (src/dyld.c:856).
+/// Port of C `dimg_key` (src/dyld.c:853).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` must be valid.
 pub(super) unsafe fn dimg_key(d: *const DynImage, kind: i32) -> *const c_char {
-    todo!("port dimg_key")
+    // SAFETY: per the contract.
+    unsafe {
+        match i64::from(kind) {
+            DIMG_KEY_PATH => (*d).path.as_ptr(),
+            DIMG_KEY_INSTALL => (*d).install_name.as_ptr(),
+            DIMG_KEY_ID => (*d).id_name.as_ptr(),
+            _ => (*d).rpath_name.as_ptr(),
+        }
+    }
 }
 
-/// Port of C `dimg_index_put` (src/dyld.c:862).
+/// Port of C `dimg_index_put` (src/dyld.c:859).
 pub(super) fn dimg_index_put(idx: i32, kind: i32) {
-    todo!("port dimg_index_put")
+    // SAFETY: the image list and index are changed under the dyld lock, as in C.
+    unsafe {
+        let k = dimg_key(&raw const (*G_DIMGS.get())[idx as usize], kind);
+        if *k == 0 {
+            return;
+        }
+        let ix = &mut *G_DIMGIDX.get();
+        let h = depmap_hash(k);
+        let m = (1u32 << DIMGIDX_BITS) - 1;
+        let mut s = h & m;
+        loop {
+            let e = &mut ix[s as usize];
+            if e.idx1 == 0 {
+                e.h = h;
+                e.kind = kind;
+                e.idx1 = idx + 1;
+                G_DIMGIDX_N.fetch_add(1, Relaxed);
+                return;
+            }
+            if e.idx1 == idx + 1 && e.kind == kind && e.h == h {
+                return;
+            }
+            s = (s + 1) & m;
+        }
+    }
 }
 
-/// Port of C `dimg_index` (src/dyld.c:881).
+/// Port of C `dimg_index` (src/dyld.c:877).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` must be an entry of the image list.
 pub(super) unsafe fn dimg_index(d: *mut DynImage) {
-    todo!("port dimg_index")
+    // SAFETY: per the contract.
+    unsafe {
+        if G_DIMGIDX_N.load(Relaxed) >= (3u32 << DIMGIDX_BITS) / 4 {
+            core::ptr::write_bytes(G_DIMGIDX.get(), 0, 1);
+            G_DIMGIDX_N.store(0, Relaxed);
+            for i in 0..G_DIMGS_N.load(Relaxed) {
+                for k in 0..DIMG_KEYS as i32 {
+                    dimg_index_put(i, k);
+                }
+            }
+        }
+        let idx = d.offset_from(G_DIMGS.get().cast::<DynImage>()) as i32;
+        for k in 0..DIMG_KEYS as i32 {
+            dimg_index_put(idx, k);
+        }
+    }
 }
 
-/// Port of C `dimg_index_find` (src/dyld.c:894).
+/// Port of C `dimg_index_find` (src/dyld.c:891).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `key` must be a C string.
 pub(super) unsafe fn dimg_index_find(key: *const c_char, by_name: i32) -> *mut DynImage {
-    todo!("port dimg_index_find")
+    // SAFETY: per the contract; the index is read as C read it.
+    unsafe {
+        if *key == 0 {
+            return core::ptr::null_mut();
+        }
+        let ix = &*G_DIMGIDX.get();
+        let h = depmap_hash(key);
+        let m = (1u32 << DIMGIDX_BITS) - 1;
+        let n = G_DIMGS_N.load(Relaxed);
+        let all = G_DIMGS.get().cast::<DynImage>();
+        let mut best = -1;
+        let mut s = h & m;
+        while ix[s as usize].idx1 != 0 {
+            let e = &ix[s as usize];
+            let (i, kind) = (e.idx1 - 1, e.kind);
+            if e.h == h
+                && i32::from(i64::from(kind) != DIMG_KEY_PATH) == by_name
+                && i < n
+                && (best < 0 || i < best)
+                && libc::strcmp(dimg_key(all.add(i as usize), kind), key) == 0
+            {
+                best = i;
+            }
+            s = (s + 1) & m;
+        }
+        if best < 0 { core::ptr::null_mut() } else { all.add(best as usize) }
+    }
 }
 
 /// Port of C `dimg_find_by_path` (src/dyld.c:909).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string.
 pub(super) unsafe fn dimg_find_by_path(path: *const c_char) -> *mut DynImage {
-    todo!("port dimg_find_by_path")
+    // SAFETY: per the contract.
+    unsafe { dimg_index_find(path, 0) }
 }
 
 /// Port of C `dimg_find_by_install_name` (src/dyld.c:914).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `iname` must be a C string.
 pub(super) unsafe fn dimg_find_by_install_name(iname: *const c_char) -> *mut DynImage {
-    todo!("port dimg_find_by_install_name")
+    // SAFETY: per the contract.
+    unsafe { dimg_index_find(iname, 1) }
 }
 
-/// Port of C `dimg_record_id` (src/dyld.c:919).
+/// Port of C `dimg_record_id` (src/dyld.c:919): the LC_ID_DYLIB name into `id_name`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` must be valid with a mapped slice.
 pub(super) unsafe fn dimg_record_id(d: *mut DynImage) {
-    todo!("port dimg_record_id")
+    // SAFETY: per the contract.
+    unsafe {
+        let mh = (*d).slice;
+        let ncmds = rd32(mh.add(16));
+        let mut lc = mh.add(MH64);
+        for _ in 0..ncmds {
+            let csize = rd32(lc.add(4));
+            let noff = rd32(lc.add(8));
+            if rd32(lc) == LC_ID_DYLIB && noff < csize {
+                let s = core::slice::from_raw_parts(lc.add(noff as usize), (csize - noff) as usize);
+                let s = s.iter().position(|&c| c == 0).map_or(s, |n| &s[..n]);
+                cbuf_set(&mut (*d).id_name, s);
+                return;
+            }
+            lc = lc.add(csize as usize);
+        }
+    }
 }
 
-/// Port of C `file_identity` (src/dyld.c:936).
+/// Port of C `file_identity` (src/dyld.c:935).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` must be a C string; `dev` and `ino` writable.
 pub(super) unsafe fn file_identity(path: *const c_char, dev: *mut u64, ino: *mut u64) -> i32 {
-    todo!("port file_identity")
+    // SAFETY: per the contract.
+    unsafe {
+        let fd = libc::open(path, libc::O_RDONLY);
+        if fd < 0 {
+            return 0;
+        }
+        let mut st: libc::stat = core::mem::zeroed();
+        let ok = libc::fstat(fd, &raw mut st) == 0 && st.st_ino != 0;
+        libc::close(fd);
+        if !ok {
+            return 0;
+        }
+        *dev = st.st_dev as u64;
+        *ino = st.st_ino;
+        1
+    }
 }
 
 /// Port of C `dimg_find_by_identity` (src/dyld.c:951).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As `dimgs`.
 pub(super) unsafe fn dimg_find_by_identity(dev: u64, ino: u64) -> *mut DynImage {
-    todo!("port dimg_find_by_identity")
+    // SAFETY: per the contract.
+    unsafe { dimgs() }
+        .iter_mut()
+        .find(|d| d.file_ino == ino && d.file_dev == dev)
+        .map_or(core::ptr::null_mut(), |d| d as *mut DynImage)
 }
 
 /// Port of C `ocerz_dyld_dump_images` (src/dyld.c:959).
 pub fn dyld_dump_images() {
-    todo!("port ocerz_dyld_dump_images")
+    // SAFETY: read as C read it.
+    let ims = unsafe { dimgs() };
+    let mut s = format!(
+        "ocerz: IMGMAP[{}] n={} arena_lo={}\n",
+        // SAFETY: getpid(2).
+        unsafe { libc::getpid() },
+        ims.len(),
+        Hx(crate::mem::ARENA_LO.load(Relaxed))
+    );
+    for (i, im) in ims.iter().enumerate() {
+        let lo = im.load_base;
+        let mut hi = lo;
+        for s in 0..im.seg_count as usize {
+            hi = hi.max(im.seg_vmaddr[s].wrapping_add(im.slide));
+        }
+        s.push_str(&format!(
+            "ocerz:   img[{}] base={} slide={} segs={} hi~={} {}\n",
+            i,
+            Hx(lo),
+            Hx(im.slide),
+            im.seg_count,
+            Hx(hi),
+            String::from_utf8_lossy(dimg_name(im))
+        ));
+    }
+    diag!("{}", s);
 }
 
-/// Port of C `ocerz_dyld_name_for_addr` (src/dyld.c:977).
+/// Port of C `ocerz_dyld_name_for_addr` (src/dyld.c:976): the image an address falls in, by the nearest load
+/// base below it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `base_out` null or writable.
 pub unsafe fn dyld_name_for_addr(addr: u64, base_out: *mut u64) -> *const c_char {
-    todo!("port ocerz_dyld_name_for_addr")
+    // SAFETY: per the contract; read as C read it.
+    unsafe {
+        let mut best: Option<&DynImage> = None;
+        for d in dimgs().iter() {
+            if d.load_base <= addr && best.is_none_or(|b| d.load_base > b.load_base) {
+                best = Some(d);
+            }
+        }
+        let mut cbase = 0u64;
+        let cname = crate::cache::cache_name_for_addr(addr, &raw mut cbase);
+        if !cname.is_null() && best.is_none_or(|b| cbase > b.load_base) {
+            if !base_out.is_null() {
+                *base_out = cbase;
+            }
+            return cname;
+        }
+        let Some(b) = best else { return core::ptr::null() };
+        if !base_out.is_null() {
+            *base_out = b.load_base;
+        }
+        if b.install_name[0] != 0 { b.install_name.as_ptr() } else { b.path.as_ptr() }
+    }
 }
 
-/// Port of C `dimg_record_extent` (src/dyld.c:996).
+/// Port of C `dimg_record_extent` (src/dyld.c:996): the image's mapped and executable ranges, cached for
+/// `dimg_segments_overlap`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` must be valid with a mapped slice.
 pub(super) unsafe fn dimg_record_extent(d: *mut DynImage) {
-    todo!("port dimg_record_extent")
+    // SAFETY: per the contract.
+    unsafe {
+        let (mut lo, mut hi, mut xlo, mut xhi) = (!0u64, 0u64, !0u64, 0u64);
+        let mh = (*d).slice;
+        let ncmds = rd32(mh.add(16));
+        let mut lc = mh.add(MH64);
+        for _ in 0..ncmds {
+            if rd32(lc) == LC_SEGMENT_64 && rd64(lc.add(32)) != 0 && rd32(lc.add(60)) != 0 {
+                let slo = rd64(lc.add(24)).wrapping_add((*d).slide);
+                let shi = slo.wrapping_add(rd64(lc.add(32)));
+                lo = lo.min(slo);
+                hi = hi.max(shi);
+                if rd32(lc.add(60)) & VM_PROT_EXECUTE != 0 {
+                    xlo = xlo.min(slo);
+                    xhi = xhi.max(shi);
+                }
+            }
+            lc = lc.add(rd32(lc.add(4)) as usize);
+        }
+        let d = &mut *d;
+        d.ext_lo = lo;
+        d.ext_hi = hi;
+        d.ext_xlo = xlo;
+        d.ext_xhi = xhi;
+        d.ext_slide = d.slide;
+        d.ext_slice = d.slice;
+    }
 }
 
-/// Port of C `dimg_segments_overlap` (src/dyld.c:1022).
+/// Port of C `dimg_segments_overlap` (src/dyld.c:1023).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` must be valid; its slice, when set, mapped.
 pub(super) unsafe fn dimg_segments_overlap(d: *const DynImage, lo: u64, hi: u64, exec_only: i32) -> i32 {
-    todo!("port dimg_segments_overlap")
+    // SAFETY: per the contract.
+    unsafe {
+        let d = &*d;
+        if d.slice.is_null() || d.is_virtual != 0 {
+            return 0;
+        }
+        if d.ext_slice == d.slice
+            && d.ext_slide == d.slide
+            && if exec_only != 0 { hi <= d.ext_xlo || lo >= d.ext_xhi } else { hi <= d.ext_lo || lo >= d.ext_hi }
+        {
+            return 0;
+        }
+        let mh = d.slice;
+        let ncmds = rd32(mh.add(16));
+        let mut lc = mh.add(MH64);
+        for _ in 0..ncmds {
+            if rd32(lc) == LC_SEGMENT_64
+                && rd64(lc.add(32)) != 0
+                && rd32(lc.add(60)) != 0
+                && (exec_only == 0 || rd32(lc.add(60)) & VM_PROT_EXECUTE != 0)
+            {
+                let slo = rd64(lc.add(24)).wrapping_add(d.slide);
+                let shi = slo.wrapping_add(rd64(lc.add(32)));
+                if lo < shi && hi > slo {
+                    return 1;
+                }
+            }
+            lc = lc.add(rd32(lc.add(4)) as usize);
+        }
+        0
+    }
 }
 
-/// Port of C `ocerz_dyld_guest_root_containing` (src/dyld.c:1047).
+/// Port of C `ocerz_dyld_guest_root_containing` (src/dyld.c:1049).
 pub fn dyld_guest_root_containing(addr: u64) -> i32 {
-    todo!("port ocerz_dyld_guest_root_containing")
+    // SAFETY: read as C read it.
+    for d in unsafe { dimgs() }.iter() {
+        // SAFETY: a live image.
+        if d.is_virtual == 0 && unsafe { dimg_segments_overlap(d, addr, addr + 1, 0) } != 0 {
+            return d.guest_root;
+        }
+    }
+    0
 }
 
-/// Port of C `ocerz_dyld_path_containing` (src/dyld.c:1057).
+/// Port of C `ocerz_dyld_path_containing` (src/dyld.c:1059): the file of the guest image whose segments hold
+/// `addr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The result lives while the image does.
 pub unsafe fn dyld_path_containing(addr: u64) -> *const c_char {
-    todo!("port ocerz_dyld_path_containing")
+    // SAFETY: read as C read it.
+    for d in unsafe { dimgs() }.iter() {
+        // SAFETY: a live image.
+        if d.is_virtual == 0 && d.path[0] == b'/' as c_char && unsafe { dimg_segments_overlap(d, addr, addr + 1, 0) } != 0
+        {
+            return d.path.as_ptr();
+        }
+    }
+    core::ptr::null()
 }
 
-/// Port of C `ocerz_dyld_image_overlapping` (src/dyld.c:1067).
+/// Port of C `ocerz_dyld_image_overlapping` (src/dyld.c:1069).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `base_out` null or writable.
 pub unsafe fn dyld_image_overlapping(lo: u64, hi: u64, exec_only: i32, base_out: *mut u64) -> *const c_char {
-    todo!("port ocerz_dyld_image_overlapping")
+    // SAFETY: per the contract; read as C read it.
+    unsafe {
+        for d in dimgs().iter() {
+            if dimg_segments_overlap(d, lo, hi, exec_only) != 0 {
+                if !base_out.is_null() {
+                    *base_out = d.load_base;
+                }
+                return if d.install_name[0] != 0 { d.install_name.as_ptr() } else { d.path.as_ptr() };
+            }
+        }
+    }
+    core::ptr::null()
 }
 
-/// Port of C `dimg_containing` (src/dyld.c:1080).
+/// Port of C `dimg_containing` (src/dyld.c:1082).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As `dimgs`.
 pub(super) unsafe fn dimg_containing(addr: u64) -> *mut DynImage {
-    todo!("port dimg_containing")
+    if addr == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for d in dimgs().iter_mut() {
+            if dimg_segments_overlap(d, addr, addr + 1, 0) != 0 {
+                return d;
+            }
+        }
+        if G_MAIN_DIMG_VALID.load(Relaxed) != 0 && dimg_segments_overlap(G_MAIN_DIMG.get(), addr, addr + 1, 0) != 0 {
+            return G_MAIN_DIMG.get();
+        }
+    }
+    core::ptr::null_mut()
 }
 
-/// Port of C `ident_mix` (src/dyld.c:1092).
+/// Port of C `ident_mix` (src/dyld.c:1094): FNV-1a over `n` bytes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` must be readable for `n` bytes.
 pub(super) unsafe fn ident_mix(h: u64, p: *const c_void, n: usize) -> u64 {
-    todo!("port ident_mix")
+    // SAFETY: per the contract.
+    let b = unsafe { core::slice::from_raw_parts(p.cast::<u8>(), n) };
+    b.iter().fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// Port of C `ocerz_dyld_image_ident` (src/dyld.c:1102).
@@ -2101,4 +2501,62 @@ pub(super) unsafe fn run_init_root(
     skip_mh: u64,
 ) {
     todo!("port run_init_root")
+}
+
+/// `MAP_RESILIENT_CODESIGN` (<sys/mman.h>).
+const MAP_RESILIENT_CODESIGN: i32 = 0x2000;
+
+/// `MH_MAGIC_64` (<mach-o/loader.h>).
+pub(super) const MH_MAGIC_64: u32 = 0xfeed_facf;
+
+/// `FAT_MAGIC` (<mach-o/fat.h>).
+pub(super) const FAT_MAGIC: u32 = 0xcafe_babe;
+
+/// `FAT_CIGAM`.
+pub(super) const FAT_CIGAM: u32 = 0xbeba_feca;
+
+/// `FAT_MAGIC_64`.
+pub(super) const FAT_MAGIC_64: u32 = 0xcafe_babf;
+
+/// `FAT_CIGAM_64`.
+pub(super) const FAT_CIGAM_64: u32 = 0xbfba_feca;
+
+/// `CPU_TYPE_X86_64` (<mach/machine.h>).
+pub(super) const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+
+/// `sizeof(struct mach_header_64)`.
+pub(super) const MH64: usize = 32;
+
+/// `LC_UNIXTHREAD`.
+pub(super) const LC_UNIXTHREAD: u32 = 0x5;
+
+/// `LC_LOAD_DYLINKER`.
+pub(super) const LC_LOAD_DYLINKER: u32 = 0xe;
+
+/// `LC_ID_DYLIB`.
+pub(super) const LC_ID_DYLIB: u32 = 0xd;
+
+/// `LC_SEGMENT_64`.
+pub(super) const LC_SEGMENT_64: u32 = 0x19;
+
+/// `LC_MAIN`.
+pub(super) const LC_MAIN: u32 = 0x8000_0028;
+
+/// `VM_PROT_EXECUTE`.
+pub(super) const VM_PROT_EXECUTE: u32 = 4;
+
+/// The image list as a slice of its live images.
+///
+/// # Safety
+///
+/// The caller holds the dyld lock, or reads as C read without it.
+pub(super) unsafe fn dimgs<'a>() -> &'a mut [DynImage] {
+    // SAFETY: per the contract.
+    unsafe { &mut (&mut *G_DIMGS.get())[..G_DIMGS_N.load(Relaxed) as usize] }
+}
+
+/// The name an image is reported by: its install name, else its path.
+pub(super) fn dimg_name(d: &DynImage) -> &[u8] {
+    let i = cbuf(&d.install_name);
+    if i.is_empty() { cbuf(&d.path) } else { i }
 }

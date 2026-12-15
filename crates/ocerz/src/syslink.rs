@@ -22,13 +22,13 @@ use core::sync::atomic::{
 // below read and write through volatile accesses for the same reason, and Rust adds no stack protector.
 
 unsafe extern "C" {
-    #[link_name = "section$start$__DATA_CONST$__got"]
+    #[link_name = "\x01section$start$__DATA_CONST$__got"]
     static GOT_START: *const c_void;
-    #[link_name = "section$end$__DATA_CONST$__got"]
+    #[link_name = "\x01section$end$__DATA_CONST$__got"]
     static GOT_END: *const c_void;
-    #[link_name = "section$start$__DATA$__thread_vars"]
+    #[link_name = "\x01section$start$__DATA$__thread_vars"]
     static TLV_START: u8;
-    #[link_name = "section$end$__DATA$__thread_vars"]
+    #[link_name = "\x01section$end$__DATA$__thread_vars"]
     static TLV_END: u8;
 }
 

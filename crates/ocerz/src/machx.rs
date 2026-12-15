@@ -68,3 +68,8 @@ unsafe extern "C" {
     /// `thread_resume(3)`.
     pub fn thread_resume(target_act: mach_port_t) -> kern_return_t;
 }
+
+unsafe extern "C" {
+    /// `mach_port_type(3)`.
+    pub fn mach_port_type(task: mach_port_t, name: mach_port_t, ptype: *mut u32) -> kern_return_t;
+}
