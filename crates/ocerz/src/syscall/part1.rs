@@ -47,7 +47,11 @@ struct Hx(u64);
 
 impl core::fmt::Display for Hx {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        if self.0 == 0 { f.write_str("0") } else { write!(f, "{:#x}", self.0) }
+        if self.0 == 0 {
+            f.write_str("0")
+        } else {
+            write!(f, "{:#x}", self.0)
+        }
     }
 }
 
@@ -124,7 +128,11 @@ pub(super) fn hostwq_on() -> i32 {
     static ON: AtomicI32 = AtomicI32::new(-1);
     let mut on = ON.load(Ordering::Relaxed);
     if on < 0 {
-        on = if crate::util::getenv(c"OCERZ_NO_HOSTWQ").is_some() { 0 } else { 1 };
+        on = if crate::util::getenv(c"OCERZ_NO_HOSTWQ").is_some() {
+            0
+        } else {
+            1
+        };
         ON.store(on, Ordering::Relaxed);
     }
     on
@@ -494,7 +502,11 @@ pub(super) unsafe fn sys_unsupported(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
 ///
 /// Pointer arguments follow the C function's contract.
 pub(super) unsafe fn sys_abort_payload(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
-    ocerz_log!("guest abort_with_payload: reason_namespace={} reason_code={}\n", a[0], a[1]);
+    ocerz_log!(
+        "guest abort_with_payload: reason_namespace={} reason_code={}\n",
+        a[0],
+        a[1]
+    );
     // SAFETY: `vm` is the live emulator.
     unsafe {
         crate::vm::vm_request_exit(vm, 134);
@@ -805,10 +817,24 @@ pub(super) unsafe fn guest_mmap_apply(
             crate::jit::jit_require_ordered(vm);
         }
 
-        memtrace(if anon { c"mmap-anon".as_ptr() } else { c"mmap-file".as_ptr() }, addr, len, prot, flags);
+        memtrace(
+            if anon {
+                c"mmap-anon".as_ptr()
+            } else {
+                c"mmap-file".as_ptr()
+            },
+            addr,
+            len,
+            prot,
+            flags,
+        );
         if fixed {
             image_clobber_check(
-                if anon { c"mmap-fixed-anon".as_ptr() } else { c"mmap-fixed-file".as_ptr() },
+                if anon {
+                    c"mmap-fixed-anon".as_ptr()
+                } else {
+                    c"mmap-fixed-file".as_ptr()
+                },
                 cpu,
                 addr,
                 len,
@@ -969,7 +995,19 @@ pub(super) unsafe fn guest_mmap_apply(
 pub(super) unsafe fn sys_mmap(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 {
     let mut gaddr = 0u64;
     // SAFETY: `vm` and `cpu` are the live emulator and the calling guest cpu.
-    let e = unsafe { guest_mmap_apply(vm, cpu, a[0], a[1], a[2] as i32, a[3] as i32, a[4] as i32, a[5], &mut gaddr) };
+    let e = unsafe {
+        guest_mmap_apply(
+            vm,
+            cpu,
+            a[0],
+            a[1],
+            a[2] as i32,
+            a[3] as i32,
+            a[4] as i32,
+            a[5],
+            &mut gaddr,
+        )
+    };
     if e != 0 {
         ret_err(cpu, e as u64);
     } else {
@@ -1006,7 +1044,11 @@ pub(super) unsafe fn guest_mprotect_apply(vm: *mut Vm, cpu: *mut Cpu, addr: u64,
         memtrace(c"mprotect".as_ptr(), addr, len, prot, 0);
         if (prot & (libc::PROT_READ | libc::PROT_EXEC)) != (libc::PROT_READ | libc::PROT_EXEC) {
             image_clobber_check(
-                if (prot & libc::PROT_READ) != 0 { c"mprotect-noexec".as_ptr() } else { c"mprotect-noread".as_ptr() },
+                if (prot & libc::PROT_READ) != 0 {
+                    c"mprotect-noexec".as_ptr()
+                } else {
+                    c"mprotect-noread".as_ptr()
+                },
                 cpu,
                 addr,
                 len,
@@ -1102,7 +1144,11 @@ pub unsafe fn guest_munmap(vm: *mut Vm, cpu: *mut Cpu, addr: u64, len: u64) -> i
     unsafe {
         invalidate_guest_mapping(vm, addr, len);
         if crate::mem::mem_overlaps(addr, len) == 0 {
-            return if libc::munmap(crate::mem::ocerz_g2h(addr), len as usize) == 0 { 0 } else { errno() };
+            return if libc::munmap(crate::mem::ocerz_g2h(addr), len as usize) == 0 {
+                0
+            } else {
+                errno()
+            };
         }
     }
     crate::mem::unmap(addr, len);
@@ -1121,7 +1167,11 @@ pub unsafe fn guest_mprotect(vm: *mut Vm, cpu: *mut Cpu, addr: u64, len: u64, pr
             return guest_mprotect_apply(vm, cpu, addr, len, prot);
         }
         invalidate_guest_mapping(vm, addr, len);
-        if libc::mprotect(crate::mem::ocerz_g2h(addr), len as usize, prot) == 0 { 0 } else { errno() }
+        if libc::mprotect(crate::mem::ocerz_g2h(addr), len as usize, prot) == 0 {
+            0
+        } else {
+            errno()
+        }
     }
 }
 
@@ -1135,7 +1185,13 @@ pub unsafe fn guest_madvise(vm: *mut Vm, cpu: *mut Cpu, addr: u64, len: u64, adv
         return 0;
     }
     // SAFETY: the range is host memory outside ocerz's tracking, handed to the guest by the caller.
-    unsafe { if libc::madvise(crate::mem::ocerz_g2h(addr), len as usize, advice) == 0 { 0 } else { errno() } }
+    unsafe {
+        if libc::madvise(crate::mem::ocerz_g2h(addr), len as usize, advice) == 0 {
+            0
+        } else {
+            errno()
+        }
+    }
 }
 
 /// Port of C `sys_shared_region_check_np` (src/syscall.c:1026).
@@ -1246,7 +1302,16 @@ impl Default for OcerzSysctlOvr {
 }
 
 const fn ovr(name: &'static core::ffi::CStr, is_str: i32, sval: *const c_char, ival: u32) -> OcerzSysctlOvr {
-    OcerzSysctlOvr { name: name.as_ptr(), is_str, sval, ival, mib: [0; 8], miblen: 0, resolved: 0, width: 0 }
+    OcerzSysctlOvr {
+        name: name.as_ptr(),
+        is_str,
+        sval,
+        ival,
+        mib: [0; 8],
+        miblen: 0,
+        resolved: 0,
+        width: 0,
+    }
 }
 
 /// C `static struct ocerz_sysctl_ovr[9] g_sysctl_ovr` (src/syscall.c:1098).
@@ -1325,7 +1390,11 @@ pub(super) unsafe fn sysctl_ovr_emit(cpu: *mut Cpu, o: *const OcerzSysctlOvr, ol
             return crate::interp::STEP_OK as i32;
         }
         if o.is_str != 0 {
-            core::ptr::copy_nonoverlapping(o.sval.cast::<u8>(), crate::mem::ocerz_g2h(oldp).cast::<u8>(), need as usize);
+            core::ptr::copy_nonoverlapping(
+                o.sval.cast::<u8>(),
+                crate::mem::ocerz_g2h(oldp).cast::<u8>(),
+                need as usize,
+            );
         } else {
             crate::mem::ocerz_st(oldp, need as i32, o.ival as u64);
         }
@@ -1368,7 +1437,12 @@ impl Default for Gx86SysctlT {
 }
 
 const fn xs(name: &'static core::ffi::CStr, width: u8, val: u64, sval: *const c_char) -> Gx86SysctlT {
-    Gx86SysctlT { name: name.as_ptr(), width, val, sval }
+    Gx86SysctlT {
+        name: name.as_ptr(),
+        width,
+        val,
+        sval,
+    }
 }
 
 /// C `static const struct (unnamed)[36] g_x86_sysctl` (src/syscall.c:1158).
@@ -1483,7 +1557,11 @@ pub(super) fn x86_sysctl_value(idx: i32) -> u64 {
 pub(super) unsafe fn x86_sysctl_emit(cpu: *mut Cpu, idx: i32, oldp: u64, oldlenp: u64) -> i32 {
     let ent = &(*G_X86_SYSCTL.get())[idx as usize];
     let s = ent.sval;
-    let need: u64 = if !s.is_null() { libc::strlen(s) as u64 + 1 } else { ent.width as u64 };
+    let need: u64 = if !s.is_null() {
+        libc::strlen(s) as u64 + 1
+    } else {
+        ent.width as u64
+    };
     if oldp != 0 {
         let cap = if oldlenp != 0 { crate::mem::ld(oldlenp, 8) } else { need };
         if cap < need {
@@ -1549,7 +1627,11 @@ pub unsafe fn sysctl_x86_name(mib: *const i32, n: u32) -> *const c_char {
     for o in t.iter() {
         if o.resolved != 0
             && o.miblen == n as usize
-            && libc::memcmp(mib.cast(), o.mib.as_ptr().cast(), n as usize * core::mem::size_of::<i32>()) == 0
+            && libc::memcmp(
+                mib.cast(),
+                o.mib.as_ptr().cast(),
+                n as usize * core::mem::size_of::<i32>(),
+            ) == 0
         {
             return o.name;
         }
@@ -1590,9 +1672,19 @@ pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
         SCLOG2.store(sclog2, Ordering::Relaxed);
     }
     let xt_len = (*G_X86_SYSCTL.get()).len();
-    if nlen == 2 && a[4] != 0 && a[5] != 0 && a[5] < 160 && crate::mem::ld(a[0], 4) == 0 && crate::mem::ld(a[0] + 4, 4) == 3 {
+    if nlen == 2
+        && a[4] != 0
+        && a[5] != 0
+        && a[5] < 160
+        && crate::mem::ld(a[0], 4) == 0
+        && crate::mem::ld(a[0] + 4, 4) == 3
+    {
         let mut nm = [0 as c_char; 160];
-        core::ptr::copy_nonoverlapping(crate::mem::ocerz_g2h(a[4]).cast::<c_char>(), nm.as_mut_ptr(), a[5] as usize);
+        core::ptr::copy_nonoverlapping(
+            crate::mem::ocerz_g2h(a[4]).cast::<c_char>(),
+            nm.as_mut_ptr(),
+            a[5] as usize,
+        );
         nm[a[5] as usize] = 0;
         let idx = x86_sysctl_find(nm.as_ptr());
         if idx >= 0 {
@@ -1635,7 +1727,12 @@ pub(super) unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -> i32 
             if o.resolved == 0 || o.miblen as u64 != nlen {
                 continue;
             }
-            if libc::memcmp(mib.as_ptr().cast(), o.mib.as_ptr().cast(), nlen as usize * core::mem::size_of::<i32>()) == 0 {
+            if libc::memcmp(
+                mib.as_ptr().cast(),
+                o.mib.as_ptr().cast(),
+                nlen as usize * core::mem::size_of::<i32>(),
+            ) == 0
+            {
                 return sysctl_ovr_emit(cpu, o, a[2], a[3]);
             }
         }
@@ -1730,7 +1827,11 @@ pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) ->
         while off == 0 && i < 12 && crate::mem::addr_readable(a[2] + i * 8 + 7) != 0 {
             let at = a[2] + i * 8;
             let w = crate::mem::ld(at, 8);
-            let hw = if w >= lo && w < hi { crate::mem::ocerz_g2h(w) as usize as u64 } else { w };
+            let hw = if w >= lo && w < hi {
+                crate::mem::ocerz_g2h(w) as usize as u64
+            } else {
+                w
+            };
             if hw != w {
                 slot[ns] = at;
                 orig[ns] = w;
@@ -1767,7 +1868,11 @@ pub(super) unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu, a: [u64; 8]) -
         nl = name.len() as u64 - 1;
     }
     if nl != 0 {
-        core::ptr::copy_nonoverlapping(crate::mem::ocerz_g2h(a[0]).cast::<c_char>(), name.as_mut_ptr(), nl as usize);
+        core::ptr::copy_nonoverlapping(
+            crate::mem::ocerz_g2h(a[0]).cast::<c_char>(),
+            name.as_mut_ptr(),
+            nl as usize,
+        );
     }
     name[nl as usize] = 0;
     static SCLOG: AtomicI32 = AtomicI32::new(-1);

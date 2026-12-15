@@ -111,5 +111,8 @@ pub extern "C" fn __divdc3(a: f64, b: f64, c: f64, d: f64) -> CDouble {
 pub extern "C" fn __divsc3(a: f32, b: f32, c: f32, d: f32) -> CFloat {
     // float operands are exact in double
     let r = __divdc3(f64::from(a), f64::from(b), f64::from(c), f64::from(d));
-    CFloat { re: r.re as f32, im: r.im as f32 }
+    CFloat {
+        re: r.re as f32,
+        im: r.im as f32,
+    }
 }

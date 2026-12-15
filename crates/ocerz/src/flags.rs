@@ -147,8 +147,7 @@ unsafe fn put_arith(cpu: *mut Cpu, f: u64) {
 pub unsafe fn flags_szp(cpu: *mut Cpu, size: i32, res: u64) {
     // SAFETY: caller guarantees `cpu` is valid.
     unsafe {
-        (*cpu).rflags =
-            ((*cpu).rflags & !(crate::cpu::PF | crate::cpu::ZF | crate::cpu::SF)) | szp_bits(size, res);
+        (*cpu).rflags = ((*cpu).rflags & !(crate::cpu::PF | crate::cpu::ZF | crate::cpu::SF)) | szp_bits(size, res);
     }
 }
 

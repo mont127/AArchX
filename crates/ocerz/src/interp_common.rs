@@ -155,7 +155,10 @@ pub unsafe fn read_op128(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Oper
     if o.size == 16 {
         return ld128(unsafe { ea(cpu, insn, op) });
     }
-    Vec128 { lo: ld(unsafe { ea(cpu, insn, op) }, o.size as i32), hi: 0 }
+    Vec128 {
+        lo: ld(unsafe { ea(cpu, insn, op) }, o.size as i32),
+        hi: 0,
+    }
 }
 
 /// Port of C `ocerz_write_op128` (include/ocerz/interp_common.h).

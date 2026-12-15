@@ -3488,7 +3488,9 @@ impl Sreg {
 pub unsafe fn insn_has_mmx(insn: *const X86Insn) -> i32 {
     // SAFETY: caller guarantees `insn` is valid.
     let insn = unsafe { &*insn };
-    insn.ops[..insn.nops as usize].iter().any(|op| u32::from(op.kind) == OPK_MMX) as i32
+    insn.ops[..insn.nops as usize]
+        .iter()
+        .any(|op| u32::from(op.kind) == OPK_MMX) as i32
 }
 
 /// Operand register value meaning "no register" (C `OCERZ_REG_NONE`).
@@ -3719,8 +3721,12 @@ struct ModRm {
 /// Port of C `decode_modrm16` (src/decode.c:292).
 fn decode_modrm16(s: &mut DecState, m: &mut ModRm, rm: i32) -> R {
     use crate::cpu::{RBP, RBX, RDI, RSI};
-    const BASE16: [u8; 8] = [RBX as u8, RBX as u8, RBP as u8, RBP as u8, RSI as u8, RDI as u8, RBP as u8, RBX as u8];
-    const INDEX16: [u8; 8] = [RSI as u8, RDI as u8, RSI as u8, RDI as u8, REG_NONE, REG_NONE, REG_NONE, REG_NONE];
+    const BASE16: [u8; 8] = [
+        RBX as u8, RBX as u8, RBP as u8, RBP as u8, RSI as u8, RDI as u8, RBP as u8, RBX as u8,
+    ];
+    const INDEX16: [u8; 8] = [
+        RSI as u8, RDI as u8, RSI as u8, RDI as u8, REG_NONE, REG_NONE, REG_NONE, REG_NONE,
+    ];
 
     if m.mod_ == 0 && rm == 6 {
         let d16 = fetch16(s)?;
@@ -4093,49 +4099,26 @@ fn vex_finish(s: &mut DecState) -> R {
     o.vvvv = vvvv;
     let nds = VEX_NDS as u8;
     match u32::from(o.op) {
-        OP_ADDPS | OP_ADDPD | OP_ADDSS | OP_ADDSD
-        | OP_SUBPS | OP_SUBPD | OP_SUBSS | OP_SUBSD
-        | OP_MULPS | OP_MULPD | OP_MULSS | OP_MULSD
-        | OP_DIVPS | OP_DIVPD | OP_DIVSS | OP_DIVSD
-        | OP_MINPS | OP_MINPD | OP_MINSS | OP_MINSD
-        | OP_MAXPS | OP_MAXPD | OP_MAXSS | OP_MAXSD
-        | OP_SQRTSS | OP_SQRTSD | OP_RSQRTSS | OP_RCPSS
-        | OP_HADDPS | OP_HADDPD | OP_HSUBPS | OP_HSUBPD
-        | OP_ADDSUBPS | OP_ADDSUBPD
-        | OP_ANDPS | OP_ANDNPS | OP_ORPS | OP_XORPS
-        | OP_PAND | OP_PANDN | OP_POR | OP_PXOR
-        | OP_CMPPS | OP_CMPPD | OP_CMPSS | OP_CMPSDX
-        | OP_PCMPEQB | OP_PCMPEQW | OP_PCMPEQD | OP_PCMPEQQ
-        | OP_PCMPGTB | OP_PCMPGTW | OP_PCMPGTD | OP_PCMPGTQ
-        | OP_CVTSI2SS | OP_CVTSI2SD | OP_CVTSS2SD | OP_CVTSD2SS
-        | OP_PADDB | OP_PADDW | OP_PADDD | OP_PADDQ
-        | OP_PSUBB | OP_PSUBW | OP_PSUBD | OP_PSUBQ
-        | OP_PADDSB | OP_PADDSW | OP_PADDUSB | OP_PADDUSW
-        | OP_PSUBSB | OP_PSUBSW | OP_PSUBUSB | OP_PSUBUSW
-        | OP_PMULLW | OP_PMULLD | OP_PMULHW | OP_PMULHUW
-        | OP_PMULUDQ | OP_PMULDQ | OP_PMADDWD | OP_PAVGB | OP_PAVGW
-        | OP_PMAXUB | OP_PMAXSW | OP_PMINUB | OP_PMINSW
-        | OP_PMAXSB | OP_PMAXSD | OP_PMAXUW | OP_PMAXUD
-        | OP_PMINSB | OP_PMINSD | OP_PMINUW | OP_PMINUD
-        | OP_PSADBW | OP_PHADDW | OP_PHADDD | OP_PHADDSW
-        | OP_PHSUBW | OP_PHSUBD | OP_PHSUBSW
-        | OP_PSIGNB | OP_PSIGNW | OP_PSIGND
-        | OP_PMADDUBSW | OP_PMULHRSW
-        | OP_PACKSSWB | OP_PACKSSDW | OP_PACKUSWB | OP_PACKUSDW
-        | OP_PUNPCKLBW | OP_PUNPCKLWD | OP_PUNPCKLDQ | OP_PUNPCKLQDQ
-        | OP_PUNPCKHBW | OP_PUNPCKHWD | OP_PUNPCKHDQ | OP_PUNPCKHQDQ
-        | OP_PSHUFB | OP_PALIGNR | OP_SHUFPS | OP_SHUFPD
-        | OP_UNPCKLPS | OP_UNPCKHPS | OP_UNPCKLPD | OP_UNPCKHPD
-        | OP_PINSRB | OP_PINSRW | OP_PINSRD | OP_PINSRQ | OP_INSERTPS
-        | OP_PBLENDW | OP_BLENDPS | OP_BLENDPD
-        | OP_ROUNDSS | OP_ROUNDSD | OP_DPPS | OP_DPPD | OP_MPSADBW
-        | OP_PCLMULQDQ | OP_AESENC | OP_AESENCLAST | OP_AESDEC | OP_AESDECLAST
-        | OP_MOVLHPS | OP_MOVHLPS
-        | OP_VINSERTF128 | OP_VPERM2F128
-        | OP_VINSERTI128 | OP_VPERM2I128 | OP_VPBLENDD
-        | OP_VPERMD | OP_VPERMPS
-        | OP_VPSLLVD | OP_VPSLLVQ | OP_VPSRLVD | OP_VPSRLVQ | OP_VPSRAVD
-        | OP_VPMASKMOVD | OP_VPMASKMOVQ | OP_VMASKMOVPS | OP_VMASKMOVPD => {
+        OP_ADDPS | OP_ADDPD | OP_ADDSS | OP_ADDSD | OP_SUBPS | OP_SUBPD | OP_SUBSS | OP_SUBSD | OP_MULPS | OP_MULPD
+        | OP_MULSS | OP_MULSD | OP_DIVPS | OP_DIVPD | OP_DIVSS | OP_DIVSD | OP_MINPS | OP_MINPD | OP_MINSS
+        | OP_MINSD | OP_MAXPS | OP_MAXPD | OP_MAXSS | OP_MAXSD | OP_SQRTSS | OP_SQRTSD | OP_RSQRTSS | OP_RCPSS
+        | OP_HADDPS | OP_HADDPD | OP_HSUBPS | OP_HSUBPD | OP_ADDSUBPS | OP_ADDSUBPD | OP_ANDPS | OP_ANDNPS
+        | OP_ORPS | OP_XORPS | OP_PAND | OP_PANDN | OP_POR | OP_PXOR | OP_CMPPS | OP_CMPPD | OP_CMPSS | OP_CMPSDX
+        | OP_PCMPEQB | OP_PCMPEQW | OP_PCMPEQD | OP_PCMPEQQ | OP_PCMPGTB | OP_PCMPGTW | OP_PCMPGTD | OP_PCMPGTQ
+        | OP_CVTSI2SS | OP_CVTSI2SD | OP_CVTSS2SD | OP_CVTSD2SS | OP_PADDB | OP_PADDW | OP_PADDD | OP_PADDQ
+        | OP_PSUBB | OP_PSUBW | OP_PSUBD | OP_PSUBQ | OP_PADDSB | OP_PADDSW | OP_PADDUSB | OP_PADDUSW | OP_PSUBSB
+        | OP_PSUBSW | OP_PSUBUSB | OP_PSUBUSW | OP_PMULLW | OP_PMULLD | OP_PMULHW | OP_PMULHUW | OP_PMULUDQ
+        | OP_PMULDQ | OP_PMADDWD | OP_PAVGB | OP_PAVGW | OP_PMAXUB | OP_PMAXSW | OP_PMINUB | OP_PMINSW | OP_PMAXSB
+        | OP_PMAXSD | OP_PMAXUW | OP_PMAXUD | OP_PMINSB | OP_PMINSD | OP_PMINUW | OP_PMINUD | OP_PSADBW | OP_PHADDW
+        | OP_PHADDD | OP_PHADDSW | OP_PHSUBW | OP_PHSUBD | OP_PHSUBSW | OP_PSIGNB | OP_PSIGNW | OP_PSIGND
+        | OP_PMADDUBSW | OP_PMULHRSW | OP_PACKSSWB | OP_PACKSSDW | OP_PACKUSWB | OP_PACKUSDW | OP_PUNPCKLBW
+        | OP_PUNPCKLWD | OP_PUNPCKLDQ | OP_PUNPCKLQDQ | OP_PUNPCKHBW | OP_PUNPCKHWD | OP_PUNPCKHDQ | OP_PUNPCKHQDQ
+        | OP_PSHUFB | OP_PALIGNR | OP_SHUFPS | OP_SHUFPD | OP_UNPCKLPS | OP_UNPCKHPS | OP_UNPCKLPD | OP_UNPCKHPD
+        | OP_PINSRB | OP_PINSRW | OP_PINSRD | OP_PINSRQ | OP_INSERTPS | OP_PBLENDW | OP_BLENDPS | OP_BLENDPD
+        | OP_ROUNDSS | OP_ROUNDSD | OP_DPPS | OP_DPPD | OP_MPSADBW | OP_PCLMULQDQ | OP_AESENC | OP_AESENCLAST
+        | OP_AESDEC | OP_AESDECLAST | OP_MOVLHPS | OP_MOVHLPS | OP_VINSERTF128 | OP_VPERM2F128 | OP_VINSERTI128
+        | OP_VPERM2I128 | OP_VPBLENDD | OP_VPERMD | OP_VPERMPS | OP_VPSLLVD | OP_VPSLLVQ | OP_VPSRLVD | OP_VPSRLVQ
+        | OP_VPSRAVD | OP_VPMASKMOVD | OP_VPMASKMOVQ | OP_VMASKMOVPS | OP_VMASKMOVPD => {
             o.vex |= nds;
         }
         OP_VPERMILPS | OP_VPERMILPD => {
@@ -4153,8 +4136,8 @@ fn vex_finish(s: &mut DecState) -> R {
                 o.vex |= nds;
             }
         }
-        OP_PSLLW | OP_PSLLD | OP_PSLLQ | OP_PSRLW | OP_PSRLD | OP_PSRLQ | OP_PSRAW | OP_PSRAD
-        | OP_PSLLDQ | OP_PSRLDQ => {
+        OP_PSLLW | OP_PSLLD | OP_PSLLQ | OP_PSRLW | OP_PSRLD | OP_PSRLQ | OP_PSRAW | OP_PSRAD | OP_PSLLDQ
+        | OP_PSRLDQ => {
             if u32::from(o.ops[1].kind) == OPK_IMM {
                 o.ops[2] = o.ops[0];
                 set_xmm(&mut o.ops[0], i32::from(vvvv), 16);
@@ -5742,7 +5725,14 @@ fn decode_0f(s: &mut DecState, op2: u8) -> R {
             return Ok(());
         }
         0x77 => {
-            set_op(s, if s.vex { if s.vex_l { OP_VZEROALL } else { OP_VZEROUPPER } } else { OP_EMMS });
+            set_op(
+                s,
+                if s.vex {
+                    if s.vex_l { OP_VZEROALL } else { OP_VZEROUPPER }
+                } else {
+                    OP_EMMS
+                },
+            );
             o.nops = 0;
             return Ok(());
         }
@@ -5797,7 +5787,16 @@ fn decode_0f(s: &mut DecState, op2: u8) -> R {
         0xab | 0xb3 | 0xbb => {
             let size = opsize_default(s);
             let m = decode_modrm(s, size)?;
-            set_op(s, if op2 == 0xab { OP_BTS } else if op2 == 0xb3 { OP_BTR } else { OP_BTC });
+            set_op(
+                s,
+                if op2 == 0xab {
+                    OP_BTS
+                } else if op2 == 0xb3 {
+                    OP_BTR
+                } else {
+                    OP_BTC
+                },
+            );
             o.opsize = size as u8;
             o.nops = 2;
             place_rm(&m, &mut o.ops[0], size, true);
@@ -6149,7 +6148,11 @@ fn decode_0f(s: &mut DecState, op2: u8) -> R {
         0xe7 => {
             if mand == MAND_NONE && !s.vex {
                 decode_mmx_rr(s, OP_MOVQX, false)?;
-                return if u32::from(o.ops[0].kind) == OPK_MEM { Ok(()) } else { Err(EUNDEF) };
+                return if u32::from(o.ops[0].kind) == OPK_MEM {
+                    Ok(())
+                } else {
+                    Err(EUNDEF)
+                };
             }
             if mand != MAND_66 {
                 return Err(EUNDEF);
@@ -6782,10 +6785,14 @@ fn x87_bare(s: &mut DecState, op: u32) -> R {
 }
 
 /// C `static const uint16_t[8] x87_real_ops` (src/decode.c:3515).
-const X87_REAL_OPS: [u32; 8] = [OP_FADD, OP_FMUL, OP_FCOM, OP_FCOMP, OP_FSUB, OP_FSUBR, OP_FDIV, OP_FDIVR];
+const X87_REAL_OPS: [u32; 8] = [
+    OP_FADD, OP_FMUL, OP_FCOM, OP_FCOMP, OP_FSUB, OP_FSUBR, OP_FDIV, OP_FDIVR,
+];
 
 /// C `static const uint16_t[8] x87_int_ops` (src/decode.c:3519).
-const X87_INT_OPS: [u32; 8] = [OP_FIADD, OP_FIMUL, OP_FICOM, OP_FICOMP, OP_FISUB, OP_FISUBR, OP_FIDIV, OP_FIDIVR];
+const X87_INT_OPS: [u32; 8] = [
+    OP_FIADD, OP_FIMUL, OP_FICOM, OP_FICOMP, OP_FISUB, OP_FISUBR, OP_FIDIV, OP_FIDIVR,
+];
 
 /// Port of C `x87_fcmov` (src/decode.c).
 fn x87_fcmov(s: &mut DecState, idx: i32, i: i32, negate: bool) -> R {
@@ -6924,7 +6931,9 @@ fn x87_db(s: &mut DecState, m: &ModRm) -> R {
 
 /// Port of C `x87_dc` (src/decode.c).
 fn x87_dc(s: &mut DecState, m: &ModRm) -> R {
-    const REG_OPS: [u32; 8] = [OP_FADD, OP_FMUL, OP_FCOM, OP_FCOMP, OP_FSUBR, OP_FSUB, OP_FDIVR, OP_FDIV];
+    const REG_OPS: [u32; 8] = [
+        OP_FADD, OP_FMUL, OP_FCOM, OP_FCOMP, OP_FSUBR, OP_FSUB, OP_FDIVR, OP_FDIV,
+    ];
     let idx = (m.reg & 7) as usize;
     if !rm_is_reg(m) {
         return x87_mem(s, m, X87_REAL_OPS[idx], 8);
@@ -6965,7 +6974,9 @@ fn x87_dd(s: &mut DecState, m: &ModRm) -> R {
 
 /// Port of C `x87_de` (src/decode.c).
 fn x87_de(s: &mut DecState, m: &ModRm) -> R {
-    const REG_OPS: [u32; 8] = [OP_FADDP, OP_FMULP, OP_FCOMP, OP_FCOMP, OP_FSUBRP, OP_FSUBP, OP_FDIVRP, OP_FDIVP];
+    const REG_OPS: [u32; 8] = [
+        OP_FADDP, OP_FMULP, OP_FCOMP, OP_FCOMP, OP_FSUBRP, OP_FSUBP, OP_FDIVRP, OP_FDIVP,
+    ];
     let idx = (m.reg & 7) as usize;
     if !rm_is_reg(m) {
         return x87_mem(s, m, X87_INT_OPS[idx], 2);
@@ -7042,504 +7053,505 @@ fn init_op_names() -> &'static [std::ffi::CString] {
             n[op as usize] = std::ffi::CString::new(name).unwrap_or_default();
         }
         let mut n: Vec<std::ffi::CString> = (0..OP_COUNT).map(|_| std::ffi::CString::from(c"?")).collect();
-    set(&mut n, OP_INVALID, "(invalid)");
-    set(&mut n, OP_MOV, "mov");
-    set(&mut n, OP_MOVZX, "movzx");
-    set(&mut n, OP_MOVSX, "movsx");
-    set(&mut n, OP_MOVSXD, "movsxd");
-    set(&mut n, OP_LEA, "lea");
-    set(&mut n, OP_XCHG, "xchg");
-    set(&mut n, OP_BSWAP, "bswap");
-    set(&mut n, OP_PUSH, "push");
-    set(&mut n, OP_POP, "pop");
-    set(&mut n, OP_PUSHF, "pushf");
-    set(&mut n, OP_POPF, "popf");
-    set(&mut n, OP_LAHF, "lahf");
-    set(&mut n, OP_SAHF, "sahf");
-    set(&mut n, OP_CBW, "cbw");
-    set(&mut n, OP_CWD, "cwd");
-    set(&mut n, OP_CMOVCC, "cmovcc");
-    set(&mut n, OP_SETCC, "setcc");
-    set(&mut n, OP_ADD, "add");
-    set(&mut n, OP_ADC, "adc");
-    set(&mut n, OP_SUB, "sub");
-    set(&mut n, OP_SBB, "sbb");
-    set(&mut n, OP_AND, "and");
-    set(&mut n, OP_OR, "or");
-    set(&mut n, OP_XOR, "xor");
-    set(&mut n, OP_CMP, "cmp");
-    set(&mut n, OP_TEST, "test");
-    set(&mut n, OP_INC, "inc");
-    set(&mut n, OP_DEC, "dec");
-    set(&mut n, OP_NEG, "neg");
-    set(&mut n, OP_NOT, "not");
-    set(&mut n, OP_MUL, "mul");
-    set(&mut n, OP_IMUL, "imul");
-    set(&mut n, OP_DIV, "div");
-    set(&mut n, OP_IDIV, "idiv");
-    set(&mut n, OP_SHL, "shl");
-    set(&mut n, OP_SHR, "shr");
-    set(&mut n, OP_SAR, "sar");
-    set(&mut n, OP_ROL, "rol");
-    set(&mut n, OP_ROR, "ror");
-    set(&mut n, OP_RCL, "rcl");
-    set(&mut n, OP_RCR, "rcr");
-    set(&mut n, OP_SHLD, "shld");
-    set(&mut n, OP_SHRD, "shrd");
-    set(&mut n, OP_BT, "bt");
-    set(&mut n, OP_BTS, "bts");
-    set(&mut n, OP_BTR, "btr");
-    set(&mut n, OP_BTC, "btc");
-    set(&mut n, OP_BSF, "bsf");
-    set(&mut n, OP_BSR, "bsr");
-    set(&mut n, OP_POPCNT, "popcnt");
-    set(&mut n, OP_TZCNT, "tzcnt");
-    set(&mut n, OP_LZCNT, "lzcnt");
-    set(&mut n, OP_JMP, "jmp");
-    set(&mut n, OP_JCC, "jcc");
-    set(&mut n, OP_JRCXZ, "jrcxz");
-    set(&mut n, OP_LOOP, "loop");
-    set(&mut n, OP_LOOPE, "loope");
-    set(&mut n, OP_LOOPNE, "loopne");
-    set(&mut n, OP_CALL, "call");
-    set(&mut n, OP_RET, "ret");
-    set(&mut n, OP_IRET, "iret");
-    set(&mut n, OP_JMPF, "jmpf");
-    set(&mut n, OP_CALLF, "callf");
-    set(&mut n, OP_RETF, "retf");
-    set(&mut n, OP_MOVSEG, "mov_sreg");
-    set(&mut n, OP_MOVFROMSEG, "mov_from_sreg");
-    set(&mut n, OP_LEAVE, "leave");
-    set(&mut n, OP_INT3, "int3");
-    set(&mut n, OP_INT, "int");
-    set(&mut n, OP_UD2, "ud2");
-    set(&mut n, OP_HLT, "hlt");
-    set(&mut n, OP_MOVS, "movs");
-    set(&mut n, OP_STOS, "stos");
-    set(&mut n, OP_LODS, "lods");
-    set(&mut n, OP_SCAS, "scas");
-    set(&mut n, OP_CMPS, "cmps");
-    set(&mut n, OP_XADD, "xadd");
-    set(&mut n, OP_CMPXCHG, "cmpxchg");
-    set(&mut n, OP_CMPXCHGXB, "cmpxchgxb");
-    set(&mut n, OP_CLC, "clc");
-    set(&mut n, OP_STC, "stc");
-    set(&mut n, OP_CMC, "cmc");
-    set(&mut n, OP_CLD, "cld");
-    set(&mut n, OP_STD, "std");
-    set(&mut n, OP_SYSCALL, "syscall");
-    set(&mut n, OP_SYSENTER, "sysenter");
-    set(&mut n, OP_CPUID, "cpuid");
-    set(&mut n, OP_RDTSC, "rdtsc");
-    set(&mut n, OP_RDTSCP, "rdtscp");
-    set(&mut n, OP_PAUSE, "pause");
-    set(&mut n, OP_NOP, "nop");
-    set(&mut n, OP_MFENCE, "mfence");
-    set(&mut n, OP_LFENCE, "lfence");
-    set(&mut n, OP_SFENCE, "sfence");
-    set(&mut n, OP_XGETBV, "xgetbv");
-    set(&mut n, OP_SGDT, "sgdt");
-    set(&mut n, OP_SIDT, "sidt");
-    set(&mut n, OP_FXSAVE, "fxsave");
-    set(&mut n, OP_FXRSTOR, "fxrstor");
-    set(&mut n, OP_LDMXCSR, "ldmxcsr");
-    set(&mut n, OP_STMXCSR, "stmxcsr");
-    set(&mut n, OP_PREFETCH, "prefetch");
-    set(&mut n, OP_CLFLUSH, "clflush");
-    set(&mut n, OP_EMMS, "emms");
-    set(&mut n, OP_FLD, "fld");
-    set(&mut n, OP_FST, "fst");
-    set(&mut n, OP_FSTP, "fstp");
-    set(&mut n, OP_FILD, "fild");
-    set(&mut n, OP_FIST, "fist");
-    set(&mut n, OP_FISTP, "fistp");
-    set(&mut n, OP_FLDCW, "fldcw");
-    set(&mut n, OP_FNSTCW, "fnstcw");
-    set(&mut n, OP_FNSTSW, "fnstsw");
-    set(&mut n, OP_FNSTENV, "fnstenv");
-    set(&mut n, OP_FLDENV, "fldenv");
-    set(&mut n, OP_FXCH, "fxch");
-    set(&mut n, OP_FCHS, "fchs");
-    set(&mut n, OP_FABS, "fabs");
-    set(&mut n, OP_FADD, "fadd");
-    set(&mut n, OP_FADDP, "faddp");
-    set(&mut n, OP_FIADD, "fiadd");
-    set(&mut n, OP_FSUB, "fsub");
-    set(&mut n, OP_FSUBR, "fsubr");
-    set(&mut n, OP_FSUBP, "fsubp");
-    set(&mut n, OP_FSUBRP, "fsubrp");
-    set(&mut n, OP_FISUB, "fisub");
-    set(&mut n, OP_FISUBR, "fisubr");
-    set(&mut n, OP_FMUL, "fmul");
-    set(&mut n, OP_FMULP, "fmulp");
-    set(&mut n, OP_FIMUL, "fimul");
-    set(&mut n, OP_FDIV, "fdiv");
-    set(&mut n, OP_FDIVR, "fdivr");
-    set(&mut n, OP_FDIVP, "fdivp");
-    set(&mut n, OP_FDIVRP, "fdivrp");
-    set(&mut n, OP_FIDIV, "fidiv");
-    set(&mut n, OP_FIDIVR, "fidivr");
-    set(&mut n, OP_FCOM, "fcom");
-    set(&mut n, OP_FCOMP, "fcomp");
-    set(&mut n, OP_FCOMPP, "fcompp");
-    set(&mut n, OP_FCOMI, "fcomi");
-    set(&mut n, OP_FCOMIP, "fcomip");
-    set(&mut n, OP_FUCOM, "fucom");
-    set(&mut n, OP_FUCOMP, "fucomp");
-    set(&mut n, OP_FUCOMPP, "fucompp");
-    set(&mut n, OP_FUCOMI, "fucomi");
-    set(&mut n, OP_FUCOMIP, "fucomip");
-    set(&mut n, OP_FCMOVCC, "fcmovcc");
-    set(&mut n, OP_FTST, "ftst");
-    set(&mut n, OP_FLDZ, "fldz");
-    set(&mut n, OP_FLD1, "fld1");
-    set(&mut n, OP_FLDPI, "fldpi");
-    set(&mut n, OP_FLDL2E, "fldl2e");
-    set(&mut n, OP_FLDL2T, "fldl2t");
-    set(&mut n, OP_FLDLG2, "fldlg2");
-    set(&mut n, OP_FLDLN2, "fldln2");
-    set(&mut n, OP_FSQRT, "fsqrt");
-    set(&mut n, OP_FRNDINT, "frndint");
-    set(&mut n, OP_F2XM1, "f2xm1");
-    set(&mut n, OP_FYL2X, "fyl2x");
-    set(&mut n, OP_FPTAN, "fptan");
-    set(&mut n, OP_FPATAN, "fpatan");
-    set(&mut n, OP_FPREM, "fprem");
-    set(&mut n, OP_FPREM1, "fprem1");
-    set(&mut n, OP_FSCALE, "fscale");
-    set(&mut n, OP_FSIN, "fsin");
-    set(&mut n, OP_FCOS, "fcos");
-    set(&mut n, OP_FSINCOS, "fsincos");
-    set(&mut n, OP_FNINIT, "fninit");
-    set(&mut n, OP_FNCLEX, "fnclex");
-    set(&mut n, OP_FFREE, "ffree");
-    set(&mut n, OP_FINCSTP, "fincstp");
-    set(&mut n, OP_FDECSTP, "fdecstp");
-    set(&mut n, OP_FWAIT, "fwait");
-    set(&mut n, OP_FICOM, "ficom");
-    set(&mut n, OP_FICOMP, "ficomp");
-    set(&mut n, OP_FISTTP, "fisttp");
-    set(&mut n, OP_FBLD, "fbld");
-    set(&mut n, OP_FBSTP, "fbstp");
-    set(&mut n, OP_FXAM, "fxam");
-    set(&mut n, OP_FXTRACT, "fxtract");
-    set(&mut n, OP_FYL2XP1, "fyl2xp1");
-    set(&mut n, OP_FNSAVE, "fnsave");
-    set(&mut n, OP_FRSTOR, "frstor");
-    set(&mut n, OP_FFREEP, "ffreep");
-    set(&mut n, OP_MOVUPS, "movups");
-    set(&mut n, OP_MOVAPS, "movaps");
-    set(&mut n, OP_MOVDQA, "movdqa");
-    set(&mut n, OP_MOVDQU, "movdqu");
-    set(&mut n, OP_MOVSS, "movss");
-    set(&mut n, OP_MOVSDX, "movsd");
-    set(&mut n, OP_MOVD, "movd");
-    set(&mut n, OP_MOVQX, "movq");
-    set(&mut n, OP_MOVLPS, "movlps");
-    set(&mut n, OP_MOVHPS, "movhps");
-    set(&mut n, OP_MOVLHPS, "movlhps");
-    set(&mut n, OP_MOVHLPS, "movhlps");
-    set(&mut n, OP_MOVMSKPS, "movmskps");
-    set(&mut n, OP_MOVMSKPD, "movmskpd");
-    set(&mut n, OP_PMOVMSKB, "pmovmskb");
-    set(&mut n, OP_MOVSHDUP, "movshdup");
-    set(&mut n, OP_MOVSLDUP, "movsldup");
-    set(&mut n, OP_MOVDDUP, "movddup");
-    set(&mut n, OP_MOVNTI, "movnti");
-    set(&mut n, OP_ADDPS, "addps");
-    set(&mut n, OP_ADDPD, "addpd");
-    set(&mut n, OP_ADDSS, "addss");
-    set(&mut n, OP_ADDSD, "addsd");
-    set(&mut n, OP_HADDPS, "haddps");
-    set(&mut n, OP_HADDPD, "haddpd");
-    set(&mut n, OP_HSUBPS, "hsubps");
-    set(&mut n, OP_HSUBPD, "hsubpd");
-    set(&mut n, OP_SUBPS, "subps");
-    set(&mut n, OP_SUBPD, "subpd");
-    set(&mut n, OP_SUBSS, "subss");
-    set(&mut n, OP_SUBSD, "subsd");
-    set(&mut n, OP_MULPS, "mulps");
-    set(&mut n, OP_MULPD, "mulpd");
-    set(&mut n, OP_MULSS, "mulss");
-    set(&mut n, OP_MULSD, "mulsd");
-    set(&mut n, OP_DIVPS, "divps");
-    set(&mut n, OP_DIVPD, "divpd");
-    set(&mut n, OP_DIVSS, "divss");
-    set(&mut n, OP_DIVSD, "divsd");
-    set(&mut n, OP_MINPS, "minps");
-    set(&mut n, OP_MINPD, "minpd");
-    set(&mut n, OP_MINSS, "minss");
-    set(&mut n, OP_MINSD, "minsd");
-    set(&mut n, OP_MAXPS, "maxps");
-    set(&mut n, OP_MAXPD, "maxpd");
-    set(&mut n, OP_MAXSS, "maxss");
-    set(&mut n, OP_MAXSD, "maxsd");
-    set(&mut n, OP_SQRTPS, "sqrtps");
-    set(&mut n, OP_SQRTPD, "sqrtpd");
-    set(&mut n, OP_SQRTSS, "sqrtss");
-    set(&mut n, OP_SQRTSD, "sqrtsd");
-    set(&mut n, OP_RSQRTPS, "rsqrtps");
-    set(&mut n, OP_RSQRTSS, "rsqrtss");
-    set(&mut n, OP_RCPPS, "rcpps");
-    set(&mut n, OP_RCPSS, "rcpss");
-    set(&mut n, OP_ANDPS, "andps");
-    set(&mut n, OP_ANDNPS, "andnps");
-    set(&mut n, OP_ORPS, "orps");
-    set(&mut n, OP_XORPS, "xorps");
-    set(&mut n, OP_PAND, "pand");
-    set(&mut n, OP_PANDN, "pandn");
-    set(&mut n, OP_POR, "por");
-    set(&mut n, OP_PXOR, "pxor");
-    set(&mut n, OP_CMPPS, "cmpps");
-    set(&mut n, OP_CMPPD, "cmppd");
-    set(&mut n, OP_CMPSS, "cmpss");
-    set(&mut n, OP_CMPSDX, "cmpsd");
-    set(&mut n, OP_COMISS, "comiss");
-    set(&mut n, OP_COMISD, "comisd");
-    set(&mut n, OP_UCOMISS, "ucomiss");
-    set(&mut n, OP_UCOMISD, "ucomisd");
-    set(&mut n, OP_PCMPEQB, "pcmpeqb");
-    set(&mut n, OP_PCMPEQW, "pcmpeqw");
-    set(&mut n, OP_PCMPEQD, "pcmpeqd");
-    set(&mut n, OP_PCMPEQQ, "pcmpeqq");
-    set(&mut n, OP_PCMPGTB, "pcmpgtb");
-    set(&mut n, OP_PCMPGTW, "pcmpgtw");
-    set(&mut n, OP_PCMPGTD, "pcmpgtd");
-    set(&mut n, OP_PCMPGTQ, "pcmpgtq");
-    set(&mut n, OP_PMULDQ, "pmuldq");
-    set(&mut n, OP_MPSADBW, "mpsadbw");
-    set(&mut n, OP_PHMINPOSUW, "phminposuw");
-    set(&mut n, OP_DPPS, "dpps");
-    set(&mut n, OP_DPPD, "dppd");
-    set(&mut n, OP_CRC32, "crc32");
-    set(&mut n, OP_PCMPESTRM, "pcmpestrm");
-    set(&mut n, OP_PCMPESTRI, "pcmpestri");
-    set(&mut n, OP_PCMPISTRM, "pcmpistrm");
-    set(&mut n, OP_PCMPISTRI, "pcmpistri");
-    set(&mut n, OP_CVTSI2SS, "cvtsi2ss");
-    set(&mut n, OP_CVTSI2SD, "cvtsi2sd");
-    set(&mut n, OP_CVTSS2SI, "cvtss2si");
-    set(&mut n, OP_CVTSD2SI, "cvtsd2si");
-    set(&mut n, OP_CVTTSS2SI, "cvttss2si");
-    set(&mut n, OP_CVTTSD2SI, "cvttsd2si");
-    set(&mut n, OP_CVTSS2SD, "cvtss2sd");
-    set(&mut n, OP_CVTSD2SS, "cvtsd2ss");
-    set(&mut n, OP_CVTPS2PD, "cvtps2pd");
-    set(&mut n, OP_CVTPD2PS, "cvtpd2ps");
-    set(&mut n, OP_CVTDQ2PS, "cvtdq2ps");
-    set(&mut n, OP_CVTPS2DQ, "cvtps2dq");
-    set(&mut n, OP_CVTTPS2DQ, "cvttps2dq");
-    set(&mut n, OP_CVTDQ2PD, "cvtdq2pd");
-    set(&mut n, OP_CVTPD2DQ, "cvtpd2dq");
-    set(&mut n, OP_CVTTPD2DQ, "cvttpd2dq");
-    set(&mut n, OP_PADDB, "paddb");
-    set(&mut n, OP_PADDW, "paddw");
-    set(&mut n, OP_PADDD, "paddd");
-    set(&mut n, OP_PADDQ, "paddq");
-    set(&mut n, OP_PSUBB, "psubb");
-    set(&mut n, OP_PSUBW, "psubw");
-    set(&mut n, OP_PSUBD, "psubd");
-    set(&mut n, OP_PSUBQ, "psubq");
-    set(&mut n, OP_PADDSB, "paddsb");
-    set(&mut n, OP_PADDSW, "paddsw");
-    set(&mut n, OP_PADDUSB, "paddusb");
-    set(&mut n, OP_PADDUSW, "paddusw");
-    set(&mut n, OP_PSUBSB, "psubsb");
-    set(&mut n, OP_PSUBSW, "psubsw");
-    set(&mut n, OP_PSUBUSB, "psubusb");
-    set(&mut n, OP_PSUBUSW, "psubusw");
-    set(&mut n, OP_PMULLW, "pmullw");
-    set(&mut n, OP_PMULLD, "pmulld");
-    set(&mut n, OP_PMULHW, "pmulhw");
-    set(&mut n, OP_PMULHUW, "pmulhuw");
-    set(&mut n, OP_PMULUDQ, "pmuludq");
-    set(&mut n, OP_PMADDWD, "pmaddwd");
-    set(&mut n, OP_PAVGB, "pavgb");
-    set(&mut n, OP_PAVGW, "pavgw");
-    set(&mut n, OP_PMAXUB, "pmaxub");
-    set(&mut n, OP_PMAXSW, "pmaxsw");
-    set(&mut n, OP_PMINUB, "pminub");
-    set(&mut n, OP_PMINSW, "pminsw");
-    set(&mut n, OP_PMAXSB, "pmaxsb");
-    set(&mut n, OP_PMAXSD, "pmaxsd");
-    set(&mut n, OP_PMAXUW, "pmaxuw");
-    set(&mut n, OP_PMAXUD, "pmaxud");
-    set(&mut n, OP_PMINSB, "pminsb");
-    set(&mut n, OP_PMINSD, "pminsd");
-    set(&mut n, OP_PMINUW, "pminuw");
-    set(&mut n, OP_PMINUD, "pminud");
-    set(&mut n, OP_VBROADCASTSS, "vbroadcastss");
-    set(&mut n, OP_VBROADCASTSD, "vbroadcastsd");
-    set(&mut n, OP_VBROADCASTF128, "vbroadcastf128");
-    set(&mut n, OP_VPERMILPS, "vpermilps");
-    set(&mut n, OP_VPERMILPD, "vpermilpd");
-    set(&mut n, OP_VTESTPS, "vtestps");
-    set(&mut n, OP_VTESTPD, "vtestpd");
-    set(&mut n, OP_VCVTPH2PS, "vcvtph2ps");
-    set(&mut n, OP_VCVTPS2PH, "vcvtps2ph");
-    set(&mut n, OP_VINSERTF128, "vinsertf128");
-    set(&mut n, OP_VEXTRACTF128, "vextractf128");
-    set(&mut n, OP_VPERM2F128, "vperm2f128");
-    set(&mut n, OP_VZEROUPPER, "vzeroupper");
-    set(&mut n, OP_VZEROALL, "vzeroall");
-    set(&mut n, OP_PSADBW, "psadbw");
-    set(&mut n, OP_PABSB, "pabsb");
-    set(&mut n, OP_PABSW, "pabsw");
-    set(&mut n, OP_PABSD, "pabsd");
-    set(&mut n, OP_PACKSSWB, "packsswb");
-    set(&mut n, OP_PACKSSDW, "packssdw");
-    set(&mut n, OP_PACKUSWB, "packuswb");
-    set(&mut n, OP_PACKUSDW, "packusdw");
-    set(&mut n, OP_PUNPCKLBW, "punpcklbw");
-    set(&mut n, OP_PUNPCKLWD, "punpcklwd");
-    set(&mut n, OP_PUNPCKLDQ, "punpckldq");
-    set(&mut n, OP_PUNPCKLQDQ, "punpcklqdq");
-    set(&mut n, OP_PUNPCKHBW, "punpckhbw");
-    set(&mut n, OP_PUNPCKHWD, "punpckhwd");
-    set(&mut n, OP_PUNPCKHDQ, "punpckhdq");
-    set(&mut n, OP_PUNPCKHQDQ, "punpckhqdq");
-    set(&mut n, OP_PSHUFD, "pshufd");
-    set(&mut n, OP_PSHUFLW, "pshuflw");
-    set(&mut n, OP_PSHUFHW, "pshufhw");
-    set(&mut n, OP_PSHUFB, "pshufb");
-    set(&mut n, OP_PHADDW, "phaddw");
-    set(&mut n, OP_PHADDD, "phaddd");
-    set(&mut n, OP_PHADDSW, "phaddsw");
-    set(&mut n, OP_PHSUBW, "phsubw");
-    set(&mut n, OP_PHSUBD, "phsubd");
-    set(&mut n, OP_PHSUBSW, "phsubsw");
-    set(&mut n, OP_PSIGNB, "psignb");
-    set(&mut n, OP_PSIGNW, "psignw");
-    set(&mut n, OP_PSIGND, "psignd");
-    set(&mut n, OP_PMADDUBSW, "pmaddubsw");
-    set(&mut n, OP_PMULHRSW, "pmulhrsw");
-    set(&mut n, OP_PALIGNR, "palignr");
-    set(&mut n, OP_SHUFPS, "shufps");
-    set(&mut n, OP_SHUFPD, "shufpd");
-    set(&mut n, OP_UNPCKLPS, "unpcklps");
-    set(&mut n, OP_UNPCKHPS, "unpckhps");
-    set(&mut n, OP_UNPCKLPD, "unpcklpd");
-    set(&mut n, OP_UNPCKHPD, "unpckhpd");
-    set(&mut n, OP_PSLLW, "psllw");
-    set(&mut n, OP_PSLLD, "pslld");
-    set(&mut n, OP_PSLLQ, "psllq");
-    set(&mut n, OP_PSRLW, "psrlw");
-    set(&mut n, OP_PSRLD, "psrld");
-    set(&mut n, OP_PSRLQ, "psrlq");
-    set(&mut n, OP_PSRAW, "psraw");
-    set(&mut n, OP_PSRAD, "psrad");
-    set(&mut n, OP_PSLLDQ, "pslldq");
-    set(&mut n, OP_PSRLDQ, "psrldq");
-    set(&mut n, OP_PEXTRB, "pextrb");
-    set(&mut n, OP_PEXTRW, "pextrw");
-    set(&mut n, OP_PEXTRD, "pextrd");
-    set(&mut n, OP_PEXTRQ, "pextrq");
-    set(&mut n, OP_PINSRB, "pinsrb");
-    set(&mut n, OP_PINSRW, "pinsrw");
-    set(&mut n, OP_PINSRD, "pinsrd");
-    set(&mut n, OP_PINSRQ, "pinsrq");
-    set(&mut n, OP_EXTRACTPS, "extractps");
-    set(&mut n, OP_INSERTPS, "insertps");
-    set(&mut n, OP_PTEST, "ptest");
-    set(&mut n, OP_PMOVZXBW, "pmovzxbw");
-    set(&mut n, OP_PMOVZXBD, "pmovzxbd");
-    set(&mut n, OP_PMOVZXBQ, "pmovzxbq");
-    set(&mut n, OP_PMOVZXWD, "pmovzxwd");
-    set(&mut n, OP_PMOVZXWQ, "pmovzxwq");
-    set(&mut n, OP_PMOVZXDQ, "pmovzxdq");
-    set(&mut n, OP_PMOVSXBW, "pmovsxbw");
-    set(&mut n, OP_PMOVSXBD, "pmovsxbd");
-    set(&mut n, OP_PMOVSXBQ, "pmovsxbq");
-    set(&mut n, OP_PMOVSXWD, "pmovsxwd");
-    set(&mut n, OP_PMOVSXWQ, "pmovsxwq");
-    set(&mut n, OP_PMOVSXDQ, "pmovsxdq");
-    set(&mut n, OP_ROUNDPS, "roundps");
-    set(&mut n, OP_ROUNDPD, "roundpd");
-    set(&mut n, OP_ROUNDSS, "roundss");
-    set(&mut n, OP_ROUNDSD, "roundsd");
-    set(&mut n, OP_PBLENDW, "pblendw");
-    set(&mut n, OP_BLENDPS, "blendps");
-    set(&mut n, OP_BLENDPD, "blendpd");
-    set(&mut n, OP_BLENDVPS, "blendvps");
-    set(&mut n, OP_BLENDVPD, "blendvpd");
-    set(&mut n, OP_PBLENDVB, "pblendvb");
-    set(&mut n, OP_AESENC, "aesenc");
-    set(&mut n, OP_AESENCLAST, "aesenclast");
-    set(&mut n, OP_AESDEC, "aesdec");
-    set(&mut n, OP_AESDECLAST, "aesdeclast");
-    set(&mut n, OP_AESIMC, "aesimc");
-    set(&mut n, OP_AESKEYGENASSIST, "aeskeygenassist");
-    set(&mut n, OP_PCLMULQDQ, "pclmulqdq");
-    set(&mut n, OP_PUSHA, "pusha");
-    set(&mut n, OP_POPA, "popa");
-    set(&mut n, OP_PUSHSEG, "push_sreg");
-    set(&mut n, OP_POPSEG, "pop_sreg");
-    set(&mut n, OP_DAA, "daa");
-    set(&mut n, OP_DAS, "das");
-    set(&mut n, OP_AAA, "aaa");
-    set(&mut n, OP_AAS, "aas");
-    set(&mut n, OP_AAM, "aam");
-    set(&mut n, OP_AAD, "aad");
-    set(&mut n, OP_BOUND, "bound");
-    set(&mut n, OP_LES, "les");
-    set(&mut n, OP_LDS, "lds");
-    set(&mut n, OP_INTO, "into");
-    set(&mut n, OP_SALC, "salc");
-    set(&mut n, OP_CVTPI2PS, "cvtpi2ps");
-    set(&mut n, OP_CVTPI2PD, "cvtpi2pd");
-    set(&mut n, OP_CVTPS2PI, "cvtps2pi");
-    set(&mut n, OP_CVTTPS2PI, "cvttps2pi");
-    set(&mut n, OP_CVTPD2PI, "cvtpd2pi");
-    set(&mut n, OP_CVTTPD2PI, "cvttpd2pi");
-    set(&mut n, OP_VPBROADCASTB, "vpbroadcastb");
-    set(&mut n, OP_VPBROADCASTW, "vpbroadcastw");
-    set(&mut n, OP_VPBROADCASTD, "vpbroadcastd");
-    set(&mut n, OP_VPBROADCASTQ, "vpbroadcastq");
-    set(&mut n, OP_VBROADCASTI128, "vbroadcasti128");
-    set(&mut n, OP_VINSERTI128, "vinserti128");
-    set(&mut n, OP_VEXTRACTI128, "vextracti128");
-    set(&mut n, OP_VPERM2I128, "vperm2i128");
-    set(&mut n, OP_VPBLENDD, "vpblendd");
-    set(&mut n, OP_VPERMD, "vpermd");
-    set(&mut n, OP_VPERMPS, "vpermps");
-    set(&mut n, OP_VPERMQ, "vpermq");
-    set(&mut n, OP_VPERMPD, "vpermpd");
-    set(&mut n, OP_VPSLLVD, "vpsllvd");
-    set(&mut n, OP_VPSLLVQ, "vpsllvq");
-    set(&mut n, OP_VPSRLVD, "vpsrlvd");
-    set(&mut n, OP_VPSRLVQ, "vpsrlvq");
-    set(&mut n, OP_VPSRAVD, "vpsravd");
-    set(&mut n, OP_VPMASKMOVD, "vpmaskmovd");
-    set(&mut n, OP_VPMASKMOVQ, "vpmaskmovq");
-    set(&mut n, OP_VMASKMOVPS, "vmaskmovps");
-    set(&mut n, OP_VMASKMOVPD, "vmaskmovpd");
-    set(&mut n, OP_VPGATHERDD, "vpgatherdd");
-    set(&mut n, OP_VPGATHERDQ, "vpgatherdq");
-    set(&mut n, OP_VPGATHERQD, "vpgatherqd");
-    set(&mut n, OP_VPGATHERQQ, "vpgatherqq");
-    set(&mut n, OP_VGATHERDPS, "vgatherdps");
-    set(&mut n, OP_VGATHERDPD, "vgatherdpd");
-    set(&mut n, OP_VGATHERQPS, "vgatherqps");
-    set(&mut n, OP_VGATHERQPD, "vgatherqpd");
-    set(&mut n, OP_ANDN, "andn");
-    set(&mut n, OP_BLSR, "blsr");
-    set(&mut n, OP_BLSMSK, "blsmsk");
-    set(&mut n, OP_BLSI, "blsi");
-    set(&mut n, OP_BZHI, "bzhi");
-    set(&mut n, OP_BEXTR, "bextr");
-    set(&mut n, OP_PDEP, "pdep");
-    set(&mut n, OP_PEXT, "pext");
-    set(&mut n, OP_MULX, "mulx");
-    set(&mut n, OP_RORX, "rorx");
-    set(&mut n, OP_SARX, "sarx");
-    set(&mut n, OP_SHLX, "shlx");
-    set(&mut n, OP_SHRX, "shrx");
-    set(&mut n, OP_MOVBE, "movbe");
-    set(&mut n, OP_XSAVE, "xsave");
-    set(&mut n, OP_XRSTOR, "xrstor");
-    set(&mut n, OP_RDRAND, "rdrand");
-        const FMA_KIND: [&str; 10] =
-            ["fmaddsub", "fmsubadd", "fmadd", "fmadd", "fmsub", "fmsub", "fnmadd", "fnmadd", "fnmsub", "fnmsub"];
+        set(&mut n, OP_INVALID, "(invalid)");
+        set(&mut n, OP_MOV, "mov");
+        set(&mut n, OP_MOVZX, "movzx");
+        set(&mut n, OP_MOVSX, "movsx");
+        set(&mut n, OP_MOVSXD, "movsxd");
+        set(&mut n, OP_LEA, "lea");
+        set(&mut n, OP_XCHG, "xchg");
+        set(&mut n, OP_BSWAP, "bswap");
+        set(&mut n, OP_PUSH, "push");
+        set(&mut n, OP_POP, "pop");
+        set(&mut n, OP_PUSHF, "pushf");
+        set(&mut n, OP_POPF, "popf");
+        set(&mut n, OP_LAHF, "lahf");
+        set(&mut n, OP_SAHF, "sahf");
+        set(&mut n, OP_CBW, "cbw");
+        set(&mut n, OP_CWD, "cwd");
+        set(&mut n, OP_CMOVCC, "cmovcc");
+        set(&mut n, OP_SETCC, "setcc");
+        set(&mut n, OP_ADD, "add");
+        set(&mut n, OP_ADC, "adc");
+        set(&mut n, OP_SUB, "sub");
+        set(&mut n, OP_SBB, "sbb");
+        set(&mut n, OP_AND, "and");
+        set(&mut n, OP_OR, "or");
+        set(&mut n, OP_XOR, "xor");
+        set(&mut n, OP_CMP, "cmp");
+        set(&mut n, OP_TEST, "test");
+        set(&mut n, OP_INC, "inc");
+        set(&mut n, OP_DEC, "dec");
+        set(&mut n, OP_NEG, "neg");
+        set(&mut n, OP_NOT, "not");
+        set(&mut n, OP_MUL, "mul");
+        set(&mut n, OP_IMUL, "imul");
+        set(&mut n, OP_DIV, "div");
+        set(&mut n, OP_IDIV, "idiv");
+        set(&mut n, OP_SHL, "shl");
+        set(&mut n, OP_SHR, "shr");
+        set(&mut n, OP_SAR, "sar");
+        set(&mut n, OP_ROL, "rol");
+        set(&mut n, OP_ROR, "ror");
+        set(&mut n, OP_RCL, "rcl");
+        set(&mut n, OP_RCR, "rcr");
+        set(&mut n, OP_SHLD, "shld");
+        set(&mut n, OP_SHRD, "shrd");
+        set(&mut n, OP_BT, "bt");
+        set(&mut n, OP_BTS, "bts");
+        set(&mut n, OP_BTR, "btr");
+        set(&mut n, OP_BTC, "btc");
+        set(&mut n, OP_BSF, "bsf");
+        set(&mut n, OP_BSR, "bsr");
+        set(&mut n, OP_POPCNT, "popcnt");
+        set(&mut n, OP_TZCNT, "tzcnt");
+        set(&mut n, OP_LZCNT, "lzcnt");
+        set(&mut n, OP_JMP, "jmp");
+        set(&mut n, OP_JCC, "jcc");
+        set(&mut n, OP_JRCXZ, "jrcxz");
+        set(&mut n, OP_LOOP, "loop");
+        set(&mut n, OP_LOOPE, "loope");
+        set(&mut n, OP_LOOPNE, "loopne");
+        set(&mut n, OP_CALL, "call");
+        set(&mut n, OP_RET, "ret");
+        set(&mut n, OP_IRET, "iret");
+        set(&mut n, OP_JMPF, "jmpf");
+        set(&mut n, OP_CALLF, "callf");
+        set(&mut n, OP_RETF, "retf");
+        set(&mut n, OP_MOVSEG, "mov_sreg");
+        set(&mut n, OP_MOVFROMSEG, "mov_from_sreg");
+        set(&mut n, OP_LEAVE, "leave");
+        set(&mut n, OP_INT3, "int3");
+        set(&mut n, OP_INT, "int");
+        set(&mut n, OP_UD2, "ud2");
+        set(&mut n, OP_HLT, "hlt");
+        set(&mut n, OP_MOVS, "movs");
+        set(&mut n, OP_STOS, "stos");
+        set(&mut n, OP_LODS, "lods");
+        set(&mut n, OP_SCAS, "scas");
+        set(&mut n, OP_CMPS, "cmps");
+        set(&mut n, OP_XADD, "xadd");
+        set(&mut n, OP_CMPXCHG, "cmpxchg");
+        set(&mut n, OP_CMPXCHGXB, "cmpxchgxb");
+        set(&mut n, OP_CLC, "clc");
+        set(&mut n, OP_STC, "stc");
+        set(&mut n, OP_CMC, "cmc");
+        set(&mut n, OP_CLD, "cld");
+        set(&mut n, OP_STD, "std");
+        set(&mut n, OP_SYSCALL, "syscall");
+        set(&mut n, OP_SYSENTER, "sysenter");
+        set(&mut n, OP_CPUID, "cpuid");
+        set(&mut n, OP_RDTSC, "rdtsc");
+        set(&mut n, OP_RDTSCP, "rdtscp");
+        set(&mut n, OP_PAUSE, "pause");
+        set(&mut n, OP_NOP, "nop");
+        set(&mut n, OP_MFENCE, "mfence");
+        set(&mut n, OP_LFENCE, "lfence");
+        set(&mut n, OP_SFENCE, "sfence");
+        set(&mut n, OP_XGETBV, "xgetbv");
+        set(&mut n, OP_SGDT, "sgdt");
+        set(&mut n, OP_SIDT, "sidt");
+        set(&mut n, OP_FXSAVE, "fxsave");
+        set(&mut n, OP_FXRSTOR, "fxrstor");
+        set(&mut n, OP_LDMXCSR, "ldmxcsr");
+        set(&mut n, OP_STMXCSR, "stmxcsr");
+        set(&mut n, OP_PREFETCH, "prefetch");
+        set(&mut n, OP_CLFLUSH, "clflush");
+        set(&mut n, OP_EMMS, "emms");
+        set(&mut n, OP_FLD, "fld");
+        set(&mut n, OP_FST, "fst");
+        set(&mut n, OP_FSTP, "fstp");
+        set(&mut n, OP_FILD, "fild");
+        set(&mut n, OP_FIST, "fist");
+        set(&mut n, OP_FISTP, "fistp");
+        set(&mut n, OP_FLDCW, "fldcw");
+        set(&mut n, OP_FNSTCW, "fnstcw");
+        set(&mut n, OP_FNSTSW, "fnstsw");
+        set(&mut n, OP_FNSTENV, "fnstenv");
+        set(&mut n, OP_FLDENV, "fldenv");
+        set(&mut n, OP_FXCH, "fxch");
+        set(&mut n, OP_FCHS, "fchs");
+        set(&mut n, OP_FABS, "fabs");
+        set(&mut n, OP_FADD, "fadd");
+        set(&mut n, OP_FADDP, "faddp");
+        set(&mut n, OP_FIADD, "fiadd");
+        set(&mut n, OP_FSUB, "fsub");
+        set(&mut n, OP_FSUBR, "fsubr");
+        set(&mut n, OP_FSUBP, "fsubp");
+        set(&mut n, OP_FSUBRP, "fsubrp");
+        set(&mut n, OP_FISUB, "fisub");
+        set(&mut n, OP_FISUBR, "fisubr");
+        set(&mut n, OP_FMUL, "fmul");
+        set(&mut n, OP_FMULP, "fmulp");
+        set(&mut n, OP_FIMUL, "fimul");
+        set(&mut n, OP_FDIV, "fdiv");
+        set(&mut n, OP_FDIVR, "fdivr");
+        set(&mut n, OP_FDIVP, "fdivp");
+        set(&mut n, OP_FDIVRP, "fdivrp");
+        set(&mut n, OP_FIDIV, "fidiv");
+        set(&mut n, OP_FIDIVR, "fidivr");
+        set(&mut n, OP_FCOM, "fcom");
+        set(&mut n, OP_FCOMP, "fcomp");
+        set(&mut n, OP_FCOMPP, "fcompp");
+        set(&mut n, OP_FCOMI, "fcomi");
+        set(&mut n, OP_FCOMIP, "fcomip");
+        set(&mut n, OP_FUCOM, "fucom");
+        set(&mut n, OP_FUCOMP, "fucomp");
+        set(&mut n, OP_FUCOMPP, "fucompp");
+        set(&mut n, OP_FUCOMI, "fucomi");
+        set(&mut n, OP_FUCOMIP, "fucomip");
+        set(&mut n, OP_FCMOVCC, "fcmovcc");
+        set(&mut n, OP_FTST, "ftst");
+        set(&mut n, OP_FLDZ, "fldz");
+        set(&mut n, OP_FLD1, "fld1");
+        set(&mut n, OP_FLDPI, "fldpi");
+        set(&mut n, OP_FLDL2E, "fldl2e");
+        set(&mut n, OP_FLDL2T, "fldl2t");
+        set(&mut n, OP_FLDLG2, "fldlg2");
+        set(&mut n, OP_FLDLN2, "fldln2");
+        set(&mut n, OP_FSQRT, "fsqrt");
+        set(&mut n, OP_FRNDINT, "frndint");
+        set(&mut n, OP_F2XM1, "f2xm1");
+        set(&mut n, OP_FYL2X, "fyl2x");
+        set(&mut n, OP_FPTAN, "fptan");
+        set(&mut n, OP_FPATAN, "fpatan");
+        set(&mut n, OP_FPREM, "fprem");
+        set(&mut n, OP_FPREM1, "fprem1");
+        set(&mut n, OP_FSCALE, "fscale");
+        set(&mut n, OP_FSIN, "fsin");
+        set(&mut n, OP_FCOS, "fcos");
+        set(&mut n, OP_FSINCOS, "fsincos");
+        set(&mut n, OP_FNINIT, "fninit");
+        set(&mut n, OP_FNCLEX, "fnclex");
+        set(&mut n, OP_FFREE, "ffree");
+        set(&mut n, OP_FINCSTP, "fincstp");
+        set(&mut n, OP_FDECSTP, "fdecstp");
+        set(&mut n, OP_FWAIT, "fwait");
+        set(&mut n, OP_FICOM, "ficom");
+        set(&mut n, OP_FICOMP, "ficomp");
+        set(&mut n, OP_FISTTP, "fisttp");
+        set(&mut n, OP_FBLD, "fbld");
+        set(&mut n, OP_FBSTP, "fbstp");
+        set(&mut n, OP_FXAM, "fxam");
+        set(&mut n, OP_FXTRACT, "fxtract");
+        set(&mut n, OP_FYL2XP1, "fyl2xp1");
+        set(&mut n, OP_FNSAVE, "fnsave");
+        set(&mut n, OP_FRSTOR, "frstor");
+        set(&mut n, OP_FFREEP, "ffreep");
+        set(&mut n, OP_MOVUPS, "movups");
+        set(&mut n, OP_MOVAPS, "movaps");
+        set(&mut n, OP_MOVDQA, "movdqa");
+        set(&mut n, OP_MOVDQU, "movdqu");
+        set(&mut n, OP_MOVSS, "movss");
+        set(&mut n, OP_MOVSDX, "movsd");
+        set(&mut n, OP_MOVD, "movd");
+        set(&mut n, OP_MOVQX, "movq");
+        set(&mut n, OP_MOVLPS, "movlps");
+        set(&mut n, OP_MOVHPS, "movhps");
+        set(&mut n, OP_MOVLHPS, "movlhps");
+        set(&mut n, OP_MOVHLPS, "movhlps");
+        set(&mut n, OP_MOVMSKPS, "movmskps");
+        set(&mut n, OP_MOVMSKPD, "movmskpd");
+        set(&mut n, OP_PMOVMSKB, "pmovmskb");
+        set(&mut n, OP_MOVSHDUP, "movshdup");
+        set(&mut n, OP_MOVSLDUP, "movsldup");
+        set(&mut n, OP_MOVDDUP, "movddup");
+        set(&mut n, OP_MOVNTI, "movnti");
+        set(&mut n, OP_ADDPS, "addps");
+        set(&mut n, OP_ADDPD, "addpd");
+        set(&mut n, OP_ADDSS, "addss");
+        set(&mut n, OP_ADDSD, "addsd");
+        set(&mut n, OP_HADDPS, "haddps");
+        set(&mut n, OP_HADDPD, "haddpd");
+        set(&mut n, OP_HSUBPS, "hsubps");
+        set(&mut n, OP_HSUBPD, "hsubpd");
+        set(&mut n, OP_SUBPS, "subps");
+        set(&mut n, OP_SUBPD, "subpd");
+        set(&mut n, OP_SUBSS, "subss");
+        set(&mut n, OP_SUBSD, "subsd");
+        set(&mut n, OP_MULPS, "mulps");
+        set(&mut n, OP_MULPD, "mulpd");
+        set(&mut n, OP_MULSS, "mulss");
+        set(&mut n, OP_MULSD, "mulsd");
+        set(&mut n, OP_DIVPS, "divps");
+        set(&mut n, OP_DIVPD, "divpd");
+        set(&mut n, OP_DIVSS, "divss");
+        set(&mut n, OP_DIVSD, "divsd");
+        set(&mut n, OP_MINPS, "minps");
+        set(&mut n, OP_MINPD, "minpd");
+        set(&mut n, OP_MINSS, "minss");
+        set(&mut n, OP_MINSD, "minsd");
+        set(&mut n, OP_MAXPS, "maxps");
+        set(&mut n, OP_MAXPD, "maxpd");
+        set(&mut n, OP_MAXSS, "maxss");
+        set(&mut n, OP_MAXSD, "maxsd");
+        set(&mut n, OP_SQRTPS, "sqrtps");
+        set(&mut n, OP_SQRTPD, "sqrtpd");
+        set(&mut n, OP_SQRTSS, "sqrtss");
+        set(&mut n, OP_SQRTSD, "sqrtsd");
+        set(&mut n, OP_RSQRTPS, "rsqrtps");
+        set(&mut n, OP_RSQRTSS, "rsqrtss");
+        set(&mut n, OP_RCPPS, "rcpps");
+        set(&mut n, OP_RCPSS, "rcpss");
+        set(&mut n, OP_ANDPS, "andps");
+        set(&mut n, OP_ANDNPS, "andnps");
+        set(&mut n, OP_ORPS, "orps");
+        set(&mut n, OP_XORPS, "xorps");
+        set(&mut n, OP_PAND, "pand");
+        set(&mut n, OP_PANDN, "pandn");
+        set(&mut n, OP_POR, "por");
+        set(&mut n, OP_PXOR, "pxor");
+        set(&mut n, OP_CMPPS, "cmpps");
+        set(&mut n, OP_CMPPD, "cmppd");
+        set(&mut n, OP_CMPSS, "cmpss");
+        set(&mut n, OP_CMPSDX, "cmpsd");
+        set(&mut n, OP_COMISS, "comiss");
+        set(&mut n, OP_COMISD, "comisd");
+        set(&mut n, OP_UCOMISS, "ucomiss");
+        set(&mut n, OP_UCOMISD, "ucomisd");
+        set(&mut n, OP_PCMPEQB, "pcmpeqb");
+        set(&mut n, OP_PCMPEQW, "pcmpeqw");
+        set(&mut n, OP_PCMPEQD, "pcmpeqd");
+        set(&mut n, OP_PCMPEQQ, "pcmpeqq");
+        set(&mut n, OP_PCMPGTB, "pcmpgtb");
+        set(&mut n, OP_PCMPGTW, "pcmpgtw");
+        set(&mut n, OP_PCMPGTD, "pcmpgtd");
+        set(&mut n, OP_PCMPGTQ, "pcmpgtq");
+        set(&mut n, OP_PMULDQ, "pmuldq");
+        set(&mut n, OP_MPSADBW, "mpsadbw");
+        set(&mut n, OP_PHMINPOSUW, "phminposuw");
+        set(&mut n, OP_DPPS, "dpps");
+        set(&mut n, OP_DPPD, "dppd");
+        set(&mut n, OP_CRC32, "crc32");
+        set(&mut n, OP_PCMPESTRM, "pcmpestrm");
+        set(&mut n, OP_PCMPESTRI, "pcmpestri");
+        set(&mut n, OP_PCMPISTRM, "pcmpistrm");
+        set(&mut n, OP_PCMPISTRI, "pcmpistri");
+        set(&mut n, OP_CVTSI2SS, "cvtsi2ss");
+        set(&mut n, OP_CVTSI2SD, "cvtsi2sd");
+        set(&mut n, OP_CVTSS2SI, "cvtss2si");
+        set(&mut n, OP_CVTSD2SI, "cvtsd2si");
+        set(&mut n, OP_CVTTSS2SI, "cvttss2si");
+        set(&mut n, OP_CVTTSD2SI, "cvttsd2si");
+        set(&mut n, OP_CVTSS2SD, "cvtss2sd");
+        set(&mut n, OP_CVTSD2SS, "cvtsd2ss");
+        set(&mut n, OP_CVTPS2PD, "cvtps2pd");
+        set(&mut n, OP_CVTPD2PS, "cvtpd2ps");
+        set(&mut n, OP_CVTDQ2PS, "cvtdq2ps");
+        set(&mut n, OP_CVTPS2DQ, "cvtps2dq");
+        set(&mut n, OP_CVTTPS2DQ, "cvttps2dq");
+        set(&mut n, OP_CVTDQ2PD, "cvtdq2pd");
+        set(&mut n, OP_CVTPD2DQ, "cvtpd2dq");
+        set(&mut n, OP_CVTTPD2DQ, "cvttpd2dq");
+        set(&mut n, OP_PADDB, "paddb");
+        set(&mut n, OP_PADDW, "paddw");
+        set(&mut n, OP_PADDD, "paddd");
+        set(&mut n, OP_PADDQ, "paddq");
+        set(&mut n, OP_PSUBB, "psubb");
+        set(&mut n, OP_PSUBW, "psubw");
+        set(&mut n, OP_PSUBD, "psubd");
+        set(&mut n, OP_PSUBQ, "psubq");
+        set(&mut n, OP_PADDSB, "paddsb");
+        set(&mut n, OP_PADDSW, "paddsw");
+        set(&mut n, OP_PADDUSB, "paddusb");
+        set(&mut n, OP_PADDUSW, "paddusw");
+        set(&mut n, OP_PSUBSB, "psubsb");
+        set(&mut n, OP_PSUBSW, "psubsw");
+        set(&mut n, OP_PSUBUSB, "psubusb");
+        set(&mut n, OP_PSUBUSW, "psubusw");
+        set(&mut n, OP_PMULLW, "pmullw");
+        set(&mut n, OP_PMULLD, "pmulld");
+        set(&mut n, OP_PMULHW, "pmulhw");
+        set(&mut n, OP_PMULHUW, "pmulhuw");
+        set(&mut n, OP_PMULUDQ, "pmuludq");
+        set(&mut n, OP_PMADDWD, "pmaddwd");
+        set(&mut n, OP_PAVGB, "pavgb");
+        set(&mut n, OP_PAVGW, "pavgw");
+        set(&mut n, OP_PMAXUB, "pmaxub");
+        set(&mut n, OP_PMAXSW, "pmaxsw");
+        set(&mut n, OP_PMINUB, "pminub");
+        set(&mut n, OP_PMINSW, "pminsw");
+        set(&mut n, OP_PMAXSB, "pmaxsb");
+        set(&mut n, OP_PMAXSD, "pmaxsd");
+        set(&mut n, OP_PMAXUW, "pmaxuw");
+        set(&mut n, OP_PMAXUD, "pmaxud");
+        set(&mut n, OP_PMINSB, "pminsb");
+        set(&mut n, OP_PMINSD, "pminsd");
+        set(&mut n, OP_PMINUW, "pminuw");
+        set(&mut n, OP_PMINUD, "pminud");
+        set(&mut n, OP_VBROADCASTSS, "vbroadcastss");
+        set(&mut n, OP_VBROADCASTSD, "vbroadcastsd");
+        set(&mut n, OP_VBROADCASTF128, "vbroadcastf128");
+        set(&mut n, OP_VPERMILPS, "vpermilps");
+        set(&mut n, OP_VPERMILPD, "vpermilpd");
+        set(&mut n, OP_VTESTPS, "vtestps");
+        set(&mut n, OP_VTESTPD, "vtestpd");
+        set(&mut n, OP_VCVTPH2PS, "vcvtph2ps");
+        set(&mut n, OP_VCVTPS2PH, "vcvtps2ph");
+        set(&mut n, OP_VINSERTF128, "vinsertf128");
+        set(&mut n, OP_VEXTRACTF128, "vextractf128");
+        set(&mut n, OP_VPERM2F128, "vperm2f128");
+        set(&mut n, OP_VZEROUPPER, "vzeroupper");
+        set(&mut n, OP_VZEROALL, "vzeroall");
+        set(&mut n, OP_PSADBW, "psadbw");
+        set(&mut n, OP_PABSB, "pabsb");
+        set(&mut n, OP_PABSW, "pabsw");
+        set(&mut n, OP_PABSD, "pabsd");
+        set(&mut n, OP_PACKSSWB, "packsswb");
+        set(&mut n, OP_PACKSSDW, "packssdw");
+        set(&mut n, OP_PACKUSWB, "packuswb");
+        set(&mut n, OP_PACKUSDW, "packusdw");
+        set(&mut n, OP_PUNPCKLBW, "punpcklbw");
+        set(&mut n, OP_PUNPCKLWD, "punpcklwd");
+        set(&mut n, OP_PUNPCKLDQ, "punpckldq");
+        set(&mut n, OP_PUNPCKLQDQ, "punpcklqdq");
+        set(&mut n, OP_PUNPCKHBW, "punpckhbw");
+        set(&mut n, OP_PUNPCKHWD, "punpckhwd");
+        set(&mut n, OP_PUNPCKHDQ, "punpckhdq");
+        set(&mut n, OP_PUNPCKHQDQ, "punpckhqdq");
+        set(&mut n, OP_PSHUFD, "pshufd");
+        set(&mut n, OP_PSHUFLW, "pshuflw");
+        set(&mut n, OP_PSHUFHW, "pshufhw");
+        set(&mut n, OP_PSHUFB, "pshufb");
+        set(&mut n, OP_PHADDW, "phaddw");
+        set(&mut n, OP_PHADDD, "phaddd");
+        set(&mut n, OP_PHADDSW, "phaddsw");
+        set(&mut n, OP_PHSUBW, "phsubw");
+        set(&mut n, OP_PHSUBD, "phsubd");
+        set(&mut n, OP_PHSUBSW, "phsubsw");
+        set(&mut n, OP_PSIGNB, "psignb");
+        set(&mut n, OP_PSIGNW, "psignw");
+        set(&mut n, OP_PSIGND, "psignd");
+        set(&mut n, OP_PMADDUBSW, "pmaddubsw");
+        set(&mut n, OP_PMULHRSW, "pmulhrsw");
+        set(&mut n, OP_PALIGNR, "palignr");
+        set(&mut n, OP_SHUFPS, "shufps");
+        set(&mut n, OP_SHUFPD, "shufpd");
+        set(&mut n, OP_UNPCKLPS, "unpcklps");
+        set(&mut n, OP_UNPCKHPS, "unpckhps");
+        set(&mut n, OP_UNPCKLPD, "unpcklpd");
+        set(&mut n, OP_UNPCKHPD, "unpckhpd");
+        set(&mut n, OP_PSLLW, "psllw");
+        set(&mut n, OP_PSLLD, "pslld");
+        set(&mut n, OP_PSLLQ, "psllq");
+        set(&mut n, OP_PSRLW, "psrlw");
+        set(&mut n, OP_PSRLD, "psrld");
+        set(&mut n, OP_PSRLQ, "psrlq");
+        set(&mut n, OP_PSRAW, "psraw");
+        set(&mut n, OP_PSRAD, "psrad");
+        set(&mut n, OP_PSLLDQ, "pslldq");
+        set(&mut n, OP_PSRLDQ, "psrldq");
+        set(&mut n, OP_PEXTRB, "pextrb");
+        set(&mut n, OP_PEXTRW, "pextrw");
+        set(&mut n, OP_PEXTRD, "pextrd");
+        set(&mut n, OP_PEXTRQ, "pextrq");
+        set(&mut n, OP_PINSRB, "pinsrb");
+        set(&mut n, OP_PINSRW, "pinsrw");
+        set(&mut n, OP_PINSRD, "pinsrd");
+        set(&mut n, OP_PINSRQ, "pinsrq");
+        set(&mut n, OP_EXTRACTPS, "extractps");
+        set(&mut n, OP_INSERTPS, "insertps");
+        set(&mut n, OP_PTEST, "ptest");
+        set(&mut n, OP_PMOVZXBW, "pmovzxbw");
+        set(&mut n, OP_PMOVZXBD, "pmovzxbd");
+        set(&mut n, OP_PMOVZXBQ, "pmovzxbq");
+        set(&mut n, OP_PMOVZXWD, "pmovzxwd");
+        set(&mut n, OP_PMOVZXWQ, "pmovzxwq");
+        set(&mut n, OP_PMOVZXDQ, "pmovzxdq");
+        set(&mut n, OP_PMOVSXBW, "pmovsxbw");
+        set(&mut n, OP_PMOVSXBD, "pmovsxbd");
+        set(&mut n, OP_PMOVSXBQ, "pmovsxbq");
+        set(&mut n, OP_PMOVSXWD, "pmovsxwd");
+        set(&mut n, OP_PMOVSXWQ, "pmovsxwq");
+        set(&mut n, OP_PMOVSXDQ, "pmovsxdq");
+        set(&mut n, OP_ROUNDPS, "roundps");
+        set(&mut n, OP_ROUNDPD, "roundpd");
+        set(&mut n, OP_ROUNDSS, "roundss");
+        set(&mut n, OP_ROUNDSD, "roundsd");
+        set(&mut n, OP_PBLENDW, "pblendw");
+        set(&mut n, OP_BLENDPS, "blendps");
+        set(&mut n, OP_BLENDPD, "blendpd");
+        set(&mut n, OP_BLENDVPS, "blendvps");
+        set(&mut n, OP_BLENDVPD, "blendvpd");
+        set(&mut n, OP_PBLENDVB, "pblendvb");
+        set(&mut n, OP_AESENC, "aesenc");
+        set(&mut n, OP_AESENCLAST, "aesenclast");
+        set(&mut n, OP_AESDEC, "aesdec");
+        set(&mut n, OP_AESDECLAST, "aesdeclast");
+        set(&mut n, OP_AESIMC, "aesimc");
+        set(&mut n, OP_AESKEYGENASSIST, "aeskeygenassist");
+        set(&mut n, OP_PCLMULQDQ, "pclmulqdq");
+        set(&mut n, OP_PUSHA, "pusha");
+        set(&mut n, OP_POPA, "popa");
+        set(&mut n, OP_PUSHSEG, "push_sreg");
+        set(&mut n, OP_POPSEG, "pop_sreg");
+        set(&mut n, OP_DAA, "daa");
+        set(&mut n, OP_DAS, "das");
+        set(&mut n, OP_AAA, "aaa");
+        set(&mut n, OP_AAS, "aas");
+        set(&mut n, OP_AAM, "aam");
+        set(&mut n, OP_AAD, "aad");
+        set(&mut n, OP_BOUND, "bound");
+        set(&mut n, OP_LES, "les");
+        set(&mut n, OP_LDS, "lds");
+        set(&mut n, OP_INTO, "into");
+        set(&mut n, OP_SALC, "salc");
+        set(&mut n, OP_CVTPI2PS, "cvtpi2ps");
+        set(&mut n, OP_CVTPI2PD, "cvtpi2pd");
+        set(&mut n, OP_CVTPS2PI, "cvtps2pi");
+        set(&mut n, OP_CVTTPS2PI, "cvttps2pi");
+        set(&mut n, OP_CVTPD2PI, "cvtpd2pi");
+        set(&mut n, OP_CVTTPD2PI, "cvttpd2pi");
+        set(&mut n, OP_VPBROADCASTB, "vpbroadcastb");
+        set(&mut n, OP_VPBROADCASTW, "vpbroadcastw");
+        set(&mut n, OP_VPBROADCASTD, "vpbroadcastd");
+        set(&mut n, OP_VPBROADCASTQ, "vpbroadcastq");
+        set(&mut n, OP_VBROADCASTI128, "vbroadcasti128");
+        set(&mut n, OP_VINSERTI128, "vinserti128");
+        set(&mut n, OP_VEXTRACTI128, "vextracti128");
+        set(&mut n, OP_VPERM2I128, "vperm2i128");
+        set(&mut n, OP_VPBLENDD, "vpblendd");
+        set(&mut n, OP_VPERMD, "vpermd");
+        set(&mut n, OP_VPERMPS, "vpermps");
+        set(&mut n, OP_VPERMQ, "vpermq");
+        set(&mut n, OP_VPERMPD, "vpermpd");
+        set(&mut n, OP_VPSLLVD, "vpsllvd");
+        set(&mut n, OP_VPSLLVQ, "vpsllvq");
+        set(&mut n, OP_VPSRLVD, "vpsrlvd");
+        set(&mut n, OP_VPSRLVQ, "vpsrlvq");
+        set(&mut n, OP_VPSRAVD, "vpsravd");
+        set(&mut n, OP_VPMASKMOVD, "vpmaskmovd");
+        set(&mut n, OP_VPMASKMOVQ, "vpmaskmovq");
+        set(&mut n, OP_VMASKMOVPS, "vmaskmovps");
+        set(&mut n, OP_VMASKMOVPD, "vmaskmovpd");
+        set(&mut n, OP_VPGATHERDD, "vpgatherdd");
+        set(&mut n, OP_VPGATHERDQ, "vpgatherdq");
+        set(&mut n, OP_VPGATHERQD, "vpgatherqd");
+        set(&mut n, OP_VPGATHERQQ, "vpgatherqq");
+        set(&mut n, OP_VGATHERDPS, "vgatherdps");
+        set(&mut n, OP_VGATHERDPD, "vgatherdpd");
+        set(&mut n, OP_VGATHERQPS, "vgatherqps");
+        set(&mut n, OP_VGATHERQPD, "vgatherqpd");
+        set(&mut n, OP_ANDN, "andn");
+        set(&mut n, OP_BLSR, "blsr");
+        set(&mut n, OP_BLSMSK, "blsmsk");
+        set(&mut n, OP_BLSI, "blsi");
+        set(&mut n, OP_BZHI, "bzhi");
+        set(&mut n, OP_BEXTR, "bextr");
+        set(&mut n, OP_PDEP, "pdep");
+        set(&mut n, OP_PEXT, "pext");
+        set(&mut n, OP_MULX, "mulx");
+        set(&mut n, OP_RORX, "rorx");
+        set(&mut n, OP_SARX, "sarx");
+        set(&mut n, OP_SHLX, "shlx");
+        set(&mut n, OP_SHRX, "shrx");
+        set(&mut n, OP_MOVBE, "movbe");
+        set(&mut n, OP_XSAVE, "xsave");
+        set(&mut n, OP_XRSTOR, "xrstor");
+        set(&mut n, OP_RDRAND, "rdrand");
+        const FMA_KIND: [&str; 10] = [
+            "fmaddsub", "fmsubadd", "fmadd", "fmadd", "fmsub", "fmsub", "fnmadd", "fnmadd", "fnmsub", "fnmsub",
+        ];
         const FMA_ORDER: [u32; 3] = [132, 213, 231];
         for i in 0..60u32 {
             let k = ((i >> 1) % 10) as usize;
@@ -7582,8 +7594,9 @@ pub unsafe fn op_name(op: u32) -> *const c_char {
 
 /// Port of C `gpr_name` (src/decode.c:4293).
 fn gpr_name(reg: i32, size: i32, high8: i32) -> &'static str {
-    const N64: [&str; 16] =
-        ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+    const N64: [&str; 16] = [
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+    ];
     const N32: [&str; 16] = [
         "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d",
         "r15d",
@@ -7672,7 +7685,14 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
     }
     // SAFETY (all `put` calls below): `b` is valid for `cap` bytes by this function's contract.
     if op.riprel != 0 {
-        unsafe { put(b, cap, n, &format!("{} [0x{:x}]", size_kw(i32::from(op.size)), op.disp as u64)) };
+        unsafe {
+            put(
+                b,
+                cap,
+                n,
+                &format!("{} [0x{:x}]", size_kw(i32::from(op.size)), op.disp as u64),
+            )
+        };
         return;
     }
     unsafe { put(b, cap, n, &format!("{} {}[", size_kw(i32::from(op.size)), seg)) };
@@ -7683,7 +7703,12 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
         any = true;
     }
     if op.index != REG_NONE {
-        let text = format!("{}{}*{}", if any { "+" } else { "" }, gpr_name(i32::from(op.index), aw, 0), 1 << op.scale);
+        let text = format!(
+            "{}{}*{}",
+            if any { "+" } else { "" },
+            gpr_name(i32::from(op.index), aw, 0),
+            1 << op.scale
+        );
         unsafe { put(b, cap, n, &text) };
         any = true;
     }
@@ -7726,7 +7751,9 @@ pub unsafe fn format_insn(insn: *const X86Insn, buf: *mut c_char, cap: usize) {
     // SAFETY: caller guarantees `insn` is valid.
     let insn = unsafe { &*insn };
     // SAFETY: `op_name` returns a NUL-terminated static string.
-    let name = unsafe { core::ffi::CStr::from_ptr(op_name(u32::from(insn.op))) }.to_string_lossy().into_owned();
+    let name = unsafe { core::ffi::CStr::from_ptr(op_name(u32::from(insn.op))) }
+        .to_string_lossy()
+        .into_owned();
     let mut n = 0usize;
     // SAFETY (all `put`/`fmt_operand` calls below): the caller guarantees `buf` is valid for `cap` bytes.
     unsafe { put(buf, cap, &mut n, &name) };

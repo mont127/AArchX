@@ -110,7 +110,6 @@
 //! for CLOCK_MONOTONIC on every arc4random_buf: four sysctl traps and a
 //! gettimeofday each, 48% of a sqlite run that calls randomblob() per row.
 
-
 use core::ffi::{c_char, c_void};
 use core::sync::atomic::{
     AtomicI32, AtomicI64, AtomicPtr, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence,
@@ -398,7 +397,10 @@ pub fn ld128(gaddr: u64) -> Vec128 {
     unsafe {
         if (p as usize) & 7 == 0 {
             let q = p.cast::<u64>();
-            Vec128 { lo: AtomicU64::from_ptr(q).load(Acquire), hi: AtomicU64::from_ptr(q.add(1)).load(Acquire) }
+            Vec128 {
+                lo: AtomicU64::from_ptr(q).load(Acquire),
+                hi: AtomicU64::from_ptr(q.add(1)).load(Acquire),
+            }
         } else {
             let mut v = Vec128 { lo: 0, hi: 0 };
             core::ptr::copy_nonoverlapping(p.cast::<u8>(), (&raw mut v).cast::<u8>(), 16);
@@ -460,7 +462,14 @@ fn mprotect(hp: *mut c_void, len: u64, prot: i32) -> bool {
 fn mmap_fixed(hp: *mut c_void, len: u64, prot: i32) -> bool {
     // SAFETY: replaces host pages of the guest arena (or of memory reserved for it) with fresh anonymous ones.
     unsafe {
-        libc::mmap(hp, len as usize, prot, libc::MAP_ANON | libc::MAP_PRIVATE | libc::MAP_FIXED, -1, 0) == hp
+        libc::mmap(
+            hp,
+            len as usize,
+            prot,
+            libc::MAP_ANON | libc::MAP_PRIVATE | libc::MAP_FIXED,
+            -1,
+            0,
+        ) == hp
     }
 }
 
@@ -480,7 +489,10 @@ fn map_lock_acquire() {
         if ONCE.fetch_add(1, Relaxed) < 6 {
             // SAFETY: getpid has no preconditions.
             let pid = unsafe { libc::getpid() };
-            diag!("ocerz: LOCKORDER[{}] map_lock wanted while holding jit_lock (ABBA risk)\n", pid);
+            diag!(
+                "ocerz: LOCKORDER[{}] map_lock wanted while holding jit_lock (ABBA risk)\n",
+                pid
+            );
         }
     }
     // SAFETY: MAP_LOCK is a statically initialised process-wide mutex.
@@ -762,7 +774,13 @@ pub fn commpage_init() {
     let mut ml = size_of::<u64>();
     // SAFETY: `mem` and `ml` are valid for the sysctl to fill.
     let rc = unsafe {
-        libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut mem).cast(), &mut ml, core::ptr::null_mut(), 0)
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut mem).cast(),
+            &mut ml,
+            core::ptr::null_mut(),
+            0,
+        )
     };
     if rc == 0 && mem != 0 {
         page[0x38..0x40].copy_from_slice(&mem.to_ne_bytes());
@@ -771,7 +789,13 @@ pub fn commpage_init() {
     let mut btl = size_of::<libc::timeval>();
     // SAFETY: `bt` and `btl` are valid for the sysctl to fill.
     let rc = unsafe {
-        libc::sysctlbyname(c"kern.boottime".as_ptr(), (&raw mut bt).cast(), &mut btl, core::ptr::null_mut(), 0)
+        libc::sysctlbyname(
+            c"kern.boottime".as_ptr(),
+            (&raw mut bt).cast(),
+            &mut btl,
+            core::ptr::null_mut(),
+            0,
+        )
     };
     if rc == 0 && btl == size_of::<libc::timeval>() {
         let us = (bt.tv_sec as u64).wrapping_mul(1000000).wrapping_add(bt.tv_usec as u64);
@@ -983,7 +1007,11 @@ fn slot_data_state(owner: u32, prot: i32) -> u32 {
 
 /// Port of C `slot_class` (src/mem.c:385).
 fn slot_class(state: u32) -> u32 {
-    if slot_is_data(state) != 0 { 8 | ((state & MEM_SLOT_PROT_MASK) >> MEM_SLOT_PROT_SHIFT) } else { 0 }
+    if slot_is_data(state) != 0 {
+        8 | ((state & MEM_SLOT_PROT_MASK) >> MEM_SLOT_PROT_SHIFT)
+    } else {
+        0
+    }
 }
 
 /// The protection bits of a data slot state.
@@ -1090,7 +1118,18 @@ fn region_add(glo: u64, ghi: u64) -> Option<&'static MemRegion> {
     }
     // SAFETY: slot `n` is not yet published, and region_add runs under `map_lock` (or at startup), so nobody else
     // writes the array.
-    unsafe { (*REGIONS.get())[n] = MemRegion { glo, ghi, bm, shared, armed, slots, used, edge } };
+    unsafe {
+        (*REGIONS.get())[n] = MemRegion {
+            glo,
+            ghi,
+            bm,
+            shared,
+            armed,
+            slots,
+            used,
+            edge,
+        }
+    };
     REGION_N.store(n as i32 + 1, Release);
     Some(region_at(n))
 }
@@ -1133,7 +1172,14 @@ fn map_refuse(site: i32, lo: u64, hi: u64, rc: i32) -> i32 {
     if lg != 0 {
         // SAFETY: getpid has no preconditions.
         let pid = unsafe { libc::getpid() };
-        diag!("ocerz: MAPFAIL[{}] site={} range=[{},{}) rc={}\n", pid, site, Hx(lo), Hx(hi), rc);
+        diag!(
+            "ocerz: MAPFAIL[{}] site={} range=[{},{}) rc={}\n",
+            pid,
+            site,
+            Hx(lo),
+            Hx(hi),
+            rc
+        );
     }
     rc
 }
@@ -1239,7 +1285,8 @@ fn owner_create_locked(r: &MemRegion, live_slots: u32, guard_lo: u64, guard_hi: 
             let old = OWNERS.load(Relaxed);
             // SAFETY: `old` is null or a previous realloc result, and `map_lock` serialises growth; the new tail
             // is zeroed before use.
-            let grown = unsafe { libc::realloc(old.cast(), new_cap as usize * size_of::<MemOwner>()) }.cast::<MemOwner>();
+            let grown =
+                unsafe { libc::realloc(old.cast(), new_cap as usize * size_of::<MemOwner>()) }.cast::<MemOwner>();
             if grown.is_null() {
                 return 0;
             }
@@ -1352,7 +1399,11 @@ fn release_owner_run_locked(id: u32, n: u64, affected_lo: &mut u64, affected_hi:
     if o.active == 0 || o.live_slots == 0 {
         return;
     }
-    o.live_slots = if n >= u64::from(o.live_slots) { 0 } else { o.live_slots - n as u32 };
+    o.live_slots = if n >= u64::from(o.live_slots) {
+        0
+    } else {
+        o.live_slots - n as u32
+    };
     if o.live_slots == 0 {
         owner_retire_locked(id, affected_lo, affected_hi);
     }
@@ -1480,14 +1531,7 @@ fn bits_clr_range(r: &MemRegion, i0: usize, i1: usize) {
 }
 
 /// Port of C `install_fresh_locked` (src/mem.c:826).
-fn install_fresh_locked(
-    r: &MemRegion,
-    lo: u64,
-    hi: u64,
-    guard_hi: u64,
-    prot: i32,
-    owner_out: Option<&mut u32>,
-) -> i32 {
+fn install_fresh_locked(r: &MemRegion, lo: u64, hi: u64, guard_hi: u64, prot: i32, owner_out: Option<&mut u32>) -> i32 {
     let (dhi, hlo) = (round_up(hi), round_down(lo));
     if (lo != hlo && (r.glo > hlo || slots_are_free(r, hlo, lo) == 0))
         || guard_hi != round_down(guard_hi)
@@ -1576,7 +1620,11 @@ fn host_make_writable(hp: *mut c_void) -> i32 {
     if mprotect(hp, HOST_PAGE, libc::PROT_READ | libc::PROT_WRITE) {
         return 0;
     }
-    if mmap_fixed(hp, HOST_PAGE, libc::PROT_READ | libc::PROT_WRITE) { 0 } else { -1 }
+    if mmap_fixed(hp, HOST_PAGE, libc::PROT_READ | libc::PROT_WRITE) {
+        0
+    } else {
+        -1
+    }
 }
 
 /// Port of C `memlog` (src/mem.c:900).
@@ -1876,9 +1924,7 @@ fn sync_host_range_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     let mut p = lo;
     while p < hi {
         let shared = r.shared_load(r.pg_index(p));
-        if shared & MEM_SHARED_PHYSICAL != 0
-            && shared & MEM_SHARED_SLOT_MASK == 0
-            && sync_host_page_locked(r, p) != OK
+        if shared & MEM_SHARED_PHYSICAL != 0 && shared & MEM_SHARED_SLOT_MASK == 0 && sync_host_page_locked(r, p) != OK
         {
             rc = ENOMEM;
         }
@@ -2047,8 +2093,7 @@ fn replace_whole_owner_locked(
     owner_out: Option<&mut u32>,
 ) -> i32 {
     let (hlo, dhi, n) = (round_down(lo), round_up(hi), (hi - lo) / GUEST_PAGE);
-    if r.slots.is_null() || n < 64 || zero_lo > lo || zero_hi < hi || hlo < r.glo || dhi > r.ghi || no_batch_vm() != 0
-    {
+    if r.slots.is_null() || n < 64 || zero_lo > lo || zero_hi < hi || hlo < r.glo || dhi > r.ghi || no_batch_vm() != 0 {
         return -1;
     }
     let i0 = r.slot_index(lo);
@@ -2182,7 +2227,9 @@ fn install_mapping_locked(
         for &old_state in old_states.iter().take(nslots64 as usize) {
             if slot_is_data(old_state) != 0 {
                 let old_owner = slot_owner(old_state);
-                if old_owner <= OWNER_N.load(Relaxed) && owner(old_owner).active != 0 && owner(old_owner).live_slots != 0
+                if old_owner <= OWNER_N.load(Relaxed)
+                    && owner(old_owner).active != 0
+                    && owner(old_owner).live_slots != 0
                 {
                     owner(old_owner).live_slots -= 1;
                 }
@@ -2302,7 +2349,14 @@ pub fn mem_init(lo: u64, hi: u64) -> i32 {
     let len = hi - lo;
     // SAFETY: an anonymous PROT_NONE reservation; no existing mapping is touched.
     let p = unsafe {
-        libc::mmap(core::ptr::null_mut(), len as usize, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0)
+        libc::mmap(
+            core::ptr::null_mut(),
+            len as usize,
+            libc::PROT_NONE,
+            libc::MAP_PRIVATE | libc::MAP_ANON,
+            -1,
+            0,
+        )
     };
     if p == libc::MAP_FAILED {
         ocerz_fatal!("could not reserve a {:#x}-byte guest arena\n", len);
@@ -2356,7 +2410,10 @@ pub fn mem_init_identity_at(base: u64, size: u64) -> i32 {
         p = libc::MAP_FAILED;
     }
     if p == libc::MAP_FAILED {
-        ocerz_fatal!("could not reserve identity memory at {}, where the image wants to be\n", Hx(base));
+        ocerz_fatal!(
+            "could not reserve identity memory at {}, where the image wants to be\n",
+            Hx(base)
+        );
         return ENOMEM;
     }
     identity_arena(p, size)
@@ -2442,7 +2499,11 @@ static ALLOC_CEILING: AtomicU64 = AtomicU64::new(0);
 /// Port of C `alloc_top` (src/mem.c:1570).
 fn alloc_top() -> u64 {
     let c = ALLOC_CEILING.load(Relaxed);
-    if c != 0 && c < ARENA_HI.load(Relaxed) { c } else { ARENA_HI.load(Relaxed) }
+    if c != 0 && c < ARENA_HI.load(Relaxed) {
+        c
+    } else {
+        ARENA_HI.load(Relaxed)
+    }
 }
 
 /// Port of C `find_free_span_locked` (src/mem.c:1575).
@@ -2531,7 +2592,13 @@ fn reserve_host_fixed(base: u64, size: u64) -> u64 {
         }
         let c = RN.fetch_add(1, Relaxed) + 1;
         if rlog != 0 && ((c & 0x3ff) == 0 || c < 8) {
-            diag!("ocerz: RESV-FAIL n={} base={} size={} kr={}\n", c, Hx(base), Hx(size), kr);
+            diag!(
+                "ocerz: RESV-FAIL n={} base={} size={} kr={}\n",
+                c,
+                Hx(base),
+                Hx(size),
+                kr
+            );
         }
         return 0;
     }
@@ -2553,7 +2620,14 @@ fn region_recurse(addr: &mut u64, depth: u32) -> Option<(u64, i32)> {
     let mut cnt = mach::SUBMAP_SHORT_INFO_COUNT_64;
     // SAFETY: `info` has room for the 12 words of a vm_region_submap_short_info_data_64_t.
     let kr = unsafe {
-        mach::mach_vm_region_recurse(libc::mach_task_self(), addr, &mut size, &mut depth, info.as_mut_ptr(), &mut cnt)
+        mach::mach_vm_region_recurse(
+            libc::mach_task_self(),
+            addr,
+            &mut size,
+            &mut depth,
+            info.as_mut_ptr(),
+            &mut cnt,
+        )
     };
     (kr == 0).then_some((size, info[0]))
 }
@@ -2577,7 +2651,11 @@ pub fn low_fill_host_holes() {
     while a < LOW_LIMIT {
         let mut addr = a;
         let found = region_recurse(&mut addr, 0);
-        let next = if found.is_some() && addr < LOW_LIMIT { addr } else { LOW_LIMIT };
+        let next = if found.is_some() && addr < LOW_LIMIT {
+            addr
+        } else {
+            LOW_LIMIT
+        };
         if next > a && reserve_host_fixed(a, next - a) == a {
             filled += next - a;
         }
@@ -2589,7 +2667,11 @@ pub fn low_fill_host_holes() {
     // SAFETY: releases the lock taken above.
     unsafe { libc::pthread_mutex_unlock(LOCK.get()) };
     if filled != 0 {
-        ocerz_log!("low shadow: reserved {} bytes of free host space below {}\n", Hx(filled), Hx(LOW_LIMIT));
+        ocerz_log!(
+            "low shadow: reserved {} bytes of free host space below {}\n",
+            Hx(filled),
+            Hx(LOW_LIMIT)
+        );
     }
 }
 
@@ -2738,7 +2820,11 @@ pub fn mem_pin_refresh() {
         }
     }
     if failed != 0 {
-        ocerz_log!("native Wine: {} of {} pinned ranges could not be aliased again after fork\n", failed, n);
+        ocerz_log!(
+            "native Wine: {} of {} pinned ranges could not be aliased again after fork\n",
+            failed,
+            n
+        );
     }
 }
 
@@ -2972,7 +3058,11 @@ pub unsafe fn guest_vm_region(addr: *mut u64, size: *mut u64, prot: *mut u32, ma
         if let Some(cls) = cls {
             let n = cls.region_slots();
             let qi = cls.slot_index(query);
-            let pi = if slot_is_data(cls.slot_load(qi)) != 0 { qi } else { word_bit_next(cls.edge, qi + 1, n, 1) };
+            let pi = if slot_is_data(cls.slot_load(qi)) != 0 {
+                qi
+            } else {
+                word_bit_next(cls.edge, qi + 1, n, 1)
+            };
             if pi < n {
                 let state = cls.slot_load(pi);
                 let run_prot = slot_prot(state);
@@ -3131,7 +3221,16 @@ fn map_shared_overlay(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64, padded
     let want = g2h(lo);
     let flags = libc::MAP_SHARED | libc::MAP_FIXED | if fd < 0 { libc::MAP_ANON } else { 0 };
     // SAFETY: replaces the guest range [lo, hi) of the arena with a shared mapping, which is the point of the call.
-    let got = unsafe { libc::mmap(want, (hi - lo) as usize, host_prot(prot), flags, fd, map_off as libc::off_t) };
+    let got = unsafe {
+        libc::mmap(
+            want,
+            (hi - lo) as usize,
+            host_prot(prot),
+            flags,
+            fd,
+            map_off as libc::off_t,
+        )
+    };
     if got == libc::MAP_FAILED || got != want {
         map_lock_release();
         return ENOMEM;
@@ -3140,7 +3239,11 @@ fn map_shared_overlay(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64, padded
     while page < hi {
         let mut mask = 0u8;
         let first = if page > data_lo { page } else { data_lo };
-        let end = if page + HOST_PAGE < data_hi { page + HOST_PAGE } else { data_hi };
+        let end = if page + HOST_PAGE < data_hi {
+            page + HOST_PAGE
+        } else {
+            data_hi
+        };
         let mut p = first;
         while p < end {
             mask |= shared_slot_bit(p);
@@ -3429,7 +3532,11 @@ pub fn protect(gaddr: u64, len: u64, prot: i32) -> i32 {
         let mut p = lo;
         while p < hi {
             let i = r.slot_index(p);
-            let own = if n < seen.len() { seen[n] } else { slot_owner(r.slot_load(i)) };
+            let own = if n < seen.len() {
+                seen[n]
+            } else {
+                slot_owner(r.slot_load(i))
+            };
             r.slot_store(i, slot_data_state(own, prot));
             p += GUEST_PAGE;
             n += 1;
@@ -3437,7 +3544,16 @@ pub fn protect(gaddr: u64, len: u64, prot: i32) -> i32 {
         rc = sync_host_range_locked(r, lo, hi);
     }
     map_lock_release();
-    memlog(if host_prot(prot) == (libc::PROT_READ | libc::PROT_WRITE) { "prot-rw" } else { "prot-ro" }, gaddr, len, prot);
+    memlog(
+        if host_prot(prot) == (libc::PROT_READ | libc::PROT_WRITE) {
+            "prot-rw"
+        } else {
+            "prot-ro"
+        },
+        gaddr,
+        len,
+        prot,
+    );
     rc
 }
 

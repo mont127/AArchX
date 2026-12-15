@@ -77,16 +77,14 @@ use crate::decode::{
     OP_CLC, OP_CLD, OP_CLFLUSH, OP_CMC, OP_CMOVCC, OP_CMP, OP_CMPXCHG, OP_CMPXCHGXB, OP_CWD, OP_DAA, OP_DAS, OP_DEC,
     OP_DIV, OP_HLT, OP_IDIV, OP_IMUL, OP_INC, OP_INT, OP_INT3, OP_INTO, OP_IRET, OP_JCC, OP_JMP, OP_JMPF, OP_JRCXZ,
     OP_LAHF, OP_LDS, OP_LEA, OP_LEAVE, OP_LES, OP_LFENCE, OP_LOOP, OP_LOOPE, OP_LOOPNE, OP_MFENCE, OP_MOV,
-    OP_MOVFROMSEG, OP_MOVSEG, OP_MOVSX, OP_MOVSXD, OP_MOVZX, OP_MUL, OP_NEG, OP_NOP, OP_NOT, OP_OR, OP_PAUSE,
-    OP_POP, OP_POPA, OP_POPF, OP_POPSEG, OP_PREFETCH, OP_PUSH, OP_PUSHA, OP_PUSHF, OP_PUSHSEG, OP_RCL, OP_RCR, OP_RET,
-    OP_RETF, OP_ROL, OP_ROR, OP_SAHF, OP_SALC, OP_SAR, OP_SBB, OP_SETCC, OP_SFENCE, OP_SHL, OP_SHLD, OP_SHR, OP_SHRD,
-    OP_SSE_FIRST, OP_STC, OP_STD, OP_SUB, OP_SYSCALL, OP_SYSENTER, OP_TEST, OP_UD2, OP_XADD, OP_XCHG, OP_XOR,
-    OPK_MEM, OPK_REG, SREG_CS, SREG_DS, SREG_ES, SREG_FS, SREG_GS, SREG_SS, X86Insn, X86Operand,
+    OP_MOVFROMSEG, OP_MOVSEG, OP_MOVSX, OP_MOVSXD, OP_MOVZX, OP_MUL, OP_NEG, OP_NOP, OP_NOT, OP_OR, OP_PAUSE, OP_POP,
+    OP_POPA, OP_POPF, OP_POPSEG, OP_PREFETCH, OP_PUSH, OP_PUSHA, OP_PUSHF, OP_PUSHSEG, OP_RCL, OP_RCR, OP_RET, OP_RETF,
+    OP_ROL, OP_ROR, OP_SAHF, OP_SALC, OP_SAR, OP_SBB, OP_SETCC, OP_SFENCE, OP_SHL, OP_SHLD, OP_SHR, OP_SHRD,
+    OP_SSE_FIRST, OP_STC, OP_STD, OP_SUB, OP_SYSCALL, OP_SYSENTER, OP_TEST, OP_UD2, OP_XADD, OP_XCHG, OP_XOR, OPK_MEM,
+    OPK_REG, SREG_CS, SREG_DS, SREG_ES, SREG_FS, SREG_GS, SREG_SS, X86Insn, X86Operand,
 };
 use crate::flags as fl;
-use crate::interp_common::{
-    REG_NONE, ea, pop_mode, push_mode, read_gpr, read_op, stack_wrap, write_gpr, write_op,
-};
+use crate::interp_common::{REG_NONE, ea, pop_mode, push_mode, read_gpr, read_op, stack_wrap, write_gpr, write_op};
 use crate::mem::{GUEST_BASE, addr_readable, ld, ocerz_g2h, ocerz_st};
 use crate::vm::{Vm, WATCH_ADDR, WATCH_LEN, watch_hit};
 
@@ -100,7 +98,11 @@ struct Hx(u64);
 
 impl core::fmt::Display for Hx {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        if self.0 == 0 { f.write_str("0") } else { write!(f, "{:#x}", self.0) }
+        if self.0 == 0 {
+            f.write_str("0")
+        } else {
+            write!(f, "{:#x}", self.0)
+        }
     }
 }
 
@@ -158,7 +160,11 @@ pub unsafe fn unimpl(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn, why: *con
     // SAFETY: the caller guarantees `insn` and `why`.
     unsafe {
         let ins = &*insn;
-        let why = if why.is_null() { Cow::Borrowed("") } else { cstr_lossy(why) };
+        let why = if why.is_null() {
+            Cow::Borrowed("")
+        } else {
+            cstr_lossy(why)
+        };
         diag!(
             "ocerz: fatal: unimplemented instruction {} at rip={} ({})\n  bytes: ",
             cstr_lossy(decode::op_name(ins.op as u32)),
@@ -926,7 +932,11 @@ unsafe fn op_rotate(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             };
             // OF is architecturally undefined past a count of 1; x86 hardware and Rosetta
             // give the count-1 formula for every count, so that is what is set.
-            let cf = if op == OP_ROL { (res & 1) as i32 } else { fl::msb(res, size) };
+            let cf = if op == OP_ROL {
+                (res & 1) as i32
+            } else {
+                fl::msb(res, size)
+            };
             let of = if op == OP_ROL {
                 cf ^ fl::msb(res, size)
             } else {
@@ -1062,7 +1072,11 @@ unsafe fn op_mov_family(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32
             OP_BSWAP => {
                 let size = ins.ops[0].size as i32;
                 let v = read_op(cpu, insn, &ins.ops[0]);
-                let r = if size == 8 { v.swap_bytes() } else { (v as u32).swap_bytes() as u64 };
+                let r = if size == 8 {
+                    v.swap_bytes()
+                } else {
+                    (v as u32).swap_bytes() as u64
+                };
                 write_op(cpu, insn, &ins.ops[0], r);
                 STEP_OK as i32
             }
@@ -1116,8 +1130,7 @@ unsafe fn op_stack(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 }
                 write_op(cpu, insn, d, v);
                 if !(ins.ops[0].kind as u32 == OPK_REG && ins.ops[0].reg as u32 == RSP) {
-                    (*cpu).gpr[RSP as usize] =
-                        stack_wrap((*cpu).gpr[RSP as usize].wrapping_add(size as u64), m32);
+                    (*cpu).gpr[RSP as usize] = stack_wrap((*cpu).gpr[RSP as usize].wrapping_add(size as u64), m32);
                 }
                 STEP_OK as i32
             }
@@ -1146,7 +1159,11 @@ unsafe fn op_stack(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             }
             OP_LEAVE => {
                 let size = if ins.opsize != 0 { ins.opsize as i32 } else { 8 };
-                let bp = if m32 != 0 { (*cpu).gpr[RBP as usize] as u32 as u64 } else { (*cpu).gpr[RBP as usize] };
+                let bp = if m32 != 0 {
+                    (*cpu).gpr[RBP as usize] as u32 as u64
+                } else {
+                    (*cpu).gpr[RBP as usize]
+                };
                 let v = ld(bp, size);
                 (*cpu).gpr[RSP as usize] = stack_wrap(bp.wrapping_add(size as u64), m32);
                 write_gpr(cpu, RBP, size, 0, v);
@@ -1269,7 +1286,12 @@ unsafe fn op_branch(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                         cftrap(cpu, ins.rip, target, c"call".as_ptr());
                     }
                 }
-                push_mode(cpu, if ins.opsize != 0 { ins.opsize as i32 } else { 8 }, (*cpu).rip, ins.mode32 as i32);
+                push_mode(
+                    cpu,
+                    if ins.opsize != 0 { ins.opsize as i32 } else { 8 },
+                    (*cpu).rip,
+                    ins.mode32 as i32,
+                );
                 (*cpu).rip = target;
                 STEP_OK as i32
             }
@@ -1407,7 +1429,10 @@ unsafe fn far_transfer(cpu: *mut Cpu, sel: u32, off: u64) -> i32 {
         (*cpu).mode32 = to32 as u8;
         (*cpu).rip = if to32 != 0 { off as u32 as u64 } else { off };
         if MODELOG.load(Ordering::Relaxed) < 0 {
-            MODELOG.store(crate::util::getenv(c"OCERZ_MODELOG").is_some() as i32, Ordering::Relaxed);
+            MODELOG.store(
+                crate::util::getenv(c"OCERZ_MODELOG").is_some() as i32,
+                Ordering::Relaxed,
+            );
         }
         if MODELOG.load(Ordering::Relaxed) != 0 {
             diag!(
@@ -1557,7 +1582,11 @@ unsafe fn op_i386(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
             OP_PUSHSEG => {
                 let seg = ins.ops[0].imm as u32;
                 let size = if ins.opsize != 0 { ins.opsize as i32 } else { 4 };
-                let v = if seg < 6 { (*cpu).seg_sel[seg as usize] as u64 } else { 0 };
+                let v = if seg < 6 {
+                    (*cpu).seg_sel[seg as usize] as u64
+                } else {
+                    0
+                };
                 push_mode(cpu, size, v, ins.mode32 as i32);
                 STEP_OK as i32
             }
@@ -1760,7 +1789,6 @@ impl Step {
         }
     }
 }
-
 
 /// A 16-byte compare-exchange at a 16-byte aligned host address, sequentially consistent.
 ///
@@ -2000,12 +2028,7 @@ fn exc_read_cfstr(slot: u64, cap: usize) -> Option<Vec<u8>> {
     }
     let cstr = ld(obj.wrapping_add(0x10), 8);
     let len = ld(obj.wrapping_add(0x18), 8);
-    if cstr != 0
-        && len != 0
-        && len < cap as u64
-        && readable(cstr)
-        && readable(cstr.wrapping_add(len))
-    {
+    if cstr != 0 && len != 0 && len < cap as u64 && readable(cstr) && readable(cstr.wrapping_add(len)) {
         let mut out = Vec::new();
         let mut i = 0;
         while i < len {
@@ -2264,8 +2287,8 @@ unsafe fn regtrap(cpu: *mut Cpu) {
                 crate::cpu::cpu_dump(cpu, __stderrp);
                 if crate::util::getenv(c"OCERZ_REGTRAP_DEREF").is_some() {
                     const RN: [&str; 16] = [
-                        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
-                        "r13", "r14", "r15",
+                        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+                        "r14", "r15",
                     ];
                     for g in 0..16 {
                         let base = (*cpu).gpr[g];
@@ -2342,9 +2365,17 @@ unsafe fn riptrap(vm: *mut Vm, cpu: *mut Cpu) {
         let rdi = g[RDI as usize];
         let rax = g[RAX as usize];
         let f = ld8_or0(rbp.wrapping_sub(0x58));
-        let blk = if f != 0 && readable(f.wrapping_add(0x28)) { ld(f.wrapping_add(0x28), 8) } else { 0 };
+        let blk = if f != 0 && readable(f.wrapping_add(0x28)) {
+            ld(f.wrapping_add(0x28), 8)
+        } else {
+            0
+        };
         let b = ld8_or0(rdi.wrapping_add(0x28));
-        let inv = if b != 0 && readable(b.wrapping_add(0x10)) { ld(b.wrapping_add(0x10), 8) } else { 0 };
+        let inv = if b != 0 && readable(b.wrapping_add(0x10)) {
+            ld(b.wrapping_add(0x10), 8)
+        } else {
+            0
+        };
         diag!(
             "ocerz: RIPTRAP rip={} tid={} acnt={} fwd2={} blk={} c20={} c28={} inv={} dst={} dstv={} rdi={} r13={} byref={} user={} rsi={} rdx={} rax={} rbx={} rsp={} ret0={} ic={}\n",
             Hx((*cpu).rip),
@@ -2356,7 +2387,11 @@ unsafe fn riptrap(vm: *mut Vm, cpu: *mut Cpu) {
             Hx(ld8_or0(rdi.wrapping_add(0x28))),
             Hx(inv),
             Hx(rax),
-            Hx(if readable(rax.wrapping_add(0x18)) { ld(rax.wrapping_add(0x18), 1) } else { 0xff }),
+            Hx(if readable(rax.wrapping_add(0x18)) {
+                ld(rax.wrapping_add(0x18), 1)
+            } else {
+                0xff
+            }),
             Hx(rdi),
             Hx(g[R13 as usize]),
             Hx(ld8_or0(rdi.wrapping_add(0x38))),
@@ -2401,7 +2436,11 @@ unsafe fn decode_failure(cpu: *mut Cpu, rc: i32) {
             "  rip committed={} prot={} module={}+{}\n",
             crate::mem::ocerz_addr_committed(rip),
             crate::mem::ocerz_addr_prot(rip),
-            if mod_.is_null() { Cow::Borrowed("(none)") } else { cstr_lossy(mod_) },
+            if mod_.is_null() {
+                Cow::Borrowed("(none)")
+            } else {
+                cstr_lossy(mod_)
+            },
             if mod_.is_null() { 0 } else { rip.wrapping_sub(base) }.pipe_hx()
         );
         let mut h = [0u64; 16];
@@ -2524,7 +2563,10 @@ pub unsafe fn interp_step(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
             diag!("ocerz: {}: {}\n", Hx((*cpu).rip), cstr_lossy(buf.as_ptr()));
         }
         if STEPLOG.load(Ordering::Relaxed) < 0 {
-            STEPLOG.store(crate::util::getenv(c"OCERZ_STEPLOG").is_some() as i32, Ordering::Relaxed);
+            STEPLOG.store(
+                crate::util::getenv(c"OCERZ_STEPLOG").is_some() as i32,
+                Ordering::Relaxed,
+            );
         }
         if STEPLOG.load(Ordering::Relaxed) != 0 {
             diag!("STEP {}", Hx((*cpu).rip));
@@ -2602,7 +2644,10 @@ pub unsafe fn interp_exec(vm: *mut Vm, cpu: *mut Cpu, insnp: *const X86Insn) -> 
 
             OP_INT3 => {
                 if TRAPLOG.load(Ordering::Relaxed) < 0 {
-                    TRAPLOG.store(crate::util::getenv(c"OCERZ_TRAPLOG").is_some() as i32, Ordering::Relaxed);
+                    TRAPLOG.store(
+                        crate::util::getenv(c"OCERZ_TRAPLOG").is_some() as i32,
+                        Ordering::Relaxed,
+                    );
                 }
                 if TRAPLOG.load(Ordering::Relaxed) != 0 {
                     let ip = (*cpu).rip.wrapping_add(GUEST_BASE.load(Ordering::Relaxed)) as usize as *const u8;
@@ -2626,10 +2671,7 @@ pub unsafe fn interp_exec(vm: *mut Vm, cpu: *mut Cpu, insnp: *const X86Insn) -> 
                 return trap_fatal(insnp, "guest breakpoint/interrupt");
             }
             OP_INT => {
-                if ins.mode32 != 0
-                    && crate::m32::M32_ACTIVE.load(Ordering::Relaxed) != 0
-                    && ins.ops[0].imm == 0x80
-                {
+                if ins.mode32 != 0 && crate::m32::M32_ACTIVE.load(Ordering::Relaxed) != 0 && ins.ops[0].imm == 0x80 {
                     return crate::m32_selfload::m32_raw_syscall(vm, cpu, 0);
                 }
                 return trap_fatal(insnp, "guest breakpoint/interrupt");
