@@ -1203,57 +1203,37 @@ pub(super) unsafe fn emit_slowcall(b: *mut A64Buf, insn: *const X86Insn, exit_si
 }
 
 /// C `int ocerz_jitstat`.
-pub static JITSTAT: AtomicI32 = AtomicI32::new(0);
+pub static JITSTAT: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static _Atomic(unsigned long long) js_steps` (src/jit.c:21810).
-pub(super) static JS_STEPS: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_hits` (src/jit.c:21810).
-pub(super) static JS_HITS: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_HITS: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_misses` (src/jit.c:21810).
-pub(super) static JS_MISSES: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_MISSES: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_xlat` (src/jit.c:21811).
-pub(super) static JS_XLAT: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_XLAT: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_xlat_ok` (src/jit.c:21811).
-pub(super) static JS_XLAT_OK: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_XLAT_OK: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_xlat_fail` (src/jit.c:21811).
-pub(super) static JS_XLAT_FAIL: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_XLAT_FAIL: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_fail_decode0` (src/jit.c:21812).
-pub(super) static JS_FAIL_DECODE0: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_FAIL_DECODE0: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_fail_overflow` (src/jit.c:21812).
-pub(super) static JS_FAIL_OVERFLOW: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_FAIL_OVERFLOW: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_fail_alloc` (src/jit.c:21812).
-pub(super) static JS_FAIL_ALLOC: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_FAIL_ALLOC: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) js_decoded_insns` (src/jit.c:21813).
-pub(super) static JS_DECODED_INSNS: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static JS_DECODED_INSNS: AtomicU64 = AtomicU64::new(0);
 
 /// C `static uint64_t js_t0` (src/jit.c:21814).
 pub(super) static JS_T0: AtomicU64 = AtomicU64::new(0);

@@ -392,9 +392,8 @@ pub(super) const FPB_UNDO_MAX: u64 = 8u64;
 /// C `static int g_l0_nlanes` (src/jit.c:6406).
 pub(super) static G_L0_NLANES: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:6407
 /// C `static int g_zero_vreg` (src/jit.c:6407).
-pub(super) static G_ZERO_VREG: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_ZERO_VREG: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static int g_blk_ymm_write` (src/jit.c:6408).
 pub(super) static G_BLK_YMM_WRITE: AtomicI32 = AtomicI32::new(0);
@@ -409,9 +408,8 @@ pub(super) static G_UNDO_VREG: crate::util::RacyCell<[i8; 8]> =
 /// C `static int g_n_undo_lanes` (src/jit.c:6411).
 pub(super) static G_N_UNDO_LANES: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:6412
 /// C `static int g_undo_want_slot` (src/jit.c:6412).
-pub(super) static G_UNDO_WANT_SLOT: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_UNDO_WANT_SLOT: AtomicI32 = AtomicI32::new(-1);
 
 // TODO(port): initializer at src/jit.c:6412
 /// C `static int g_undo_want_size` (src/jit.c:6412).
@@ -606,17 +604,14 @@ pub(super) static G_EA_CACHE: crate::util::RacyCell<GEaCacheT> =
     // SAFETY: all-zero bytes are a valid `GEaCacheT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/jit.c:6743
 /// C `static int g_cur_fpb` (src/jit.c:6743).
-pub(super) static G_CUR_FPB: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_CUR_FPB: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:6744
 /// C `static int g_fcmp_self_vreg` (src/jit.c:6744).
-pub(super) static G_FCMP_SELF_VREG: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_FCMP_SELF_VREG: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:6745
 /// C `static int g_fcmp_self_idx` (src/jit.c:6745).
-pub(super) static G_FCMP_SELF_IDX: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_FCMP_SELF_IDX: AtomicI32 = AtomicI32::new(-1);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:6747:8)` (jit.c:6747).
 #[repr(C)]
@@ -1309,16 +1304,14 @@ pub(super) fn cc_after_adds(cc: u32) -> i32 {
     todo!("port cc_after_adds")
 }
 
-// TODO(port): initializer at src/jit.c:8815
 /// C `static int g_cc_direct` (src/jit.c:8815).
-pub(super) static G_CC_DIRECT: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_CC_DIRECT: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static int g_cc_want_cbz` (src/jit.c:8816).
 pub(super) static G_CC_WANT_CBZ: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:8817
 /// C `static int g_cc_cbz_reg` (src/jit.c:8817).
-pub(super) static G_CC_CBZ_REG: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_CC_CBZ_REG: AtomicI32 = AtomicI32::new(-1);
 
 // TODO(port): initializer at src/jit.c:8817
 /// C `static int g_cc_cbz_sf` (src/jit.c:8817).
@@ -2044,9 +2037,8 @@ pub(super) static G_FPB_MARITH: crate::util::RacyCell<[u8; 256]> =
     // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/jit.c:10485
 /// C `static int g_fpb_open` (src/jit.c:10485).
-pub(super) static G_FPB_OPEN: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_FPB_OPEN: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static const int8_t * g_fpb_of` (src/jit.c:10486).
 pub(super) static G_FPB_OF: core::sync::atomic::AtomicPtr<i8> =
@@ -2102,9 +2094,8 @@ pub(super) unsafe fn fpb_region_class(in_: *const X86Insn) -> i32 {
 /// C `static int g_fpb_fast` (src/jit.c:10528).
 pub(super) static G_FPB_FAST: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:10529
 /// C `static int g_fpb_disabled` (src/jit.c:10529).
-pub(super) static G_FPB_DISABLED: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_FPB_DISABLED: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static struct JitOslowMap[256] g_fpbmap` (src/jit.c:10530).
 pub(super) static G_FPBMAP: crate::util::RacyCell<[/* struct JitOslowMap */ [u8; 0]; 256]> =
@@ -2287,13 +2278,11 @@ pub(super) unsafe fn mem_same(a: *const X86Operand, b: *const X86Operand) -> i32
 /// C `static uint16_t g_fpb_exit_mask` (src/jit.c:10904).
 pub(super) static G_FPB_EXIT_MASK: AtomicU16 = AtomicU16::new(0);
 
-// TODO(port): initializer at src/jit.c:10905
 /// C `static int g_fpb_exit_batch` (src/jit.c:10905).
-pub(super) static G_FPB_EXIT_BATCH: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_FPB_EXIT_BATCH: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:10905
 /// C `static int g_fpb_exit_end` (src/jit.c:10905).
-pub(super) static G_FPB_EXIT_END: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_FPB_EXIT_END: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `fpb2_membits` (src/jit.c:10906).
 ///

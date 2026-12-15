@@ -1104,38 +1104,25 @@ pub(super) unsafe fn compact_block(blk: *mut JitBlock) {
 pub(super) static G_TC_POOL_OFF: AtomicU32 = AtomicU32::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ok` (src/jit.c:24511).
-pub(super) static G_TC_N_OK: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_OK: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_bad` (src/jit.c:24511).
-pub(super) static G_TC_N_BAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_BAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_pcrel` (src/jit.c:24511).
-pub(super) static G_TC_N_PCREL: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_PCREL: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_mism` (src/jit.c:24511).
-pub(super) static G_TC_N_MISM: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_MISM: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_const` (src/jit.c:24511).
-pub(super) static G_TC_N_CONST: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_CONST: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_full` (src/jit.c:24511).
-pub(super) static G_TC_N_FULL: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_FULL: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): initializer at src/jit.c:24512
 /// C `static int g_tc_log` (src/jit.c:24512).
-pub(super) static G_TC_LOG: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_TC_LOG: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static FILE * g_tc_lf` (src/jit.c:24513).
 pub(super) static G_TC_LF: core::sync::atomic::AtomicPtr<libc::FILE> =
@@ -1259,69 +1246,43 @@ pub(super) unsafe fn tc_scan(jit: *const Jit, blk: *const JitBlock, code: *const
 }
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ahead` (src/jit.c:24769).
-pub(super) static G_TC_N_AHEAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_AHEAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_epis` (src/jit.c:24769).
-pub(super) static G_TC_N_EPIS: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_EPIS: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_words` (src/jit.c:24769).
-pub(super) static G_TC_N_WORDS: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_WORDS: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_prep` (src/jit.c:24769).
-pub(super) static G_TC_N_PREP: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_PREP: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_pristine` (src/jit.c:24769).
-pub(super) static G_TC_N_PRISTINE: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_PRISTINE: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_inst` (src/jit.c:24769).
-pub(super) static G_TC_N_INST: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_INST: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_load` (src/jit.c:24770).
-pub(super) static G_TC_N_LOAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_LOAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_put` (src/jit.c:24770).
-pub(super) static G_TC_N_PUT: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_PUT: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_stale` (src/jit.c:24770).
-pub(super) static G_TC_N_STALE: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_STALE: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_rej` (src/jit.c:24770).
-pub(super) static G_TC_N_REJ: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_REJ: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_vok` (src/jit.c:24770).
-pub(super) static G_TC_N_VOK: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_VOK: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_vvar` (src/jit.c:24770).
-pub(super) static G_TC_N_VVAR: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_VVAR: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_vbad` (src/jit.c:24770).
-pub(super) static G_TC_N_VBAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_VBAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `TCI_EDGE` (src/jit.c).
 pub(super) const TCI_EDGE: i64 = 1;
@@ -1345,54 +1306,34 @@ pub(super) const TCI_CODE: i64 = 6;
 pub(super) const TCI_N: i64 = 7;
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ifind` (src/jit.c:24772).
-pub(super) static G_TC_N_IFIND: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IFIND: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_iwarm` (src/jit.c:24772).
-pub(super) static G_TC_N_IWARM: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IWARM: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_iahead` (src/jit.c:24772).
-pub(super) static G_TC_N_IAHEAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IAHEAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_iload` (src/jit.c:24772).
-pub(super) static G_TC_N_ILOAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_ILOAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_iput` (src/jit.c:24772).
-pub(super) static G_TC_N_IPUT: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IPUT: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ivok` (src/jit.c:24772).
-pub(super) static G_TC_N_IVOK: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IVOK: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ivvar` (src/jit.c:24772).
-pub(super) static G_TC_N_IVVAR: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IVVAR: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long)[7] g_tc_n_ibad` (src/jit.c:24772).
-pub(super) static G_TC_N_IBAD: crate::util::RacyCell<[/* _Atomic unsigned long long */ AtomicU64; 7]> =
-    // SAFETY: all-zero bytes are a valid `[/* _Atomic unsigned long long */ AtomicU64; 7]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_IBAD: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
 /// C `static _Atomic(unsigned long long) g_tc_n_sfind` (src/jit.c:24773).
-pub(super) static G_TC_N_SFIND: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_SFIND: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(unsigned long long) g_tc_n_sload` (src/jit.c:24773).
-pub(super) static G_TC_N_SLOAD: crate::util::RacyCell</* _Atomic unsigned long long */ AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `/* _Atomic unsigned long long */ AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+pub(super) static G_TC_N_SLOAD: AtomicU64 = AtomicU64::new(0);
 
 /// Port of C `tc_branch_op` (src/jit.c:24777).
 pub(super) fn tc_branch_op(op: u32) -> i32 {
@@ -2153,9 +2094,8 @@ pub(super) unsafe fn tc_load(jit: *mut Jit, h: *const TcRecHead, rip: u64, mode3
     todo!("port tc_load")
 }
 
-// TODO(port): initializer at src/jit.c:25800
 /// C `static int g_tc_slab` (src/jit.c:25800).
-pub(super) static G_TC_SLAB: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_TC_SLAB: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `tc_build_blk` (src/jit.c:25802).
 ///
@@ -2207,9 +2147,8 @@ pub(super) unsafe fn tc_unprep(pp: *mut c_void) {
     todo!("port tc_unprep")
 }
 
-// TODO(port): initializer at src/jit.c:25911
 /// C `static int g_tc_prep_on` (src/jit.c:25911).
-pub(super) static G_TC_PREP_ON: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_TC_PREP_ON: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `tc_prep_init` (src/jit.c:25913).
 pub(super) fn tc_prep_init() {

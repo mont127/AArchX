@@ -4395,3 +4395,24 @@ pub unsafe fn a64_v_pmull_d(b: *mut A64Buf, hi: i32, vd: i32, vn: i32, vm: i32) 
         v3(b, if hi != 0 { 0x4ee0e000u32 } else { 0x0ee0e000u32 }, vd, vn, vm);
     }
 }
+
+unsafe extern "C" {
+    /// `sys_icache_invalidate(3)`.
+    fn sys_icache_invalidate(start: *mut core::ffi::c_void, len: usize);
+}
+
+/// The instruction cache made to see words just written at `start` (C `sys_icache_invalidate`).
+///
+/// # Safety
+///
+/// `start..start + len` mapped.
+pub unsafe fn icache_invalidate<T>(start: *const T, len: usize) {
+    // SAFETY: per the contract.
+    unsafe { sys_icache_invalidate(start.cast_mut().cast(), len) };
+}
+
+/// Writes to MAP_JIT memory allowed (false) or not (true) on the calling thread (C `pthread_jit_write_protect_np`).
+pub fn jit_write_protect(on: bool) {
+    // SAFETY: pthread_jit_write_protect_np(3) changes only the calling thread's view.
+    unsafe { libc::pthread_jit_write_protect_np(i32::from(on)) };
+}

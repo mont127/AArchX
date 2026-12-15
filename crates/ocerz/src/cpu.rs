@@ -138,6 +138,9 @@ pub const R15: u32 = 15;
 /// C `OCERZ_SEG_NONE`.
 pub const SEG_NONE: u32 = 0;
 
+/// C `OCERZ_REG_NONE` (cpu.h:56): an operand's base or index that is no register.
+pub const REG_NONE: u32 = 0xff;
+
 /// C `OCERZ_SEG_FS`.
 pub const SEG_FS: u32 = 1;
 

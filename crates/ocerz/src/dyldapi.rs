@@ -117,6 +117,11 @@ use crate::vm::Vm;
 /// C `OCERZ_BRIDGE_OFF`.
 pub const BRIDGE_OFF: u64 = 0x8000u64;
 
+/// C `OCERZ_DYLDAPI_LO` (dyldapi.h:10): the guest page the dyld API trampolines live in.
+pub const DYLDAPI_LO: u64 = 0x0000_0000_dda0_0000;
+/// C `OCERZ_DYLDAPI_HI` (dyldapi.h:11).
+pub const DYLDAPI_HI: u64 = 0x0000_0000_dda1_0000;
+
 /// C `DYLDAPI_VTABLE_SIZE` (src/dyldapi.c:120).
 const DYLDAPI_VTABLE_SIZE: u64 = 0x2000u64;
 

@@ -418,9 +418,8 @@ pub(super) unsafe fn l0_fixed_fallthrough(b: *mut A64Buf) {
     todo!("port l0_fixed_fallthrough")
 }
 
-// TODO(port): initializer at src/jit.c:11951
 /// C `static int g_cmps_mask_idx` (src/jit.c:11951).
-pub(super) static G_CMPS_MASK_IDX: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_CMPS_MASK_IDX: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `cmps_blendv_fusable` (src/jit.c:11952).
 pub(super) fn cmps_blendv_fusable(cmps_idx: i32) -> i32 {
@@ -2005,9 +2004,8 @@ pub(super) static G_X87_RUN: crate::util::RacyCell<[X87Run; 64]> =
 /// C `static int g_n_x87_run` (src/jit.c:16089).
 pub(super) static G_N_X87_RUN: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:16089
 /// C `static int g_x87_cur` (src/jit.c:16089).
-pub(super) static G_X87_CUR: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_X87_CUR: AtomicI32 = AtomicI32::new(-1);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:16090:8)` (jit.c:16090).
 #[repr(C)]
@@ -2082,13 +2080,11 @@ pub(super) static G_X87_FRAG: crate::util::RacyCell<[Gx87FragT; 512]> =
     // SAFETY: all-zero bytes are a valid `[Gx87FragT; 512]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-// TODO(port): initializer at src/jit.c:16093
 /// C `static int g_x87_fr0` (src/jit.c:16093).
 pub(super) static G_X87_FR0: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:16093
 /// C `static int g_x87_fr1` (src/jit.c:16093).
-pub(super) static G_X87_FR1: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_X87_FR1: AtomicI32 = AtomicI32::new(1);
 
 /// C `static int g_n_x87_frag` (src/jit.c:16094).
 pub(super) static G_N_X87_FRAG: AtomicI32 = AtomicI32::new(0);
@@ -2096,13 +2092,11 @@ pub(super) static G_N_X87_FRAG: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_x87_frag_open` (src/jit.c:16094).
 pub(super) static G_X87_FRAG_OPEN: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:16095
 /// C `static int g_slow_run_last` (src/jit.c:16095).
-pub(super) static G_SLOW_RUN_LAST: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_SLOW_RUN_LAST: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:16096
 /// C `static int g_x87_nzcv` (src/jit.c:16096).
-pub(super) static G_X87_NZCV: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_X87_NZCV: AtomicI32 = AtomicI32::new(-1);
 
 // TODO(port): initializer at src/jit.c:16096
 /// C `static int g_x87_nzcv_live` (src/jit.c:16096).
@@ -2117,17 +2111,14 @@ pub(super) static G_X87_DELTA: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_x87_rc_near` (src/jit.c:16098).
 pub(super) static G_X87_RC_NEAR: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:16105
 /// C `static int g_xlat_ftop` (src/jit.c:16105).
-pub(super) static G_XLAT_FTOP: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_XLAT_FTOP: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:16105
 /// C `static int g_x87_btop` (src/jit.c:16105).
-pub(super) static G_X87_BTOP: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_X87_BTOP: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:16105
 /// C `static int g_x87_spec` (src/jit.c:16105).
-pub(super) static G_X87_SPEC: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_X87_SPEC: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static int8_t[8] g_x87_lane` (src/jit.c:16116).
 pub(super) static G_X87_LANE: crate::util::RacyCell<[i8; 8]> =

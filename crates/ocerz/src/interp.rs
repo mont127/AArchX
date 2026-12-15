@@ -88,10 +88,7 @@ use crate::interp_common::{REG_NONE, ea, pop_mode, push_mode, read_gpr, read_op,
 use crate::mem::{GUEST_BASE, addr_readable, ld, ocerz_g2h, ocerz_st};
 use crate::vm::{Vm, WATCH_ADDR, WATCH_LEN, watch_hit};
 
-/// C `OCERZ_DYLDAPI_LO`.
-const DYLDAPI_LO: u64 = 0x0000_0000_dda0_0000;
-/// C `OCERZ_DYLDAPI_HI`.
-const DYLDAPI_HI: u64 = 0x0000_0000_dda1_0000;
+use crate::dyldapi::{DYLDAPI_HI, DYLDAPI_LO};
 
 /// `%#llx`: C prints a zero without the `0x` prefix, which Rust's `{:#x}` does not.
 struct Hx(u64);

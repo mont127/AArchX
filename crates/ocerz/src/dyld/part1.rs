@@ -2077,9 +2077,8 @@ pub(super) static G_ESEGS: crate::util::RacyCell<[SegEnt; 32768]> =
 /// C `static int g_esegs_n` (src/dyld.c:3437).
 pub(super) static G_ESEGS_N: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/dyld.c:3437
 /// C `static int g_esegs_of` (src/dyld.c:3437).
-pub(super) static G_ESEGS_OF: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_ESEGS_OF: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `eseg_index` (src/dyld.c:3439).
 pub(super) fn eseg_index(addr: u64) -> i32 {

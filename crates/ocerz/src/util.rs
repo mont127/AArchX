@@ -200,6 +200,44 @@ macro_rules! env_set {
     }};
 }
 
+/// A value worked out once, the first time it is asked for (C's `static int x = -1; if (x < 0) x = ...;`).
+#[macro_export]
+macro_rules! cached {
+    ($t:ty, $e:expr) => {{
+        static V: std::sync::OnceLock<$t> = std::sync::OnceLock::new();
+        *V.get_or_init(|| $e)
+    }};
+}
+
+/// A C string for a message, `(null)` for a null pointer as printf prints it.
+///
+/// # Safety
+///
+/// `p` null or NUL-terminated.
+pub unsafe fn cs(p: *const core::ffi::c_char) -> std::borrow::Cow<'static, str> {
+    if p.is_null() {
+        return std::borrow::Cow::Borrowed("(null)");
+    }
+    // SAFETY: by the contract, `p` is NUL-terminated.
+    std::borrow::Cow::Owned(unsafe { core::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
+}
+
+unsafe extern "C" {
+    fn backtrace(buf: *mut *mut core::ffi::c_void, size: core::ffi::c_int) -> core::ffi::c_int;
+    fn backtrace_symbols_fd(buf: *const *mut core::ffi::c_void, size: core::ffi::c_int, fd: core::ffi::c_int);
+}
+
+/// The calling thread's stack, up to `max` frames, symbolized to stderr (C `backtrace` and `backtrace_symbols_fd`).
+pub fn backtrace_stderr(max: usize) {
+    let mut bt = [core::ptr::null_mut(); 64];
+    let max = max.min(bt.len());
+    // SAFETY: backtrace(3) into `bt`, which holds `max`; backtrace_symbols_fd(3) of what it filled.
+    unsafe {
+        let n = backtrace(bt.as_mut_ptr(), max as core::ffi::c_int);
+        backtrace_symbols_fd(bt.as_ptr(), n, 2);
+    }
+}
+
 /// The bytes of a NUL-terminated C `char` array, up to its NUL (all of it when there is none).
 pub fn cbuf(b: &[core::ffi::c_char]) -> &[u8] {
     // SAFETY: `c_char` and `u8` have the same size and alignment.

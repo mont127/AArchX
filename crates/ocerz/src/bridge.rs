@@ -4056,96 +4056,123 @@ pub unsafe fn bridge_lookup(lib: *const c_char, sym: *const c_char) -> *const Br
 
 thread_local! {
     /// C `static __thread struct OcerzBridgeFrame g_br_frame` (src/bridge.c:4290).
-    static G_BR_FRAME: core::cell::RefCell<BridgeFrame> = const { core::cell::RefCell::new(unsafe { core::mem::zeroed() }) };
+    static G_BR_FRAME: core::cell::UnsafeCell<BridgeFrame> =
+        // SAFETY: all-zero bytes are a valid `BridgeFrame` (null pointers, zero depth and level).
+        const { core::cell::UnsafeCell::new(unsafe { core::mem::zeroed() }) };
 }
 
-/// Port of C `ocerz_bridge_in_flight` (src/bridge.c:4292).
+/// Port of C `ocerz_bridge_in_flight` (src/bridge.c:4292): the host call the thread is in, if any.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The frame is the calling thread's.
 pub unsafe fn bridge_in_flight() -> *const BridgeFrame {
-    todo!("port ocerz_bridge_in_flight")
+    let f = br_frame();
+    // SAFETY: the thread's own frame.
+    if unsafe { (*f).depth } > 0 { f } else { core::ptr::null() }
 }
 
 /// C `static _Atomic(uint64_t) g_br_levels` (src/bridge.c:4297).
-static G_BR_LEVELS: crate::util::RacyCell<AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+static G_BR_LEVELS: AtomicU64 = AtomicU64::new(0);
 
 /// Port of C `br_new_level` (src/bridge.c:4299).
 fn br_new_level() -> u64 {
-    todo!("port br_new_level")
+    G_BR_LEVELS.fetch_add(1, Relaxed) + 1
 }
 
-/// Port of C `ocerz_bridge_guest_enter` (src/bridge.c:4304).
+/// Port of C `ocerz_bridge_guest_enter` (src/bridge.c:4304): guest code entered from a host call (a callback): the
+/// frame saved and a fresh one of a new level begun, around the saved one.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `saved` writable and kept until bridge_guest_leave.
 pub unsafe fn bridge_guest_enter(saved: *mut BridgeFrame) {
-    todo!("port ocerz_bridge_guest_enter")
+    let f = br_frame();
+    // SAFETY: per the contract; the thread's own frame.
+    unsafe {
+        *saved = *f;
+        *f = BridgeFrame { around: saved, level: br_new_level(), ..core::mem::zeroed() };
+    }
 }
 
 /// Port of C `ocerz_bridge_level` (src/bridge.c:4313).
 pub fn bridge_level() -> u64 {
-    todo!("port ocerz_bridge_level")
+    let f = br_frame();
+    // SAFETY: the thread's own frame.
+    unsafe {
+        if (*f).level == 0 {
+            (*f).level = br_new_level();
+        }
+        (*f).level
+    }
 }
 
 /// Port of C `ocerz_bridge_callback_frame` (src/bridge.c:4321).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The frame is the calling thread's.
 pub unsafe fn bridge_callback_frame() -> *const BridgeFrame {
-    todo!("port ocerz_bridge_callback_frame")
+    // SAFETY: the thread's own frame.
+    unsafe { (*br_frame()).around }
 }
 
-/// Port of C `ocerz_bridge_postfork_child` (src/bridge.c:4326).
+/// Port of C `ocerz_bridge_postfork_child` (src/bridge.c:4326): the bridge's locks made fresh in a fork's child.
 pub fn bridge_postfork_child() {
-    todo!("port ocerz_bridge_postfork_child")
+    // SAFETY: only the forking thread runs in the child.
+    unsafe {
+        *G_BR_LIBS_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER;
+        *G_BR_FN_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER;
+        *G_BR_HOST_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER;
+    }
 }
 
 /// Port of C `ocerz_bridge_guest_leave` (src/bridge.c:4334).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `saved` the frame bridge_guest_enter saved.
 pub unsafe fn bridge_guest_leave(saved: *const BridgeFrame) {
-    todo!("port ocerz_bridge_guest_leave")
+    // SAFETY: per the contract.
+    unsafe { *br_frame() = *saved };
 }
 
-/// Port of C `ocerz_bridge_raise` (src/bridge.c:4339).
+/// Port of C `ocerz_bridge_raise` (src/bridge.c:4339): a host call begun: the frame names it, one deeper.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn bridge_raise(
-    outer: *mut BridgeFrame,
-    lib: *const c_char,
-    sym: *const c_char,
-    sig: *const c_char,
-    host_fn: *const c_void,
-) {
-    todo!("port ocerz_bridge_raise")
+/// `outer` writable; the strings and `host_fn` outlive the call.
+pub unsafe fn bridge_raise(outer: *mut BridgeFrame, lib: *const c_char, sym: *const c_char, sig: *const c_char, host_fn: *const c_void) {
+    let f = br_frame();
+    // SAFETY: per the contract.
+    unsafe {
+        *outer = *f;
+        (*f).lib = lib;
+        (*f).sym = sym;
+        (*f).sig = sig;
+        (*f).host_fn = host_fn;
+        (*f).depth = (*outer).depth + 1;
+    }
 }
 
 /// Port of C `ocerz_bridge_lower` (src/bridge.c:4350).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `outer` the frame bridge_raise saved.
 pub unsafe fn bridge_lower(outer: *const BridgeFrame) {
-    todo!("port ocerz_bridge_lower")
+    // SAFETY: per the contract.
+    unsafe { *br_frame() = *outer };
 }
 
 /// Port of C `ocerz_bridge_depth_ptr` (src/bridge.c:4355).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The pointer is the calling thread's and lives as long as it.
 pub unsafe fn bridge_depth_ptr() -> *const i32 {
-    todo!("port ocerz_bridge_depth_ptr")
+    // SAFETY: the thread's own frame.
+    unsafe { &raw const (*br_frame()).depth }
 }
 
 /// Port of C `br_logging` (src/bridge.c:4360).
@@ -4267,4 +4294,10 @@ unsafe fn br_row_cmp(a: *const c_void, b: *const c_void) -> i32 {
 /// Port of C `ocerz_bridge_report` (src/bridge.c:4622).
 pub fn bridge_report() {
     todo!("port ocerz_bridge_report")
+}
+
+/// The calling thread's bridge frame (C's `__thread` g_br_frame), which signal handlers and the crash report read
+/// through a pointer.
+fn br_frame() -> *mut BridgeFrame {
+    G_BR_FRAME.with(core::cell::UnsafeCell::get)
 }

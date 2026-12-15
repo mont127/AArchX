@@ -73,3 +73,35 @@ unsafe extern "C" {
     /// `mach_port_type(3)`.
     pub fn mach_port_type(task: mach_port_t, name: mach_port_t, ptype: *mut u32) -> kern_return_t;
 }
+
+/// A suspended thread's arm64 registers (C `arm_thread_state64_t`): x0-x28, fp, lr, sp, pc, cpsr.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ArmThreadState64 {
+    pub x: [u64; 29],
+    pub fp: u64,
+    pub lr: u64,
+    pub sp: u64,
+    pub pc: u64,
+    pub cpsr: u32,
+    pub pad: u32,
+}
+
+/// C `ARM_THREAD_STATE64`.
+pub const ARM_THREAD_STATE64: i32 = 6;
+
+/// `thread_get_state(ARM_THREAD_STATE64)` of a (suspended) thread.
+pub fn thread_arm_state(port: mach_port_t) -> Option<ArmThreadState64> {
+    let mut st = ArmThreadState64::default();
+    let mut cnt = (size_of::<ArmThreadState64>() / 4) as mach_msg_type_number_t;
+    // SAFETY: thread_get_state(2) into a local of the count given.
+    let kr = unsafe {
+        mach2::thread_act::thread_get_state(port, ARM_THREAD_STATE64, (&raw mut st).cast(), &raw mut cnt)
+    };
+    (kr == mach2::kern_return::KERN_SUCCESS).then_some(st)
+}
+
+/// A (suspended) thread's pc.
+pub fn thread_pc(port: mach_port_t) -> Option<u64> {
+    thread_arm_state(port).map(|s| s.pc)
+}
