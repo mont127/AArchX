@@ -4343,45 +4343,508 @@ pub(super) static G_CC_CBZ_SF: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_cc_cbz_nz` (src/jit.c:8817).
 pub(super) static G_CC_CBZ_NZ: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `emit_cc_predicate` (src/jit.c:8819).
+/// Port of C `emit_cc_predicate` (src/jit.c:8819): NZCV set to NE when condition `cc` holds.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cc_predicate_ex`].
 pub(super) unsafe fn emit_cc_predicate(b: *mut A64Buf, cc: u32) {
-    todo!("port emit_cc_predicate")
+    // SAFETY: per the contract.
+    unsafe { emit_cc_predicate_ex(b, cc, 0) };
 }
 
-/// Port of C `nzcv_dc_for` (src/jit.c:8823).
+/// Port of C `nzcv_dc_for` (src/jit.c:8823): the host condition that means `cc` on NZCV of the given kind, -1 for
+/// none.
 pub(super) fn nzcv_dc_for(kind: u32, cc: u32) -> i32 {
-    todo!("port nzcv_dc_for")
+    use crate::decode::{CC_AE, CC_B};
+    if kind == crate::flags::CC_SUB {
+        cc_after_subs(cc)
+    } else if kind == crate::flags::CC_ADD {
+        cc_after_adds(cc)
+    } else if u64::from(kind) == NZCV_KIND_BT {
+        match cc {
+            CC_B => A64_NE as i32,
+            CC_AE => A64_EQ as i32,
+            _ => -1,
+        }
+    } else {
+        cc_after_ands(cc)
+    }
 }
 
-/// Port of C `emit_cc_predicate_ex` (src/jit.c:8830).
+/// Port of C `emit_cc_predicate_ex` (src/jit.c:8830): NZCV set to NE when condition `cc` holds, or with
+/// `want_direct` the host condition left in g_cc_direct where the flags can answer it: from the forwarded NZCV, a
+/// fused producer's result, a fused comis or ptest, the pending record read inline, or rflags.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn emit_cc_predicate_ex(b: *mut A64Buf, cc: u32, want_direct: i32) {
-    todo!("port emit_cc_predicate_ex")
+    use crate::decode::*;
+    use crate::flags::{CC_ADD, CC_DEC, CC_INC, CC_LOGIC, CC_SAR, CC_SHL, CC_SHR, CC_SUB};
+    G_CC_DIRECT.store(-1, Relaxed);
+    G_CC_CBZ_REG.store(-1, Relaxed);
+    let zr = A64_ZR as i32;
+    let (eq, ne, mi, pl) = (A64_EQ as i32, A64_NE as i32, A64_MI as i32, A64_PL as i32);
+    let mut producer = G_FLAG_PRODUCER.load(Relaxed).cast_const();
+    // SAFETY: per the contract.
+    unsafe {
+        if env_set!(c"OCERZ_CCLOG") {
+            let mut tb = [0 as c_char; 96];
+            let mut text = std::borrow::Cow::Borrowed("(none)");
+            if !producer.is_null() {
+                crate::decode::format_insn(producer, tb.as_mut_ptr(), tb.len());
+                text = String::from_utf8_lossy(cbuf(&tb));
+            }
+            diag!("ocerz: CCPRED cc={cc} producer={text}\n");
+        }
+        let insns = G_CUR_INSNS.load(Relaxed).cast_const();
+        let idx = G_CUR_INSN_IDX.load(Relaxed);
+        let from = G_NZCV_FROM.load(Relaxed);
+        if from >= 0 && !insns.is_null() && from < idx && nzcv_producer_of(insns, idx) == from {
+            let c = &*insns.add(idx as usize);
+            let want_cc = if matches!(u32::from(c.op), OP_ADC | OP_SBB) { CC_B } else { u32::from(c.cc) };
+            if want_cc == cc {
+                let dc = nzcv_dc_for(G_NZCV_KIND.load(Relaxed), cc);
+                if dc == A64_AL as i32 || dc == A64_NV as i32 {
+                    a64_mov_imm64(b, JTF, u64::from(dc == A64_AL as i32));
+                    emit_test_jtf(b);
+                    return;
+                }
+                if dc >= 0 {
+                    emit_direct_cc(b, dc, want_direct);
+                    return;
+                }
+            }
+        }
+        let defer = G_DEFER.load(Relaxed) != 0;
+        let consumer = current_consumer(cc);
+        if defer && G_NO_REGFLAGS.load(Relaxed) == 0 && !consumer.is_null() {
+            let pi = value_cond_fuse_producer(insns, idx);
+            if pi >= 0 {
+                let d = &(*insns.add(pi as usize)).ops[0];
+                let rd = pin_hreg(pin_slot(u32::from(d.reg)));
+                if want_direct != 0 && G_CC_WANT_CBZ.load(Relaxed) != 0 && (cc == CC_E || cc == CC_NE) {
+                    G_CC_CBZ_REG.store(rd, Relaxed);
+                    G_CC_CBZ_SF.store(i32::from(d.size == 8), Relaxed);
+                    G_CC_CBZ_NZ.store(i32::from(cc == CC_NE), Relaxed);
+                    G_CC_DIRECT.store(if cc == CC_E { eq } else { ne }, Relaxed);
+                    return;
+                }
+                a64_subs_imm(b, i32::from(d.size == 8), zr, rd, 0);
+                let dc = match cc {
+                    CC_E => eq,
+                    CC_NE => ne,
+                    CC_S => mi,
+                    _ => pl,
+                };
+                emit_direct_cc(b, dc, want_direct);
+                return;
+            }
+        }
+        let (c_sub, c_and, c_add) = (cc_after_subs(cc), cc_after_ands(cc), cc_after_adds(cc));
+        let mut psize = 0;
+        let pkind = producer_record_kind(producer, &raw mut psize);
+        let wide = psize == 4 || psize == 8;
+        let sf = i32::from(psize == 8);
+        if defer
+            && matches!(pkind, CC_SHL | CC_SHR | CC_SAR)
+            && matches!(cc, CC_E | CC_NE | CC_S | CC_NS)
+            && !producer.is_null()
+        {
+            let cnt = ((*producer).ops[1].imm & if psize == 8 { 63 } else { 31 }) as i32;
+            let to_rf = emit_record_check(b);
+            a64_ldr(b, 8, JT1, 20, CC_SRC_OFF);
+            if pkind == CC_SHL {
+                a64_lsl_imm(b, sf, JT1, JT1, cnt);
+            } else if pkind == CC_SHR {
+                a64_lsr_imm(b, sf, JT1, JT1, cnt);
+            } else {
+                a64_asr_imm(b, sf, JT1, JT1, cnt);
+            }
+            a64_ands_reg(b, sf, zr, JT1, JT1, 0);
+            let dc = match cc {
+                CC_E => eq,
+                CC_NE => ne,
+                CC_S => mi,
+                _ => pl,
+            };
+            a64_cset(b, JTF, dc);
+            emit_rflags_arm(b, to_rf, cc);
+            return;
+        }
+        // After inc or dec, ZF, SF and OF are those of the result's own add or sub of 1, so the record's result is
+        // turned back into the operand and that is redone: every condition but the carry and parity ones.
+        if defer
+            && (pkind == CC_INC || pkind == CC_DEC)
+            && wide
+            && !matches!(cc, CC_P | CC_NP | CC_B | CC_AE | CC_BE | CC_A)
+        {
+            let dc = if pkind == CC_DEC { c_sub } else { c_add };
+            if dc >= 0 && dc != A64_AL as i32 && dc != A64_NV as i32 {
+                let to_rf = emit_record_check(b);
+                a64_ldr(b, 8, JTA, 20, CC_DST_OFF);
+                if pkind == CC_DEC {
+                    a64_add_imm(b, sf, JTA, JTA, 1);
+                    a64_subs_imm(b, sf, zr, JTA, 1);
+                } else {
+                    a64_sub_imm(b, sf, JTA, JTA, 1);
+                    a64_adds_imm(b, sf, zr, JTA, 1);
+                }
+                a64_cset(b, JTF, dc);
+                emit_rflags_arm(b, to_rf, cc);
+                return;
+            }
+        }
+        if defer && pkind == CC_ADD && c_add >= 0 && wide {
+            let to_rf = emit_record_check(b);
+            a64_ldr(b, 8, JT1, 20, CC_SRC_OFF);
+            a64_ldr(b, 8, JTA, 20, CC_DST_OFF);
+            a64_adds_reg(b, sf, zr, JT1, JTA, 0);
+            a64_cset(b, JTF, c_add);
+            emit_rflags_arm(b, to_rf, cc);
+            return;
+        }
+        if !consumer.is_null() && sse_enabled() != 0 && comis_fuse_producer(insns, idx) >= 0 {
+            let pidx = comis_fuse_producer(insns, idx);
+            producer = insns.add(pidx as usize);
+            G_FLAG_PRODUCER.store(producer.cast_mut(), Relaxed);
+            let p = &*producer;
+            let dbl = i32::from(matches!(u32::from(p.op), OP_UCOMISD | OP_COMISD));
+            let va = l0_src2(b, u32::from(p.ops[0].reg), dbl);
+            let vb = if u32::from(p.ops[1].kind) == OPK_MEM {
+                a64_ldr_v(b, if dbl != 0 { 8 } else { 4 }, 3, 20, FCMP_MEM_OFF);
+                3
+            } else {
+                l0_src2(b, u32::from(p.ops[1].reg), dbl)
+            };
+            a64_fcmp(b, dbl, va, vb);
+            if fpb_det_here(pidx) != 0 {
+                fpb_site_emit(b, pidx, va, vb, dbl);
+            }
+            if want_direct != 0 {
+                let dc = match cc {
+                    CC_A => A64_GT as i32,
+                    CC_AE => A64_GE as i32,
+                    CC_B => A64_LT as i32,
+                    CC_BE => A64_LE as i32,
+                    CC_P => A64_VS as i32,
+                    CC_NP => A64_VC as i32,
+                    _ => -1,
+                };
+                if dc >= 0 {
+                    G_CC_DIRECT.store(dc, Relaxed);
+                    return;
+                }
+            }
+            match cc {
+                CC_A => a64_cset(b, JTF, A64_GT as i32),
+                CC_AE => a64_cset(b, JTF, A64_GE as i32),
+                CC_B => a64_cset(b, JTF, A64_LT as i32),
+                CC_BE => a64_cset(b, JTF, A64_LE as i32),
+                CC_P => a64_cset(b, JTF, A64_VS as i32),
+                CC_NP => a64_cset(b, JTF, A64_VC as i32),
+                CC_E => {
+                    a64_cset(b, JTF, eq);
+                    a64_cset(b, JTU, A64_VS as i32);
+                    a64_orr_reg(b, 1, JTF, JTF, JTU, 0);
+                }
+                _ => {
+                    a64_cset(b, JTF, ne);
+                    a64_cset(b, JTU, A64_VC as i32);
+                    a64_and_reg(b, 1, JTF, JTF, JTU, 0);
+                }
+            }
+            emit_test_jtf(b);
+            return;
+        }
+        if !consumer.is_null() && sse_enabled() != 0 && ptest_fuse_producer(insns, idx) >= 0 {
+            let p = &*insns.add(ptest_fuse_producer(insns, idx) as usize);
+            let (rd, rs) = (u32::from(p.ops[0].reg), u32::from(p.ops[1].reg));
+            l0_flush_reg(b, rd);
+            l0_flush_reg(b, rs);
+            let zf = cc != CC_B && cc != CC_AE;
+            let cf = cc != CC_E && cc != CC_NE;
+            if zf {
+                a64_v_and(b, 2, xmm_vreg(rd), xmm_vreg(rs));
+                a64_v_umaxv_4s(b, 2, 2);
+                a64_fmov_x_from_v(b, 0, JT0, 2);
+            }
+            if cf {
+                a64_v_bic(b, 3, xmm_vreg(rs), xmm_vreg(rd));
+                a64_v_umaxv_4s(b, 3, 3);
+                a64_fmov_x_from_v(b, 0, JT1, 3);
+            }
+            // Z ends up set when the x86 flag (ZF, CF, or either) is
+            if zf && cf {
+                a64_subs_imm(b, 0, zr, JT0, 0);
+                a64_ccmp_imm(b, 0, JT1, 0, 4, ne);
+            } else {
+                a64_subs_imm(b, 0, zr, if zf { JT0 } else { JT1 }, 0);
+            }
+            let dc = if matches!(cc, CC_E | CC_B | CC_BE) { eq } else { ne };
+            emit_direct_cc(b, dc, want_direct);
+            return;
+        }
+        if !producer.is_null()
+            && matches!(u32::from((*producer).op), OP_UCOMISD | OP_UCOMISS | OP_COMISD | OP_COMISS | OP_PTEST)
+        {
+            emit_cc_predicate_rflags(b, cc);
+            emit_test_jtf(b);
+            return;
+        }
+        if defer
+            && pkind != 0
+            && cc != CC_P
+            && cc != CC_NP
+            && matches!(psize, 1 | 2 | 4 | 8)
+            && ((pkind == CC_SUB && c_sub >= 0) || (pkind == CC_LOGIC && c_and >= 0))
+        {
+            let to_rf = emit_record_check(b);
+            a64_ldr(b, 8, JT1, 20, CC_SRC_OFF);
+            a64_ldr(b, 8, JTA, 20, CC_DST_OFF);
+            let sh = if psize < 4 { 32 - 8 * psize } else { 0 };
+            if pkind == CC_SUB {
+                if wide {
+                    a64_subs_reg(b, sf, zr, JT1, JTA, 0);
+                } else {
+                    a64_lsl_imm(b, 0, JT1, JT1, sh);
+                    a64_lsl_imm(b, 0, JTA, JTA, sh);
+                    a64_subs_reg(b, 0, zr, JT1, JTA, 0);
+                }
+                a64_cset(b, JTF, c_sub);
+            } else {
+                if wide {
+                    a64_ands_reg(b, sf, zr, JTA, JTA, 0);
+                } else {
+                    a64_lsl_imm(b, 0, JTA, JTA, sh);
+                    a64_ands_reg(b, 0, zr, JTA, JTA, 0);
+                }
+                emit_cset_ands(b, c_and);
+            }
+            emit_rflags_arm(b, to_rf, cc);
+            return;
+        }
+        if defer && c_sub >= 0 && c_and >= 0 && cc != CC_P && cc != CC_NP {
+            emit_cc_any_record(b, cc, c_sub, c_and);
+            return;
+        }
+        emit_materialize(b);
+        emit_cc_predicate_rflags(b, cc);
+        emit_test_jtf(b);
+    }
 }
 
-/// Port of C `emit_adc_sbb_narrow` (src/jit.c:9146).
+/// Port of C `emit_adc_sbb_narrow` (src/jit.c:9146): adc and sbb on an 8- or 16-bit register, from a register or an
+/// immediate (OCERZ_NO_ADC_NARROW=1 interprets them).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
 pub(super) unsafe fn emit_adc_sbb_narrow(b: *mut A64Buf, insn: *const X86Insn, need: u64) -> i32 {
-    todo!("port emit_adc_sbb_narrow")
+    use crate::decode::{CC_B, OPK_IMM, OPK_REG};
+    use crate::flags::{CC_ADD, CC_SUB, cc_pack};
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        let size = i32::from(d.size);
+        let bits = size * 8;
+        let dh = d.high8 != 0;
+        let s_reg = u32::from(s.kind) == OPK_REG;
+        let sh = s_reg && s.high8 != 0;
+        if env_set!(c"OCERZ_NO_ADC_NARROW") {
+            return 0;
+        }
+        if s_reg {
+            if i32::from(s.size) != size {
+                return 0;
+            }
+        } else if u32::from(s.kind) != OPK_IMM {
+            return 0;
+        }
+        let (dreg, sreg) = (u32::from(d.reg), u32::from(s.reg));
+        let rsp = crate::cpu::RSP;
+        if rsp_is_ptr() != 0 && (dreg == rsp || (s_reg && sreg == rsp)) {
+            return 0;
+        }
+        let is_sbb = u32::from(x.op) == crate::decode::OP_SBB;
+        emit_cc_predicate(b, CC_B);
+        a64_cset(b, JTU, A64_NE as i32);
+        emit_gpr_rd(b, 1, JT0, dreg);
+        if dh {
+            a64_ubfx(b, 0, JTT, JT0, 8, 8);
+        } else {
+            emit_zext_narrow(b, size, JTT, JT0);
+        }
+        if s_reg {
+            emit_gpr_rd(b, 1, JT1, sreg);
+            if sh {
+                a64_ubfx(b, 0, JT1, JT1, 8, 8);
+            } else {
+                emit_zext_narrow(b, size, JT1, JT1);
+            }
+        } else {
+            a64_mov_imm64(b, JT1, s.imm & if size == 1 { 0xff } else { 0xffff });
+        }
+        if is_sbb {
+            a64_sub_reg(b, 0, JT2, JTT, JT1, 0);
+            a64_sub_reg(b, 0, JT2, JT2, JTU, 0);
+        } else {
+            a64_add_reg(b, 0, JT2, JTT, JT1, 0);
+            a64_add_reg(b, 0, JT2, JT2, JTU, 0);
+        }
+        a64_bfi(b, 1, JT0, JT2, if dh { 8 } else { 0 }, bits);
+        emit_gpr_wr(b, JT0, dreg);
+        if need != 0 {
+            let kind = if is_sbb { CC_SUB } else { CC_ADD };
+            a64_mov_imm64(b, JT0, u64::from(cc_pack(kind, size, 0)));
+            a64_mov_imm64(b, JTA, u64::from(cc_pack(kind, size, 1)));
+            a64_subs_imm(b, 1, A64_ZR as i32, JTU, 0);
+            a64_csel(b, 1, JT0, JTA, JT0, A64_NE as i32);
+            a64_stp_off(b, JTT, JT1, 20, CC_SRC_OFF as i32);
+            a64_str(b, 4, JT0, 20, CC_OP_OFF);
+        }
+    }
+    1
 }
 
-/// Port of C `emit_adc_sbb` (src/jit.c:9184).
+/// Port of C `emit_adc_sbb` (src/jit.c:9184): adc and sbb of a register from a register, immediate or memory.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_adc_sbb_narrow`].
 pub(super) unsafe fn emit_adc_sbb(b: *mut A64Buf, insn: *const X86Insn, need: u64) -> i32 {
-    todo!("port emit_adc_sbb")
+    use crate::decode::{CC_B, OPK_IMM, OPK_MEM, OPK_REG};
+    use crate::flags::{CC_ADD, CC_SUB, cc_pack};
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        if G_DEFER.load(Relaxed) == 0 {
+            return 0;
+        }
+        let dk = u32::from(d.kind);
+        if dk == OPK_REG && (d.size == 1 || d.size == 2) {
+            return emit_adc_sbb_narrow(b, insn, need);
+        }
+        if dk != OPK_REG || d.high8 != 0 || (d.size != 4 && d.size != 8) {
+            return 0;
+        }
+        let (dreg, sreg) = (u32::from(d.reg), u32::from(s.reg));
+        if rsp_is_ptr() != 0 && dreg == crate::cpu::RSP {
+            return 0;
+        }
+        let sk = u32::from(s.kind);
+        match sk {
+            OPK_REG if s.high8 == 0 && s.size == d.size => {}
+            OPK_MEM if s.size == d.size && u32::from(x.seg) == crate::cpu::SEG_NONE => {}
+            OPK_IMM => {}
+            _ => return 0,
+        }
+        let sf = i32::from(d.size == 8);
+        let size = i32::from(d.size);
+        let mask = if sf != 0 { u64::MAX } else { 0xffff_ffff };
+        let is_sbb = u32::from(x.op) == crate::decode::OP_SBB;
+        let scratch = core::mem::offset_of!(crate::cpu::Cpu, jit_scratch) as u32;
+        let imm = || crate::flags::sext(s.imm, i32::from(s.size)) as u64 & mask;
+        // A memory source is loaded first, so a fault leaves nothing done, and kept in jit_scratch across the CF
+        // computation, which may call out.
+        let s_mem = sk == OPK_MEM;
+        if s_mem {
+            let loaded = if x.mode32 != 0 {
+                emit_mem_load_any(b, insn, s, size, JT1)
+            } else {
+                emit_mem_load_plain(b, insn, s, size, JT1)
+            };
+            if loaded == 0 {
+                return 0;
+            }
+            a64_str(b, 8, JT1, 20, scratch);
+        }
+        if need == 0
+            && pin_slot(dreg) >= 0
+            && (sk == OPK_IMM
+                || s_mem
+                || (pin_slot(sreg) >= 0 && !(rsp_is_ptr() != 0 && sreg == crate::cpu::RSP)))
+        {
+            let rd = pin_hreg(pin_slot(dreg));
+            emit_cc_predicate_ex(b, CC_B, 1);
+            let direct = G_CC_DIRECT.load(Relaxed);
+            if direct >= 0 && sk == OPK_IMM && !env_set!(c"OCERZ_NO_ADC_CINC") {
+                // With CF a condition on NZCV, sbb r, imm is r - (imm + 1) plus one where CF is clear and
+                // adc r, imm is r + imm plus one where it is set: a csinc after at most one add or sub.
+                let v = imm();
+                let mut k = if is_sbb { v.wrapping_add(1) & mask } else { v };
+                let nk = 0u64.wrapping_sub(k) & mask;
+                let mut sub = is_sbb;
+                if k != 0 && nk < k {
+                    k = nk;
+                    sub = !sub;
+                }
+                if k != 0 && k <= 4095 {
+                    if sub {
+                        a64_sub_imm(b, sf, rd, rd, k as u32);
+                    } else {
+                        a64_add_imm(b, sf, rd, rd, k as u32);
+                    }
+                } else if k != 0 {
+                    a64_mov_imm64(b, JT1, k);
+                    emit_add_or_sub(b, sub, sf, rd, rd, JT1);
+                }
+                a64_csinc(b, sf, rd, rd, rd, if is_sbb { direct } else { direct ^ 1 });
+                return 1;
+            }
+            a64_cset(b, JTT, if direct >= 0 { direct } else { A64_NE as i32 });
+            if sk == OPK_REG || s_mem {
+                let mut rs = JT1;
+                if s_mem {
+                    a64_ldr(b, 8, JT1, 20, scratch);
+                } else {
+                    rs = pin_hreg(pin_slot(sreg));
+                }
+                emit_add_or_sub(b, is_sbb, sf, rd, rd, rs);
+            } else {
+                let v = imm();
+                if v <= 4095 {
+                    if is_sbb {
+                        a64_sub_imm(b, sf, rd, rd, v as u32);
+                    } else {
+                        a64_add_imm(b, sf, rd, rd, v as u32);
+                    }
+                } else {
+                    a64_mov_imm64(b, JT1, v);
+                    emit_add_or_sub(b, is_sbb, sf, rd, rd, JT1);
+                }
+            }
+            emit_add_or_sub(b, is_sbb, sf, rd, rd, JTT);
+            return 1;
+        }
+        emit_cc_predicate(b, CC_B);
+        a64_cset(b, JTT, A64_NE as i32);
+        emit_gpr_rd(b, sf, JT0, dreg);
+        if sk == OPK_REG {
+            emit_gpr_rd(b, sf, JT1, sreg);
+        } else if s_mem {
+            a64_ldr(b, 8, JT1, 20, scratch);
+        } else {
+            a64_mov_imm64(b, JT1, imm());
+        }
+        emit_add_or_sub(b, is_sbb, sf, JT2, JT0, JT1);
+        emit_add_or_sub(b, is_sbb, sf, JT2, JT2, JTT);
+        emit_gpr_wr(b, JT2, dreg);
+        if need != 0 {
+            let kind = if is_sbb { CC_SUB } else { CC_ADD };
+            a64_mov_imm64(b, JTU, u64::from(cc_pack(kind, size, 0)));
+            a64_mov_imm64(b, JTA, u64::from(cc_pack(kind, size, 1)));
+            a64_subs_imm(b, 1, A64_ZR as i32, JTT, 0);
+            a64_csel(b, 1, JTU, JTA, JTU, A64_NE as i32);
+            const { assert!(CC_DST_OFF == CC_SRC_OFF + 8, "cc layout") };
+            a64_stp_off(b, JT0, JT1, 20, CC_SRC_OFF as i32);
+            a64_str(b, 4, JTU, 20, CC_OP_OFF);
+        }
+    }
+    1
 }
 
 /// Port of C `narrow_logic_nzcv` (src/jit.c:9268).
@@ -6085,5 +6548,225 @@ fn nzcv_kind_of(op: u32) -> u32 {
         OP_ADD => crate::flags::CC_ADD,
         OP_BT | OP_BTS | OP_BTR | OP_BTC | OP_SHL | OP_SHR | OP_SAR => NZCV_KIND_BT as u32,
         _ => crate::flags::CC_LOGIC,
+    }
+}
+
+/// Turns the 0 or 1 in JTF into NZCV's NE.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_test_jtf(b: *mut A64Buf) {
+    // SAFETY: per the contract.
+    unsafe { a64_subs_imm(b, 1, A64_ZR as i32, JTF, 0) };
+}
+
+/// The consumer asked for the condition itself, or it is materialized from `dc`.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer; under the JIT lock.
+unsafe fn emit_direct_cc(b: *mut A64Buf, dc: i32, want_direct: i32) {
+    if want_direct != 0 {
+        G_CC_DIRECT.store(dc, Relaxed);
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        a64_cset(b, JTF, dc);
+        emit_test_jtf(b);
+    }
+}
+
+/// The start of a predicate that reads the pending record inline: a branch to the rflags path when there is none.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_record_check(b: *mut A64Buf) -> *mut u32 {
+    // SAFETY: per the contract.
+    unsafe {
+        a64_ldr(b, 4, JT0, 20, CC_OP_OFF);
+        let to_rf = a64_label(b);
+        a64_cbz(b, 0, JT0, 0);
+        to_rf
+    }
+}
+
+/// The end of such a predicate: the rflags path at `to_rf`, then both joined into NZCV.
+///
+/// # Safety
+///
+/// As [`emit_record_check`], `to_rf` its answer.
+unsafe fn emit_rflags_arm(b: *mut A64Buf, to_rf: *mut u32, cc: u32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let ready = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_cbz(to_rf, a64_label(b));
+        emit_cc_predicate_rflags(b, cc);
+        a64_patch_b(ready, a64_label(b));
+        emit_test_jtf(b);
+    }
+}
+
+/// JTF = what an and's host condition `c_and` says, after the flags it reads are set.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_cset_ands(b: *mut A64Buf, c_and: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        if c_and == A64_AL as i32 {
+            a64_mov_imm64(b, JTF, 1);
+        } else if c_and == A64_NV as i32 {
+            a64_mov_imm64(b, JTF, 0);
+        } else {
+            a64_cset(b, JTF, c_and);
+        }
+    }
+}
+
+/// The instruction being translated when it is a jcc, setcc or cmovcc testing `cc`, else null.
+fn current_consumer(cc: u32) -> *const X86Insn {
+    use crate::decode::{OP_CMOVCC, OP_JCC, OP_SETCC};
+    let insns = G_CUR_INSNS.load(Relaxed);
+    let idx = G_CUR_INSN_IDX.load(Relaxed);
+    if insns.is_null() || idx < 0 {
+        return core::ptr::null();
+    }
+    // SAFETY: the instruction being translated.
+    let c = unsafe { &*insns.add(idx as usize) };
+    if matches!(u32::from(c.op), OP_JCC | OP_SETCC | OP_CMOVCC) && u32::from(c.cc) == cc {
+        c
+    } else {
+        core::ptr::null()
+    }
+}
+
+/// The predicate when the producer is not known: the pending record is examined at run time, a sub or logic one
+/// answered inline, anything else materialized.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer; under the JIT lock.
+unsafe fn emit_cc_any_record(b: *mut A64Buf, cc: u32, c_sub: i32, c_and: i32) {
+    use crate::decode::{CC_AE, CC_B};
+    use crate::flags::{CC_DEC, CC_INC, CC_LOGIC, CC_SUB};
+    let zr = A64_ZR as i32;
+    let (eq, ne) = (A64_EQ as i32, A64_NE as i32);
+    let mut to_generic = [core::ptr::null_mut::<u32>(); 3];
+    let mut done = [core::ptr::null_mut::<u32>(); 3];
+    // SAFETY: per the contract.
+    unsafe {
+        a64_ldr(b, 4, JT0, 20, CC_OP_OFF);
+        to_generic[0] = a64_label(b);
+        a64_cbz(b, 0, JT0, 0);
+        a64_ldr(b, 8, JT1, 20, CC_SRC_OFF);
+        a64_ldr(b, 8, JTA, 20, CC_DST_OFF);
+        a64_ubfx(b, 0, JTT, JT0, 8, 8);
+        a64_ubfx(b, 0, JTU, JT0, 0, 8);
+        a64_ubfx(b, 0, JTF, JT0, 16, 1);
+        to_generic[1] = a64_label(b);
+        a64_cbnz(b, 0, JTF, 0);
+        a64_subs_imm(b, 0, zr, JTU, CC_SUB);
+        let not_sub = a64_label(b);
+        a64_bcond(b, ne, 0);
+        a64_subs_imm(b, 0, zr, JTT, 8);
+        let s8 = a64_label(b);
+        a64_bcond(b, eq, 0);
+        a64_subs_imm(b, 0, zr, JTT, 4);
+        let s4 = a64_label(b);
+        a64_bcond(b, eq, 0);
+        a64_mov_imm64(b, JTF, 32);
+        a64_lsl_imm(b, 0, JTT, JTT, 3);
+        a64_sub_reg(b, 0, JTF, JTF, JTT, 0);
+        a64_lslv(b, 0, JT1, JT1, JTF);
+        a64_lslv(b, 0, JTA, JTA, JTF);
+        a64_subs_reg(b, 0, zr, JT1, JTA, 0);
+        done[0] = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_bcond(s4, a64_label(b));
+        a64_subs_reg(b, 0, zr, JT1, JTA, 0);
+        done[1] = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_bcond(s8, a64_label(b));
+        a64_subs_reg(b, 1, zr, JT1, JTA, 0);
+        done[2] = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_bcond(not_sub, a64_label(b));
+        // After inc or dec, CF is the one before it, which the record keeps in its source.
+        let mut incdec_pred = core::ptr::null_mut();
+        if cc == CC_B || cc == CC_AE {
+            a64_sub_imm(b, 0, JTF, JTU, CC_INC);
+            a64_subs_imm(b, 0, zr, JTF, CC_DEC - CC_INC);
+            let not_incdec = a64_label(b);
+            a64_bcond(b, A64_HI as i32, 0);
+            a64_try_and_imm(b, 0, JTF, JT1, 1);
+            if cc == CC_AE {
+                a64_try_eor_imm(b, 0, JTF, JTF, 1);
+            }
+            incdec_pred = a64_label(b);
+            a64_b(b, 0);
+            a64_patch_bcond(not_incdec, a64_label(b));
+        }
+        a64_subs_imm(b, 0, zr, JTU, CC_LOGIC);
+        to_generic[2] = a64_label(b);
+        a64_bcond(b, ne, 0);
+        a64_subs_imm(b, 0, zr, JTT, 8);
+        let l8 = a64_label(b);
+        a64_bcond(b, eq, 0);
+        a64_mov_imm64(b, JTF, 32);
+        a64_lsl_imm(b, 0, JTT, JTT, 3);
+        a64_sub_reg(b, 0, JTF, JTF, JTT, 0);
+        a64_lslv(b, 0, JTA, JTA, JTF);
+        a64_ands_reg(b, 0, zr, JTA, JTA, 0);
+        emit_cset_ands(b, c_and);
+        let lg_done = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_bcond(l8, a64_label(b));
+        a64_ands_reg(b, 1, zr, JTA, JTA, 0);
+        emit_cset_ands(b, c_and);
+        a64_patch_b(lg_done, a64_label(b));
+        let lg_pred = a64_label(b);
+        a64_b(b, 0);
+        for site in done {
+            a64_patch_b(site, a64_label(b));
+        }
+        a64_cset(b, JTF, c_sub);
+        let sub_pred = a64_label(b);
+        a64_b(b, 0);
+        for site in to_generic {
+            if *site & 0xff00_0010 == 0x5400_0000 {
+                a64_patch_bcond(site, a64_label(b));
+            } else {
+                a64_patch_cbz(site, a64_label(b));
+            }
+        }
+        emit_materialize(b);
+        emit_cc_predicate_rflags(b, cc);
+        a64_patch_b(lg_pred, a64_label(b));
+        a64_patch_b(sub_pred, a64_label(b));
+        if !incdec_pred.is_null() {
+            a64_patch_b(incdec_pred, a64_label(b));
+        }
+        emit_test_jtf(b);
+    }
+}
+
+/// `rd` += or -= `rn`.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_add_or_sub(b: *mut A64Buf, is_sub: bool, sf: i32, rd: i32, rn: i32, rm: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        if is_sub {
+            a64_sub_reg(b, sf, rd, rn, rm, 0);
+        } else {
+            a64_add_reg(b, sf, rd, rn, rm, 0);
+        }
     }
 }

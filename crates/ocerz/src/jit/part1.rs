@@ -8585,7 +8585,7 @@ unsafe fn pin_hold(i: i32) -> u32 {
 /// # Safety
 ///
 /// `b` a valid emission buffer.
-unsafe fn emit_zext_narrow(b: *mut A64Buf, size: i32, rd: i32, rn: i32) {
+pub(super) unsafe fn emit_zext_narrow(b: *mut A64Buf, size: i32, rd: i32, rn: i32) {
     // SAFETY: per the contract.
     unsafe {
         if size == 1 {
