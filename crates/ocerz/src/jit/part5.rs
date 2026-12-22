@@ -1520,93 +1520,327 @@ pub(super) static G_FF_DEAD: crate::util::RacyCell<[u8; 256]> =
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// Port of C `ff_exact_at` (src/jit.c:23072).
+///
+/// The flags a fault leaves.  A block does not keep the guest's flags current across every instruction that can fault
+/// (that is `OCERZ_FAULT_FLAG_BARRIER`, and costs a record at every producer): a producer whose reader was answered
+/// some other way, a dec whose jz became a cbz on its register, leaves none.  A handler that mends the fault and
+/// returns runs the rest in a new block, whose jz reads the flags the fault left: with a store between such a dec and
+/// its jz, the branch went the wrong way.  So every instruction that touches memory gets a recipe when the registers
+/// can still say what the last instruction to write the flags left: a logic operation's or a neg's result, a test's or
+/// a cmp's operands, an add's or a sub's result and second operand, an inc's or a dec's result when the carry it keeps
+/// is a logic operation's.  The registers must not have been written since.  rsp counts only as what an add or a sub
+/// of a constant moved, a function's own frame: the handler has the guest's rsp exactly by then, whatever the block's
+/// register held.  `G_FF_EXACT` says, for each instruction, that a fault at it leaves the right flags: it has a recipe,
+/// or nothing in the block wrote them before it.  `G_FF_DEAD` says that nothing reads the flags from that instruction
+/// on before the block has written them all again, so that what a fault leaves in them cannot matter to the code that
+/// runs after it (a guest's own handler still sees stale ones there, as it always has without the barrier).
 pub(super) fn ff_exact_at(i: i32) -> i32 {
-    todo!("port ff_exact_at")
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe { i32::from((&*G_FF_EXACT.get())[i as usize] != 0 || (&*G_FF_DEAD.get())[i as usize] != 0) }
 }
 
 /// Port of C `ff_faultable` (src/jit.c:23074).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn ff_faultable(insn: *const X86Insn) -> i32 {
-    todo!("port ff_faultable")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*insn };
+    match u32::from(x.op) {
+        OP_LEA | OP_PREFETCH | OP_CLFLUSH | OP_NOP => 0,
+        OP_PUSH | OP_POP | OP_PUSHF | OP_POPF | OP_CALL | OP_RET | OP_LEAVE | OP_MOVS | OP_STOS | OP_LODS | OP_SCAS
+        | OP_CMPS => 1,
+        _ => i32::from(
+            x.ops
+                .iter()
+                .take(usize::from(x.nops))
+                .any(|o| u32::from(o.kind) == OPK_MEM),
+        ),
+    }
 }
 
 /// Port of C `ff_reg_any` (src/jit.c:23092).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `o` valid.
 pub(super) unsafe fn ff_reg_any(o: *const X86Operand) -> i32 {
-    todo!("port ff_reg_any")
+    // SAFETY: per the contract.
+    let o = unsafe { &*o };
+    i32::from(
+        u32::from(o.kind) == crate::decode::OPK_REG && o.high8 == 0 && (o.size == 4 || o.size == 8) && o.reg <= 15,
+    )
 }
 
 /// Port of C `ff_reg` (src/jit.c:23096).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `o` valid.
 pub(super) unsafe fn ff_reg(o: *const X86Operand) -> i32 {
-    todo!("port ff_reg")
+    // SAFETY: per the contract.
+    unsafe { i32::from(ff_reg_any(o) != 0 && u32::from((*o).reg) != crate::cpu::RSP) }
 }
 
-/// Port of C `ff_intact` (src/jit.c:23099).
+/// Port of C `ff_intact` (src/jit.c:23099): nothing after `insns[from]` and before `insns[to]` writes the register.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `to` instructions.
 pub(super) unsafe fn ff_intact(insns: *const X86Insn, from: i32, to: i32, reg: u32) -> i32 {
-    todo!("port ff_intact")
+    // SAFETY: per the contract.
+    i32::from((from + 1..to).all(|k| unsafe { insn_may_write_gpr(insns.add(k as usize), reg) } == 0))
 }
 
-/// Port of C `ff_writes_flags` (src/jit.c:23111).
+/// Port of C `ff_writes_flags` (src/jit.c:23111): whether the instruction may write the flags.  The table behind
+/// `ocerz_flags_defuse` errs towards "defines less, uses more", which is the safe side for liveness and the wrong one
+/// here: an instruction it does not know, or one that may or may not write them (a shift by cl), is given no
+/// definition and every use, and counts as a writer whose flags no register can give back.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn ff_writes_flags(insn: *const X86Insn) -> i32 {
-    todo!("port ff_writes_flags")
+    let (mut def, mut uses) = (0, 0);
+    // SAFETY: per the contract.
+    unsafe { crate::flags_live::flags_defuse_nofault(insn, &raw mut def, &raw mut uses) };
+    i32::from(def & JIT_ARITH_FLAGS != 0 || uses & JIT_ARITH_FLAGS == JIT_ARITH_FLAGS)
 }
 
-/// Port of C `ff_recipe_for` (src/jit.c:23119).
+/// Port of C `ff_recipe_for` (src/jit.c:23119): how the flags `insns[j]` left are rebuilt at a fault of `insns[i]`, or
+/// `JFF_NONE`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds more than `i` instructions, `j < i`.
 pub(super) unsafe fn ff_recipe_for(insns: *const X86Insn, j: i32, i: i32) -> u8 {
-    todo!("port ff_recipe_for")
+    use crate::cpu::RSP;
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let p = &*insns.add(j as usize);
+        if p.lock != 0 || p.nops < 1 {
+            return JFF_NONE;
+        }
+        let d = &p.ops[0];
+        let s = (p.nops > 1).then(|| &p.ops[1]);
+        let op = u32::from(p.op);
+        let two = p.nops == 2;
+        let dr = u32::from(d.reg);
+        if (op == OP_ADD || op == OP_SUB)
+            && two
+            && ff_reg_any(d) != 0
+            && dr == RSP
+            && d.size == 8
+            && s.is_some_and(|s| u32::from(s.kind) == OPK_IMM && s.size == d.size)
+            && ff_intact(insns, j, i, RSP) != 0
+        {
+            return if op == OP_ADD {
+                JFF_ADD_RESULT_SRC
+            } else {
+                JFF_SUB_RESULT_SRC
+            };
+        }
+        if ff_reg(d) == 0 || ff_intact(insns, j, i, dr) == 0 {
+            return JFF_NONE;
+        }
+        let rhs = s.is_some_and(|s| {
+            s.size == d.size
+                && (u32::from(s.kind) == OPK_IMM || (ff_reg(s) != 0 && ff_intact(insns, j, i, u32::from(s.reg)) != 0))
+        });
+        match op {
+            OP_AND | OP_OR | OP_XOR => {
+                if two {
+                    JFF_LOGIC_RESULT
+                } else {
+                    JFF_NONE
+                }
+            }
+            OP_TEST => {
+                if two && rhs {
+                    JFF_TEST_OPS
+                } else {
+                    JFF_NONE
+                }
+            }
+            OP_CMP => {
+                if two && rhs {
+                    JFF_CMP_OPS
+                } else {
+                    JFF_NONE
+                }
+            }
+            OP_ADD | OP_SUB => {
+                let same = s.is_some_and(|s| u32::from(s.kind) == OPK_REG && s.reg == d.reg);
+                if !two || !rhs || same {
+                    JFF_NONE
+                } else if op == OP_ADD {
+                    JFF_ADD_RESULT_SRC
+                } else {
+                    JFF_SUB_RESULT_SRC
+                }
+            }
+            OP_NEG => {
+                if p.nops == 1 {
+                    JFF_NEG_RESULT
+                } else {
+                    JFF_NONE
+                }
+            }
+            OP_INC | OP_DEC => {
+                if p.nops != 1 {
+                    return JFF_NONE;
+                }
+                for m in (0..j).rev() {
+                    if ff_writes_flags(insns.add(m as usize)) != 0 {
+                        let w = u32::from((*insns.add(m as usize)).op);
+                        if w != OP_AND && w != OP_OR && w != OP_XOR && w != OP_TEST {
+                            return JFF_NONE;
+                        }
+                        return if op == OP_INC { JFF_INC_CF0 } else { JFF_DEC_CF0 };
+                    }
+                }
+                JFF_NONE
+            }
+            _ => JFF_NONE,
+        }
+    }
 }
 
-/// Port of C `build_fault_flag_recipes` (src/jit.c:23161).
+/// Port of C `build_fault_flag_recipes` (src/jit.c:23161): the recipes of a block's faultable instructions; returns how
+/// many there are.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` and `recipes` hold `n` entries; under the JIT lock.
 pub(super) unsafe fn build_fault_flag_recipes(insns: *const X86Insn, n: i32, recipes: *mut JitFaultFlagRecipe) -> i32 {
-    todo!("port build_fault_flag_recipes")
+    // SAFETY: per the contract.
+    unsafe {
+        core::ptr::write_bytes(recipes, 0, n as usize);
+        let exact = &mut *G_FF_EXACT.get();
+        let dead = &mut *G_FF_DEAD.get();
+        exact.fill(0);
+        dead.fill(0);
+        let upto = (n as usize).min(MAX_INSNS);
+        let mut live = JIT_ARITH_FLAGS; // whatever follows the block may read them
+        for i in (0..upto).rev() {
+            let (mut def, mut uses) = (0, 0);
+            crate::flags_live::flags_defuse_nofault(insns.add(i), &raw mut def, &raw mut uses);
+            live = (uses & JIT_ARITH_FLAGS) | (live & !def);
+            dead[i] = u8::from(live & JIT_ARITH_FLAGS == 0);
+        }
+        if G_NO_FAULT_RECIPES.load(Relaxed) != 0 {
+            return 0;
+        }
+        let mut found = 0;
+        let mut last = -1i32;
+        for i in 0..upto as i32 {
+            let here = insns.add(i as usize);
+            let mut r = JitFaultFlagRecipe {
+                kind: JFF_NONE,
+                producer: 0,
+            };
+            if last < 0 {
+                exact[i as usize] = 1;
+            } else if ff_faultable(here) != 0 {
+                if fault_recipe_native_mov(here) != 0
+                    && i >= 2
+                    && last == i - 1
+                    && fault_recipe_add_shape(here.sub(2)) != 0
+                    && fault_recipe_matching_inc(here.sub(2), here.sub(1)) != 0
+                {
+                    r.kind = JFF_ADD_INC_RESULT_SRC;
+                    r.producer = (i - 2) as u8;
+                } else {
+                    r.kind = ff_recipe_for(insns, last, i);
+                    r.producer = last as u8;
+                }
+                if r.kind != JFF_NONE {
+                    *recipes.add(i as usize) = r;
+                    found += 1;
+                    exact[i as usize] = 1;
+                }
+            }
+            if ff_writes_flags(here) != 0 {
+                last = i;
+            }
+        }
+        found
+    }
 }
 
-/// Port of C `code_index_append_locked` (src/jit.c:23203).
+/// Port of C `code_index_append_locked` (src/jit.c:23203): puts a block in the code-address indexes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `block` valid; under the JIT lock.
 pub(super) unsafe fn code_index_append_locked(jit: *mut Jit, block: *mut JitBlock) -> i32 {
-    todo!("port code_index_append_locked")
+    // SAFETY: per the contract.
+    unsafe {
+        if !(*block).hot.is_null() && code_index_append_to(&raw mut (*jit).hci, block) == 0 {
+            return 0;
+        }
+        code_index_append_to(&raw mut (*jit).ci, block)
+    }
 }
 
-/// Port of C `code_index_append_to` (src/jit.c:23210).
+/// Port of C `code_index_append_to` (src/jit.c:23210): appends to an index readers walk without a lock: a full one is
+/// copied into one twice the size, the old kept for readers still in it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slot` and `block` valid; under the JIT lock.
 pub(super) unsafe fn code_index_append_to(slot: *mut *mut JitCodeIndex, block: *mut JitBlock) -> i32 {
-    todo!("port code_index_append_to")
+    use core::sync::atomic::{AtomicPtr, Ordering::Release};
+    // SAFETY: per the contract; `count` and the slot are read by other threads atomically.
+    unsafe {
+        let slot = AtomicPtr::from_ptr(slot);
+        let index = slot.load(Relaxed);
+        let count = if index.is_null() {
+            0
+        } else {
+            AtomicUsize::from_ptr(&raw mut (*index).count).load(Relaxed)
+        };
+        let blocks = |i: *mut JitCodeIndex| (&raw mut (*i).blocks).cast::<*mut JitBlock>();
+
+        if index.is_null() || count == (*index).capacity {
+            let capacity = if index.is_null() {
+                4096
+            } else {
+                (*index).capacity.wrapping_mul(2)
+            };
+            if (!index.is_null() && capacity < (*index).capacity)
+                || capacity > (usize::MAX - size_of::<JitCodeIndex>()) / size_of::<*mut JitBlock>()
+            {
+                return 0;
+            }
+            let next =
+                libc::malloc(size_of::<JitCodeIndex>() + capacity * size_of::<*mut JitBlock>()).cast::<JitCodeIndex>();
+            if next.is_null() {
+                return 0;
+            }
+            (*next).older = index;
+            (*next).capacity = capacity;
+            (*next).count = 0;
+            if count != 0 {
+                core::ptr::copy_nonoverlapping(blocks(index), blocks(next), count);
+            }
+            *blocks(next).add(count) = block;
+            AtomicUsize::from_ptr(&raw mut (*next).count).store(count + 1, Release);
+            slot.store(next, Release);
+            return 1;
+        }
+
+        *blocks(index).add(count) = block;
+        AtomicUsize::from_ptr(&raw mut (*index).count).store(count + 1, Release);
+    }
+    1
 }
 
 /// C `OOLSLOW_MAX` (src/jit.c:23244).
-pub(super) const OOLSLOW_MAX: u64 = 32u64;
+pub(super) const OOLSLOW_MAX: i32 = 32;
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:23245:8)` (jit.c:23245).
 #[repr(C)]
@@ -1653,70 +1887,171 @@ pub(super) static G_OOLSLOW: crate::util::RacyCell<[GOolslowT; 32]> =
 /// C `static int g_n_oolslow` (src/jit.c:23247).
 pub(super) static G_N_OOLSLOW: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `emit_l0_flush_from` (src/jit.c:23248).
+/// Port of C `emit_l0_flush_from` (src/jit.c:23248): the lanes a saved state holds dirty, back to their registers.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `l0` and `l0_dbl` sixteen entries; under the JIT lock.
 pub(super) unsafe fn emit_l0_flush_from(b: *mut A64Buf, l0: *const i8, l0_dbl: *const u8, dirty: u16) {
-    todo!("port emit_l0_flush_from")
+    for r in 0..16u32 {
+        // SAFETY: per the contract.
+        unsafe {
+            let lane = i32::from(*l0.add(r as usize));
+            if dirty & (1 << r) == 0 || lane < 0 {
+                continue;
+            }
+            emit_ins_low(b, *l0_dbl.add(r as usize) != 0, xmm_vreg(r), lane);
+        }
+    }
 }
 
 /// Port of C `emit_l0_reload_from` (src/jit.c:23256).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_l0_flush_from`].
 pub(super) unsafe fn emit_l0_reload_from(b: *mut A64Buf, l0: *const i8, l0_dbl: *const u8) {
-    todo!("port emit_l0_reload_from")
+    for r in 0..16u32 {
+        // SAFETY: per the contract.
+        unsafe {
+            let lane = i32::from(*l0.add(r as usize));
+            if lane >= 0 {
+                emit_s_mov(b, i32::from(*l0_dbl.add(r as usize)), lane, xmm_vreg(r));
+            }
+        }
+    }
 }
 
-/// Port of C `emit_slowcall_keep_lanes` (src/jit.c:23264).
+/// Port of C `emit_slowcall_keep_lanes` (src/jit.c:23264): a slow call in the middle of code that keeps its lanes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_slowcall`].
 pub(super) unsafe fn emit_slowcall_keep_lanes(
     b: *mut A64Buf,
     insn: *const X86Insn,
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) {
-    todo!("port emit_slowcall_keep_lanes")
+    let dirty = G_L0_DIRTY.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        emit_slowcall(b, insn, exit_sites, n_exits);
+        emit_l0_reload_from(b, G_L0.get().cast(), G_L0_DBL.get().cast());
+    }
+    G_L0_DIRTY.store(dirty, Relaxed);
 }
 
-/// Port of C `oolslow_add` (src/jit.c:23271).
+/// Port of C `oolslow_add` (src/jit.c:23271): keeps a slow call for the end of the block, reached from `sites` and
+/// returning to `back`; 0 when it has to be emitted in place.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sites` holds `nsites` branches of the block being translated; under the JIT lock.
 pub(super) unsafe fn oolslow_add(insn: *const X86Insn, sites: *mut *mut u32, nsites: i32, back: *mut u32) -> i32 {
-    todo!("port oolslow_add")
+    let n = G_N_OOLSLOW.load(Relaxed);
+    if n >= OOLSLOW_MAX || nsites > 3 || G_LAZY_END.load(Relaxed) >= 0 {
+        return 0;
+    }
+    ea_cache_reset();
+    // SAFETY: per the contract.
+    unsafe {
+        let arm = &mut (&mut *G_OOLSLOW.get())[n as usize];
+        for i in 0..nsites as usize {
+            arm.sites[i] = *sites.add(i);
+        }
+        arm.nsites = nsites;
+        arm.insn = insn;
+        arm.back = back;
+        arm.pre = G_OOLSLOW_PRE.swap(0, Relaxed);
+        arm.l0 = *G_L0.get();
+        arm.l0_dbl = *G_L0_DBL.get();
+        arm.l0_dirty = G_L0_DIRTY.load(Relaxed);
+        arm.yc_dirty = G_YC_DIRTY.load(Relaxed);
+    }
+    G_N_OOLSLOW.store(n + 1, Relaxed);
+    1
 }
 
-/// Port of C `patch_any_branch` (src/jit.c:23287).
+/// Port of C `patch_any_branch` (src/jit.c:23287): points a cbz, tbz, b.cond or b at `target`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `site` a branch word, `target` in the same buffer.
 pub(super) unsafe fn patch_any_branch(site: *mut u32, target: *mut u32) {
-    todo!("port patch_any_branch")
+    // SAFETY: per the contract.
+    unsafe {
+        let w = *site;
+        if w & 0x7e00_0000 == 0x3400_0000 {
+            a64_patch_cbz(site, target);
+        } else if w & 0x7e00_0000 == 0x3600_0000 {
+            a64_patch_tbz(site, target);
+        } else if w & 0xff00_0010 == 0x5400_0000 {
+            a64_patch_bcond(site, target);
+        } else {
+            a64_patch_b(site, target);
+        }
+    }
 }
 
-/// Port of C `emit_oolslow_arms` (src/jit.c:23295).
+/// Port of C `emit_oolslow_arms` (src/jit.c:23295): the block's deferred slow calls.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_slowcall`].
 pub(super) unsafe fn emit_oolslow_arms(b: *mut A64Buf, exit_sites: *mut *mut u32, n_exits: *mut i32) {
-    todo!("port emit_oolslow_arms")
+    static NWARN: AtomicI32 = AtomicI32::new(0);
+    let entry = G_PUSH_ENTRY.load(Relaxed);
+    for k in 0..G_N_OOLSLOW.load(Relaxed) as usize {
+        // SAFETY: per the contract.
+        unsafe {
+            let arm = (&*G_OOLSLOW.get())[k];
+            let sites = &arm.sites[..arm.nsites as usize];
+            let inside = |p: *mut u32| p >= entry && p < (*b).p;
+            if !(inside(arm.back) && sites.iter().all(|&s| inside(s))) {
+                if (*b).overflow == 0 && NWARN.fetch_add(1, Relaxed) < 40 {
+                    let mut tb = [0 as c_char; 128];
+                    if !arm.insn.is_null() {
+                        crate::decode::format_insn(arm.insn, tb.as_mut_ptr(), tb.len());
+                    }
+                    let off = |p: *mut u32| (p as isize - entry as isize) / 4;
+                    diag!(
+                        "ocerz: warning: dropping stale oolslow arm (site/back outside the current block) block={} \
+                         insn={} back={:+} site0={:+} end={} nsites={} {}\n",
+                        Hx(G_SELF_RIP.load(Relaxed)),
+                        Hx(if arm.insn.is_null() { 0 } else { (*arm.insn).rip }),
+                        off(arm.back),
+                        if arm.nsites != 0 { off(arm.sites[0]) } else { 0 },
+                        off((*b).p),
+                        arm.nsites,
+                        core::ffi::CStr::from_ptr(tb.as_ptr()).to_string_lossy()
+                    );
+                }
+                continue;
+            }
+            let lbl = a64_label(b);
+            for &s in sites {
+                patch_any_branch(s, lbl);
+            }
+            if arm.pre != 0 {
+                a64_emit32(b, arm.pre);
+            }
+            emit_l0_flush_from(b, arm.l0.as_ptr(), arm.l0_dbl.as_ptr(), arm.l0_dirty);
+            yc_flush_from(b, arm.yc_dirty);
+            emit_slowcall(b, arm.insn, exit_sites, n_exits);
+            emit_l0_reload_from(b, arm.l0.as_ptr(), arm.l0_dbl.as_ptr());
+            emit_b_to(b, arm.back);
+        }
+    }
+    G_N_OOLSLOW.store(0, Relaxed);
 }
 
-/// Port of C `x87_frag_exact` (src/jit.c:23330).
+/// Port of C `x87_frag_exact` (src/jit.c:23330): the exactness test for VX2 = VX0 op VX1: falls through when exact, or
+/// branches to `pe[]` or `ok[]`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `pe` and `ok` with room for the sites; under the JIT lock.
 pub(super) unsafe fn x87_frag_exact(
     b: *mut A64Buf,
     op: i32,
@@ -1729,23 +2064,169 @@ pub(super) unsafe fn x87_frag_exact(
     ok: *mut *mut u32,
     nok: *mut i32,
 ) {
-    todo!("port x87_frag_exact")
+    // SAFETY: per the contract.
+    unsafe {
+        let inexact = |b: *mut A64Buf| {
+            *pe.add(*np as usize) = a64_label(b);
+            *np += 1;
+            a64_bcond(b, A64_NE as i32, 0);
+        };
+        match op {
+            XK_ADD | XK_SUB => {
+                if op == XK_ADD {
+                    a64_fsub_s(b, 1, VX3, VX2, r0);
+                } else {
+                    a64_fsub_s(b, 1, VX3, r0, VX2);
+                }
+                a64_fcmp(b, 1, VX3, r1);
+                inexact(b);
+                if op == XK_ADD {
+                    a64_fsub_s(b, 1, VX3, VX2, r1);
+                } else {
+                    a64_fadd_s(b, 1, VX3, VX2, r1);
+                }
+                a64_fcmp(b, 1, VX3, r0);
+            }
+            XK_MUL => {
+                a64_fmadd_s(b, 1, 0, 1, VX3, r0, r1, VX2);
+                a64_fcmp_zero(b, 1, VX3);
+            }
+            _ => {
+                if op == XK_SQRT {
+                    a64_fcmp_zero(b, 1, r0);
+                    *ok.add(*nok as usize) = a64_label(b);
+                    *nok += 1;
+                    a64_bcond(b, A64_EQ as i32, 0);
+                }
+                a64_fmov_x_from_v(b, 1, JTT, r0);
+                a64_ubfx(b, 1, JTT, JTT, 52, 11);
+                a64_subs_imm(b, 0, A64_ZR as i32, JTT, if op == XK_SQRT { 54 } else { 63 });
+                x87_slow_at(b, A64_CC as i32, run, idx);
+                if op == XK_SQRT {
+                    a64_fmadd_s(b, 1, 1, 0, VX3, VX2, VX2, r0);
+                } else {
+                    a64_fmadd_s(b, 1, 1, 0, VX3, VX2, r1, r0);
+                }
+                a64_fcmp_zero(b, 1, VX3);
+            }
+        }
+        inexact(b);
+    }
 }
 
-/// Port of C `x87_emit_frag` (src/jit.c:23367).
+/// Port of C `x87_emit_frag` (src/jit.c:23367): the out-of-line tail of fragment `f`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer holding the fragment's sites; under the JIT lock.
 pub(super) unsafe fn x87_emit_frag(b: *mut A64Buf, f: i32) {
-    todo!("port x87_emit_frag")
+    // SAFETY: per the contract.
+    unsafe {
+        let frag = (&*G_X87_FRAG.get())[f as usize];
+        let (run, idx, op) = (i32::from(frag.run), i32::from(frag.idx), i32::from(frag.op));
+        let (r0, r1) = (i32::from(frag.r0), i32::from(frag.r1));
+        let back = frag.back;
+        let mut pe = [core::ptr::null_mut::<u32>(); 4];
+        let mut ok = [core::ptr::null_mut::<u32>(); 4];
+        let (mut np, mut nok) = (0, 0);
+        a64_patch_bcond(frag.site, a64_label(b));
+        match i32::from(frag.kind) {
+            XF_PE => {
+                let (pep, okp) = (pe.as_mut_ptr(), ok.as_mut_ptr());
+                x87_frag_exact(b, op, run, idx, r0, r1, pep, &raw mut np, okp, &raw mut nok);
+                for &s in &ok[..nok as usize] {
+                    a64_patch_bcond(s, a64_label(b));
+                }
+                emit_b_to(b, back);
+                for &s in &pe[..np as usize] {
+                    a64_patch_bcond(s, a64_label(b));
+                }
+                // stored here: the instruction's own store may find nothing inline changed X87S
+                emit_x87_set_pe(b);
+            }
+            XF_PC24 => {
+                a64_ubfx(b, 1, JTT, JT0, 52, 11);
+                let mut zero = core::ptr::null_mut();
+                if op != XK_MUL && op != XK_DIV {
+                    a64_lsl_imm(b, 1, JTU, JT0, 1);
+                    zero = a64_label(b);
+                    a64_cbz(b, 1, JTU, 0);
+                }
+                a64_sub_imm(b, 0, JTU, JTT, 1);
+                a64_subs_imm(b, 0, A64_ZR as i32, JTU, 0x7fd - 1);
+                x87_slow_at(b, A64_HI as i32, run, idx);
+                a64_try_ands_imm(b, 1, A64_ZR as i32, X87S, XS_PE);
+                let known = a64_label(b);
+                a64_bcond(b, A64_NE as i32, 0);
+                a64_try_and_imm(b, 1, JTU, JT0, 0x1fff_ffff);
+                let cut = a64_label(b);
+                a64_cbnz(b, 1, JTU, 0);
+                let (pep, okp) = (pe.as_mut_ptr(), ok.as_mut_ptr());
+                x87_frag_exact(b, op, run, idx, r0, r1, pep, &raw mut np, okp, &raw mut nok);
+                let exact = a64_label(b);
+                a64_b(b, 0);
+                a64_patch_cbz(cut, a64_label(b));
+                for &s in &pe[..np as usize] {
+                    a64_patch_bcond(s, a64_label(b));
+                }
+                emit_x87_set_pe(b);
+                a64_patch_bcond(known, a64_label(b));
+                a64_patch_b(exact, a64_label(b));
+                for &s in &ok[..nok as usize] {
+                    a64_patch_bcond(s, a64_label(b));
+                }
+                a64_ubfx(b, 1, JTT, JT0, 29, 1);
+                a64_add_reg(b, 1, JT0, JT0, JTT, 0);
+                a64_try_orr_imm(b, 1, JTT, A64_ZR as i32, 0x0fff_ffff);
+                a64_add_reg(b, 1, JT0, JT0, JTT, 0);
+                a64_try_and_imm(b, 1, JT0, JT0, !0x1fff_ffff);
+                a64_fmov_v_from_x(b, 1, VX2, JT0);
+                if !zero.is_null() {
+                    a64_patch_cbz(zero, a64_label(b));
+                }
+            }
+            XF_ZERO => {
+                a64_lsl_imm(b, 1, JTT, JT0, 1);
+                a64_subs_imm(b, 1, A64_ZR as i32, JTT, 0);
+                x87_slow_at(b, A64_NE as i32, run, idx);
+                a64_fcmp_zero(b, 1, r0);
+                let here = a64_label(b);
+                a64_bcond(b, A64_EQ as i32, back.offset_from(here) as i32);
+                if op == XK_MUL {
+                    a64_fcmp_zero(b, 1, r1);
+                } else {
+                    a64_fmov_x_from_v(b, 1, JTT, r1);
+                    a64_lsl_imm(b, 1, JTT, JTT, 1);
+                    a64_movz(b, JTU, 0xffe0, 3);
+                    a64_subs_reg(b, 1, A64_ZR as i32, JTT, JTU, 0);
+                }
+                x87_slow_at(b, A64_NE as i32, run, idx);
+            }
+            XF_TOP0 => a64_str(b, 2, JT0, 20, X87_TOP0_OFF),
+            kind => {
+                if kind == XF_ST32 {
+                    a64_fcmp(b, 1, VX0, VX0);
+                    x87_slow_at(b, A64_VS as i32, run, idx);
+                    a64_fmov_x_from_v(b, 0, JTT, VX1);
+                    a64_ubfx(b, 0, JTT, JTT, 23, 8);
+                    a64_sub_imm(b, 0, JTT, JTT, 2);
+                    a64_subs_imm(b, 0, A64_ZR as i32, JTT, 0xfe - 2);
+                    x87_slow_at(b, A64_HI as i32, run, idx);
+                }
+                a64_try_orr_imm(b, 1, X87S, X87S, XS_PE);
+                x87_st(b);
+            }
+        }
+        emit_b_to(b, back);
+    }
 }
 
-/// Port of C `emit_x87_arms` (src/jit.c:23461).
+/// Port of C `emit_x87_arms` (src/jit.c:23461): each run that can leave its fast path gets one call into the
+/// interpreter for the rest of the run, entered with the index of the first instruction to run.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_slowcall`], the epilogue sites the block's.
 pub(super) unsafe fn emit_x87_arms(
     b: *mut A64Buf,
     exit_sites: *mut *mut u32,
@@ -1753,14 +2234,88 @@ pub(super) unsafe fn emit_x87_arms(
     epi_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) {
-    todo!("port emit_x87_arms")
+    // SAFETY: per the contract.
+    unsafe {
+        for f in 0..G_N_X87_FRAG.load(Relaxed) {
+            x87_emit_frag(b, f);
+        }
+        let save_idx = G_CUR_INSN_IDX.load(Relaxed);
+        let insns = G_CUR_INSNS.load(Relaxed).cast_const();
+        for r in 0..G_N_X87_RUN.load(Relaxed) {
+            let run = (&*G_X87_RUN.get())[r as usize];
+            let sites = &(&*G_X87_SITE.get())[..G_N_X87_SITE.load(Relaxed) as usize];
+            let mut to_common = [core::ptr::null_mut::<u32>(); MAX_INSNS];
+            let mut nc = 0;
+            for k in run.first..=run.last {
+                let mut entry: *mut u32 = core::ptr::null_mut();
+                for site in sites {
+                    if i32::from(site.run) != r || site.idx != k {
+                        continue;
+                    }
+                    if entry.is_null() {
+                        entry = a64_label(b);
+                        a64_movz(b, JT0, k as u16, 0);
+                        a64_str(b, 8, JT0, 20, JIT_SCRATCH_OFF);
+                        to_common[nc] = a64_label(b);
+                        nc += 1;
+                        a64_b(b, 0);
+                    }
+                    a64_patch_bcond(site.site, entry);
+                }
+            }
+            if nc == 0 {
+                continue;
+            }
+            for &site in &to_common[..nc] {
+                a64_patch_b(site, a64_label(b));
+            }
+            G_CUR_INSN_IDX.store(i32::from(run.first), Relaxed);
+            emit_l0_flush_from(b, run.l0.as_ptr(), run.l0_dbl.as_ptr(), run.l0_dirty);
+            yc_flush_from(b, run.yc_dirty);
+            G_SLOW_RUN_LAST.store(i32::from(run.last), Relaxed);
+            emit_slowcall(b, insns.add(run.first as usize), exit_sites, n_exits);
+            G_SLOW_RUN_LAST.store(-1, Relaxed);
+            if run.top_end >= 0 {
+                // The block was entered with a TOP other than the one it was translated for: leave after the run with
+                // side_idx -3, and C retranslates the block without the known TOP.
+                a64_ldr(b, 1, JT0, 20, X87_CTL_OFF + 5);
+                a64_subs_imm(b, 0, A64_ZR as i32, JT0, run.top_end as u32);
+                let same = a64_label(b);
+                a64_bcond(b, A64_EQ as i32, 0);
+                tc_imm64(b, JT0, TCR_BLK, 0, G_CUR_BLK.load(Relaxed) as u64);
+                a64_str(b, 8, JT0, 20, SIDE_BLK_OFF);
+                a64_movn(b, JT0, 2, 0);
+                a64_str(b, 4, JT0, 20, SIDE_IDX_OFF);
+                emit_set_rip(b, x87_run_next(insns, run.last));
+                a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_PROFILE));
+                *epi_sites.add(*n_epi as usize) = a64_label(b);
+                *n_epi += 1;
+                a64_b(b, 0);
+                a64_patch_bcond(same, a64_label(b));
+            }
+            emit_l0_reload_from(b, run.l0.as_ptr(), run.l0_dbl.as_ptr());
+            for p in 0..8 {
+                if !run.back.is_null() && run.lv_end >> p & 1 != 0 && run.lmap[p] >= 0 {
+                    a64_ldr_v(b, 8, i32::from(run.lmap[p]), 20, X87_FPR_OFF + 8 * p as u32);
+                }
+            }
+            if !run.back.is_null() {
+                emit_b_to(b, run.back);
+            } else {
+                emit_set_rip(b, x87_run_next(insns, run.last));
+                emit_step_epilogue_branch(b, epi_sites, n_epi);
+            }
+        }
+        G_CUR_INSN_IDX.store(save_idx, Relaxed);
+    }
+    x87_reset();
 }
 
-/// Port of C `emit_misaligned_pieces_st` (src/jit.c:23533).
+/// Port of C `emit_misaligned_pieces_st` (src/jit.c:23533): a release store of `rv` in `n` pieces.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer.
 pub(super) unsafe fn emit_misaligned_pieces_st(
     b: *mut A64Buf,
     psize: i32,
@@ -1770,34 +2325,208 @@ pub(super) unsafe fn emit_misaligned_pieces_st(
     disp: i32,
     s1: i32,
 ) {
-    todo!("port emit_misaligned_pieces_st")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_stlur(b, psize, rv, ra, disp);
+        for i in 1..n {
+            a64_lsr_imm(b, 1, s1, rv, i * psize * 8);
+            a64_stlur(b, psize, s1, ra, disp + i * psize);
+        }
+    }
 }
 
-/// Port of C `emit_misaligned_arm` (src/jit.c:23541).
+/// Port of C `emit_misaligned_arm` (src/jit.c:23541): an ordered access that faulted on alignment, done plain (a load,
+/// with a barrier) or in aligned release pieces (a store).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `o` valid; under the JIT lock.
 pub(super) unsafe fn emit_misaligned_arm(b: *mut A64Buf, o: *const OrderedSlowPend) {
-    todo!("port emit_misaligned_arm")
+    // SAFETY: per the contract.
+    unsafe {
+        let o = &*o;
+        let (s1, s2) = misaligned_scratch(o);
+        let size = o.size;
+        if o.store == 0 {
+            if o.vec != 0 {
+                a64_ldr_v(b, size, o.rv, o.ra, o.disp as u32);
+            } else {
+                a64_ldr(b, size, o.rv, o.ra, 0);
+            }
+            a64_dmb_ishld(b);
+            return;
+        }
+        if o.vec != 0 && G_BLK_ORDERED_LOADS.load(Relaxed) != 0 {
+            a64_dmb_ish(b);
+            a64_str_v(b, size, o.rv, o.ra, o.disp as u32);
+            return;
+        }
+        if o.vec == 0 {
+            if size == 8 {
+                a64_try_ands_imm(b, 1, A64_ZR as i32, o.ra, 3);
+                let to_bytes = a64_label(b);
+                a64_bcond(b, A64_NE as i32, 0);
+                emit_misaligned_pieces_st(b, 4, 2, o.rv, o.ra, o.disp, s1);
+                let to_done = a64_label(b);
+                a64_b(b, 0);
+                a64_patch_bcond(to_bytes, a64_label(b));
+                emit_misaligned_pieces_st(b, 1, 8, o.rv, o.ra, o.disp, s1);
+                a64_patch_b(to_done, a64_label(b));
+            } else {
+                emit_misaligned_pieces_st(b, 1, size, o.rv, o.ra, o.disp, s1);
+            }
+            return;
+        }
+        let nh = if size == 16 { 2 } else { 1 };
+        let hs = if size == 4 { 4 } else { 8 };
+        a64_fmov_x_from_v(b, i32::from(size != 4), s1, o.rv);
+        if nh == 2 {
+            a64_umov_gpr(b, 8, s2, o.rv, 1);
+        }
+        let mut to_done = [core::ptr::null_mut::<u32>(); 2];
+        for level in 0..3 {
+            let psize = 4 >> level;
+            let mut to_next = core::ptr::null_mut();
+            if level < 2 {
+                a64_try_ands_imm(b, 1, A64_ZR as i32, o.ra, (psize - 1) as u64);
+                to_next = a64_label(b);
+                a64_bcond(b, A64_NE as i32, 0);
+            }
+            for h in 0..nh {
+                let r = if h != 0 { s2 } else { s1 };
+                for i in 0..hs / psize {
+                    if i != 0 {
+                        a64_lsr_imm(b, 1, r, r, psize * 8);
+                    }
+                    a64_stlur(b, psize, r, o.ra, o.disp + h * 8 + i * psize);
+                }
+            }
+            if level < 2 {
+                to_done[level] = a64_label(b);
+                a64_b(b, 0);
+                a64_patch_bcond(to_next, a64_label(b));
+            }
+        }
+        a64_patch_b(to_done[0], a64_label(b));
+        a64_patch_b(to_done[1], a64_label(b));
+    }
 }
 
-/// Port of C `emit_guard_arms` (src/jit.c:23597).
+/// Port of C `emit_guard_arms` (src/jit.c:23597): the out-of-line arms of the block's memory guards.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer in the block that starts at `entry`; under the JIT lock.
 pub(super) unsafe fn emit_guard_arms(b: *mut A64Buf, entry: *const u32) {
-    todo!("port emit_guard_arms")
+    let low_base = crate::mem::LOW_BASE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        // The hoist's operands whose own index was out of range: the whole address, translated, then back.
+        for k in 0..G_N_LARM.load(Relaxed) as usize {
+            let a = (&*G_LARM.get())[k];
+            let lo = a64_label(b);
+            let r = a.reg;
+            a64_patch_cbz(a.site, lo);
+            a64_add_reg(
+                b,
+                1,
+                r,
+                pin_hreg(pin_slot(u32::from(a.base))),
+                pin_hreg(pin_slot(u32::from(a.other))),
+                i32::from(a.scale),
+            );
+            if a.disp > 0 {
+                a64_add_imm(b, 1, r, r, a.disp as u32);
+            } else if a.disp < 0 {
+                a64_sub_imm(b, 1, r, r, a.disp.unsigned_abs());
+            }
+            emit_guard_full(b, r);
+            if a.acc_size != 0 {
+                let (size, reg) = (i32::from(a.acc_size), i32::from(a.acc_reg));
+                if a.acc_store != 0 {
+                    emit_gpr_st_at(b, size, reg, r, 0, 1);
+                } else {
+                    emit_gpr_ld_at(b, size, reg, r, 0, 1);
+                }
+            }
+            emit_b_to(b, a.back);
+            fpbmap_note(b, lo, entry, a.idx);
+        }
+        G_N_LARM.store(0, Relaxed);
+        for k in 0..G_N_GARM.load(Relaxed) as usize {
+            let a = (&*G_GARM.get())[k];
+            let lo = a64_label(b);
+            let r = a.reg;
+            if a.kind == WA_AH {
+                // FPCR.AH found clear at the body entry: set it (emit_ah_check).
+                a64_patch_tbz(a.site, lo);
+                a64_try_orr_imm(b, 1, r, r, 2);
+                a64_emit32(b, 0xd51b_4400 | r as u32); // msr fpcr
+                a64_emit32(b, 0xd503_3fdf); // isb
+            } else if a.kind == WG_HIGH {
+                // Expected at or above 12 GB, found below it: low_base.
+                a64_patch_bcond(a.site, lo);
+                a64_try_orr_imm(b, 1, r, r, low_base);
+            } else if a.kind == WB_HIGH || a.kind == WB_LOW {
+                // wine_base_ea's base found on the other side: plus low_base below 12 GB, itself above.
+                a64_patch_bcond(a.site, lo);
+                if a.kind == WB_HIGH {
+                    a64_try_orr_imm(b, 1, r, a.src, low_base);
+                } else {
+                    a64_mov_reg(b, 1, r, a.src);
+                }
+            } else {
+                a64_patch_cbz(a.site, lo);
+                emit_guard_full(b, r);
+            }
+            emit_b_to(b, a.back);
+            fpbmap_note(b, lo, entry, a.idx);
+        }
+    }
+    G_N_GARM.store(0, Relaxed);
 }
 
-/// Port of C `emit_ordered_slow_arms` (src/jit.c:23656).
+/// Port of C `emit_ordered_slow_arms` (src/jit.c:23656): the misaligned arms of the block's ordered accesses, and the
+/// map from each arm's words to its instruction.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer in `blk`, which starts at `entry`; under the JIT lock.
 pub(super) unsafe fn emit_ordered_slow_arms(b: *mut A64Buf, blk: *mut JitBlock, entry: *const u32) {
-    todo!("port emit_ordered_slow_arms")
+    let n_oslow = G_N_OSLOW.load(Relaxed);
+    let n_fpb = G_N_FPBMAP.load(Relaxed);
+    if n_oslow <= 0 && n_fpb <= 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let map = libc::malloc((n_oslow + n_fpb) as usize * size_of::<JitOslowMap>()).cast::<JitOslowMap>();
+        (*blk).oslow = map;
+        (*blk).n_oslow = 0;
+        if !map.is_null() {
+            core::ptr::copy_nonoverlapping(G_FPBMAP.get().cast::<JitOslowMap>(), map, n_fpb as usize);
+            (*blk).n_oslow = n_fpb;
+        }
+        G_N_FPBMAP.store(0, Relaxed);
+        for i in 0..n_oslow as usize {
+            let o = (&*G_OSLOW.get())[i];
+            let lo = a64_label(b);
+            a64_patch_bcond(o.bne, lo);
+            let (s0, s1) = misaligned_scratch(&o);
+            a64_stp_pre(b, s0, s1, 31, -16);
+            emit_misaligned_arm(b, &o);
+            a64_ldp_post(b, s0, s1, 31, 16);
+            emit_b_to(b, o.back);
+            if !map.is_null() {
+                let m = map.add((*blk).n_oslow as usize);
+                (*m).lo = lo.cast_const().offset_from(entry) as u32;
+                (*m).hi = a64_label(b).cast_const().offset_from(entry) as u32;
+                (*m).idx = o.idx;
+                (*blk).n_oslow += 1;
+            }
+        }
+    }
+    G_N_OSLOW.store(0, Relaxed);
 }
 
 /// C `static uint8_t[256] g_ic_kind` (src/jit.c:23689).
@@ -1841,7 +2570,7 @@ pub(super) static G_PROMO_SEQ: crate::util::RacyCell<[u64; 256]> =
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `DEP_SCAN` (src/jit.c).
-pub(super) const DEP_SCAN: i64 = 12;
+pub(super) const DEP_SCAN: i32 = 12;
 
 /// C `static uint8_t[256] g_dep_plain` (src/jit.c:23738).
 pub(super) static G_DEP_PLAIN: crate::util::RacyCell<[u8; 256]> =
@@ -1865,93 +2594,444 @@ pub(super) static G_DEP_SLOW: crate::util::RacyCell<[u8; 256]> =
 
 /// Port of C `dep_wide` (src/jit.c:23744).
 pub(super) fn dep_wide() -> i32 {
-    todo!("port dep_wide")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_DEP_WIDE").is_none()))
 }
 
 /// Port of C `dep_tls_plain` (src/jit.c:23750).
 pub(super) fn dep_tls_plain() -> i32 {
-    todo!("port dep_tls_plain")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_TLS_PLAIN").is_none()))
 }
 
 /// Port of C `dep_gpr` (src/jit.c:23756).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `o` valid.
 pub(super) unsafe fn dep_gpr(o: *const X86Operand) -> i32 {
-    todo!("port dep_gpr")
+    // SAFETY: per the contract.
+    let o = unsafe { &*o };
+    i32::from(u32::from(o.kind) == crate::decode::OPK_REG && o.reg & !15 == 0)
 }
 
-/// Port of C `dep_load_dest` (src/jit.c:23757).
+/// Port of C `dep_load_dest` (src/jit.c:23757): the register a plain-able load fills, -1 when the instruction is not
+/// one.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn dep_load_dest(in_: *const X86Insn) -> i32 {
-    todo!("port dep_load_dest")
+    use crate::cpu::{RSP, SEG_GS, SEG_NONE};
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*in_;
+        match u32::from(x.op) {
+            OP_MOV | OP_MOVZX | OP_MOVSX | OP_MOVSXD => {}
+            OP_ADD | OP_SUB | OP_AND | OP_OR | OP_XOR => {
+                if dep_wide() == 0 {
+                    return -1;
+                }
+            }
+            _ => return -1,
+        }
+        if x.nops != 2 || x.mode32 != 0 || x.addrsize != 8 || x.lock != 0 || x.rep != 0 {
+            return -1;
+        }
+        let seg = u32::from(x.seg);
+        if seg != SEG_NONE && !(seg == SEG_GS && dep_wide() != 0 && dep_tls_plain() != 0) {
+            return -1;
+        }
+        let (d, m) = (&x.ops[0], &x.ops[1]);
+        if dep_gpr(d) == 0 || d.high8 != 0 || (d.size != 4 && d.size != 8) {
+            return -1;
+        }
+        if u32::from(m.kind) != OPK_MEM || u32::from(d.reg & 15) == RSP {
+            return -1;
+        }
+        i32::from(d.reg & 15)
+    }
 }
 
-/// Port of C `dep_consumer_mem` (src/jit.c:23776).
+/// Port of C `dep_consumer_mem` (src/jit.c:23776): the operand an instruction loads, before any other access of its
+/// own, as an acquire; null when it has none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn dep_consumer_mem(in_: *const X86Insn) -> *const X86Operand {
-    todo!("port dep_consumer_mem")
+    use crate::cpu::{RSP, SEG_NONE};
+    use crate::decode::*;
+    let none = core::ptr::null();
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*in_;
+        if x.mode32 != 0 || u32::from(x.seg) != SEG_NONE || x.addrsize != 8 || x.lock != 0 || x.rep != 0 {
+            return none;
+        }
+        let (a, b) = (&x.ops[0], &x.ops[1]);
+        let (a_gpr, b_gpr) = (dep_gpr(a) != 0, dep_gpr(b) != 0);
+        let a_mem = u32::from(a.kind) == OPK_MEM;
+        let b_mem = u32::from(b.kind) == OPK_MEM;
+        let a_rsp = u32::from(a.reg & 15) == RSP;
+        let wide = dep_wide() != 0;
+        match u32::from(x.op) {
+            OP_MOV | OP_MOVZX | OP_MOVSX | OP_MOVSXD => {
+                if x.nops != 2 || !a_gpr || !b_mem || a_rsp {
+                    return none;
+                }
+                if !wide && (a.high8 != 0 || (a.size != 4 && a.size != 8)) {
+                    return none;
+                }
+                b
+            }
+            OP_ADD | OP_SUB | OP_AND | OP_OR | OP_XOR => {
+                if !wide || x.nops != 2 || !a_gpr || !b_mem || a_rsp {
+                    return none;
+                }
+                b
+            }
+            OP_CMP | OP_TEST => {
+                if !wide || x.nops != 2 {
+                    return none;
+                }
+                if a_gpr && b_mem {
+                    return b;
+                }
+                if a_mem && (b_gpr || u32::from(b.kind) == OPK_IMM) {
+                    return a;
+                }
+                none
+            }
+            OP_CALL | OP_JMP => {
+                if !wide || x.nops < 1 || !a_mem {
+                    return none;
+                }
+                a
+            }
+            _ => none,
+        }
+    }
 }
 
-/// Port of C `dep_addr_from` (src/jit.c:23803).
+/// Port of C `dep_addr_from` (src/jit.c:23803): whether the address of `a` is computed from a register in the set `t`
+/// and its load is not one left plain.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` valid.
 pub(super) unsafe fn dep_addr_from(a: *const X86Operand, t: u32) -> i32 {
-    todo!("port dep_addr_from")
+    use crate::cpu::{REG_NONE, RSP};
+    // SAFETY: per the contract.
+    unsafe {
+        let o = &*a;
+        let (base, index) = (u32::from(o.base), u32::from(o.index));
+        if o.riprel != 0 || (base != REG_NONE && base & 15 == RSP) || rbp_local(a) != 0 {
+            return 0;
+        }
+        if dep_wide() == 0 && base == REG_NONE {
+            return 0;
+        }
+        i32::from((base != REG_NONE && t >> (base & 15) & 1 != 0) || (index != REG_NONE && t >> (index & 15) & 1 != 0))
+    }
 }
 
-/// Port of C `dep_reg_step` (src/jit.c:23818).
+/// Port of C `dep_reg_step` (src/jit.c:23818): one instruction between the load and the load it addresses, which may
+/// only compute in registers: `*t` is the set of registers whose value is computed from what was loaded, and the run
+/// ends (0) at anything else or when the set empties.  A register stays in the set only through an operation that
+/// translated code really computes from it, so one that leaves a constant whatever its input takes it out: a mov of an
+/// immediate, xor r, r, and r, 0.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` and `t` valid.
 pub(super) unsafe fn dep_reg_step(in_: *const X86Insn, t: *mut u32) -> i32 {
-    todo!("port dep_reg_step")
+    use crate::cpu::REG_NONE;
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*in_;
+        let op = u32::from(x.op);
+        match op {
+            OP_MOV | OP_MOVZX | OP_MOVSX | OP_MOVSXD | OP_LEA | OP_ADD | OP_SUB | OP_AND | OP_OR | OP_XOR | OP_CMP
+            | OP_TEST | OP_INC | OP_DEC | OP_NEG | OP_NOT | OP_SHL | OP_SHR | OP_SAR | OP_IMUL => {}
+            _ => return 0,
+        }
+        if op == OP_IMUL && x.nops < 2 {
+            return 0;
+        }
+        if x.nops < 1 || dep_gpr(&x.ops[0]) == 0 || x.lock != 0 || x.rep != 0 {
+            return 0;
+        }
+        let mut src = 0u32;
+        for o in x.ops.iter().take(usize::from(x.nops)).skip(1) {
+            if dep_gpr(o) != 0 {
+                src |= 1 << (o.reg & 15);
+            } else if u32::from(o.kind) == OPK_MEM && op == OP_LEA {
+                if u32::from(o.base) != REG_NONE {
+                    src |= 1 << (o.base & 15);
+                }
+                if u32::from(o.index) != REG_NONE {
+                    src |= 1 << (o.index & 15);
+                }
+            } else if u32::from(o.kind) != OPK_IMM {
+                return 0;
+            }
+        }
+        let d = 1u32 << (x.ops[0].reg & 15);
+        if dep_wide() == 0 {
+            return i32::from(op == OP_CMP || op == OP_TEST || *t & d == 0);
+        }
+        let whole = x.ops[0].size >= 4;
+        let from = *t & src != 0;
+        let mut konst = false;
+        let o1 = (x.nops > 1).then(|| &x.ops[1]);
+        let imm_is = |v: u64| o1.is_some_and(|o| u32::from(o.kind) == OPK_IMM && o.imm == v);
+        match op {
+            OP_CMP | OP_TEST => return 1,
+            OP_MOV | OP_MOVZX | OP_MOVSX | OP_MOVSXD | OP_LEA => {
+                if whole && !from {
+                    *t &= !d;
+                }
+            }
+            OP_IMUL => {
+                konst = x.nops == 3 && u32::from(x.ops[2].kind) == OPK_IMM && x.ops[2].imm == 0;
+                if whole && (konst || (x.nops == 3 && !from)) {
+                    *t &= !d;
+                }
+            }
+            OP_XOR | OP_SUB => {
+                konst = o1.is_some_and(|o| dep_gpr(o) != 0 && o.reg == x.ops[0].reg && o.high8 == x.ops[0].high8);
+                if whole && konst {
+                    *t &= !d;
+                }
+            }
+            OP_AND => {
+                konst = imm_is(0);
+                if whole && konst {
+                    *t &= !d;
+                }
+            }
+            OP_OR => {
+                konst = imm_is(u64::MAX);
+                if whole && konst {
+                    *t &= !d;
+                }
+            }
+            _ => {}
+        }
+        if from && !konst {
+            *t |= d;
+        }
+        i32::from(*t != 0)
+    }
 }
 
 /// Port of C `dep_store_release` (src/jit.c:23886).
 ///
+/// A store between the load and the load it addresses keeps the rule sound when the store is a release, as every
+/// scalar store is in ordered memory but those through rsp: the release orders the plain load before it, as x86 has a
+/// load before a later store.  A plain store, through rsp or of a vector, could pass the plain load, so it ends the run
+/// as before.  An interpreter's op that pops its operand stack loads the stack pointer, stores it back moved and then
+/// loads through it.  OCERZ_NO_DEP_STORE=1 ends the run at any store.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn dep_store_release(in_: *const X86Insn) -> i32 {
-    todo!("port dep_store_release")
+    use crate::cpu::{REG_NONE, RSP, SEG_NONE};
+    use crate::decode::{OP_MOV, OPK_IMM, OPK_MEM, OPK_REG};
+    if cached!(bool, getenv(c"OCERZ_NO_DEP_STORE").is_some()) {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    if u32::from(x.op) != OP_MOV
+        || x.nops != 2
+        || x.lock != 0
+        || x.rep != 0
+        || x.mode32 != 0
+        || u32::from(x.seg) != SEG_NONE
+        || x.addrsize != 8
+    {
+        return 0;
+    }
+    let (d, v) = (&x.ops[0], &x.ops[1]);
+    if u32::from(d.kind) != OPK_MEM || !matches!(d.size, 1 | 2 | 4 | 8) {
+        return 0;
+    }
+    let vk = u32::from(v.kind);
+    if vk != OPK_REG && vk != OPK_IMM {
+        return 0;
+    }
+    if vk == OPK_REG && v.reg & !15 != 0 {
+        return 0;
+    }
+    let (base, index) = (u32::from(d.base), u32::from(d.index));
+    if index != REG_NONE && index & 15 == RSP {
+        return 0;
+    }
+    i32::from(d.riprel != 0 || (base != REG_NONE && base & 15 != RSP))
 }
 
 /// Port of C `dep_plain_mark` (src/jit.c:23907).
 ///
+/// In ordered memory, every scalar load is an acquire (ldapr), so that no later access passes it, as x86 requires.
+/// The acquire itself is cheap; what it costs is what the processor does ahead of time for a plain load and not for it
+/// (a store and a load of one slot take 4 cycles plain and 7 to 8 ordered, a load that returns the same value again 1
+/// and 3, on an M5), and an interpreter's dispatch is such loads: Wine's JScript ran 16% faster with every load plain.
+/// But arm64 already orders a load before any later load whose address is computed from what it loaded.  So a load
+/// whose next memory access is such a load can be a plain ldr: that next load cannot pass it, and is itself an
+/// acquire, or plain by the same rule, so nothing later passes either.  The last load of every chain stays an acquire.
+/// p = next\[p\], obj->a->b and a vtable's function pointer are such chains.
+///
+/// The address may be computed from the loaded value through register arithmetic ([`dep_reg_step`] follows which
+/// registers carry it: an index scaled by lea, a sign extension, an add of a table's base), and the next access may be
+/// any scalar load of the integer forms: a mov, an and, or, xor, add, sub, cmp or test with a memory source, or the
+/// target of an indirect call or jump.  Each of those is an acquire in translated code and in the interpreter, which a
+/// vector load, a load through rsp and a frame local are not.  A release store may come between
+/// ([`dep_store_release`]).  The load itself may be a mov or an arithmetic instruction with a memory source, whose
+/// result carries what it loaded.
+///
+/// A load through gs is plain as well: gs addresses the thread's own block, the pthread TSD on macOS and the TEB in
+/// Windows code, as rsp addresses its own stack, and Windows code reads the TEB constantly (OCERZ_NO_TLS_PLAIN=1
+/// orders them).
+///
+/// OCERZ_NO_DEP_PLAIN=1 turns all of it off, OCERZ_NO_DEP_WIDE=1 keeps the first form of the rule (a mov whose
+/// register the next mov addresses through, unchanged), and OCERZ_DEP_PLAIN_LOG=1 names each load made plain, and the
+/// load that orders it, as it is translated.  The rule stands on that second load being an acquire, which is the
+/// emitters' business and not this analysis's, so OCERZ_DEP_PLAIN_CHECK=1 looks for one in the code each block was
+/// given and reports a plain load that has none after it ([`dep_plain_check`]; tests/run_dynamic_tests.sh runs it).
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds the block's `n` instructions; under the JIT lock.
 pub(super) unsafe fn dep_plain_mark(insns: *const X86Insn, n: i32) {
-    todo!("port dep_plain_mark")
+    let off = cached!(bool, getenv(c"OCERZ_NO_DEP_PLAIN").is_some());
+    let log = cached!(bool, getenv(c"OCERZ_DEP_PLAIN_LOG").is_some());
+    // SAFETY: per the contract.
+    unsafe {
+        let plain = &mut *G_DEP_PLAIN.get();
+        let by = &mut *G_DEP_BY.get();
+        let slow = &mut *G_DEP_SLOW.get();
+        let at = &mut *G_DEP_AT.get();
+        for i in 0..n as usize {
+            plain[i] = 0;
+            by[i] = -1;
+            slow[i] = 0;
+            at[i] = core::ptr::null();
+        }
+        if off || G_PLAIN_MEM.load(Relaxed) != 0 || hw_tso_ordered() != 0 {
+            return;
+        }
+        let scan = if dep_wide() != 0 { DEP_SCAN } else { 8 };
+        for i in 0..n {
+            let x = &*insns.add(i as usize);
+            let r = dep_load_dest(x);
+            if r < 0 {
+                continue;
+            }
+            if u32::from(x.seg) != crate::cpu::SEG_NONE {
+                plain[i as usize] = 1;
+                if log {
+                    diag!("ocerz: DEP_PLAIN {} tls\n", Hx(x.rip));
+                }
+                continue;
+            }
+            let mut t = 1u32 << r;
+            let mut j = i + 1;
+            while j < n && j <= i + scan {
+                let m = insns.add(j as usize);
+                let a = dep_consumer_mem(m);
+                if !a.is_null() {
+                    plain[i as usize] = dep_addr_from(a, t) as u8;
+                    if plain[i as usize] != 0 {
+                        by[i as usize] = j as i16;
+                        if log {
+                            diag!("ocerz: DEP_PLAIN {} by {}\n", Hx(x.rip), Hx((*m).rip));
+                        }
+                    }
+                    break;
+                }
+                if dep_store_release(m) == 0 && dep_reg_step(m, &raw mut t) == 0 {
+                    break;
+                }
+                j += 1;
+            }
+        }
+    }
 }
 
-/// Port of C `a64_is_acquire_load` (src/jit.c:23939).
+/// Port of C `a64_is_acquire_load` (src/jit.c:23939): ldapr, ldapur and ldapurs, or ldar.
 pub(super) fn a64_is_acquire_load(w: u32) -> i32 {
-    todo!("port a64_is_acquire_load")
+    i32::from(
+        w & 0x3fff_fc00 == 0x38bf_c000
+            || (w & 0x3f20_0c00 == 0x1900_0000 && (w >> 22) & 3 != 0)
+            || w & 0x3fff_fc00 == 0x08df_fc00,
+    )
 }
 
-/// Port of C `dep_plain_check` (src/jit.c:23954).
+/// Port of C `dep_plain_check` (src/jit.c:23954): OCERZ_DEP_PLAIN_CHECK=1, after a block's instructions are
+/// translated: every load [`dep_plain_mark`] left plain for a later one must have an acquire load in the code from its
+/// own translation to the end of that later instruction's, unless the later one went to the interpreter, whose loads
+/// are acquires, or is plain by the rule itself and so checked in its turn.  `G_DEP_AT` holds where each instruction's
+/// translation starts, null for one translated with the instruction before it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds the block's `n` instructions and `end` is the end of their code; under the JIT lock.
 pub(super) unsafe fn dep_plain_check(insns: *const X86Insn, n: i32, end: *const u32) {
-    todo!("port dep_plain_check")
+    // SAFETY: per the contract.
+    unsafe {
+        let at = &mut *G_DEP_AT.get();
+        let plain = &*G_DEP_PLAIN.get();
+        let by = &*G_DEP_BY.get();
+        let slow = &*G_DEP_SLOW.get();
+        let n = n as usize;
+        at[n] = end;
+        for h in 0..n {
+            let j = by[h];
+            if plain[h] == 0 || j < 0 {
+                continue;
+            }
+            let j = j as usize;
+            if slow[j] != 0 || plain[j] != 0 {
+                continue;
+            }
+            let mut hs = h;
+            let mut je = j + 1;
+            while hs > 0 && at[hs].is_null() {
+                hs -= 1;
+            }
+            while je < n && at[je].is_null() {
+                je += 1;
+            }
+            let mut w = at[hs];
+            let mut found = false;
+            while !w.is_null() && w < at[je] && !found {
+                found = a64_is_acquire_load(*w) != 0;
+                w = w.add(1);
+            }
+            if found {
+                continue;
+            }
+            let mut hb = [0 as c_char; 96];
+            let mut cb = [0 as c_char; 96];
+            let (hi, ci) = (insns.add(h), insns.add(j));
+            crate::decode::format_insn(hi, hb.as_mut_ptr(), hb.len());
+            crate::decode::format_insn(ci, cb.as_mut_ptr(), cb.len());
+            diag!(
+                "ocerz: DEP_PLAIN_CHECK {} {} is plain and {} {} is no acquire\n",
+                Hx((*hi).rip),
+                core::ffi::CStr::from_ptr(hb.as_ptr()).to_string_lossy(),
+                Hx((*ci).rip),
+                core::ffi::CStr::from_ptr(cb.as_ptr()).to_string_lossy()
+            );
+        }
+    }
 }
 
 /// C `STACK_RUN_MAX` (src/jit.c:24036).
-pub(super) const STACK_RUN_MAX: u64 = 16u64;
+pub(super) const STACK_RUN_MAX: usize = 16;
 
 /// Port of C `stack_pair_reg` (src/jit.c:24037).
 ///
@@ -3741,4 +4821,57 @@ unsafe fn hoist_aux_index(insns: *const X86Insn, n: i32, best: i32) -> Option<(i
     // SAFETY: per the contract.
     let written = (0..last).any(|i| unsafe { insn_may_write_gpr(insns.add(i as usize), bi as u32) } != 0);
     (!written).then_some((bi, bs))
+}
+
+/// `JIT_MAX_BLOCK_INSNS` as an index bound.
+const MAX_INSNS: usize = JIT_MAX_BLOCK_INSNS as usize;
+
+/// X87S gets PE and is stored: the tail's own store, as the instruction's may find nothing inline changed X87S.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_x87_set_pe(b: *mut A64Buf) {
+    // SAFETY: per the contract.
+    unsafe {
+        a64_try_orr_imm(b, 1, X87S, X87S, XS_PE);
+        a64_str(b, 8, X87S, 20, X87_CTL_OFF);
+    }
+}
+
+/// The guest address after a run's last instruction.
+///
+/// # Safety
+///
+/// `insns` holds more than `last` instructions.
+unsafe fn x87_run_next(insns: *const X86Insn, last: i16) -> u64 {
+    // SAFETY: per the contract.
+    let li = unsafe { &*insns.add(last as usize) };
+    (li.rip + u64::from(li.len)) & if li.mode32 != 0 { 0xffff_ffff } else { u64::MAX }
+}
+
+/// The two of JTF, JTT and JTU that hold neither the value nor the address of a misaligned access.
+fn misaligned_scratch(o: &OrderedSlowPend) -> (i32, i32) {
+    let mut free = [JTF, JTT, JTU].into_iter().filter(|&c| c != o.rv && c != o.ra);
+    (free.next().unwrap_or(JTF), free.next().unwrap_or(JTT))
+}
+
+/// Notes that the arm from `lo` to here belongs to instruction `idx`.
+///
+/// # Safety
+///
+/// `lo` and `entry` in `b`'s buffer; under the JIT lock.
+unsafe fn fpbmap_note(b: *mut A64Buf, lo: *const u32, entry: *const u32, idx: i32) {
+    let n = G_N_FPBMAP.load(Relaxed);
+    if n >= JIT_MAX_BLOCK_INSNS as i32 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let m = &mut (&mut *G_FPBMAP.get())[n as usize];
+        m.lo = lo.offset_from(entry) as u32;
+        m.hi = a64_label(b).cast_const().offset_from(entry) as u32;
+        m.idx = idx;
+    }
+    G_N_FPBMAP.store(n + 1, Relaxed);
 }

@@ -400,7 +400,7 @@ pub unsafe fn jit_fault_recover_flags(vm: *const Vm, host_pc: *const c_void, cpu
             return;
         }
         let recipe = *(*b).fault_flags.add(fi as usize);
-        let kind = i64::from(recipe.kind);
+        let kind = recipe.kind;
         if kind == JFF_NONE || i32::from(recipe.producer) >= (*b).n_insns {
             return;
         }

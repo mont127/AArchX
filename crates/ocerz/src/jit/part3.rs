@@ -9096,7 +9096,7 @@ unsafe fn emit_s_fp(b: *mut A64Buf, op: FpOp, dbl: i32, vd: i32, va: i32, vb: i3
 /// # Safety
 ///
 /// `b` a valid emission buffer.
-unsafe fn emit_s_mov(b: *mut A64Buf, dbl: i32, vd: i32, vn: i32) {
+pub(super) unsafe fn emit_s_mov(b: *mut A64Buf, dbl: i32, vd: i32, vn: i32) {
     // SAFETY: per the contract.
     unsafe {
         if dbl != 0 {

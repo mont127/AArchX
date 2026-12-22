@@ -99,34 +99,34 @@ pub(super) fn jit_key_mode32(key: u64) -> i32 {
 }
 
 /// C `JFF_NONE` (src/jit.c).
-pub(super) const JFF_NONE: i64 = 0;
+pub(super) const JFF_NONE: u8 = 0;
 
 /// C `JFF_LOGIC_RESULT` (src/jit.c).
-pub(super) const JFF_LOGIC_RESULT: i64 = 1;
+pub(super) const JFF_LOGIC_RESULT: u8 = 1;
 
 /// C `JFF_ADD_RESULT_SRC` (src/jit.c).
-pub(super) const JFF_ADD_RESULT_SRC: i64 = 2;
+pub(super) const JFF_ADD_RESULT_SRC: u8 = 2;
 
 /// C `JFF_ADD_INC_RESULT_SRC` (src/jit.c).
-pub(super) const JFF_ADD_INC_RESULT_SRC: i64 = 3;
+pub(super) const JFF_ADD_INC_RESULT_SRC: u8 = 3;
 
 /// C `JFF_SUB_RESULT_SRC` (src/jit.c).
-pub(super) const JFF_SUB_RESULT_SRC: i64 = 4;
+pub(super) const JFF_SUB_RESULT_SRC: u8 = 4;
 
 /// C `JFF_CMP_OPS` (src/jit.c).
-pub(super) const JFF_CMP_OPS: i64 = 5;
+pub(super) const JFF_CMP_OPS: u8 = 5;
 
 /// C `JFF_TEST_OPS` (src/jit.c).
-pub(super) const JFF_TEST_OPS: i64 = 6;
+pub(super) const JFF_TEST_OPS: u8 = 6;
 
 /// C `JFF_NEG_RESULT` (src/jit.c).
-pub(super) const JFF_NEG_RESULT: i64 = 7;
+pub(super) const JFF_NEG_RESULT: u8 = 7;
 
 /// C `JFF_INC_CF0` (src/jit.c).
-pub(super) const JFF_INC_CF0: i64 = 8;
+pub(super) const JFF_INC_CF0: u8 = 8;
 
 /// C `JFF_DEC_CF0` (src/jit.c).
-pub(super) const JFF_DEC_CF0: i64 = 9;
+pub(super) const JFF_DEC_CF0: u8 = 9;
 
 /// C `JitFaultFlagRecipe` (jit.c:939).
 #[repr(C)]

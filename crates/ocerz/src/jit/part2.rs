@@ -4371,13 +4371,13 @@ pub(super) unsafe fn nzcv_regen_recipes(
         let gap_load = |m: i32| nzcv_gap_load(insns.add(m as usize)) != 0;
         for m in k + 1..ci {
             let rc = &*recipes.add(m as usize);
-            if gap_load(m) && i64::from(rc.kind) != JFF_NONE && (rc.kind != kind || rc.producer != k as u8) {
+            if gap_load(m) && rc.kind != JFF_NONE && (rc.kind != kind || rc.producer != k as u8) {
                 return 0;
             }
         }
         for m in k + 1..ci {
             let rc = &mut *recipes.add(m as usize);
-            if gap_load(m) && i64::from(rc.kind) == JFF_NONE {
+            if gap_load(m) && rc.kind == JFF_NONE {
                 rc.kind = kind;
                 rc.producer = k as u8;
                 *n_recipes += 1;
@@ -7234,8 +7234,8 @@ pub(super) static G_FPB_FAST: AtomicI32 = AtomicI32::new(0);
 pub(super) static G_FPB_DISABLED: AtomicI32 = AtomicI32::new(-1);
 
 /// C `static struct JitOslowMap[256] g_fpbmap` (src/jit.c:10530).
-pub(super) static G_FPBMAP: crate::util::RacyCell<[/* struct JitOslowMap */ [u8; 0]; 256]> =
-    // SAFETY: all-zero bytes are a valid `[/* struct JitOslowMap */ [u8; 0]; 256]`, as for the C static.
+pub(super) static G_FPBMAP: crate::util::RacyCell<[JitOslowMap; 256]> =
+    // SAFETY: all-zero bytes are a valid `[JitOslowMap; 256]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `static int g_n_fpbmap` (src/jit.c:10531).

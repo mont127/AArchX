@@ -6385,7 +6385,7 @@ unsafe fn emit_key_hash(b: *mut A64Buf) {
 /// # Safety
 ///
 /// `b` a valid emission buffer holding `to`.
-unsafe fn emit_b_to(b: *mut A64Buf, to: *const u32) {
+pub(super) unsafe fn emit_b_to(b: *mut A64Buf, to: *const u32) {
     // SAFETY: per the contract.
     unsafe {
         let here = a64_label(b);
