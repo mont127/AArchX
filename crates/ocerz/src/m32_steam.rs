@@ -210,7 +210,7 @@ static G_HANDLE: AtomicU32 = AtomicU32::new(0);
 
 // TODO(port): initializer at src/m32_steam.c:58
 /// C `static int g_log` (src/m32_steam.c:58).
-static G_LOG: AtomicI32 = AtomicI32::new(0);
+static G_LOG: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `steam_log` (src/m32_steam.c:60).
 fn steam_log() -> i32 {

@@ -3190,9 +3190,7 @@ static G_OB_EH_READY: crate::util::RacyCell<AtomicI32> =
 
 // TODO(port): initializer at src/objcbridge.c:3161
 /// C `static _Atomic(unsigned int) g_ob_eh_missed_at` (src/objcbridge.c:3161).
-static G_OB_EH_MISSED_AT: crate::util::RacyCell<AtomicU32> =
-    // SAFETY: all-zero bytes are a valid `AtomicU32`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+static G_OB_EH_MISSED_AT: crate::util::RacyCell<AtomicU32> = crate::util::RacyCell::new(AtomicU32::new(u32::MAX));
 
 /// C `static pthread_mutex_t g_ob_eh_lock` (src/objcbridge.c:3162).
 static G_OB_EH_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =

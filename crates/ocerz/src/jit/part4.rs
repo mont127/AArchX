@@ -831,7 +831,7 @@ pub(super) unsafe fn emit_ind_wide_slot(b: *mut A64Buf, rd: i32, target: i32, ca
 
 // TODO(port): initializer at src/jit.c:20400
 /// C `static int g_ind_treg` (src/jit.c:20400).
-pub(super) static G_IND_TREG: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_IND_TREG: AtomicI32 = AtomicI32::new(JT1);
 
 /// C `static uint64_t g_dbg_ind_src` (src/jit.c:20403).
 pub(super) static G_DBG_IND_SRC: AtomicU64 = AtomicU64::new(0);

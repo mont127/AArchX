@@ -390,7 +390,7 @@ pub(super) const FPB_UNDO_MAX: u64 = 8u64;
 
 // TODO(port): initializer at src/jit.c:6406
 /// C `static int g_l0_nlanes` (src/jit.c:6406).
-pub(super) static G_L0_NLANES: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_L0_NLANES: AtomicI32 = AtomicI32::new(L0_NLANES as i32);
 
 /// C `static int g_zero_vreg` (src/jit.c:6407).
 pub(super) static G_ZERO_VREG: AtomicI32 = AtomicI32::new(-1);
@@ -1594,7 +1594,7 @@ pub(super) unsafe fn emit_xmm_st_lo(b: *mut A64Buf, size: i32, vs: i32, xr: u32)
 
 // TODO(port): initializer at src/jit.c:10021
 /// C `static int g_sse_mem_ra` (src/jit.c:10021).
-pub(super) static G_SSE_MEM_RA: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_SSE_MEM_RA: AtomicI32 = AtomicI32::new(JTA);
 
 /// C `static uint32_t g_sse_mem_disp` (src/jit.c:10022).
 pub(super) static G_SSE_MEM_DISP: AtomicU32 = AtomicU32::new(0);

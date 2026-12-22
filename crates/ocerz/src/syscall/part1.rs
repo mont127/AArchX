@@ -4548,7 +4548,7 @@ impl Default for OcerzOolSave {
 }
 
 /// C `static int g_sendxlate_off` (src/syscall.c:3198).
-pub(super) static G_SENDXLATE_OFF: AtomicI32 = AtomicI32::new(0);
+pub(super) static G_SENDXLATE_OFF: AtomicI32 = AtomicI32::new(-1);
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/syscall.c:3200:17)` (syscall.c:3200).
 #[repr(C)]

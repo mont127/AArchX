@@ -1139,7 +1139,7 @@ fn fault_signal(sig: u32) -> i32 {
 
 // TODO(port): initializer at src/m32_libsystem.c:915
 /// C `static int g_faults_off` (src/m32_libsystem.c:915).
-static G_FAULTS_OFF: AtomicI32 = AtomicI32::new(0);
+static G_FAULTS_OFF: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `async_signal` (src/m32_libsystem.c:917).
 fn async_signal(sig: u32) -> i32 {

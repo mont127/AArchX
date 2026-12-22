@@ -64,7 +64,7 @@ static G_EXPORTS: crate::util::RacyCell<[*mut M32Export; 65520]> =
 
 // TODO(port): initializer at src/m32_bridge.c:109
 /// C `static uint32_t g_next` (src/m32_bridge.c:109).
-static G_NEXT: AtomicU32 = AtomicU32::new(0);
+static G_NEXT: AtomicU32 = AtomicU32::new(crate::m32::M32_ID_FIRST as u32);
 
 /// C `static pthread_mutex_t g_lock` (src/m32_bridge.c:110).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
