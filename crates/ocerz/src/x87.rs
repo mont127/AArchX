@@ -872,13 +872,13 @@ unsafe fn binop(cpu: *mut Cpu, kind: i32, a: f64, b: f64) -> f64 {
     // SAFETY: `cpu` is a valid CPU, as the caller guarantees.
     unsafe {
         let e = env_enter(cpu);
-        let va = vol(a);
-        let vb = vol(b);
+        // Each arm reads its own operands: LLVM treats float arithmetic as free of side effects and would otherwise
+        // compute every arm and select one, leaving the others' exceptions in FPSR.
         let r = match kind {
-            X87_ADD => va + vb,
-            X87_SUB => va - vb,
-            X87_MUL => va * vb,
-            _ => va / vb,
+            X87_ADD => vol(a) + vol(b),
+            X87_SUB => vol(a) - vol(b),
+            X87_MUL => vol(a) * vol(b),
+            _ => vol(a) / vol(b),
         };
         let r = vol(r);
         let out = pc_round(cpu, r);

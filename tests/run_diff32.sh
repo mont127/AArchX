@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_diff32.sh [tree] [extra args for tests/diff32]
+# run_diff32.sh [tree] [extra args for diff32]
 #
 # The 32-bit differential gate: the i386 counterpart of run_diff_test.sh.
 #
@@ -9,7 +9,7 @@
 # instead and runs each one under the interpreter and under the JIT from the
 # same architectural state, comparing all 16 GPR slots at 64 bits wide, EFLAGS,
 # EIP, the mode, the segment selectors, the FP/SSE file and every byte of guest
-# memory the sequence is allowed to touch. See tests/diff32.c for the rules
+# memory the sequence is allowed to touch. See crates/ocerz-devtools/src/bin/diff32.rs for the rules
 # that keep a generated sequence from faulting.
 #
 #   tests/run_diff32.sh                       # the default gate: hand + 20000 random
@@ -38,12 +38,8 @@ W="${TMPDIR:-/tmp}/diff32.$$"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 
-(cd "$TREE" && make -s ocerz)
-
-OBJS=$(ls "$TREE"/src/*.o | grep -v -e '/main\.o$' -e '/fex\.o$')   # fex.o needs FEXCore's libraries (make FEX=)
-
-clang -arch arm64 -std=c11 -O2 -g -Wall -Wextra -Wno-unused-parameter \
-      -I"$TREE/include" -o "$W/diff32" "$HERE/diff32.c" $OBJS -lcompression -lobjc
+cargo build --quiet --release --manifest-path "$TREE/Cargo.toml" -p ocerz-devtools --bin diff32
+cp "$TREE/target/release/diff32" "$W/diff32"
 
 case " $* " in
     *" --selftest "*|*" --list "*|*" --help "*) ;;
