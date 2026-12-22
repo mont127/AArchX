@@ -5369,7 +5369,22 @@ pub unsafe fn bridge_host_symbol(install_name: *const c_char, host_sym: *const c
             }
         }
         let h = bridge_host_library(install_name);
-        if h.is_null() { h } else { libc::dlsym(h, host_sym) }
+        let found = if h.is_null() { h } else { libc::dlsym(h, host_sym) };
+        if found.is_null() && !h.is_null() {
+            br_own_symbol(cstr_bytes(host_sym))
+        } else {
+            found
+        }
+    }
+}
+
+/// The host functions the databases name that ocerz provides itself (complexdiv.rs).  C found them with dlsym, which
+/// searches the executable; a Rust executable exports none of its symbols.
+fn br_own_symbol(name: &[u8]) -> *mut c_void {
+    match name {
+        b"__divdc3" => crate::complexdiv::__divdc3 as *mut c_void,
+        b"__divsc3" => crate::complexdiv::__divsc3 as *mut c_void,
+        _ => core::ptr::null_mut(),
     }
 }
 
