@@ -855,40 +855,314 @@ pub(super) fn l0_share(dst: u32, src: u32) {
     }
 }
 
-/// Port of C `vex_cmps_blendv_pair` (src/jit.c:11726).
+/// Port of C `vex_cmps_blendv_pair` (src/jit.c:11726): a VEX cmpss/cmpsd whose mask only the following blendv
+/// reads, both on pinned registers, translated together through the lane cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `c` and `v` valid.
 pub(super) unsafe fn vex_cmps_blendv_pair(c: *const X86Insn, v: *const X86Insn) -> i32 {
-    todo!("port vex_cmps_blendv_pair")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let (c, v) = unsafe { (&*c, &*v) };
+    let (cv, vv) = (u64::from(c.vex), u64::from(v.vex));
+    if cv == 0 || vv == 0 || (cv | vv) & VEX_L != 0 || c.mode32 != 0 || v.mode32 != 0 {
+        return 0;
+    }
+    if !matches!(
+        (u32::from(c.op), u32::from(v.op)),
+        (OP_CMPSDX, OP_BLENDVPD) | (OP_CMPSS, OP_BLENDVPS)
+    ) {
+        return 0;
+    }
+    let xmm = |o: &X86Operand| u32::from(o.kind) == OPK_XMM;
+    if cv & VEX_NDS == 0
+        || c.nops != 3
+        || !xmm(&c.ops[0])
+        || !xmm(&c.ops[1])
+        || u32::from(c.ops[2].kind) != OPK_IMM
+        || c.ops[2].imm & 0x1f >= 8
+    {
+        return 0;
+    }
+    if vv & VEX_NDS == 0 || vv & VEX_IS4 == 0 || v.nops != 3 || !xmm(&v.ops[0]) || !xmm(&v.ops[1]) || !xmm(&v.ops[2]) {
+        return 0;
+    }
+    if u32::from(c.seg) != crate::cpu::SEG_NONE || u32::from(v.seg) != crate::cpu::SEG_NONE {
+        return 0;
+    }
+    let m = u32::from(c.ops[0].reg);
+    let s1 = u32::from(v.vvvv & 15);
+    let s2 = u32::from(v.ops[1].reg);
+    if u32::from(v.ops[2].reg) != m || s1 == m || s2 == m {
+        return 0;
+    }
+    let regs = [
+        m,
+        u32::from(c.vvvv & 15),
+        u32::from(c.ops[1].reg),
+        u32::from(v.ops[0].reg),
+        s1,
+        s2,
+    ];
+    if regs.iter().any(|&r| xmm_is_pinned(r) == 0) {
+        return 0;
+    }
+    l0_enabled()
 }
 
-/// Port of C `l0_fixed_setup` (src/jit.c:11742).
+/// Port of C `l0_fixed_setup` (src/jit.c:11742): a self loop's most used scalar registers given fixed lanes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insns` the block's `n` instructions; under the JIT lock.
 pub(super) unsafe fn l0_fixed_setup(b: *mut A64Buf, insns: *const X86Insn, n: i32) -> i32 {
-    todo!("port l0_fixed_setup")
+    use crate::decode::*;
+    let mut cnt = [0i32; 16];
+    let mut firstdbl = [-1i8; 16];
+    // 1 first read or computed with, 2 first overwritten
+    let mut wfirst = [0u8; 16];
+    // SAFETY: per the contract.
+    let ins = unsafe { core::slice::from_raw_parts(insns, n.max(0) as usize) };
+    let mut i = 0;
+    while i < ins.len() {
+        let x = &ins[i];
+        let k = fp_class(x);
+        let (c, mut dbl) = (k.c, k.dbl);
+        let op = u32::from(x.op);
+        let is_xmm = |o: &X86Operand| u32::from(o.kind) == OPK_XMM;
+        if x.nops >= 1 && is_xmm(&x.ops[0]) {
+            let dr = usize::from(x.ops[0].reg & 15);
+            if wfirst[dr] == 0 {
+                let selfzero = x.vex == 0
+                    && (op == OP_XORPS || op == OP_PXOR)
+                    && x.nops >= 2
+                    && is_xmm(&x.ops[1])
+                    && x.ops[1].reg == x.ops[0].reg;
+                wfirst[dr] = if c == 2 || selfzero { 2 } else { 1 };
+            }
+        }
+        if x.nops >= 2 && is_xmm(&x.ops[1]) && wfirst[usize::from(x.ops[1].reg & 15)] == 0 {
+            wfirst[usize::from(x.ops[1].reg & 15)] = 1;
+        }
+        let mut use_ = (c == 1 || c == 3) && k.packed == 0;
+        if !use_ && x.vex == 0 && (op == OP_CVTSI2SD || op == OP_CVTSI2SS) {
+            use_ = true;
+            dbl = i32::from(op == OP_CVTSI2SD);
+        }
+        let mut count = |r: u32, dbl: i32| {
+            let r = (r & 15) as usize;
+            cnt[r] += 1;
+            if firstdbl[r] < 0 {
+                firstdbl[r] = dbl as i8;
+            }
+        };
+        // SAFETY: two instructions of the block.
+        if !use_ && i + 1 < ins.len() && unsafe { vex_cmps_blendv_pair(x, &ins[i + 1]) } != 0 {
+            let pd = i32::from(op == OP_CMPSDX);
+            let v = &ins[i + 1];
+            for r in [
+                u32::from(x.vvvv & 15),
+                u32::from(x.ops[1].reg),
+                u32::from(v.ops[0].reg),
+                u32::from(v.vvvv & 15),
+                u32::from(v.ops[1].reg),
+            ] {
+                count(r, pd);
+            }
+            i += 1;
+            continue;
+        }
+        if use_ {
+            for o in x.ops.iter().take(usize::from(x.nops).min(2)) {
+                if is_xmm(o) && xmm_is_pinned(u32::from(o.reg)) != 0 {
+                    count(u32::from(o.reg), dbl);
+                }
+            }
+            let vr = u32::from(x.vvvv & 15);
+            if u64::from(x.vex) & VEX_NDS != 0 && xmm_is_pinned(vr) != 0 {
+                count(vr, dbl);
+            }
+        }
+        i += 1;
+    }
+    let mut key = [0i32; 16];
+    for r in 0..16 {
+        if cnt[r] >= 2 {
+            key[r] = cnt[r] + if wfirst[r] == 2 { 0 } else { 1000 };
+        }
+    }
+    let mut lanes = 0;
+    for _ in 0..G_L0_NLANES.load(Relaxed) {
+        let (taken, _) = l0_fixed();
+        let mut best: Option<usize> = None;
+        for r in 0..16 {
+            if taken[r] < 0 && key[r] > 0 && best.is_none_or(|b| key[r] > key[b]) {
+                best = Some(r);
+            }
+        }
+        let Some(best) = best else { break };
+        // SAFETY: the translator's tables, under the JIT lock.
+        unsafe {
+            (*G_L0_FIXED_LANE.get())[best] = 4 + lanes;
+            (*G_L0_FIXED_DBL.get())[best] = u8::from(firstdbl[best] > 0);
+        }
+        lanes += 1;
+    }
+    if lanes == 0 {
+        return 0;
+    }
+    G_L0_FIXED_DIRTY.store(0, Relaxed);
+    for x in ins {
+        // SAFETY: a valid instruction.
+        if unsafe { insn_writes_xmm0(x) } != 0 {
+            G_L0_FIXED_DIRTY.fetch_or(1 << (x.ops[0].reg & 15), Relaxed);
+        }
+    }
+    let (fixed, _) = l0_fixed();
+    for r in 0..16u32 {
+        if fixed[r as usize] >= 0 {
+            // SAFETY: per the contract.
+            unsafe { a64_v_mov(b, i32::from(fixed[r as usize]), xmm_vreg(r)) };
+        }
+    }
+    G_L0_FIXED.store(1, Relaxed);
+    l0_fixed_map();
+    1
 }
 
-/// Port of C `yc_setup` (src/jit.c:11813).
+/// Port of C `yc_setup` (src/jit.c:11813): the ymm high halves a block uses most kept in free lanes
+/// (OCERZ_NO_YMMH_CACHE=1 none).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`l0_fixed_setup`].
 pub(super) unsafe fn yc_setup(b: *mut A64Buf, insns: *const X86Insn, n: i32) -> i32 {
-    todo!("port yc_setup")
+    use crate::decode::{OPK_XMM, VEX_L, VEX_NDS};
+    if cached!(bool, getenv(c"OCERZ_NO_YMMH_CACHE").is_some()) {
+        return 0;
+    }
+    let mut cnt = [0i32; 16];
+    // SAFETY: per the contract.
+    let ins = unsafe { core::slice::from_raw_parts(insns, n.max(0) as usize) };
+    for x in ins {
+        if u64::from(x.vex) & VEX_L == 0 || x.mode32 != 0 {
+            continue;
+        }
+        for o in x.ops.iter().take(usize::from(x.nops)) {
+            if u32::from(o.kind) == OPK_XMM && o.reg < 16 {
+                cnt[usize::from(o.reg)] += 1;
+            }
+        }
+        if u64::from(x.vex) & VEX_NDS != 0 {
+            cnt[usize::from(x.vvvv & 15)] += 1;
+        }
+    }
+    let mut used = G_LANE_USED.load(Relaxed);
+    let (fixed, _) = l0_fixed();
+    for lane in fixed {
+        if lane >= 0 {
+            used |= 1 << (lane - 4);
+        }
+    }
+    let mut got = 0;
+    loop {
+        let yc = yc_map();
+        let mut best: Option<usize> = None;
+        for r in 0..16 {
+            if yc[r] < 0 && cnt[r] > 0 && best.is_none_or(|b| cnt[r] > cnt[b]) {
+                best = Some(r);
+            }
+        }
+        let Some(best) = best else { break };
+        let Some(lane) = (0..G_L0_NLANES.load(Relaxed)).rev().find(|&k| used & (1 << k) == 0) else {
+            break;
+        };
+        used |= 1 << lane;
+        G_LANE_USED.fetch_or(1 << lane, Relaxed);
+        // SAFETY: the translator's table, under the JIT lock.
+        unsafe { (*G_YC.get())[best] = (4 + lane) as i8 };
+        got += 1;
+    }
+    if got == 0 {
+        return 0;
+    }
+    let yc = yc_map();
+    for r in 0..16u32 {
+        if yc[r as usize] >= 0 {
+            // SAFETY: per the contract.
+            unsafe { a64_ldr_v(b, 16, i32::from(yc[r as usize]), 20, YMMH_OFF + r * 16) };
+            G_YC_DIRTY.fetch_or(1 << r, Relaxed);
+        }
+    }
+    G_L0_FIXED.store(1, Relaxed);
+    1
 }
 
-/// Port of C `l0_fixed_restore` (src/jit.c:11851).
+/// Port of C `l0_fixed_restore` (src/jit.c:11851): the lanes put back as a loop's head expects them.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn l0_fixed_restore(b: *mut A64Buf) {
-    todo!("port l0_fixed_restore")
+    let (fixed, fixed_dbl) = l0_fixed();
+    let mut pend = 0u16;
+    let (l0, l0_dbl) = l0_snapshot();
+    for r in 0..16 {
+        let t = fixed[r];
+        let differs = if t >= 0 {
+            !(l0[r] == t && l0_dbl[r] == fixed_dbl[r])
+        } else {
+            l0[r] >= 0
+        };
+        if differs {
+            pend |= 1 << r;
+        }
+    }
+    let pending = |pend: u16, r: usize| pend & (1 << r) != 0;
+    while pend != 0 {
+        let (l0, l0_dbl) = l0_snapshot();
+        // Moving c into its fixed lane writes that lane, so c waits while another pending register still lives
+        // there: movaps xmm3, xmm2 leaves xmm3 in xmm2's lane, and when xmm2 is then zeroed and a back edge
+        // restores it, writing xmm2's lane first fed xmm3 the zero.
+        let ready = (0..16).find(|&c| {
+            let t = fixed[c];
+            pending(pend, c) && !(t >= 0 && (0..16).any(|o| o != c && pending(pend, o) && l0[o] == t))
+        });
+        // SAFETY: per the contract.
+        unsafe {
+            let Some(r) = ready else {
+                for c in 0..16 {
+                    if pending(pend, c) {
+                        l0_flush_reg(b, c as u32);
+                    }
+                }
+                for c in 0..16 {
+                    if pending(pend, c) && fixed[c] >= 0 {
+                        a64_v_mov(b, i32::from(fixed[c]), xmm_vreg(c as u32));
+                    }
+                }
+                break;
+            };
+            let (t, u) = (i32::from(fixed[r]), i32::from(l0[r]));
+            let ru = r as u32;
+            if t < 0 {
+                l0_flush_reg(b, ru);
+                l0_inval(ru);
+            } else if u >= 0 && l0_dbl[r] == fixed_dbl[r] {
+                if fixed_dbl[r] != 0 {
+                    a64_fmov_d_d(b, t, u);
+                } else {
+                    a64_fmov_s_s(b, t, u);
+                }
+            } else {
+                l0_flush_reg(b, ru);
+                a64_v_mov(b, t, xmm_vreg(ru));
+            }
+            pend &= !(1 << r);
+        }
+    }
+    l0_fixed_map();
 }
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:11910:8)` (jit.c:11910).
@@ -920,67 +1194,210 @@ pub(super) static G_STOP_FLUSH: crate::util::RacyCell<GStopFlushT> =
     // SAFETY: all-zero bytes are a valid `GStopFlushT`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `stop_flush_note` (src/jit.c:11911).
+/// Port of C `stop_flush_note` (src/jit.c:11911): the batch exit state at a self loop's back edge, saved for its
+/// stop target.
+///
+/// A self-loop's back edge is also its stop patch: retiring the block, or a stop request, turns the branch to the
+/// loop head into one to the stop target, which stores the head's rip and leaves.  The back edge keeps the fixed
+/// lanes and the cached ymm halves live, and the fall-through flushes them and runs the FP batch's NaN check before
+/// leaving; the stop target is reached from the back edge, past both, so it does the same itself.
 pub(super) fn stop_flush_note() {
-    todo!("port stop_flush_note")
+    // SAFETY: the translator's record, under the JIT lock.
+    unsafe {
+        *G_STOP_FLUSH.get() = GStopFlushT {
+            fpb_mask: G_FPB_EXIT_MASK.load(Relaxed),
+            fpb_batch: G_FPB_EXIT_BATCH.load(Relaxed),
+            fpb_end: G_FPB_EXIT_END.load(Relaxed),
+            valid: 1,
+        };
+    }
 }
 
-/// Port of C `stop_flush_emit` (src/jit.c:11918).
+/// Port of C `stop_flush_emit` (src/jit.c:11918): at a self loop's stop target, what its fall-through would have
+/// flushed and checked.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn stop_flush_emit(b: *mut A64Buf) {
-    todo!("port stop_flush_emit")
+    // SAFETY: the translator's record, under the JIT lock.
+    let note = unsafe { &mut *G_STOP_FLUSH.get() };
+    if note.valid == 0 {
+        return;
+    }
+    note.valid = 0;
+    let note = *note;
+    // SAFETY: per the contract.
+    unsafe {
+        if G_L0_FIXED.load(Relaxed) != 0 {
+            l0_fixed_map();
+            l0_flush_all(b);
+        }
+        yc_flush_from(b, 0xffff);
+        if note.fpb_mask != 0 {
+            let mask = G_FPB_EXIT_MASK.swap(note.fpb_mask, Relaxed);
+            let batch = G_FPB_EXIT_BATCH.swap(note.fpb_batch, Relaxed);
+            let end = G_FPB_EXIT_END.swap(note.fpb_end, Relaxed);
+            fpb_emit_exit_check(b);
+            G_FPB_EXIT_MASK.store(mask, Relaxed);
+            G_FPB_EXIT_BATCH.store(batch, Relaxed);
+            G_FPB_EXIT_END.store(end, Relaxed);
+        }
+    }
 }
 
 /// Port of C `l0_fixed_backedge` (src/jit.c:11940).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`l0_fixed_restore`].
 pub(super) unsafe fn l0_fixed_backedge(b: *mut A64Buf) {
-    todo!("port l0_fixed_backedge")
+    if G_L0_FIXED.load(Relaxed) != 0 {
+        // SAFETY: per the contract.
+        unsafe { l0_fixed_restore(b) };
+    }
 }
 
 /// Port of C `l0_fixed_fallthrough` (src/jit.c:11945).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`l0_fixed_restore`].
 pub(super) unsafe fn l0_fixed_fallthrough(b: *mut A64Buf) {
-    todo!("port l0_fixed_fallthrough")
+    if G_L0_FIXED.load(Relaxed) != 0 {
+        // SAFETY: per the contract.
+        unsafe { l0_flush_all(b) };
+    }
 }
 
 /// C `static int g_cmps_mask_idx` (src/jit.c:11951).
 pub(super) static G_CMPS_MASK_IDX: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `cmps_blendv_fusable` (src/jit.c:11952).
+/// Port of C `cmps_blendv_fusable` (src/jit.c:11952): an SSE cmpss/cmpsd into xmm0 whose mask the following blendv
+/// consumes.
 pub(super) fn cmps_blendv_fusable(cmps_idx: i32) -> i32 {
-    todo!("port cmps_blendv_fusable")
+    use crate::decode::*;
+    let insns = G_CUR_INSNS.load(Relaxed);
+    if insns.is_null() || cmps_idx < 0 || cmps_idx + 1 >= G_CUR_INSNS_N.load(Relaxed) {
+        return 0;
+    }
+    // SAFETY: two instructions of the block being translated.
+    let (c, v) = unsafe { (&*insns.add(cmps_idx as usize), &*insns.add(cmps_idx as usize + 1)) };
+    if c.vex != 0 || v.vex != 0 {
+        return 0;
+    }
+    if u32::from(c.ops[0].kind) != OPK_XMM || c.ops[0].reg != 0 || c.nops < 3 {
+        return 0;
+    }
+    if !matches!(
+        (u32::from(c.op), u32::from(v.op)),
+        (OP_CMPSDX, OP_BLENDVPD) | (OP_CMPSS, OP_BLENDVPS)
+    ) {
+        return 0;
+    }
+    if v.nops < 2
+        || u32::from(v.ops[0].kind) != OPK_XMM
+        || v.ops[0].reg == 0
+        || xmm_is_pinned(u32::from(v.ops[0].reg)) == 0
+        || xmm_is_pinned(0) == 0
+    {
+        return 0;
+    }
+    if u32::from(v.ops[1].kind) == OPK_XMM && v.ops[1].reg == 0 {
+        return 0;
+    }
+    i32::from(u32::from(v.seg) == crate::cpu::SEG_NONE && l0_enabled() != 0)
 }
 
-/// Port of C `vex_lane_aware` (src/jit.c:11967).
+/// Port of C `vex_lane_aware` (src/jit.c:11967): a VEX instruction whose translation works with the lane cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn vex_lane_aware(insn: *const X86Insn) -> i32 {
-    todo!("port vex_lane_aware")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*insn };
+    if x.vex == 0 || u64::from(x.vex) & VEX_L != 0 || x.mode32 != 0 {
+        return 0;
+    }
+    let op = u32::from(x.op);
+    let insns = G_CUR_INSNS.load(Relaxed).cast_const();
+    let n = G_CUR_INSNS_N.load(Relaxed).max(0) as usize;
+    if !insns.is_null() {
+        let end = insns.wrapping_add(n);
+        if insn >= insns && insn < end {
+            let next = insn.wrapping_add(1);
+            // SAFETY: neighbours within the block.
+            unsafe {
+                if (op == OP_CMPSS || op == OP_CMPSDX) && next < end {
+                    return vex_cmps_blendv_pair(insn, next);
+                }
+                if (op == OP_BLENDVPD || op == OP_BLENDVPS) && insn > insns {
+                    return vex_cmps_blendv_pair(insn.sub(1), insn);
+                }
+            }
+        }
+    }
+    if (OP_VFMA_FIRST..=OP_VFMA_LAST).contains(&op) {
+        let kind = ((op - OP_VFMA_FIRST) >> 1) % 10;
+        return i32::from(kind >= 2 && kind & 1 != 0);
+    }
+    i32::from(l0_scalar_op(op))
 }
 
-/// Port of C `l0_pre_insn` (src/jit.c:11994).
+/// Port of C `l0_pre_insn` (src/jit.c:11994): before an instruction the lane cache does not handle, the registers
+/// it reads written back and the ones it writes forgotten.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction about to be translated; under the JIT lock.
 pub(super) unsafe fn l0_pre_insn(b: *mut A64Buf, insn: *const X86Insn) {
-    todo!("port l0_pre_insn")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*insn };
+    let op = u32::from(x.op);
+    // SAFETY: as above.
+    if unsafe { vex_lane_aware(insn) } != 0 || !(x.vex != 0 || l0_aware_op(op) == 0) {
+        return;
+    }
+    let (use_, _) = fp_usedef(x);
+    let blendv = matches!(op, OP_BLENDVPD | OP_BLENDVPS | OP_PBLENDVB);
+    // SAFETY: per the contract.
+    unsafe {
+        for o in x.ops.iter().take(usize::from(x.nops)) {
+            if u32::from(o.kind) == OPK_XMM && o.reg < 16 && use_ & (1 << o.reg) != 0 {
+                l0_flush_reg(b, u32::from(o.reg));
+            }
+        }
+        if u64::from(x.vex) & VEX_NDS != 0 {
+            l0_flush_reg(b, u32::from(x.vvvv & 15));
+        }
+        if blendv {
+            l0_flush_reg(b, 0);
+        }
+        for (k, o) in x.ops.iter().enumerate().take(usize::from(x.nops)) {
+            if u32::from(o.kind) == OPK_XMM && (k == 0 || blendv) {
+                l0_inval(u32::from(o.reg));
+            }
+        }
+        if op == OP_FXRSTOR || op == OP_SYSCALL {
+            l0_flush_all(b);
+            l0_reset();
+        }
+    }
 }
 
-/// Port of C `l0_aware_op` (src/jit.c:12013).
+/// Port of C `l0_aware_op` (src/jit.c:12013): the non-VEX ops the lane cache handles.
 pub(super) fn l0_aware_op(op: u32) -> i32 {
-    todo!("port l0_aware_op")
+    use crate::decode::*;
+    i32::from(
+        l0_scalar_op(op)
+            || matches!(
+                op,
+                OP_BLENDVPD | OP_BLENDVPS | OP_CMPSS | OP_CMPSDX | OP_MOVAPS | OP_MOVUPS | OP_MOVDQA | OP_MOVDQU
+            ),
+    )
 }
 
 /// Port of C `emit_sse_fp_extra` (src/jit.c:12039).
@@ -3074,4 +3491,41 @@ unsafe fn l0_take_lane(b: *mut A64Buf, t: i32, r: u32, dbl: i32) {
         (*G_L0.get())[r as usize] = t as i8;
         (*G_L0_DBL.get())[r as usize] = dbl as u8;
     }
+}
+
+/// The fixed lanes of a loop: register to vector register, and the width each holds.
+fn l0_fixed() -> ([i8; 16], [u8; 16]) {
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe { (*G_L0_FIXED_LANE.get(), *G_L0_FIXED_DBL.get()) }
+}
+
+/// Whether an op is one the lane cache translates itself, VEX or not.
+fn l0_scalar_op(op: u32) -> bool {
+    use crate::decode::*;
+    matches!(
+        op,
+        OP_ADDSS
+            | OP_ADDSD
+            | OP_SUBSS
+            | OP_SUBSD
+            | OP_MULSS
+            | OP_MULSD
+            | OP_DIVSS
+            | OP_DIVSD
+            | OP_SQRTSS
+            | OP_SQRTSD
+            | OP_MINSS
+            | OP_MINSD
+            | OP_MAXSS
+            | OP_MAXSD
+            | OP_COMISS
+            | OP_COMISD
+            | OP_UCOMISS
+            | OP_UCOMISD
+            | OP_CVTTSS2SI
+            | OP_CVTTSD2SI
+            | OP_MOVSS
+            | OP_MOVSDX
+            | OP_MOVDDUP
+    )
 }

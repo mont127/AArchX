@@ -9699,16 +9699,16 @@ unsafe fn push_nanool(
 
 /// What [`fpb_class`] answers about an instruction: its class and the facts that come with it.
 #[derive(Clone, Copy, Default)]
-struct FpClass {
-    c: i32,
-    packed: i32,
-    dbl: i32,
-    from_mem: i32,
-    sq: i32,
+pub(super) struct FpClass {
+    pub(super) c: i32,
+    pub(super) packed: i32,
+    pub(super) dbl: i32,
+    pub(super) from_mem: i32,
+    pub(super) sq: i32,
 }
 
 /// [`fpb_class`] on references.
-fn fp_class(x: &X86Insn) -> FpClass {
+pub(super) fn fp_class(x: &X86Insn) -> FpClass {
     use crate::decode::*;
     let mut r = FpClass::default();
     if u32::from(x.seg) != crate::cpu::SEG_NONE || x.nops < 2 {
@@ -9949,7 +9949,7 @@ fn fp_kind2(x: &X86Insn) -> FpKind2 {
 }
 
 /// [`fpb2_usedef`] on references: (use, kill).
-fn fp_usedef(x: &X86Insn) -> (u16, u16) {
+pub(super) fn fp_usedef(x: &X86Insn) -> (u16, u16) {
     use crate::decode::*;
     let mut u = 0u16;
     let mut k = 0u16;
