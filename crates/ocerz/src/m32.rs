@@ -238,6 +238,51 @@ pub const fn m32_trap_addr(id: u64) -> u32 {
     (crate::dyldapi::DYLDAPI_LO + id) as u32
 }
 
+/// Returns `v` from an i386 call.
+///
+/// # Safety
+///
+/// As [`m32_ret`].
+pub unsafe fn m32_ok(cpu: *mut Cpu, v: u32) -> i32 {
+    // SAFETY: per the contract.
+    unsafe { m32_ret(cpu, v, 0, 0) };
+    crate::interp::STEP_OK as i32
+}
+
+/// The bytes of the guest string at `g`, empty for a null pointer.
+///
+/// # Safety
+///
+/// `g` 0 or a guest C string that outlives the borrow.
+pub unsafe fn m32_str<'a>(g: u32) -> &'a [u8] {
+    // SAFETY: per the contract.
+    if g == 0 {
+        &[]
+    } else {
+        unsafe { cstr_bytes(m32_h(g).cast()) }
+    }
+}
+
+/// A module's table of special exports: `"_name" => handler`.
+#[macro_export]
+macro_rules! m32_table {
+    ($($name:literal => $f:ident),* $(,)?) => {
+        &[$($crate::m32::M32SpecialEntry { name: $name.as_ptr(), fn_: Some($f) }),*]
+    };
+}
+
+/// Handlers of special exports: each answers a trap with the guest's arguments on its stack and returns a step code.
+#[macro_export]
+macro_rules! m32_handlers {
+    ($($(#[$m:meta])* fn $name:ident($vm:ident, $cpu:ident) $body:block)*) => {$(
+        $(#[$m])*
+        unsafe extern "C" fn $name($vm: *mut $crate::vm::Vm, $cpu: *mut $crate::cpu::Cpu) -> i32 {
+            // SAFETY: the trap's contract: `cpu` is at an i386 call's entry.
+            unsafe { $body }
+        }
+    )*};
+}
+
 /// The host address of a 32-bit guest address.
 pub fn m32_h(g: u32) -> *mut c_void {
     (GUEST_BASE.load(Relaxed) + u64::from(g)) as *mut c_void
