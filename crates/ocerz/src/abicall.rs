@@ -3,7 +3,7 @@
 
 core::arch::global_asm!(include_str!("asm/abicall.s"));
 
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     /// Calls `f` with `x[0..8]` in x0-x7, `v[0..8]` in q0-q7, `stackbytes` of `stack` on the stack and `x8` in
     /// x8, then stores x0-x7 and q0-q7 to `out_x` and `out_v`.
     pub fn ocerz_abi_call_native(
