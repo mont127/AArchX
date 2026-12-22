@@ -14,45 +14,178 @@ use core::sync::atomic::{
     AtomicUsize,
 };
 
-use crate::a64emit::A64Buf;
+use crate::a64emit::*;
 use crate::decode::X86Insn;
 use crate::decode::X86Operand;
 
-/// Port of C `fpb_v1` (src/jit.c:11288).
+/// Port of C `fpb_v1` (src/jit.c:11288): OCERZ_FPB_V1=1 uses the first batching scheme.
 pub(super) fn fpb_v1() -> i32 {
-    todo!("port fpb_v1")
+    cached!(i32, i32::from(getenv(c"OCERZ_FPB_V1").is_some()))
 }
 
-/// Port of C `fpb_scan` (src/jit.c:11294).
+/// Port of C `fpb_scan` (src/jit.c:11294): the block's floating-point batches, by the scheme in use.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` and `bat` hold `n` entries; under the JIT lock.
 pub(super) unsafe fn fpb_scan(insns: *const X86Insn, n: i32, bat: *mut i8) {
-    todo!("port fpb_scan")
+    // SAFETY: per the contract.
+    unsafe {
+        if fpb_v1() != 0 || G_XLAT_MODE32.load(Relaxed) != 0 {
+            G_FPB_EXIT_MASK.store(0, Relaxed);
+            G_FPB_EXIT_BATCH.store(-1, Relaxed);
+            for i in 0..n {
+                (*G_FPB_STCHK.get())[i as usize] = 0;
+                (*G_FPB_STLANE.get())[i as usize] = 0;
+                fpb_undo_clear(i);
+            }
+            G_FPB_V1_ACTIVE.store(1, Relaxed);
+            fpb_scan_v1(insns, n, bat);
+            G_FPB_V1_ACTIVE.store(0, Relaxed);
+            return;
+        }
+        fpb_scan_v2(insns, n, bat);
+    }
 }
 
-/// Port of C `unsafe_nocheckbr` (src/jit.c:11307).
+/// Port of C `unsafe_nocheckbr` (src/jit.c:11307): OCERZ_UNSAFE_NOCHECKBR=1 drops the batches' NaN branches.
 pub(super) fn unsafe_nocheckbr() -> i32 {
-    todo!("port unsafe_nocheckbr")
+    cached!(i32, i32::from(getenv(c"OCERZ_UNSAFE_NOCHECKBR").is_some()))
 }
 
-/// Port of C `fpb_replay_prelude` (src/jit.c:11314).
+/// Port of C `fpb_replay_prelude` (src/jit.c:11314): a batch's registers as they were before it, to replay it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `fb` valid, `l0` and `l0_dbl` 16 entries.
 pub(super) unsafe fn fpb_replay_prelude(b: *mut A64Buf, fb: *const FpBatch, l0: *const i8, l0_dbl: *const u8) {
-    todo!("port fpb_replay_prelude")
+    // SAFETY: per the contract.
+    unsafe {
+        let fb = &*fb;
+        for r in 0..16u32 {
+            if fb.ckpt_emit & (1 << r) != 0 {
+                a64_ldr_v(b, 16, xmm_vreg(r), 20, FPCKPT_OFF + r * 16);
+            }
+        }
+        for r in 0..16u32 {
+            let lane = *l0.add(r as usize);
+            if fb.dirty_open & !fb.written & !fb.ckpt_emit & (1 << r) != 0 && lane >= 0 {
+                emit_lane_back(b, *l0_dbl.add(r as usize), xmm_vreg(r), i32::from(lane));
+            }
+        }
+    }
 }
 
-/// Port of C `fpb_emit_check` (src/jit.c:11326).
+/// Port of C `fpb_emit_check` (src/jit.c:11326): the NaN check at the end of a batch: the maximum of its unchecked
+/// values compared with itself, branching to the replay when one is a NaN.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `fb` valid; under the JIT lock.
 pub(super) unsafe fn fpb_emit_check(b: *mut A64Buf, fb: *mut FpBatch) {
-    todo!("port fpb_emit_check")
+    // SAFETY: per the contract.
+    unsafe {
+        let fb = &mut *fb;
+        let (mut have_f, mut have_d) = (false, false);
+        fb.fcmp_vreg = -1;
+        G_FCMP_SELF_IDX.store(-1, Relaxed);
+        if fb.full | fb.s0 | fb.d0 == 0 {
+            fb.site = core::ptr::null_mut();
+            fb.back = core::ptr::null_mut();
+            return;
+        }
+        let fullf = fb.full & !fb.dblonly;
+        let fulld = fb.full & fb.dblonly;
+        let mut dcur = -1;
+        if fulld != 0 {
+            let top = emit_vmax_all(b, fulld, 1, VX3, true);
+            a64_fmaxp_d(b, VX3, top);
+            dcur = VX3;
+        }
+        if fullf != 0 {
+            let top = emit_vmax_all(b, fullf, 0, VX0, true);
+            a64_fmaxv_4s(b, VX1, top);
+            have_f = true;
+        }
+        if fb.s0 != 0 {
+            let mut cur = if have_f { VX1 } else { -1 };
+            for r in 0..16u32 {
+                if fb.s0 & (1 << r) == 0 {
+                    continue;
+                }
+                let v = l0_src2(b, r, 0);
+                if cur < 0 {
+                    cur = v;
+                } else {
+                    a64_fmax_s(b, 0, VX1, cur, v);
+                    cur = VX1;
+                }
+            }
+            if cur != VX1 {
+                a64_fmax_s(b, 0, VX1, cur, cur);
+            }
+            have_f = true;
+        }
+        if fb.d0 != 0 || dcur >= 0 {
+            let mut cur = dcur;
+            for r in 0..16u32 {
+                if fb.d0 & (1 << r) == 0 {
+                    continue;
+                }
+                let v = l0_src2(b, r, 1);
+                if cur < 0 {
+                    cur = v;
+                } else {
+                    a64_fmax_s(b, 1, VX2, cur, v);
+                    cur = VX2;
+                }
+            }
+            a64_fcmp(b, 1, cur, cur);
+            G_FCMP_SELF_VREG.store(cur, Relaxed);
+            G_FCMP_SELF_IDX.store(G_CUR_INSN_IDX.load(Relaxed), Relaxed);
+            fb.fcmp_vreg = cur as i8;
+            have_d = true;
+        }
+        if have_d && have_f && unsafe_nocheckbr() != 0 {
+            fb.site = core::ptr::null_mut();
+            fb.back = a64_label(b);
+            fb.gain = 0;
+            return;
+        }
+        let force = cached!(bool, getenv(c"OCERZ_FPB_FORCEREPLAY").is_some());
+        let vs = if force { A64_AL } else { A64_VS } as i32;
+        // the branch to the replay, unless the checks are dropped
+        let branch = |b: *mut A64Buf| {
+            if unsafe_nocheckbr() != 0 {
+                return core::ptr::null_mut();
+            }
+            let site = a64_label(b);
+            a64_bcond(b, vs, 0);
+            site
+        };
+        if have_d && have_f {
+            let dnan = a64_label(b);
+            a64_bcond(b, vs, 0);
+            a64_fcmp(b, 0, VX1, VX1);
+            fb.site = a64_label(b);
+            a64_bcond(b, vs, 0);
+            let skip = a64_label(b);
+            a64_b(b, 0);
+            a64_patch_bcond(dnan, a64_label(b));
+            let tramp = a64_label(b);
+            a64_b(b, 0);
+            a64_patch_b(skip, a64_label(b));
+            fb.back = a64_label(b);
+            fb.gain = tramp.offset_from(fb.site) as i32;
+        } else {
+            if !have_d {
+                a64_fcmp(b, 0, VX1, VX1);
+            }
+            fb.site = branch(b);
+            fb.back = a64_label(b);
+            fb.gain = 0;
+        }
+    }
 }
 
 /// C `static int8_t[16] g_l0` (src/jit.c:11408).
@@ -73,25 +206,49 @@ pub(super) static G_L0_OWNERS: crate::util::RacyCell<[u16; 12]> =
 /// C `static unsigned int g_l0_next` (src/jit.c:11411).
 pub(super) static G_L0_NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `fpb_site_emit` (src/jit.c:11413).
+/// Port of C `fpb_site_emit` (src/jit.c:11413): a branch to replay the open batch when the flags say unordered.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn fpb_site_emit(b: *mut A64Buf, end: i32, va: i32, vb: i32, dbl: i32) {
-    todo!("port fpb_site_emit")
+    let n = G_N_FPB_SITES.load(Relaxed);
+    if n as u64 >= FPB_SITES_MAX {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let st = &mut (*G_FPB_SITES.get())[n as usize];
+        st.batch = G_FPB_OPEN.load(Relaxed);
+        st.end = end;
+        st.site = a64_label(b);
+        a64_bcond(b, A64_VS as i32, 0);
+        st.back = a64_label(b);
+        (st.l0, st.l0_dbl) = l0_snapshot();
+        st.fcmp_a = va as i8;
+        st.fcmp_b = vb as i8;
+        st.fcmp_dbl = dbl as u8;
+        st.keep_jt = 0;
+    }
+    G_N_FPB_SITES.store(n + 1, Relaxed);
 }
 
-/// Port of C `fpb_det_here` (src/jit.c:11424).
+/// Port of C `fpb_det_here` (src/jit.c:11424): whether the open batch is checked at this comparison.
 pub(super) fn fpb_det_here(idx: i32) -> i32 {
-    todo!("port fpb_det_here")
+    let open = G_FPB_OPEN.load(Relaxed);
+    let of = G_FPB_OF.load(Relaxed);
+    if open < 0 || of.is_null() || idx < 0 {
+        return 0;
+    }
+    // SAFETY: the block's tables, under the JIT lock.
+    i32::from(unsafe { (*G_FPB_DET.get())[idx as usize] != 0 && i32::from(*of.add(idx as usize)) == open })
 }
 
-/// Port of C `fpb_emit_regs_check` (src/jit.c:11428).
+/// Port of C `fpb_emit_regs_check` (src/jit.c:11428): a NaN check of the registers in `regs` with its replay site.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `l0` and `l0_dbl` 16 entries; under the JIT lock.
 pub(super) unsafe fn fpb_emit_regs_check(
     b: *mut A64Buf,
     regs: u16,
@@ -100,12 +257,48 @@ pub(super) unsafe fn fpb_emit_regs_check(
     l0: *const i8,
     l0_dbl: *const u8,
 ) {
-    todo!("port fpb_emit_regs_check")
+    let n = G_N_FPB_SITES.load(Relaxed);
+    if regs == 0 || n as u64 >= FPB_SITES_MAX {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let dmask = regs & (*G_FPB.get())[batch as usize].dblonly;
+        let fmask = regs & !dmask;
+        let top = emit_vmax_all(b, fmask, 0, VX0, false);
+        let dtop = emit_vmax_all(b, dmask, 1, VX3, false);
+        if dmask != 0 {
+            a64_fmaxp_d(b, VX3, dtop);
+        }
+        if fmask != 0 {
+            a64_fmaxv_4s(b, VX1, top);
+            if dmask != 0 {
+                a64_fcvt_d2s(b, VX2, VX3);
+                a64_fmax_s(b, 0, VX1, VX1, VX2);
+            }
+            a64_fcmp(b, 0, VX1, VX1);
+        } else {
+            a64_fcmp(b, 1, VX3, VX3);
+        }
+        let st = &mut (*G_FPB_SITES.get())[n as usize];
+        st.batch = batch;
+        st.end = end;
+        st.site = a64_label(b);
+        a64_bcond(b, A64_VS as i32, 0);
+        st.back = a64_label(b);
+        st.l0 = *l0.cast::<[i8; 16]>();
+        st.l0_dbl = *l0_dbl.cast::<[u8; 16]>();
+        st.fcmp_a = -1;
+        st.fcmp_b = -1;
+        st.fcmp_dbl = 0;
+        st.keep_jt = 0;
+    }
+    G_N_FPB_SITES.store(n + 1, Relaxed);
 }
 
-/// Port of C `l0_enabled` (src/jit.c:11461).
+/// Port of C `l0_enabled` (src/jit.c:11461): the scalar lane cache (OCERZ_NO_L0CACHE=1 turns it off).
 pub(super) fn l0_enabled() -> i32 {
-    todo!("port l0_enabled")
+    cached!(i32, i32::from(getenv(c"OCERZ_NO_L0CACHE").is_none()))
 }
 
 /// C `static uint16_t g_l0_dirty` (src/jit.c:11467).
@@ -121,31 +314,47 @@ pub(super) static G_YC: crate::util::RacyCell<[i8; 16]> =
 /// C `static uint16_t g_yc_dirty` (src/jit.c:11472).
 pub(super) static G_YC_DIRTY: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `yc_flush_all` (src/jit.c:11473).
+/// Port of C `yc_flush_all` (src/jit.c:11473): the dirty cached ymm high halves stored.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn yc_flush_all(b: *mut A64Buf) {
-    todo!("port yc_flush_all")
+    // SAFETY: per the contract.
+    unsafe { yc_flush_from(b, G_YC_DIRTY.load(Relaxed)) };
+    G_YC_DIRTY.store(0, Relaxed);
 }
 
 /// Port of C `yc_flush_from` (src/jit.c:11480).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`yc_flush_all`].
 pub(super) unsafe fn yc_flush_from(b: *mut A64Buf, dirty: u16) {
-    todo!("port yc_flush_from")
+    let yc = yc_map();
+    for r in 0..16u32 {
+        let v = yc[r as usize];
+        if dirty & (1 << r) != 0 && v >= 0 {
+            // SAFETY: per the contract.
+            unsafe { a64_str_v(b, 16, i32::from(v), 20, YMMH_OFF + r * 16) };
+        }
+    }
 }
 
 /// Port of C `yc_reload_all` (src/jit.c:11486).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`yc_flush_all`].
 pub(super) unsafe fn yc_reload_all(b: *mut A64Buf) {
-    todo!("port yc_reload_all")
+    let yc = yc_map();
+    for r in 0..16u32 {
+        let v = yc[r as usize];
+        if v >= 0 {
+            // SAFETY: per the contract.
+            unsafe { a64_ldr_v(b, 16, i32::from(v), 20, YMMH_OFF + r * 16) };
+        }
+    }
 }
 
 /// C `static struct JitLaneRec[512] g_lanerec` (src/jit.c:11492).
@@ -156,47 +365,126 @@ pub(super) static G_LANEREC: crate::util::RacyCell<[JitLaneRec; 512]> =
 /// C `static int g_n_lanerec` (src/jit.c:11493).
 pub(super) static G_N_LANEREC: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `lanerec_note` (src/jit.c:11494).
+/// Port of C `lanerec_note` (src/jit.c:11494): where the lanes are from code offset `off` on, for fault recovery.
 pub(super) fn lanerec_note(off: u32) {
-    todo!("port lanerec_note")
+    let (l0, l0_dbl) = l0_snapshot();
+    let yc = yc_map();
+    let mut r = JitLaneRec {
+        off,
+        dirty: G_L0_DIRTY.load(Relaxed),
+        l0: [0xff; 16],
+        yc: [0xff; 16],
+    };
+    for i in 0..16 {
+        if l0[i] >= 0 {
+            r.l0[i] = (l0[i] - 4) as u8 | if l0_dbl[i] != 0 { 0x10 } else { 0 };
+        }
+        if yc[i] >= 0 {
+            r.yc[i] = (yc[i] - 4) as u8;
+        }
+    }
+    // SAFETY: the translator's table, under the JIT lock.
+    let recs = unsafe { &mut *G_LANEREC.get() };
+    let n = G_N_LANEREC.load(Relaxed) as usize;
+    if n > 0 {
+        let l = &recs[n - 1];
+        if l.dirty == r.dirty && l.l0 == r.l0 && l.yc == r.yc {
+            return;
+        }
+    }
+    if n < recs.len() {
+        recs[n] = r;
+        G_N_LANEREC.store(n as i32 + 1, Relaxed);
+    }
 }
 
-/// Port of C `l0_reset` (src/jit.c:11509).
+/// Port of C `l0_reset` (src/jit.c:11509): nothing cached.
 pub(super) fn l0_reset() {
-    todo!("port l0_reset")
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe {
+        *G_L0.get() = [-1; 16];
+        *G_L0_OWNERS.get() = [0; L0_NLANES as usize];
+    }
+    G_L0_DIRTY.store(0, Relaxed);
 }
 
-/// Port of C `l0_defer` (src/jit.c:11515).
+/// Port of C `l0_defer` (src/jit.c:11515): whether a scalar result may stay in its lane (OCERZ_NO_L0_DEFER=1 no).
 pub(super) fn l0_defer() -> i32 {
-    todo!("port l0_defer")
+    cached!(i32, i32::from(getenv(c"OCERZ_NO_L0_DEFER").is_none()))
 }
 
-/// Port of C `l0_flush_reg` (src/jit.c:11521).
+/// Port of C `l0_flush_reg` (src/jit.c:11521): a register's cached scalar put back into it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn l0_flush_reg(b: *mut A64Buf, r: u32) {
-    todo!("port l0_flush_reg")
+    let dirty = G_L0_DIRTY.load(Relaxed);
+    if dirty & (1 << r) == 0 {
+        return;
+    }
+    G_L0_DIRTY.store(dirty & !(1 << r), Relaxed);
+    let (l0, l0_dbl) = l0_snapshot();
+    let lane = l0[r as usize];
+    if lane < 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe { emit_lane_back(b, l0_dbl[r as usize], xmm_vreg(r), i32::from(lane)) };
 }
 
-/// Port of C `l0_flush_all` (src/jit.c:11531).
+/// Port of C `l0_flush_all` (src/jit.c:11531): every cached scalar and ymm half written back.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`l0_flush_reg`].
 pub(super) unsafe fn l0_flush_all(b: *mut A64Buf) {
-    todo!("port l0_flush_all")
+    // SAFETY: per the contract.
+    unsafe {
+        loop {
+            let dirty = G_L0_DIRTY.load(Relaxed);
+            if dirty == 0 {
+                break;
+            }
+            l0_flush_reg(b, dirty.trailing_zeros());
+        }
+        yc_flush_all(b);
+    }
 }
 
-/// Port of C `l0_defer_take` (src/jit.c:11537).
+/// Port of C `l0_defer_take` (src/jit.c:11537): whether the scalar just computed in lane `vs` may stay there.
 pub(super) fn l0_defer_take(vs: i32, xr: u32, size: i32) -> i32 {
-    todo!("port l0_defer_take")
+    if G_XLAT_MODE32.load(Relaxed) != 0 {
+        return 0;
+    }
+    let (l0, l0_dbl) = l0_snapshot();
+    if !(l0_defer() != 0
+        && l0_enabled() != 0
+        && vs >= 4
+        && vs < 4 + L0_NLANES as i32
+        && i32::from(l0[xr as usize]) == vs
+        && l0_dbl[xr as usize] == u8::from(size == 8))
+    {
+        return 0;
+    }
+    G_L0_DIRTY.fetch_or(1 << xr, Relaxed);
+    1
 }
 
-/// Port of C `l0_inval` (src/jit.c:11547).
+/// Port of C `l0_inval` (src/jit.c:11547): a register's cached scalar forgotten.
 pub(super) fn l0_inval(r: u32) {
-    todo!("port l0_inval")
+    if r < 16 {
+        // SAFETY: the translator's tables, under the JIT lock.
+        unsafe {
+            let l0 = &mut *G_L0.get();
+            let lane = l0[r as usize];
+            if lane >= 0 {
+                (*G_L0_OWNERS.get())[lane as usize - 4] &= !(1 << r);
+                l0[r as usize] = -1;
+            }
+        }
+        G_L0_DIRTY.fetch_and(!(1 << r), Relaxed);
+    }
 }
 
 /// C `static int8_t[16] g_l0_fixed_lane` (src/jit.c:11553).
@@ -212,54 +500,133 @@ pub(super) static G_L0_FIXED_DBL: crate::util::RacyCell<[u8; 16]> =
 /// C `static uint16_t g_l0_fixed_dirty` (src/jit.c:11555).
 pub(super) static G_L0_FIXED_DIRTY: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `l0_fixed_map` (src/jit.c:11556).
+/// Port of C `l0_fixed_map` (src/jit.c:11556): the cache set to a loop's fixed lanes.
 pub(super) fn l0_fixed_map() {
-    todo!("port l0_fixed_map")
+    G_L0_DIRTY.store(0, Relaxed);
+    let fixed_dirty = G_L0_FIXED_DIRTY.load(Relaxed);
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe {
+        let lanes = *G_L0_FIXED_LANE.get();
+        let dbls = *G_L0_FIXED_DBL.get();
+        for r in 0..16 {
+            let lane = lanes[r];
+            if lane < 0 {
+                continue;
+            }
+            (*G_L0.get())[r] = lane;
+            (*G_L0_DBL.get())[r] = dbls[r];
+            (*G_L0_OWNERS.get())[lane as usize - 4] = 1 << r;
+            G_LANE_USED.fetch_or(1 << (lane - 4), Relaxed);
+            if fixed_dirty & (1 << r) != 0 {
+                G_L0_DIRTY.fetch_or(1 << r, Relaxed);
+            }
+        }
+    }
 }
 
-/// Port of C `insn_writes_xmm0` (src/jit.c:11567).
+/// Port of C `insn_writes_xmm0` (src/jit.c:11567): whether an instruction writes its first XMM operand.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn insn_writes_xmm0(in_: *const X86Insn) -> i32 {
-    todo!("port insn_writes_xmm0")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    if x.nops < 1 || u32::from(x.ops[0].kind) != OPK_XMM {
+        return 0;
+    }
+    i32::from(!matches!(
+        u32::from(x.op),
+        OP_UCOMISS | OP_UCOMISD | OP_COMISS | OP_COMISD | OP_PTEST | OP_VTESTPS | OP_VTESTPD
+    ))
 }
 
-/// Port of C `l0_alloc2` (src/jit.c:11578).
+/// Port of C `l0_alloc2` (src/jit.c:11578): a lane for register `r`'s scalar: its fixed one in a loop (-1 when it
+/// has none), else the next in turn.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`l0_flush_reg`].
 pub(super) unsafe fn l0_alloc2(b: *mut A64Buf, r: u32, dbl: i32) -> i32 {
-    todo!("port l0_alloc2")
+    // SAFETY: per the contract.
+    unsafe {
+        if G_L0_FIXED.load(Relaxed) != 0 {
+            let t = (*G_L0_FIXED_LANE.get())[r as usize];
+            if t < 0 {
+                l0_inval(r);
+                return -1;
+            }
+            let cur = (*G_L0.get())[r as usize];
+            if cur >= 0 && cur != t {
+                (*G_L0_OWNERS.get())[cur as usize - 4] &= !(1 << r);
+            }
+            l0_take_lane(b, i32::from(t), r, dbl);
+            return i32::from(t);
+        }
+        l0_inval(r);
+        let next = G_L0_NEXT.fetch_add(1, Relaxed);
+        let t = 4 + (next % G_L0_NLANES.load(Relaxed) as u32) as i32;
+        G_LANE_USED.fetch_or(1 << (t - 4), Relaxed);
+        l0_take_lane(b, t, r, dbl);
+        t
+    }
 }
 
 // TODO(port): C function-like macro `l0_alloc` at src/jit.c:11611
 
-/// Port of C `l0_src2` (src/jit.c:11612).
+/// Port of C `l0_src2` (src/jit.c:11612): the host register holding register `r`'s low value at the width asked.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`l0_flush_reg`].
 pub(super) unsafe fn l0_src2(b: *mut A64Buf, r: u32, dbl: i32) -> i32 {
-    todo!("port l0_src2")
+    let (l0, l0_dbl) = l0_snapshot();
+    let lane = l0[r as usize];
+    if l0_enabled() != 0 && lane >= 0 && l0_dbl[r as usize] == dbl as u8 {
+        return i32::from(lane);
+    }
+    // SAFETY: per the contract.
+    unsafe { l0_flush_reg(b, r) };
+    xmm_vreg(r)
 }
 
-/// Port of C `fpb_emit_store_check` (src/jit.c:11618).
+/// Port of C `fpb_emit_store_check` (src/jit.c:11618): the check of a value a batch is about to store.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn fpb_emit_store_check(b: *mut A64Buf, i: i32, batch: i32) {
-    todo!("port fpb_emit_store_check")
+    // SAFETY: per the contract.
+    unsafe {
+        let m = (*G_FPB_STCHK.get())[i as usize];
+        if m == 0 {
+            return;
+        }
+        if (*G_FPB_STLANE.get())[i as usize] != 0 {
+            let r = m.trailing_zeros();
+            let dbl = i32::from((*G_FPB_STDBL.get())[i as usize]);
+            let v = l0_src2(b, r, dbl);
+            a64_fcmp(b, dbl, v, v);
+            fpb_site_emit(b, i - 1, -1, -1, dbl);
+            return;
+        }
+        for r in 0..16 {
+            if m & (1 << r) != 0 {
+                l0_flush_reg(b, r);
+            }
+        }
+        let (l0, l0_dbl) = l0_snapshot();
+        fpb_emit_regs_check(b, m, batch, i - 1, l0.as_ptr(), l0_dbl.as_ptr());
+    }
 }
 
-/// Port of C `fpb_emit_undo_save` (src/jit.c:11633).
+/// Port of C `fpb_emit_undo_save` (src/jit.c:11633): the memory a store in a batch is about to overwrite, loaded
+/// into its undo register.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the store; under the JIT lock.
 pub(super) unsafe fn fpb_emit_undo_save(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -267,14 +634,30 @@ pub(super) unsafe fn fpb_emit_undo_save(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) {
-    todo!("port fpb_emit_undo_save")
+    // SAFETY: per the contract.
+    unsafe {
+        let size = i32::from((*G_FPB_UNDO_SIZE.get())[i as usize]);
+        let slot = (*G_FPB_UNDO.get())[i as usize];
+        let vr = i32::from((*G_UNDO_VREG.get())[slot as usize - 1]);
+        let dst = &raw const (*insn).ops[0];
+        if emit_plain_mem_fast(b, insn, dst, size, vr, 0, 1) != 0 {
+            return;
+        }
+        let mut skip = core::ptr::null_mut();
+        if emit_sse_mem_addr(b, insn, dst, size, exit_sites, n_exits, &raw mut skip) == 0 {
+            (*G_FPB_UNDO.get())[i as usize] = 0;
+            return;
+        }
+        emit_sse_mem_ld(b, size, vr);
+        patch_guard_skip(skip, a64_label(b));
+    }
 }
 
-/// Port of C `fpb_emit_undo_restore` (src/jit.c:11646).
+/// Port of C `fpb_emit_undo_restore` (src/jit.c:11646): the overwritten memory put back, last store first.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insns` the block's; under the JIT lock.
 pub(super) unsafe fn fpb_emit_undo_restore(
     b: *mut A64Buf,
     insns: *const X86Insn,
@@ -283,39 +666,193 @@ pub(super) unsafe fn fpb_emit_undo_restore(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) {
-    todo!("port fpb_emit_undo_restore")
+    for m in (first..=end).rev() {
+        // SAFETY: per the contract.
+        unsafe {
+            let slot = (*G_FPB_UNDO.get())[m as usize];
+            if slot == 0 {
+                continue;
+            }
+            let size = i32::from((*G_FPB_UNDO_SIZE.get())[m as usize]);
+            let vr = i32::from((*G_UNDO_VREG.get())[slot as usize - 1]);
+            let insn = insns.add(m as usize);
+            let dst = &raw const (*insn).ops[0];
+            if emit_plain_mem_fast(b, insn, dst, size, vr, 1, 1) != 0 {
+                continue;
+            }
+            let mut skip = core::ptr::null_mut();
+            if emit_sse_mem_addr(b, insn, dst, size, exit_sites, n_exits, &raw mut skip) == 0 {
+                continue;
+            }
+            emit_sse_mem_st(b, size, vr);
+            patch_guard_skip(skip, a64_label(b));
+        }
+    }
 }
 
-/// Port of C `mov128_pair_kind` (src/jit.c:11660).
+/// Port of C `mov128_pair_kind` (src/jit.c:11660): whether two adjacent 16-byte moves can be one ldp (1) or stp
+/// (2), 0 not (OCERZ_NO_LDP_PAIR=1 never).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` and `c` valid.
 pub(super) unsafe fn mov128_pair_kind(a: *const X86Insn, c: *const X86Insn) -> i32 {
-    todo!("port mov128_pair_kind")
+    use crate::decode::*;
+    let dis = cached!(bool, getenv(c"OCERZ_NO_LDP_PAIR").is_some());
+    // SAFETY: per the contract.
+    let (a, c) = unsafe { (&*a, &*c) };
+    if dis || a.op != c.op || a.vex != c.vex || a.nops != 2 || c.nops != 2 {
+        return 0;
+    }
+    if !matches!(u32::from(a.op), OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU) {
+        return 0;
+    }
+    if u64::from(a.vex) & (VEX_L | VEX_NDS) != 0 {
+        return 0;
+    }
+    let plain = |x: &X86Insn| x.mode32 == 0 && u32::from(x.seg) == crate::cpu::SEG_NONE && x.addrsize == 8;
+    if !plain(a) || !plain(c) {
+        return 0;
+    }
+    let (ad, as_, cd, cs) = (&a.ops[0], &a.ops[1], &c.ops[0], &c.ops[1]);
+    let is = |o: &X86Operand, k: u32| u32::from(o.kind) == k;
+    let load = is(ad, OPK_XMM) && is(as_, OPK_MEM) && is(cd, OPK_XMM) && is(cs, OPK_MEM);
+    let store = is(ad, OPK_MEM) && is(as_, OPK_XMM) && is(cd, OPK_MEM) && is(cs, OPK_XMM);
+    if !load && !store {
+        return 0;
+    }
+    let (am, cm) = if load { (as_, cs) } else { (ad, cd) };
+    let (ar, cr) = if load { (ad.reg, cd.reg) } else { (as_.reg, cs.reg) };
+    if xmm_is_pinned(u32::from(ar)) == 0 || xmm_is_pinned(u32::from(cr)) == 0 || (load && ar == cr) {
+        return 0;
+    }
+    if am.riprel != 0 || cm.riprel != 0 || am.base != cm.base || am.index != cm.index || am.scale != cm.scale {
+        return 0;
+    }
+    if cm.disp != am.disp.wrapping_add(16) || am.disp % 16 != 0 || am.disp < -1024 || am.disp > 1008 {
+        return 0;
+    }
+    // SAFETY: the operands of valid instructions.
+    if vec_tso_relaxed() == 0 && unsafe { mem_plain_access_ok(am) == 0 || mem_plain_access_ok(cm) == 0 } {
+        return 0;
+    }
+    if load { 1 } else { 2 }
 }
 
-/// Port of C `emit_mov128_pair` (src/jit.c:11680).
+/// Port of C `emit_mov128_pair` (src/jit.c:11680): the pair of moves at `i` and `i + 1` as one.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `a` and `c` the two instructions; under the JIT lock.
 pub(super) unsafe fn emit_mov128_pair(b: *mut A64Buf, a: *const X86Insn, c: *const X86Insn, i: i32) -> i32 {
-    todo!("port emit_mov128_pair")
+    // SAFETY: per the contract.
+    unsafe {
+        let kind = mov128_pair_kind(a, c);
+        if kind == 0 {
+            return 0;
+        }
+        let iu = i as usize;
+        let of = G_FPB_OF.load(Relaxed);
+        if !of.is_null() && *of.add(iu) != *of.add(iu + 1) {
+            return 0;
+        }
+        let ld = &*G_FPB_UNDO_LD.get();
+        let undo = &*G_FPB_UNDO.get();
+        if ld[iu] != 0 || ld[iu + 1] != 0 || undo[iu] != 0 || undo[iu + 1] != 0 || (*G_FPB_STCHK.get())[iu + 1] != 0 {
+            return 0;
+        }
+        let (ins_a, ins_c) = (&*a, &*c);
+        let load = kind == 1;
+        let am = &raw const ins_a.ops[usize::from(load)];
+        let ar = u32::from(ins_a.ops[usize::from(!load)].reg);
+        let cr = u32::from(ins_c.ops[usize::from(!load)].reg);
+        let (va, vc) = (xmm_vreg(ar), xmm_vreg(cr));
+        if !load {
+            l0_flush_reg(b, ar);
+            l0_flush_reg(b, cr);
+        }
+        let (mut ra, mut disp) = (0i32, 0u32);
+        if emit_mem_ea_plain_ex(b, a, am, 16, &raw mut ra, &raw mut disp, 1) == 0 {
+            return 0;
+        }
+        let d = disp as i32;
+        let pair = d % 16 == 0 && (-1024..=1008).contains(&d);
+        if load {
+            l0_inval(ar);
+            l0_inval(cr);
+            if pair {
+                a64_ldp_q_off(b, va, vc, ra, d);
+            } else {
+                emit_v_ld_at_(b, 16, va, ra, d, 1);
+                emit_v_ld_at_(b, 16, vc, ra, d + 16, 1);
+            }
+            if ins_a.vex != 0 {
+                emit_ymmh_clear(b, ar);
+                emit_ymmh_clear(b, cr);
+            }
+        } else if pair {
+            a64_stp_q_off(b, va, vc, ra, d);
+        } else {
+            emit_v_st_at(b, 16, va, ra, d, 1);
+            emit_v_st_at(b, 16, vc, ra, d + 16, 1);
+        }
+        (*G_MOV_SKIP.get())[iu + 1] = 1;
+    }
+    1
 }
 
-/// Port of C `fpb_emit_exit_check` (src/jit.c:11706).
+/// Port of C `fpb_emit_exit_check` (src/jit.c:11706): the check left for the block's exit.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn fpb_emit_exit_check(b: *mut A64Buf) {
-    todo!("port fpb_emit_exit_check")
+    let batch = G_FPB_EXIT_BATCH.load(Relaxed);
+    let mask = G_FPB_EXIT_MASK.load(Relaxed);
+    if batch < 0 || mask == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for r in 0..16 {
+            if mask & (1 << r) != 0 {
+                l0_flush_reg(b, r);
+            }
+        }
+        let before = G_N_FPB_SITES.load(Relaxed);
+        let (l0, l0_dbl) = l0_snapshot();
+        fpb_emit_regs_check(
+            b,
+            mask,
+            batch,
+            G_FPB_EXIT_END.load(Relaxed),
+            l0.as_ptr(),
+            l0_dbl.as_ptr(),
+        );
+        let after = G_N_FPB_SITES.load(Relaxed);
+        if after > before {
+            (*G_FPB_SITES.get())[after as usize - 1].keep_jt = 1;
+        }
+    }
+    G_FPB_EXIT_MASK.store(0, Relaxed);
 }
 
-/// Port of C `l0_share` (src/jit.c:11715).
+/// Port of C `l0_share` (src/jit.c:11715): `dst` now holds what `src` does, so it shares `src`'s lane.
 pub(super) fn l0_share(dst: u32, src: u32) {
-    todo!("port l0_share")
+    l0_inval(dst);
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe {
+        let lane = (*G_L0.get())[src as usize];
+        if l0_enabled() == 0 || lane < 0 {
+            return;
+        }
+        (*G_L0.get())[dst as usize] = lane;
+        (*G_L0_DBL.get())[dst as usize] = (*G_L0_DBL.get())[src as usize];
+        (*G_L0_OWNERS.get())[lane as usize - 4] |= 1 << dst;
+    }
+    if G_L0_DIRTY.load(Relaxed) & (1 << src) != 0 {
+        G_L0_DIRTY.fetch_or(1 << dst, Relaxed);
+    }
 }
 
 /// Port of C `vex_cmps_blendv_pair` (src/jit.c:11726).
@@ -364,14 +901,11 @@ pub struct GStopFlushT {
     pub valid: i32,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(GStopFlushT, fpb_mask) == 0);
-    assert!(core::mem::offset_of!(GStopFlushT, fpb_batch) == 4);
-    assert!(core::mem::offset_of!(GStopFlushT, fpb_end) == 8);
-    assert!(core::mem::offset_of!(GStopFlushT, valid) == 12);
-    assert!(core::mem::size_of::<GStopFlushT>() == 16);
-    assert!(core::mem::align_of::<GStopFlushT>() == 4);
-};
+const _: () = assert!(
+    core::mem::offset_of!(crate::cpu::Cpu, ymmh) % 16 == 0
+        && core::mem::offset_of!(crate::cpu::Cpu, ymmh) + 256 <= 65520,
+    "ymmh must be q-addressable"
+);
 
 impl Default for GStopFlushT {
     fn default() -> Self {
@@ -2456,4 +2990,88 @@ pub(super) unsafe fn x87_st_mem(
 /// Pointer arguments follow the C function's contract.
 pub(super) unsafe fn x87_result(b: *mut A64Buf, kind: i32) {
     todo!("port x87_result")
+}
+
+/// C `FPCKPT_OFF` (src/jit.c:10525): where a batch checkpoints the XMM registers it may have to replay from.
+pub(super) const FPCKPT_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fp_ckpt) as u32;
+
+/// Moves the low 4 or 8 bytes of `vs` into those of `vd`.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_lane_back(b: *mut A64Buf, dbl: u8, vd: i32, vs: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        if dbl != 0 {
+            a64_ins_d_d(b, vd, 0, vs, 0);
+        } else {
+            a64_ins_s_s(b, vd, 0, vs, 0);
+        }
+    }
+}
+
+/// The vector maximum of the registers in `mask` (into `acc_reg` once there are two), -1 for an empty mask; each is
+/// flushed from the lane cache first when `flush`.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer; under the JIT lock.
+unsafe fn emit_vmax_all(b: *mut A64Buf, mask: u16, dbl: i32, acc_reg: i32, flush: bool) -> i32 {
+    let (mut first, mut acc) = (-1, -1);
+    for r in 0..16u32 {
+        if mask & (1 << r) == 0 {
+            continue;
+        }
+        // SAFETY: per the contract.
+        unsafe {
+            if flush {
+                l0_flush_reg(b, r);
+            }
+            let v = xmm_vreg(r);
+            if first < 0 {
+                first = v;
+            } else {
+                a64_v_fmax(b, dbl, acc_reg, if acc < 0 { first } else { acc }, v);
+                acc = acc_reg;
+            }
+        }
+    }
+    if acc >= 0 { acc } else { first }
+}
+
+/// A copy of the lane cache's mapping.
+fn l0_snapshot() -> ([i8; 16], [u8; 16]) {
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe { (*G_L0.get(), *G_L0_DBL.get()) }
+}
+
+/// C `YMMH_OFF` (src/jit.c:11470).
+pub(super) const YMMH_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, ymmh) as u32;
+
+/// The vector register caching each ymm high half, -1 for none.
+fn yc_map() -> [i8; 16] {
+    // SAFETY: the translator's table, under the JIT lock.
+    unsafe { *G_YC.get() }
+}
+
+/// Gives lane `t` to register `r`, flushing and forgetting whatever else it held.
+///
+/// # Safety
+///
+/// As [`l0_flush_reg`].
+unsafe fn l0_take_lane(b: *mut A64Buf, t: i32, r: u32, dbl: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let own = (*G_L0_OWNERS.get())[t as usize - 4];
+        for i in 0..16u32 {
+            if own & (1 << i) != 0 && i != r {
+                l0_flush_reg(b, i);
+                (*G_L0.get())[i as usize] = -1;
+            }
+        }
+        (*G_L0_OWNERS.get())[t as usize - 4] = 1 << r;
+        (*G_L0.get())[r as usize] = t as i8;
+        (*G_L0_DBL.get())[r as usize] = dbl as u8;
+    }
 }
