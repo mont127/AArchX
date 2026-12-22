@@ -1392,210 +1392,963 @@ pub(super) unsafe fn load_disk_deps(cache: *mut Cache, loader: *mut DynImage, rp
     }
 }
 
-/// Port of C `dlerror_set` (src/dyld.c:5277).
+/// Port of C `dlerror_set` (src/dyld.c:5274): the message the next dlerror answers; `fmt` may hold one `%s` for `arg`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `fmt` a C string, `arg` null or a C string.
 pub(super) unsafe fn dlerror_set(fmt: *const c_char, arg: *const c_char) {
-    todo!("port dlerror_set")
+    // SAFETY: per the contract.
+    let (fmt, arg) = unsafe { (cstr_bytes(fmt), cstr_bytes(arg)) };
+    let mut host = match fmt.windows(2).position(|w| w == b"%s") {
+        Some(at) => [&fmt[..at], arg, &fmt[at + 2..]].concat(),
+        None => fmt.to_vec(),
+    };
+    host.truncate(1279);
+    if getenv(c"OCERZ_DLPATH").is_some() {
+        diag!("ocerz: DLERR {}\n", String::from_utf8_lossy(&host));
+    }
+    if G_DLERROR_G.load(Relaxed) == 0 {
+        let page = crate::mem::ocerz_map_anywhere(2048, libc::PROT_READ | libc::PROT_WRITE);
+        G_DLERROR_G.store(page, Relaxed);
+    }
+    let buf = G_DLERROR_G.load(Relaxed);
+    if buf != 0 {
+        let n = host.len().min(2047);
+        // SAFETY: the buffer holds 2048 bytes.
+        unsafe {
+            let p = crate::mem::g2h(buf).cast::<u8>();
+            core::ptr::copy_nonoverlapping(host.as_ptr(), p, n);
+            *p.add(n) = 0;
+        }
+    }
 }
 
-/// Port of C `dlopen_load_image` (src/dyld.c:5297).
+/// Loads the file at `install_path` for a dlopen.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `install_path` a C string; on the loading thread with the load lock.
+///
+/// Port of C `dlopen_load_image` (src/dyld.c:5294).
 pub(super) unsafe fn dlopen_load_image(cache: *mut Cache, install_path: *const c_char, caller: u64) -> *mut DynImage {
-    todo!("port dlopen_load_image")
+    let none = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        let fail = |fmt: &core::ffi::CStr| dlerror_set(fmt.as_ptr(), install_path);
+        let shown = String::from_utf8_lossy(cstr_bytes(install_path)).into_owned();
+        if dep_find(cache, install_path) != 0 {
+            return none;
+        }
+        let existing = dimg_find_by_path(install_path);
+        if !existing.is_null() {
+            return existing;
+        }
+        if G_DIMGS_N.load(Relaxed) as usize >= (*G_DIMGS.get()).len() {
+            fail(c"dlopen(%s): image registry full");
+            return none;
+        }
+        let mut flen = 0;
+        let buf = read_file(install_path, &raw mut flen);
+        if buf.is_null() {
+            fail(c"dlopen(%s): image not found");
+            return none;
+        }
+        let slice = select_slice(buf, flen);
+        if slice.is_null() {
+            fail(c"dlopen(%s): no compatible x86_64 slice");
+            free_file(buf.cast());
+            return none;
+        }
+        let d = dimg_new();
+        if d.is_null() {
+            free_file(buf.cast());
+            return none;
+        }
+        (*d).slice = slice;
+        (*d).owned_buf = buf;
+        cbuf_set(&mut (*d).path, cstr_bytes(install_path));
+        cbuf_set(&mut (*d).install_name, cstr_bytes(install_path));
+        file_identity(install_path, &raw mut (*d).file_dev, &raw mut (*d).file_ino);
+        dimg_record_id(d);
+        dimg_index(d);
+        if map_segments(d, 0) != OK {
+            fail(c"dlopen(%s): cannot map segments");
+            dimg_drop_last();
+            free_file(buf.cast());
+            return none;
+        }
+        let mut merged = rpath_list();
+        collect_rpaths(d, core::ptr::null(), &raw mut *merged);
+        if getenv(c"OCERZ_NO_DLOPEN_CALLER_RPATH").is_none() {
+            let chain = ndl_rpaths(dimg_containing(caller));
+            rpaths_append(&raw mut *merged, chain);
+            libc::free(chain.cast());
+        }
+        load_disk_deps(cache, d, &raw const *merged);
+        if apply_fixups(d, cache) != OK {
+            fail(c"dlopen(%s): cannot apply fixups");
+            return none;
+        }
+        if (*d).cf_off == 0 {
+            apply_classic_fixups(d, cache);
+        }
+        if crate::globals::MODE.load(Relaxed) == crate::mode::MODE_CACHE as i32 {
+            crate::dyldapi::dyldapi_register_image((*d).load_base, (*d).path.as_ptr());
+            crate::tcache::tcache_profile_image((*d).path.as_ptr());
+        }
+        canonicalize_objc_selrefs(d);
+        protect_ro_segments(d);
+        if getenv(c"OCERZ_DLPATH").is_some() {
+            diag!(
+                "ocerz: DLPATH dlopen load_base={} install={} path={shown}\n",
+                Hx((*d).load_base),
+                String::from_utf8_lossy(cbuf(&(*d).install_name))
+            );
+        }
+        ocerz_log!(
+            "dynamic: dlopen loaded {} at load_base={} slide={}\n",
+            shown,
+            Hx((*d).load_base),
+            Hx((*d).slide)
+        );
+        d
+    }
 }
 
-/// Port of C `strip_framework_versions` (src/dyld.c:5377).
+/// Port of C `strip_framework_versions` (src/dyld.c:5380).
+///
+/// A system framework path with no file behind it, such as OpenGL.framework/Libraries/libGL.dylib (SDL's GL load) or
+/// CoreFoundation.framework/CoreFoundation (Cuphead's Rewired), is matched against the API databases' install names
+/// with any ".framework/Versions/<x>/" segment taken out of both, so it does not depend on the symlinks that make those
+/// names the Versions/A library being there to follow.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` a C string; `out` writable for `n` bytes.
 pub(super) unsafe fn strip_framework_versions(in_: *const c_char, out: *mut c_char, n: usize) {
-    todo!("port strip_framework_versions")
+    // SAFETY: per the contract.
+    unsafe {
+        let stripped = framework_unversioned(cstr_bytes(in_));
+        put_path(out, n, &[&stripped]);
+    }
 }
 
-/// Port of C `canon_framework_textual` (src/dyld.c:5395).
+/// Port of C `canon_framework_textual` (src/dyld.c:5398): the database install name a missing framework path stands for.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string; `out` writable for `outsz` bytes.
 pub(super) unsafe fn canon_framework_textual(path: *const c_char, out: *mut c_char, outsz: usize) -> i32 {
-    todo!("port canon_framework_textual")
+    const NEST: &[u8] = b".framework/Frameworks/";
+    // SAFETY: per the contract.
+    unsafe {
+        let p = cstr_bytes(path);
+        if !p.windows(11).any(|w| w == b".framework/")
+            || libc::access(path, libc::F_OK) == 0
+            || crate::vdylib::vdylib_have(path) != 0
+        {
+            return 0;
+        }
+        let want = framework_unversioned(p);
+        // macOS keeps the sub-frameworks it moved out of an umbrella as symlinks to the top-level ones
+        // (ApplicationServices.framework/Frameworks/CoreText.framework -> ../../../../CoreText.framework), so a
+        // "<dir>/<Umbrella>.framework/Frameworks/<Sub>.framework/<Sub>" with no install name of its own is
+        // "<dir>/<Sub>.framework/<Sub>" (Cuphead's Rewired imports CoreText by the old path).
+        let top = want.windows(NEST.len()).rposition(|w| w == NEST).map(|nest| {
+            let umbrella = want[..nest].iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
+            [&want[..umbrella], &want[nest + NEST.len()..]].concat()
+        });
+        let mut n = 0;
+        let names = crate::apidb::apidb_install_names(&raw mut n);
+        let mut moved = None;
+        for i in 0..n.max(0) as usize {
+            let name = cstr_bytes(*names.add(i));
+            let have = framework_unversioned(name);
+            if have == want {
+                put_path(out, outsz, &[name]);
+                return i32::from(name.len() < outsz);
+            }
+            if moved.is_none() && top.as_ref() == Some(&have) {
+                moved = Some(name);
+            }
+        }
+        match moved {
+            Some(name) => {
+                put_path(out, outsz, &[name]);
+                i32::from(name.len() < outsz)
+            }
+            None => 0,
+        }
+    }
 }
 
-/// Port of C `ocerz_canon_dylib_path` (src/dyld.c:5430).
+/// Port of C `ocerz_canon_dylib_path` (src/dyld.c:5434): follows symlinks, then names the library the way the API
+/// databases do, else by its directory's real path.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string; `out` writable for `outsz` bytes.
 pub unsafe fn canon_dylib_path(path: *const c_char, out: *mut c_char, outsz: usize) -> i32 {
-    todo!("port ocerz_canon_dylib_path")
+    const MAX: usize = libc::PATH_MAX as usize;
+    // SAFETY: per the contract; libc writes into local buffers of their stated sizes.
+    unsafe {
+        let start = cstr_bytes(path);
+        if start.len() >= MAX {
+            return 0;
+        }
+        let mut cur = [0 as c_char; MAX];
+        cbuf_set(&mut cur, start);
+        for _ in 0..32 {
+            let mut link = [0 as c_char; MAX];
+            let n = libc::readlink(cur.as_ptr(), link.as_mut_ptr(), MAX - 1);
+            if n < 0 {
+                break;
+            }
+            link[n as usize] = 0;
+            let target = cbuf(&link);
+            let next = if target.first() == Some(&b'/') {
+                target.to_vec()
+            } else {
+                let c = cbuf(&cur);
+                let dlen = c.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+                [&c[..dlen], target].concat()
+            };
+            if next.len() >= MAX {
+                return 0;
+            }
+            cbuf_set(&mut cur, &next);
+        }
+        if canon_framework_textual(cur.as_ptr(), out, outsz) != 0 {
+            return 1;
+        }
+        let c = cbuf(&cur).to_vec();
+        if let Some(slash) = c.iter().rposition(|&b| b == b'/') {
+            let dlen = slash.max(1);
+            let mut dir = [0 as c_char; MAX];
+            let mut rdir = [0 as c_char; MAX];
+            if dlen < MAX {
+                cbuf_set(&mut dir, &c[..dlen]);
+                if !libc::realpath(dir.as_ptr(), rdir.as_mut_ptr()).is_null() {
+                    let joined = [cbuf(&rdir), b"/", &c[slash + 1..]].concat();
+                    if joined.len() < outsz {
+                        put_path(out, outsz, &[&joined]);
+                        return 1;
+                    }
+                }
+            }
+        }
+        put_path(out, outsz, &[&c]);
+        i32::from(c.len() < outsz)
+    }
 }
 
 /// C `static pthread_mutex_t g_load_lock` (src/dyld.c:5472).
 pub(super) static G_LOAD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
+    // SAFETY: PTHREAD_RECURSIVE_MUTEX_INITIALIZER: the signature word _PTHREAD_RECURSIVE_MUTEX_SIG_init, the rest zero.
+    crate::util::RacyCell::new(unsafe {
+        core::mem::transmute::<(u64, [u8; 56]), libc::pthread_mutex_t>((0x32aa_aba2, [0; 56]))
+    });
 
-/// Port of C `cache_dlopen_hit` (src/dyld.c:5474).
+/// Port of C `cache_dlopen_hit` (src/dyld.c:5474): a dlopen of an image of the shared cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid, `cmh` a cache image; on a guest thread with the load lock.
 pub(super) unsafe fn cache_dlopen_hit(vm: *mut Vm, cmh: u64) -> u64 {
-    todo!("port cache_dlopen_hit")
+    dlerror_clear();
+    let mut sp = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let run_vm = G_RUN_VM.load(Relaxed);
+        let cache = G_RUN_CACHE.load(Relaxed);
+        if G_RUN_INIT_READY.load(Relaxed) != 0 && !run_vm.is_null() && (*vm).exited == 0 {
+            sp = load_stack();
+            crate::dyldapi::dyldapi_objc_map_one(run_vm, cmh);
+            if sp != 0 && (*vm).exited == 0 {
+                G_INIT_CUR_GEN.fetch_add(1, Relaxed);
+                let pf = G_INIT_FORCE.swap(1, Relaxed);
+                run_load_phase(run_vm, cache, cmh, sp, 0);
+                G_INIT_FORCE.store(pf, Relaxed);
+            }
+            if sp != 0 && G_FOUNDATION_INITED.load(Relaxed) == 0 && init_is_done(cmh) == 0 && (*vm).exited == 0 {
+                let prev = G_INIT_DLOPEN_RESTRICTED.swap(1, Relaxed);
+                init_closure(run_vm, cache, cmh, G_RUN_INIT_ARGS.get().cast(), sp);
+                G_INIT_DLOPEN_RESTRICTED.store(prev, Relaxed);
+            }
+        }
+        crate::dyldapi::dyldapi_register_cache_image(cmh);
+        if sp != 0 && (*vm).exited == 0 {
+            crate::dyldapi::dyldapi_notify_added(run_vm, sp);
+        }
+    }
+    cmh
 }
 
-/// Port of C `try_soname_in_pathlist` (src/dyld.c:5504).
+/// Port of C `try_soname_in_pathlist` (src/dyld.c:5509): `name` in one of a colon-separated list of directories.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `list` null or a C string, `name` a C string; `out` writable for `n` bytes.
 pub(super) unsafe fn try_soname_in_pathlist(
     list: *const c_char,
     name: *const c_char,
     out: *mut c_char,
     n: usize,
 ) -> i32 {
-    todo!("port try_soname_in_pathlist")
+    // SAFETY: per the contract.
+    unsafe {
+        let name = cstr_bytes(name);
+        for dir in cstr_bytes(list).split(|&c| c == b':') {
+            if dir.is_empty() || dir.len() >= 900 {
+                continue;
+            }
+            let mut cand = [0 as c_char; 1024];
+            put_path(cand.as_mut_ptr(), cand.len(), &[dir, b"/", name]);
+            if libc::access(cand.as_ptr(), libc::F_OK) == 0 {
+                put_path(out, n, &[cbuf(&cand)]);
+                return 1;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `resolve_bare_soname` (src/dyld.c:5526).
+/// Port of C `resolve_bare_soname` (src/dyld.c:5530): a leaf name in dyld's search paths.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`try_soname_in_pathlist`].
 pub(super) unsafe fn resolve_bare_soname(name: *const c_char, out: *mut c_char, n: usize) -> i32 {
-    todo!("port resolve_bare_soname")
+    // SAFETY: per the contract.
+    unsafe {
+        let bytes = cstr_bytes(name);
+        if name.is_null() || bytes.contains(&b'/') || bytes.first() == Some(&b'@') {
+            return 0;
+        }
+        if try_soname_in_pathlist(libc::getenv(c"DYLD_LIBRARY_PATH".as_ptr()), name, out, n) != 0 {
+            return 1;
+        }
+        let fb = libc::getenv(c"DYLD_FALLBACK_LIBRARY_PATH".as_ptr());
+        if !fb.is_null() && *fb != 0 {
+            return try_soname_in_pathlist(fb, name, out, n);
+        }
+        let home = cstr_bytes(libc::getenv(c"HOME".as_ptr()));
+        let mut def = if home.is_empty() {
+            b"/usr/local/lib:/usr/lib".to_vec()
+        } else {
+            [home, b"/lib:/usr/local/lib:/usr/lib"].concat()
+        };
+        def.truncate(1023);
+        def.push(0);
+        try_soname_in_pathlist(def.as_ptr().cast(), name, out, n)
+    }
 }
 
 /// C `ROSETTA_CRYPTEX` (src/dyld.c:5544).
 pub(super) const ROSETTA_CRYPTEX: &core::ffi::CStr = c"/System/Volumes/Preboot/Cryptexes/Rosetta";
 
-/// Port of C `bare_in_caller_rpaths` (src/dyld.c:5551).
+/// Port of C `bare_in_caller_rpaths` (src/dyld.c:5555): a leaf name in the LC_RPATHs of the image that called dlopen
+/// and then the main executable, which dyld tries after DYLD_LIBRARY_PATH and before the working directory.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`try_soname_in_pathlist`].
 pub(super) unsafe fn bare_in_caller_rpaths(name: *const c_char, caller: u64, out: *mut c_char, n: usize) -> i32 {
-    todo!("port bare_in_caller_rpaths")
+    // SAFETY: per the contract.
+    unsafe {
+        let rp = ndl_rpaths(dimg_containing(caller));
+        let mut ok = false;
+        if !rp.is_null() {
+            let name = cstr_bytes(name);
+            for e in &(&(*rp).entry)[..(*rp).n as usize] {
+                if ok {
+                    break;
+                }
+                let e = cbuf(e);
+                if e.len() + 1 + name.len() < n {
+                    put_path(out, n, &[e, b"/", name]);
+                    ok = rpath_supplied(G_RUN_CACHE.load(Relaxed), out) != 0 || !dimg_find_by_path(out).is_null();
+                }
+            }
+        }
+        libc::free(rp.cast());
+        i32::from(ok)
+    }
 }
 
-/// Port of C `dlopen_expand_at` (src/dyld.c:5562).
+/// Port of C `dlopen_expand_at` (src/dyld.c:5568): expands the @ prefix of a dlopen path as the caller sees it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` a C string; `out` writable for `n` bytes.
 pub(super) unsafe fn dlopen_expand_at(p: *const c_char, caller: u64, out: *mut c_char, n: usize) -> *const c_char {
-    todo!("port dlopen_expand_at")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = dimg_containing(caller);
+        if let Some(leaf) = cstr_bytes(p).strip_prefix(b"@rpath/") {
+            let rp = ndl_rpaths(c);
+            let mut hit = p;
+            if !rp.is_null() {
+                let cache = G_RUN_CACHE.load(Relaxed);
+                for e in &(&(*rp).entry)[..(*rp).n as usize] {
+                    let e = cbuf(e);
+                    if e.len() + 1 + leaf.len() >= n {
+                        continue;
+                    }
+                    put_path(out, n, &[e, b"/", leaf]);
+                    if rpath_supplied(cache, out) != 0 || !dimg_find_by_path(out).is_null() || dep_find(cache, out) != 0
+                    {
+                        hit = out;
+                        break;
+                    }
+                }
+            }
+            libc::free(rp.cast());
+            return hit;
+        }
+        if expand_at_prefix(c, p, out, n) != 0 { out } else { p }
+    }
 }
 
-/// Port of C `ocerz_dlopen_inner` (src/dyld.c:5580).
+/// Port of C `ocerz_dlopen_inner` (src/dyld.c:5586).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn dlopen_inner(vm: *mut Vm, hostpath: *const c_char, mode: i32, caller: u64) -> u64 {
-    todo!("port ocerz_dlopen_inner")
+/// `vm` valid, `hostpath` null or a C string; on a guest thread with the load lock.
+pub(super) unsafe fn dlopen_inner(vm: *mut Vm, mut hostpath: *const c_char, mode: i32, caller: u64) -> u64 {
+    const MAX: usize = libc::PATH_MAX as usize;
+    // The answer for something already loaded.
+    let found = |mh: u64| {
+        dlerror_clear();
+        mh
+    };
+    // SAFETY: per the contract.
+    unsafe {
+        let mut atpath = [0 as c_char; MAX];
+        if !hostpath.is_null() && *hostpath as u8 == b'@' && getenv(c"OCERZ_NO_DLOPEN_CALLER_RPATH").is_none() {
+            hostpath = dlopen_expand_at(hostpath, caller, atpath.as_mut_ptr(), MAX);
+        }
+        let cache = G_RUN_CACHE.load(Relaxed);
+        if cache.is_null() {
+            dlerror_set(c"dlopen: runtime loader not initialized".as_ptr(), core::ptr::null());
+            return 0;
+        }
+        let main_mh = MAIN_MH.load(Relaxed);
+        if hostpath.is_null() {
+            return found(if main_mh != 0 {
+                main_mh
+            } else {
+                crate::mem::ARENA_LO.load(Relaxed)
+            });
+        }
+        if main_mh != 0 && !main_hostpath().is_empty() {
+            let mut rp = [0 as c_char; MAX];
+            if cstr_bytes(hostpath) == main_hostpath()
+                || (!libc::realpath(hostpath, rp.as_mut_ptr()).is_null() && cbuf(&rp) == main_hostpath())
+            {
+                return found(main_mh);
+            }
+        }
+        let already = dimg_find_by_path(hostpath);
+        if !already.is_null() {
+            return found((*already).load_base);
+        }
+        let cmh = dep_find(cache, hostpath);
+        if cmh != 0 {
+            return cache_dlopen_hit(vm, cmh);
+        }
+        let mut canon = [0 as c_char; MAX];
+        let mut loadpath = hostpath;
+        if canon_dylib_path(hostpath, canon.as_mut_ptr(), MAX) != 0 && cbuf(&canon) != cstr_bytes(hostpath) {
+            let already = dimg_find_by_path(canon.as_ptr());
+            if !already.is_null() {
+                return found((*already).load_base);
+            }
+            let cmh = dep_find(cache, canon.as_ptr());
+            if cmh != 0 {
+                return cache_dlopen_hit(vm, cmh);
+            }
+            loadpath = canon.as_ptr();
+        }
+
+        let mut sopath = [0 as c_char; MAX];
+        let so = sopath.as_mut_ptr();
+        let leaf = cstr_bytes(loadpath);
+        if !leaf.contains(&b'/')
+            && leaf.first() != Some(&b'@')
+            && (try_soname_in_pathlist(libc::getenv(c"DYLD_LIBRARY_PATH".as_ptr()), loadpath, so, MAX) != 0
+                || (getenv(c"OCERZ_NO_DLOPEN_CALLER_RPATH").is_none()
+                    && bare_in_caller_rpaths(loadpath, caller, so, MAX) != 0)
+                || (libc::access(loadpath, libc::F_OK) != 0 && resolve_bare_soname(loadpath, so, MAX) != 0))
+        {
+            let already = dimg_find_by_path(so);
+            if !already.is_null() {
+                return found((*already).load_base);
+            }
+            let cmh = dep_find(cache, so);
+            if cmh != 0 {
+                return cache_dlopen_hit(vm, cmh);
+            }
+            loadpath = so;
+        }
+        let mut cxpath = [0 as c_char; MAX];
+        let lp = cstr_bytes(loadpath);
+        let cryptex = ROSETTA_CRYPTEX.to_bytes();
+        if !native()
+            && lp.first() == Some(&b'/')
+            && libc::access(loadpath, libc::F_OK) != 0
+            && cryptex.len() + lp.len() < MAX
+        {
+            put_path(cxpath.as_mut_ptr(), MAX, &[cryptex, lp]);
+            if libc::access(cxpath.as_ptr(), libc::F_OK) == 0 {
+                let already = dimg_find_by_path(cxpath.as_ptr());
+                if !already.is_null() {
+                    return found((*already).load_base);
+                }
+                loadpath = cxpath.as_ptr();
+            }
+        }
+        if mode & 0x10 != 0 {
+            dlerror_set(c"dlopen(%s): not already loaded (RTLD_NOLOAD)".as_ptr(), hostpath);
+            return 0;
+        }
+        let (mut fdev, mut fino) = (0, 0);
+        if file_identity(loadpath, &raw mut fdev, &raw mut fino) != 0 {
+            let mut same = 0;
+            if main_mh != 0 && G_MAIN_INO.load(Relaxed) == fino && G_MAIN_DEV.load(Relaxed) == fdev {
+                same = main_mh;
+            } else {
+                let already = dimg_find_by_identity(fdev, fino);
+                if !already.is_null() {
+                    same = (*already).load_base;
+                }
+            }
+            if same != 0 {
+                return found(same);
+            }
+        }
+        let before = G_DIMGS_N.load(Relaxed);
+        let d = dlopen_load_image(cache, loadpath, caller);
+        if d.is_null() {
+            return 0;
+        }
+        let run_vm = G_RUN_VM.load(Relaxed);
+        let image = |i: i32| G_DIMGS.get().cast::<DynImage>().add(i as usize);
+        let noagx = getenv(c"OCERZ_NO_AGXMAP").is_some();
+        let skip = |d: *const DynImage| {
+            noagx
+                && cbuf(&(*d).path)
+                    .windows(34)
+                    .any(|w| w == b"/System/Library/Extensions/AGXMeta")
+        };
+        if G_RUN_INIT_READY.load(Relaxed) == 0 && !run_vm.is_null() && (*vm).exited == 0 {
+            for i in (before..G_DIMGS_N.load(Relaxed)).rev() {
+                if skip(image(i)) {
+                    continue;
+                }
+                crate::dyldapi::dyldapi_objc_map_one(run_vm, (*image(i)).load_base);
+                if (*vm).exited != 0 {
+                    break;
+                }
+            }
+        }
+        let after = G_DIMGS_N.load(Relaxed);
+        if G_RUN_INIT_READY.load(Relaxed) != 0 && !run_vm.is_null() && (*vm).exited == 0 && after > before {
+            let itop = load_stack();
+            if itop != 0 {
+                for i in (before..after).rev() {
+                    tlv_register_image(run_vm, cache, (*image(i)).load_base, itop);
+                    if (*vm).exited != 0 {
+                        break;
+                    }
+                }
+                for i in (before..G_DIMGS_N.load(Relaxed)).rev() {
+                    if (*vm).exited != 0 {
+                        break;
+                    }
+                    if !skip(image(i)) {
+                        crate::dyldapi::dyldapi_objc_map_one(run_vm, (*image(i)).load_base);
+                    }
+                }
+                if crate::globals::MODE.load(Relaxed) == crate::mode::MODE_CACHE as i32 && (*vm).exited == 0 {
+                    crate::dyldapi::dyldapi_notify_added(run_vm, itop);
+                }
+                init_closure(run_vm, cache, (*d).load_base, G_RUN_INIT_ARGS.get().cast(), itop);
+            }
+        }
+        found((*d).load_base)
+    }
 }
 
-/// Port of C `dlopen_piggyback` (src/dyld.c:5718).
+/// Port of C `dlopen_piggyback` (src/dyld.c:5752): OCERZ_DLOPEN_PIGGYBACK=key:lib dlopens lib after the first dlopen
+/// whose path holds key.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`dlopen_inner`].
 pub(super) unsafe fn dlopen_piggyback(vm: *mut Vm, path: *const c_char) {
-    todo!("port dlopen_piggyback")
+    static CONFIG: std::sync::OnceLock<Option<(Vec<u8>, std::ffi::CString)>> = std::sync::OnceLock::new();
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let config = CONFIG.get_or_init(|| {
+        let e = getenv(c"OCERZ_DLOPEN_PIGGYBACK")?.to_bytes();
+        let colon = e.iter().position(|&c| c == b':')?;
+        let (key, lib) = (&e[..colon], &e[colon + 1..]);
+        if key.len() >= 256 || lib.len() >= 1024 {
+            return None;
+        }
+        Some((key.to_vec(), std::ffi::CString::new(lib).ok()?))
+    });
+    let Some((key, lib)) = config else { return };
+    if path.is_null() || DONE.load(Relaxed) {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let p = cstr_bytes(path);
+        if !key.is_empty() && !p.windows(key.len()).any(|w| w == key.as_slice()) {
+            return;
+        }
+        DONE.store(true, Relaxed);
+        let pid = std::process::id();
+        diag!(
+            "ocerz: PIGGYBACK[{pid}] after \"{}\": dlopen \"{}\"\n",
+            String::from_utf8_lossy(p),
+            lib.to_string_lossy()
+        );
+        let pb = dlopen_inner(vm, lib.as_ptr(), 2, 0);
+        diag!("ocerz: PIGGYBACK[{pid}] -> {}\n", Hx(pb));
+    }
 }
 
-/// Port of C `ocerz_dlopen` (src/dyld.c:5743).
+/// Port of C `ocerz_dlopen` (src/dyld.c:5774).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid, `hostpath` null or a C string; on a guest thread.
 pub unsafe fn dlopen(vm: *mut Vm, hostpath: *const c_char, mode: i32) -> u64 {
-    todo!("port ocerz_dlopen")
+    // SAFETY: per the contract.
+    unsafe { dlopen_from(vm, hostpath, mode, 0) }
 }
 
-/// Port of C `ocerz_dlopen_from` (src/dyld.c:5748).
+/// Port of C `ocerz_dlopen_from` (src/dyld.c:5779).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`dlopen`].
 pub unsafe fn dlopen_from(vm: *mut Vm, hostpath: *const c_char, mode: i32, caller: u64) -> u64 {
-    todo!("port ocerz_dlopen_from")
+    // SAFETY: per the contract.
+    unsafe {
+        let shown = if hostpath.is_null() {
+            "(null)".into()
+        } else {
+            String::from_utf8_lossy(cstr_bytes(hostpath)).into_owned()
+        };
+        if getenv(c"OCERZ_DLOPENLOG").is_some() {
+            diag!("ocerz: DLOPEN \"{shown}\" mode={mode:#x} caller={}\n", Hx(caller));
+        }
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let r = dlopen_inner(vm, hostpath, mode, caller);
+        if r != 0 && (*vm).exited == 0 {
+            dlopen_piggyback(vm, hostpath);
+        }
+        protect_ro_flush();
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        if getenv(c"OCERZ_DLOPENLOG").is_some() {
+            let buf = G_DLERROR_G.load(Relaxed);
+            let err = if r == 0 && buf != 0 {
+                format!(
+                    " err={}",
+                    String::from_utf8_lossy(cstr_bytes(crate::mem::g2h(buf).cast()))
+                )
+            } else {
+                String::new()
+            };
+            diag!("ocerz: DLOPEN[{}] \"{shown}\" -> {}{err}\n", std::process::id(), Hx(r));
+        }
+        r
+    }
 }
 
-/// Port of C `symtab_all_build` (src/dyld.c:5769).
+/// Port of C `symtab_all_build` (src/dyld.c:5796): every defined external symbol in the whole table, inserted in table
+/// order so that linear probing finds a duplicated name's first entry first, value kept unslid.  An image without a
+/// symbol table gets an empty index, so a miss on it is remembered too.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` a whole Mach-O file that outlives the index.
 pub(super) unsafe fn symtab_all_build(mh: *const u8) -> *mut SymIndex {
-    todo!("port symtab_all_build")
+    // SAFETY: per the contract.
+    unsafe {
+        let (mut symoff, mut nsyms, mut stroff, mut strsize) = (0, 0, 0, 0);
+        if let Some((_, lc)) = load_commands(mh).find(|c| c.0 == crate::macho::LC_SYMTAB) {
+            symoff = rd32(lc.add(8));
+            nsyms = rd32(lc.add(12));
+            stroff = rd32(lc.add(16));
+            strsize = rd32(lc.add(20));
+        }
+        let ix = libc::calloc(1, size_of::<SymIndex>()).cast::<SymIndex>();
+        if ix.is_null() || symoff == 0 || nsyms == 0 || stroff == 0 {
+            return ix;
+        }
+        let nl = mh.add(symoff as usize);
+        let entry = |i: u32| nl.add(i as usize * 16);
+        let count = (0..nsyms)
+            .filter(|&i| defined_external(entry(i), strsize).is_some())
+            .count() as u32;
+        if count == 0 {
+            return ix;
+        }
+        let mut cap = 64u32;
+        while cap < count.wrapping_mul(2) {
+            cap <<= 1;
+        }
+        (*ix).ent = libc::calloc(cap as usize, size_of::<SymIndexEnt>()).cast();
+        if (*ix).ent.is_null() {
+            libc::free(ix.cast());
+            return core::ptr::null_mut();
+        }
+        (*ix).cap = cap;
+        (*ix).strtab = mh.add(stroff as usize).cast();
+        for i in 0..nsyms {
+            let Some(strx) = defined_external(entry(i), strsize) else {
+                continue;
+            };
+            let mut h = symidx_hash((*ix).strtab.add(strx as usize)) & (cap - 1);
+            while (*(*ix).ent.add(h as usize)).stroff != 0 {
+                h = (h + 1) & (cap - 1);
+            }
+            *(*ix).ent.add(h as usize) = SymIndexEnt {
+                stroff: strx,
+                value: rd64(entry(i).add(8)),
+            };
+            (*ix).n += 1;
+        }
+        ix
+    }
 }
 
 /// C `static pthread_mutex_t g_symtab_ix_lock` (src/dyld.c:5826).
 pub(super) static G_SYMTAB_IX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `image_symtab_resolve` (src/dyld.c:5828).
+/// Port of C `image_symtab_resolve` (src/dyld.c:5828): `sym` in the image's whole symbol table.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image, `sym` a C string.
 pub(super) unsafe fn image_symtab_resolve(img: *mut DynImage, sym: *const c_char) -> u64 {
-    todo!("port image_symtab_resolve")
+    // SAFETY: per the contract; the index is published with a release store.
+    unsafe {
+        let slot = core::sync::atomic::AtomicPtr::from_ptr(&raw mut (*img).symtab_ix);
+        let mut ix = slot.load(Acquire);
+        if ix.is_null() {
+            {
+                let _g = locked(&G_SYMTAB_IX_LOCK);
+                ix = slot.load(Relaxed);
+                if ix.is_null() {
+                    ix = symtab_all_build((*img).slice);
+                    slot.store(ix, Release);
+                }
+            }
+            if ix.is_null() {
+                return 0;
+            }
+        }
+        let ix = &*ix;
+        if ix.cap == 0 {
+            return 0;
+        }
+        let mut h = symidx_hash(sym) & (ix.cap - 1);
+        loop {
+            let e = *ix.ent.add(h as usize);
+            if e.stroff == 0 {
+                return 0;
+            }
+            if libc::strcmp(ix.strtab.add(e.stroff as usize), sym) == 0 {
+                return e.value.wrapping_add((*img).slide);
+            }
+            h = (h + 1) & (ix.cap - 1);
+        }
+    }
 }
 
-/// Port of C `main_image_resolve` (src/dyld.c:5853).
+/// Port of C `main_image_resolve` (src/dyld.c:5852).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sym` a C string.
 pub(super) unsafe fn main_image_resolve(sym: *const c_char) -> u64 {
-    todo!("port main_image_resolve")
+    if G_MAIN_DIMG_VALID.load(Relaxed) == 0 {
+        return 0;
+    }
+    // SAFETY: the main image is valid.
+    unsafe {
+        let value = image_self_resolve(G_MAIN_DIMG.get(), sym);
+        if value != 0 {
+            value
+        } else {
+            image_symtab_resolve(G_MAIN_DIMG.get(), sym)
+        }
+    }
 }
 
-/// Port of C `main_image_resolve_ex` (src/dyld.c:5861).
+/// Port of C `main_image_resolve_ex` (src/dyld.c:5860).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sym` a C string, `found` writable.
 pub(super) unsafe fn main_image_resolve_ex(sym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port main_image_resolve_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        *found = 0;
+        if G_MAIN_DIMG_VALID.load(Relaxed) == 0 {
+            return 0;
+        }
+        let value = image_self_resolve_ex(G_MAIN_DIMG.get(), sym, found);
+        if *found != 0 {
+            return value;
+        }
+        let value = image_symtab_resolve(G_MAIN_DIMG.get(), sym);
+        *found = i32::from(value != 0);
+        value
+    }
 }
 
-/// Port of C `dlsym_dependents` (src/dyld.c:5874).
+/// Port of C `dlsym_dependents` (src/dyld.c:5874): `sym` in the images `root` links, breadth first.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `root` a loaded image, `sym` a C string.
 pub(super) unsafe fn dlsym_dependents(root: u64, sym: *const c_char) -> u64 {
-    todo!("port dlsym_dependents")
+    let cache = G_RUN_CACHE.load(Relaxed);
+    let mut q = vec![root];
+    let mut head = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        while head < q.len() {
+            let mh = q[head];
+            head += 1;
+            if mh != root {
+                let mut f = 0;
+                if !cache.is_null() && crate::cache::cache_has_image(cache, mh) != 0 {
+                    let v = crate::cache::cache_dlsym_image(cache, mh, sym, &raw mut f);
+                    if f != 0 {
+                        return v;
+                    }
+                    continue;
+                }
+                if let Some(d) = dimg_ptrs().find(|&d| (*d).load_base == mh) {
+                    let v = image_self_resolve_ex(d, sym, &raw mut f);
+                    if f != 0 {
+                        return v;
+                    }
+                }
+            }
+            let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+            if rd32(h) != crate::macho::MH_MAGIC_64 {
+                continue;
+            }
+            for (_, lc) in load_commands(h) {
+                let noff = rd32(lc.add(8));
+                if dylib_lc_is_init_dep(lc) != 0 && noff < rd32(lc.add(4)) {
+                    let dep = dep_mh(cache, lc.add(noff as usize).cast());
+                    if dep != 0 && q.len() < 1024 && !q.contains(&dep) {
+                        q.push(dep);
+                    }
+                }
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `ocerz_dlsym` (src/dyld.c:5919).
+/// Port of C `ocerz_dlsym` (src/dyld.c:5916).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sym` null or a C string.
 pub unsafe fn dlsym(handle: u64, sym: *const c_char) -> u64 {
-    todo!("port ocerz_dlsym")
+    // SAFETY: per the contract.
+    unsafe {
+        let name = cstr_bytes(sym);
+        if name.is_empty() {
+            return 0;
+        }
+        let mut buf = [0 as c_char; 1024];
+        put_path(buf.as_mut_ptr(), buf.len(), &[b"_", name]);
+        let buf = buf.as_ptr();
+        let cache = G_RUN_CACHE.load(Relaxed);
+
+        let sh = handle as i64;
+        if sh == NDL_MAIN_ONLY {
+            return main_image_resolve(buf);
+        }
+        if sh == NDL_NEXT || sh == NDL_DEFAULT || sh == NDL_SELF {
+            let mut v = main_image_resolve(buf);
+            if v == 0 {
+                v = disk_flat_resolve(buf);
+            }
+            if v != 0 {
+                return v;
+            }
+            let mut found = 0;
+            if !cache.is_null() {
+                v = cache_flat_loaded_ex(cache, buf, &raw mut found);
+                if found == 0 {
+                    v = crate::cache::cache_resolve(cache, buf);
+                }
+            }
+            return v;
+        }
+        // NULL is no handle, and dyld says so: XSLoader asks dlsym(NULL, "boot_POSIX") whether a module is linked in
+        // already, and ocerz answered from everywhere, a walk of the whole cache for a name nothing exports
+        if handle == 0 && flat_walk_first() == 0 {
+            dlerror_set(c"dlsym(0x0, %s): invalid handle".as_ptr(), sym);
+            return 0;
+        }
+
+        if let Some(d) = dimg_ptrs().find(|&d| (*d).load_base == handle) {
+            let mut v = image_self_resolve(d, buf);
+            if v == 0 {
+                v = image_symtab_resolve(d, buf);
+            }
+            if v == 0 && getenv(c"OCERZ_NO_DLSYM_DEPS").is_none() {
+                v = dlsym_dependents(handle, buf);
+            }
+            return v;
+        }
+        if !cache.is_null() && crate::cache::cache_has_image(cache, handle) != 0 {
+            return crate::cache::cache_dlsym_image(cache, handle, buf, core::ptr::null_mut());
+        }
+        if !cache.is_null() {
+            let v = crate::cache::cache_resolve(cache, buf);
+            if v != 0 {
+                return v;
+            }
+        }
+        disk_flat_resolve(buf)
+    }
 }
 
-/// Port of C `ocerz_dlclose` (src/dyld.c:5985).
+/// Port of C `ocerz_dlclose` (src/dyld.c:5973): images stay loaded.
 pub fn dlclose(handle: u64) -> i32 {
-    todo!("port ocerz_dlclose")
+    let _ = handle;
+    0
 }
 
-/// Port of C `ocerz_dlerror` (src/dyld.c:5991).
+/// Port of C `ocerz_dlerror` (src/dyld.c:5979).
 pub fn dlerror() -> u64 {
-    todo!("port ocerz_dlerror")
+    let buf = G_DLERROR_G.load(Relaxed);
+    if buf == 0 {
+        return 0;
+    }
+    // SAFETY: the buffer is mapped.
+    if unsafe { *crate::mem::g2h(buf).cast::<u8>() } == 0 {
+        0
+    } else {
+        buf
+    }
 }
 
 /// C `NDL_RTLD_LOCAL` (src/dyld.c:6001).
@@ -3239,5 +3992,50 @@ unsafe fn load_dylib_file(
             Hx((*d).slide)
         );
         d
+    }
+}
+
+/// The bytes of the guest buffer `dlerror` answers from, when there is one.
+fn dlerror_clear() {
+    let buf = G_DLERROR_G.load(Relaxed);
+    if buf != 0 {
+        // SAFETY: the buffer was mapped read-write.
+        unsafe { *crate::mem::g2h(buf).cast::<u8>() = 0 };
+    }
+}
+
+/// `path` without its ".framework/Versions/<x>/" segments.
+fn framework_unversioned(mut path: &[u8]) -> Vec<u8> {
+    const VERSIONS: &[u8] = b".framework/Versions/";
+    let mut out = Vec::with_capacity(path.len());
+    while !path.is_empty() {
+        let Some(v) = path.windows(VERSIONS.len()).position(|w| w == VERSIONS) else {
+            out.extend_from_slice(path);
+            break;
+        };
+        out.extend_from_slice(&path[..v + b".framework/".len()]);
+        let seg = &path[v + VERSIONS.len()..];
+        path = seg.iter().position(|&c| c == b'/').map_or(&[][..], |i| &seg[i + 1..]);
+    }
+    out
+}
+
+/// A stack for calls into the guest made while loading, or 0.
+pub(super) fn load_stack() -> u64 {
+    let stack = crate::mem::ocerz_map_anywhere(DYN_STACK_SIZE, libc::PROT_READ | libc::PROT_WRITE);
+    if stack != 0 { stack + DYN_STACK_SIZE - 64 } else { 0 }
+}
+
+/// Whether a symbol table entry is a defined external symbol.
+///
+/// # Safety
+///
+/// `e` a 16-byte nlist_64 entry.
+unsafe fn defined_external(e: *const u8, strsize: u32) -> Option<u32> {
+    // SAFETY: per the contract.
+    unsafe {
+        let strx = rd32(e);
+        let ntype = *e.add(4);
+        (strx != 0 && strx < strsize && ntype & 0x0e == 0x0e && ntype & 0x01 != 0).then_some(strx)
     }
 }
