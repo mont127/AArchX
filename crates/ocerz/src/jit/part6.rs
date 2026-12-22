@@ -3603,67 +3603,415 @@ pub(super) extern "C" fn flip_report_atexit() {
     );
 }
 
-/// Port of C `flip_retire_locked` (src/jit.c:31788).
+/// Port of C `flip_retire_locked` (src/jit.c:31788): retires one block, cutting every way into its code and leaving
+/// the cut edges pending for the translation that replaces it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `jit` and `blk` valid; under the JIT lock.
 pub(super) unsafe fn flip_retire_locked(vm: *mut Vm, jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port flip_retire_locked")
+    // SAFETY: per the contract.
+    unsafe {
+        let idx = live_index_of(jit, blk);
+        if idx == (*jit).n_live {
+            return;
+        }
+        let in_blk = move |p: *const u32| blk_has_pc(blk, p) != 0;
+        let mut sb = SiteBatch::default();
+        let sbp = &raw mut sb;
+        crate::a64emit::jit_write_protect(false);
+        sig_stop_sites(sbp, blk);
+        let b = &*blk;
+        for e in edges_of(blk) {
+            let cs = e.cond_site;
+            if !cs.is_null() && e.cond_orig != 0 && *cs != e.cond_orig && edge_is_stop(b, e) {
+                site_batch_store(sbp, cs, e.cond_orig);
+            }
+        }
+        for q in 0..(*blk).n_preds as usize {
+            let pred = &*(*blk).preds.add(q);
+            let (sblk, i) = (pred.pb, usize::from(pred.e));
+            if sblk == blk || i >= usize::from((*sblk).n_edges) {
+                continue;
+            }
+            let e = &edges_of(sblk)[i];
+            let at = e.patch_b;
+            let mut cut = false;
+            if !at.is_null() && e.fallback_insn != 0 && *at != e.fallback_insn && in_blk(chain_target(jit, at, *at)) {
+                site_batch_store(sbp, at, e.fallback_insn);
+                cut = true;
+            }
+            let cs = e.cond_site;
+            if !cs.is_null() && e.cond_orig != 0 && *cs != e.cond_orig && in_blk(chain_target(jit, cs, *cs)) {
+                site_batch_store(sbp, cs, e.cond_orig);
+                cut = true;
+            }
+            if cut {
+                pending_add(
+                    blk_tkey(sblk, e.target_rip),
+                    at,
+                    e.kind,
+                    e.pin_class,
+                    if e.probing != 0 { core::ptr::null_mut() } else { cs },
+                    (*sblk).hoist_sig,
+                    sblk,
+                    i as i32,
+                );
+            }
+        }
+        (*blk).n_preds = 0;
+        for i in 0..G_N_RAS_CELLS.load(Relaxed) {
+            if in_blk((*ras_cell(i)).cast()) {
+                cell_store(ras_cell(i), core::ptr::null_mut());
+            }
+        }
+        crate::a64emit::jit_write_protect(true);
+        site_batch_flush(sbp);
+        let h = hash_key((*blk).key) as usize;
+        let mut pp = &raw mut (*jit).buckets[h];
+        while !(*pp).is_null() && *pp != blk {
+            pp = &raw mut (**pp).hnext;
+        }
+        if *pp == blk {
+            core::sync::atomic::AtomicPtr::from_ptr(pp).store((*blk).hnext, Release);
+        }
+        let last = live_block(jit, (*jit).n_live - 1);
+        *(*jit).live.add(idx) = last;
+        (*last).live_idx = idx;
+        (*jit).n_live -= 1;
+        gran_block(blk, -1);
+        tc_noload_add((*blk).key);
+        (*blk).retired_next = (*jit).retired;
+        (*jit).retired = blk;
+        let slots = G_RAS_SLOTS.load(Relaxed);
+        for i in 0..G_RAS_SLOT_N.load(Relaxed) as usize {
+            if in_blk((*slots.add(i)).cast()) {
+                cell_store(slots.add(i), core::ptr::null_mut());
+            }
+        }
+        psc_retire_cols(vm, psc_cols((*blk).key));
+        cont_detach(jit, blk);
+    }
 }
 
 // TODO(port): C macro IN_BLK = ( p ) blk_has_pc ( blk , ( const uint32_t * ) ( p ) ) (src/jit.c:31790)
 
 /// Port of C `cont_reuse_safe` (src/jit.c:31873).
+///
+/// A copy retired for something translation learned (a flipped branch, a low-hoist bail, another x87 top) is
+/// translated into its reservation again, since the copy that replaces it is what every return through H wants: str's
+/// continuation flips one branch a few windows in, and without this its returns paid the branch at H for the rest of
+/// the run.  That reuses the old copy's words, so it is done only when nothing can still be running them: one JIT
+/// thread, at its top-level dispatcher (a thread created later cannot be inside them, since H no longer leads there
+/// and every chain into them was cut).  The old copy is retired, but it still names those words, so it is emptied of
+/// them first: its edges (other blocks' pred lists still name it) and stop sites, and the return-address cells and
+/// pending chains that point into the reservation.  OCERZ_NO_CONT_REPLACE=1 leaves H closed instead.
 pub(super) fn cont_reuse_safe() -> i32 {
-    todo!("port cont_reuse_safe")
+    let off = cached!(bool, getenv(c"OCERZ_NO_CONT_REPLACE").is_some());
+    // SAFETY: the calling thread's own record.
+    unsafe {
+        let this = jit_thr();
+        if off || AtomicI32::from_ptr(&raw mut (*this).frames).load(SeqCst) != 0 {
+            return 0;
+        }
+        let alive = |t: *mut JitThr| AtomicI32::from_ptr(&raw mut (*t).dead).load(SeqCst) == 0;
+        i32::from(!jit_threads().any(|t| t != this && alive(t)))
+    }
 }
 
 /// Port of C `cont_replace` (src/jit.c:31886).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `l` valid; under the JIT lock.
 pub(super) unsafe fn cont_replace(jit: *mut Jit, l: *mut JitLayout) {
-    todo!("port cont_replace")
+    if cont_reuse_safe() == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let o = (*l).child;
+        let lo = (*l).h.add(1).cast_const();
+        let hi = (*l).h.add((*l).r as usize).cast_const();
+        let in_res = |p: *const u32| p >= lo && p < hi;
+        (*o).n_edges = 0;
+        (*o).stop_patch = core::ptr::null_mut();
+        (*o).n_stop_extra = 0;
+        let mut i = 0;
+        while i < G_N_RAS_CELLS.load(Relaxed) {
+            if in_res(ras_cell(i).cast()) {
+                let n = G_N_RAS_CELLS.load(Relaxed) - 1;
+                G_N_RAS_CELLS.store(n, Relaxed);
+                *G_RAS_CELLS.load(Relaxed).add(i) = ras_cell(n);
+            } else {
+                i += 1;
+            }
+        }
+        for head in (*G_PENDING.get()).iter_mut() {
+            let mut pp: *mut *mut PendingChain = head;
+            while !(*pp).is_null() {
+                let e = *pp;
+                if in_res((*e).patch_b) || in_res((*e).cond_site) || in_res((*e).ras_slot.cast()) {
+                    *pp = (*e).next;
+                    pend_del(e);
+                } else {
+                    pp = &raw mut (*e).next;
+                }
+            }
+        }
+        cont_place(jit, l);
+        if crate::jit::PERFSTAT.load(Relaxed) > 0 && (*l).placed != 0 {
+            PS_CONT_REPLACE.fetch_add(1, Relaxed);
+        }
+    }
 }
 
 // TODO(port): C macro IN_RES = ( p ) ( ( const uint32_t * ) ( p ) >= lo && ( const uint32_t * ) ( p ) < hi ) (src/jit.c:31892)
 
-/// Port of C `flip_retire_block` (src/jit.c:31915).
+/// Port of C `flip_retire_block` (src/jit.c:31915): retires a block so that it is translated again.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `jit` and `blk` valid; the JIT lock not held.
 pub(super) unsafe fn flip_retire_block(vm: *mut Vm, jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port flip_retire_block")
+    let now = || crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    let t0 = now();
+    G_FLIP_N_RETIRE.fetch_add(1, Relaxed);
+    jl_acquire(line!() as i32);
+    // SAFETY: per the contract.
+    unsafe {
+        let live = (*blk).code.is_some();
+        let l = if blk_is_cont(blk) != 0 && (*(*blk).lay).child == blk && (*(*blk).lay).placed != 0 {
+            (*blk).lay
+        } else {
+            core::ptr::null_mut()
+        };
+        if live {
+            flip_retire_locked(vm, jit, blk);
+        }
+        if !l.is_null() && (*l).placed == 0 {
+            cont_replace(jit, l);
+        }
+        jl_release();
+        if live {
+            crate::vm::vm_purge_jit_ras(vm);
+        }
+        G_FLIP_NS_RETIRE.fetch_add(now() - t0, Relaxed);
+        if live && crate::jit::JIT_TIME_XLAT.load(Relaxed) != 0 {
+            JIT_RETIRE_NS.fetch_add(now() - t0, Relaxed);
+        }
+    }
 }
 
-/// Port of C `cont_promote` (src/jit.c:31936).
+/// Port of C `cont_promote` (src/jit.c:31936): a caller's call returned through its bl+4 CONT_PROMOTE times: its key is
+/// marked hot and it is retired, so the next translation of it reserves room after the bl and has the continuation
+/// placed there at once.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`flip_retire_block`].
 pub(super) unsafe fn cont_promote(vm: *mut Vm, jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port cont_promote")
+    // SAFETY: per the contract.
+    unsafe {
+        if cont_hot_has((*blk).key) != 0 {
+            return;
+        }
+        cont_hot_add((*blk).key);
+        if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+            PS_CONT_PROMOTE.fetch_add(1, Relaxed);
+        }
+        flip_retire_block(vm, jit, blk);
+    }
 }
 
-/// Port of C `flip_decide_locked` (src/jit.c:31946).
+/// Port of C `flip_decide_locked` (src/jit.c:31946): settles which way a probed branch goes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` live, `e` a probing edge of it; under the JIT lock.
 pub(super) unsafe fn flip_decide_locked(blk: *mut JitBlock, e: i32, tk: i32, ft: i32, logit: i32) -> i32 {
-    todo!("port flip_decide_locked")
+    // SAFETY: per the contract; the flip table is only touched under the JIT lock.
+    unsafe {
+        let edge = (*blk).edges.cast::<JitBlockEdges>().add(e as usize);
+        let jcc_rip = (*edge).jcc_rip;
+        let mut flip = probe_verdict(tk, ft);
+        let i = flip_find(jcc_rip, 1);
+        if i < 0 {
+            flip = false;
+        } else {
+            let entry = &mut (&mut *G_FLIP.get())[i as usize];
+            if i64::from(entry.state) != FLIP_NONE {
+                flip = i64::from(entry.state) == FLIP_DECIDED_INV;
+            } else {
+                entry.state = if flip { FLIP_DECIDED_INV } else { FLIP_DECIDED_ORIG } as u8;
+            }
+        }
+        if logit != 0 {
+            diag!(
+                "ocerz: FLIP[{}] blk={} jcc={} taken={tk} fall={ft} -> {}\n",
+                std::process::id(),
+                Hx(blk_rip(blk)),
+                Hx(jcc_rip),
+                if flip { "invert" } else { "keep" }
+            );
+        }
+        (*edge).probing = 0;
+        if !flip {
+            // A loop's first phase can differ from the rest (an array initialised one way, then settled), and every
+            // window can fall in it.  So a kept branch goes on counting its taken side, tripping at 2^WATCH_BIT, when
+            // flip_side_hit probes it again from scratch, FLIP_REARMS times at most.
+            let pf = (*blk).prof.add(usize::from((*edge).side) - 1);
+            let norearm = cached!(bool, getenv(c"OCERZ_NO_FLIP_REARM").is_some());
+            let watch = !norearm && u64::from((*pf).rearms) < FLIP_REARMS;
+            (*pf).ft_word = *(*pf).ft_site;
+            (*pf).tk_word = *(*pf).tk_trip;
+            let tk_word = if watch {
+                ((*pf).tk_word & !((1u32 << 31) | (0x1f << 19))) | ((WATCH_BIT as u32) << 19)
+            } else {
+                A64_NOP
+            };
+            if watch {
+                (*pf).taken = 0;
+                (*edge).probing = 2;
+            }
+            probe_rewrite((*pf).ft_site, A64_NOP, (*pf).tk_trip, tk_word);
+        }
+        i32::from(flip)
+    }
 }
 
-/// Port of C `flip_side_hit` (src/jit.c:31982).
+/// Port of C `flip_side_hit` (src/jit.c:31982): what a block's side exit asked the dispatcher to do.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `jit` and the thread's own `cpu` valid; the JIT lock not held.
 pub(super) unsafe fn flip_side_hit(vm: *mut Vm, jit: *mut Jit, cpu: *mut Cpu) {
-    todo!("port flip_side_hit")
+    let pid = std::process::id();
+    // SAFETY: per the contract.
+    unsafe {
+        let blk = (*cpu).side_blk.cast::<JitBlock>();
+        let k = (*cpu).side_idx;
+        (*cpu).side_blk = core::ptr::null_mut();
+        if blk.is_null() {
+            return;
+        }
+        if k == -2 || k == -4 {
+            if env_set!(c"OCERZ_LOW_HOIST_LOG") {
+                diag!(
+                    "ocerz: LOWHOIST {} {}\n",
+                    if k == -4 { "widen" } else { "bail" },
+                    Hx(blk_rip(blk))
+                );
+            }
+            if k == -4 {
+                mark_add(G_LLHWIDE_MARKS.get(), (*blk).key);
+            } else {
+                lowhoist_mark((*blk).key);
+            }
+            flip_retire_block(vm, jit, blk);
+            return;
+        }
+        if k == CONT_TAG {
+            cont_promote(vm, jit, blk);
+            return;
+        }
+        if k == -3 {
+            if getenv(c"OCERZ_FLIPLOG").is_some() {
+                diag!(
+                    "ocerz: FLIP[{pid}] blk={} entered with another x87 TOP -> translate without it\n",
+                    Hx(blk_rip(blk))
+                );
+            }
+            mark_add(G_X87SPEC_MARKS.get(), (*blk).key);
+            flip_retire_block(vm, jit, blk);
+            return;
+        }
+        if (*blk).prof.is_null() || k < 0 || k >= SIDE_MAX {
+            return;
+        }
+        let Some(e) = edges_of(blk).iter().position(|e| i32::from(e.side) == k + 1) else {
+            return;
+        };
+        let edge = (*blk).edges.cast::<JitBlockEdges>().add(e);
+        if (*edge).probing == 0 {
+            return;
+        }
+        let fliplog = cached!(bool, {
+            let on = getenv(c"OCERZ_FLIPLOG").is_some();
+            if on {
+                G_FLIP_ATEXIT_JIT.store(jit, Relaxed);
+                libc::atexit(flip_report_atexit);
+            }
+            on
+        });
+        if (*edge).probing == 2 {
+            let wp = (*blk).prof.add(k as usize);
+            jl_acquire(line!() as i32);
+            if !block_is_live(jit, blk) || (*edge).probing != 2 {
+                jl_release();
+                return;
+            }
+            let fi = flip_find((*edge).jcc_rip, 0);
+            if fi >= 0 {
+                (&mut *G_FLIP.get())[fi as usize].state = FLIP_NONE as u8;
+            }
+            (*wp).taken = 0;
+            (*wp).ft = 0;
+            (*wp).windows = 0;
+            (*wp).rearms += 1;
+            probe_rewrite((*wp).ft_site, (*wp).ft_word, (*wp).tk_trip, (*wp).tk_word);
+            (*edge).probing = 1;
+            jl_release();
+            if fliplog {
+                diag!(
+                    "ocerz: FLIP[{pid}] blk={} jcc={} kept side hot again -> probe ({})\n",
+                    Hx(blk_rip(blk)),
+                    Hx((*edge).jcc_rip),
+                    (*wp).rearms
+                );
+            }
+            return;
+        }
+        let now = || crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+        let t0 = now();
+        G_FLIP_N_HIT.fetch_add(1, Relaxed);
+        let pf = (*blk).prof.add(k as usize);
+        let (tk, ft) = ((*pf).taken as i32, (*pf).ft as i32);
+        let verdict = u8::from(probe_verdict(tk, ft));
+        jl_acquire(line!() as i32);
+        if !block_is_live(jit, blk) {
+            jl_release();
+            return;
+        }
+        if (*pf).windows == 0 || ((*pf).prev != verdict && (*pf).windows < 3) {
+            (*pf).prev = verdict;
+            (*pf).windows += 1;
+            (*pf).taken = 0;
+            (*pf).ft = 0;
+            jl_release();
+            return;
+        }
+        let flip = flip_decide_locked(blk, e as i32, tk, ft, i32::from(fliplog)) != 0;
+        // A kept branch leaves its probe behind: a nop where its fall-through counted, on every pass.  Once no edge of
+        // the block still probes, or watches through its stub (a body edge with a short chain jumps past the stub, so
+        // its watch never trips), the block is retired and translated again, without probes for decided branches.  The
+        // branchy loop of bench br: 2.436G instructions to 2.137G, 6% fewer cycles.  OCERZ_NO_FLIP_KEEP_RETIRE=1
+        // leaves the nops.
+        let mut keep_retire = false;
+        if !flip {
+            chain_edge_now(jit, blk, e as i32);
+            keep_retire = !cached!(bool, getenv(c"OCERZ_NO_FLIP_KEEP_RETIRE").is_some())
+                && !edges_of(blk)
+                    .iter()
+                    .any(|x| x.probing == 1 || (x.probing == 2 && !(!x.cond_site.is_null() && x.kind == EDGE_BODY)));
+        }
+        jl_release();
+        G_FLIP_NS_HIT.fetch_add(now() - t0, Relaxed);
+        let noretire = cached!(bool, getenv(c"OCERZ_FLIP_NORETIRE").is_some());
+        if (flip || keep_retire) && !noretire {
+            flip_retire_block(vm, jit, blk);
+        }
+    }
 }
 
 /// C `TRIP_SLOTS` (src/jit.c:32085).
@@ -3704,36 +4052,161 @@ pub(super) static G_TRIP_COUNT: AtomicU64 = AtomicU64::new(0);
 pub(super) static G_TRIP_JIT: core::sync::atomic::AtomicPtr<Jit> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `trip_report` (src/jit.c:32090).
+/// Port of C `trip_report` (src/jit.c:32090): OCERZ_TRIPSTAT's thread.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Runs for the life of the process.
 pub(super) unsafe fn trip_report(arg: *mut c_void) -> *mut c_void {
-    todo!("port trip_report")
+    let _ = arg;
+    let mut last = 0;
+    loop {
+        // SAFETY: usleep(3) has no preconditions.
+        unsafe { libc::usleep(10_000_000) };
+        let now = G_TRIP_COUNT.load(Relaxed);
+        let pid = std::process::id();
+        diag!("ocerz: TRIPSTAT[{pid}] trips/s={:.0}\n", (now - last) as f64 / 10.0);
+        last = now;
+        // SAFETY: a debugging table; racing counts are tolerated as in C.
+        let table = unsafe { &mut *G_TRIP_TAB.get() };
+        let mut rows: Vec<(u64, u64)> = table.iter().filter(|t| t.n != 0).map(|t| (t.n, t.rip)).collect();
+        let sampled: u64 = rows.iter().map(|r| r.0).sum();
+        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        for &(n, rip) in rows.iter().take(20) {
+            let jit = G_TRIP_JIT.load(Relaxed);
+            // SAFETY: the registered JIT lives as long as the process; its blocks stay allocated.
+            let tb = unsafe {
+                if jit.is_null() {
+                    None
+                } else {
+                    cache_lookup(jit, rip, 0).as_ref()
+                }
+            };
+            diag!(
+                "ocerz: TRIPSTAT[{pid}]   {} {:.1}% blk={} code={} body={} pin_class={} n_pinned={} insns={} preds={} \
+                 execs={}\n",
+                Hx(rip),
+                100.0 * n as f64 / sampled.max(1) as f64,
+                i32::from(tb.is_some()),
+                i32::from(tb.is_some_and(|b| b.code.is_some())),
+                i32::from(tb.is_some_and(|b| !b.body_code.is_null())),
+                tb.map_or(-1, |b| i32::from(b.pin_class)),
+                tb.map_or(-1, |b| i32::from(b.n_pinned)),
+                tb.map_or(-1, |b| b.n_insns),
+                tb.map_or(0, |b| b.n_preds),
+                tb.map_or(0, |b| b.exec_count)
+            );
+        }
+        table.fill(GTripTabT { rip: 0, n: 0 });
+    }
 }
 
-/// Port of C `trip_note` (src/jit.c:32130).
+/// Port of C `trip_note` (src/jit.c:32130): OCERZ_TRIPSTAT samples where the dispatcher is entered from.
 pub(super) fn trip_note(rip: u64) {
-    todo!("port trip_note")
+    let on = cached!(bool, {
+        getenv(c"OCERZ_TRIPSTAT").is_some() && {
+            // SAFETY: the thread takes no argument and is detached once made.
+            unsafe {
+                let mut t = core::mem::zeroed();
+                let made = libc::pthread_create(&raw mut t, core::ptr::null(), trip_thread, core::ptr::null_mut()) == 0;
+                if made {
+                    libc::pthread_detach(t);
+                }
+                made
+            }
+        }
+    });
+    if !on {
+        return;
+    }
+    let c = G_TRIP_COUNT.fetch_add(1, Relaxed) + 1;
+    if c & 63 != 0 {
+        return;
+    }
+    let slots = TRIP_SLOTS as usize;
+    let mut h = (rip.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize & (slots - 1);
+    // SAFETY: a debugging table; racing counts are tolerated as in C.
+    let table = unsafe { &mut *G_TRIP_TAB.get() };
+    for _ in 0..8 {
+        if table[h].rip == rip || table[h].n == 0 {
+            table[h].rip = rip;
+            table[h].n += 1;
+            return;
+        }
+        h = (h + 1) & (slots - 1);
+    }
 }
 
 /// Port of C `code_index_reset_locked` (src/jit.c:32158).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock.
 pub(super) unsafe fn code_index_reset_locked(jit: *mut Jit) {
-    todo!("port code_index_reset_locked")
+    // SAFETY: per the contract; readers take the index with an acquire load.
+    unsafe {
+        let ci = atomic_ptr(&raw mut (*jit).ci);
+        ci.store(code_index_new((*jit).ci), Release);
+        if !(*jit).hci.is_null() {
+            atomic_ptr(&raw mut (*jit).hci).store(code_index_new((*jit).hci), Release);
+        }
+        (*jit).hot_lo = core::ptr::null_mut();
+        (*jit).hot_cur = core::ptr::null_mut();
+        (*jit).hot_end = core::ptr::null_mut();
+        (*jit).hot_isl = core::ptr::null_mut();
+    }
 }
 
-/// Port of C `jit_arena_reset_locked` (src/jit.c:32181).
+/// Port of C `jit_arena_reset_locked` (src/jit.c:32181): every block retired and the arena filled from its start again.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock with no thread inside translated code.
 pub(super) unsafe fn jit_arena_reset_locked(jit: *mut Jit) {
-    todo!("port jit_arena_reset_locked")
+    G_AL_ARMS_N.store(0, Release);
+    JIT_RETIRE_COUNT.fetch_add(1, Release);
+    // SAFETY: per the contract.
+    unsafe {
+        for k in 0..(*jit).n_live {
+            let b = live_block(jit, k);
+            let h = hash_key((*b).key) as usize;
+            core::sync::atomic::AtomicPtr::from_ptr(&raw mut (*jit).buckets[h]).store(core::ptr::null_mut(), Release);
+            (*b).retired_next = (*jit).retired;
+            (*jit).retired = b;
+        }
+        (*jit).n_live = 0;
+        (*jit).code_lo = 0;
+        (*jit).code_hi = 0;
+        core::ptr::write_bytes(&raw mut (*jit).invmap, 0, 1);
+        (*jit).invmap_full = 0;
+        gran_clear_all();
+        pending_clear();
+        G_CHAIN_NDEFER.store(0, Relaxed);
+        G_FLUSH_WANT.store(0, Relaxed);
+        G_N_RAS_CELLS.store(0, Relaxed);
+        G_RAS_SLOT_N.store(0, Relaxed);
+        G_N_PSC_TABLES.store(0, Relaxed);
+        G_PSC_USED.store(0, Relaxed);
+        (*jit).stop_blocks = core::ptr::null_mut();
+        (*jit).dispatch_stub = core::ptr::null_mut();
+        (*jit).dispatch_stub32 = core::ptr::null_mut();
+        (*jit).dispatch_stub_p = core::ptr::null_mut();
+        (*jit).dispatch_stub32_p = core::ptr::null_mut();
+        (*jit).veneer_n = 0;
+        (*jit).veneer_next_mark = core::ptr::null_mut();
+        (*jit).veneer_pool = [core::ptr::null_mut(); 16];
+        (*jit).veneer_used = [0; 16];
+        code_index_reset_locked(jit);
+        epi_share_reset(jit);
+        (*jit).ind_slow = [core::ptr::null_mut(); 2];
+        for k in 0..2 {
+            if !(*jit).ind_wide[k].is_null() {
+                libc::memset((*jit).ind_wide[k].cast(), 0, 16usize << IND_WIDE_BITS);
+            }
+        }
+        (*jit).code_cur = (*jit).code_start;
+        (*jit).code_full = 0;
+    }
 }
 
 /// C `StopUndo` (jit.c:32223).
@@ -3761,22 +4234,75 @@ impl Default for StopUndo {
     }
 }
 
-/// Port of C `stop_sites_sync` (src/jit.c:32225).
+/// Port of C `stop_sites_sync` (src/jit.c:32225): the rewritten words made visible to instruction fetch.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `u` holds `n` records of words in the arena.
 pub(super) unsafe fn stop_sites_sync(u: *const StopUndo, n: usize) {
-    todo!("port stop_sites_sync")
+    // SAFETY: per the contract; cache maintenance on mapped addresses has no other effect.
+    unsafe {
+        for i in 0..n {
+            core::arch::asm!("dc cvau, {0}", in(reg) (*u.add(i)).site, options(nostack));
+        }
+        core::arch::asm!("dsb ish", options(nostack));
+        for i in 0..n {
+            core::arch::asm!("ic ivau, {0}", in(reg) (*u.add(i)).site, options(nostack));
+        }
+        core::arch::asm!("dsb ish", "isb", options(nostack));
+    }
 }
 
-/// Port of C `stop_sites_force_undoable` (src/jit.c:32235).
+/// Port of C `stop_sites_force_undoable` (src/jit.c:32235): every stop site forced, recording what was there.  Returns
+/// a malloc'd array of `n_out` records.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock; `n_out` writable.
 pub(super) unsafe fn stop_sites_force_undoable(jit: *mut Jit, n_out: *mut usize) -> *mut StopUndo {
-    todo!("port stop_sites_force_undoable")
+    let (mut n, mut cap) = (0usize, 0usize);
+    let mut u: *mut StopUndo = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        let mut set = |at: *mut u32, insn: u32| {
+            if at.is_null() || insn == 0 || *at == insn {
+                return;
+            }
+            if n == cap {
+                cap = if cap != 0 { cap * 2 } else { 256 };
+                u = libc::realloc(u.cast(), cap * size_of::<StopUndo>()).cast();
+                if u.is_null() {
+                    libc::abort();
+                }
+            }
+            u.add(n).write(StopUndo {
+                site: at,
+                was: *at,
+                now: insn,
+            });
+            n += 1;
+            word_store(at, insn);
+        };
+        crate::a64emit::jit_write_protect(false);
+        let mut p = (*jit).stop_blocks;
+        while !p.is_null() {
+            let b = &*p;
+            set(b.stop_patch, b.stop_insn);
+            for x in &b.stop_extra[..usize::from(b.n_stop_extra)] {
+                set(x.site, x.insn);
+            }
+            for e in edges_of(p) {
+                if edge_is_stop(b, e) {
+                    set(e.cond_site, e.cond_orig);
+                }
+            }
+            p = b.stop_next;
+        }
+        crate::a64emit::jit_write_protect(true);
+        stop_sites_sync(u, n);
+        *n_out = n;
+    }
+    u
 }
 
 // TODO(port): C macro STOP_SET = ( at , insn ) do { uint32_t * s_ = ( at ) , w_ = ( insn ) ; if ( s_ && w_ && * s_ != w_ ) { if ( n == cap ) { cap = cap ? cap * 2 : 256 ; StopUndo * nu = ( StopUndo * ) realloc ( u , cap * sizeof * u ) ; if ( ! nu ) abort ( ) ; u = nu ; } u [ n ++ ] = ( StopUndo ) { s_ , * s_ , w_ } ; __atomic_store_n ( s_ , w_ , __ATOMIC_RELEASE ) ; } } while ( 0 ) (src/jit.c:32239)
@@ -3785,18 +4311,38 @@ pub(super) unsafe fn stop_sites_force_undoable(jit: *mut Jit, n_out: *mut usize)
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`stop_sites_sync`]; under the JIT lock.
 pub(super) unsafe fn stop_sites_undo(jit: *mut Jit, u: *mut StopUndo, n: usize) {
-    todo!("port stop_sites_undo")
+    let _ = jit;
+    if n == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        crate::a64emit::jit_write_protect(false);
+        for i in (0..n).rev() {
+            let r = *u.add(i);
+            if *r.site == r.now {
+                word_store(r.site, r.was);
+            }
+        }
+        crate::a64emit::jit_write_protect(true);
+        stop_sites_sync(u, n);
+    }
 }
 
 /// Port of C `jit_space_low` (src/jit.c:32280).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid.
 pub(super) unsafe fn jit_space_low(jit: *const Jit) -> i32 {
-    todo!("port jit_space_low")
+    // SAFETY: per the contract.
+    unsafe {
+        let total = (*jit).code_end as usize - (*jit).code_start as usize;
+        let margin = (total / 8).min(8 << 20);
+        i32::from((*jit).code_end as usize - ((*jit).code_cur as usize) < margin)
+    }
 }
 
 /// C `static unsigned long long g_flush_n` (src/jit.c:32287).
@@ -3805,13 +4351,99 @@ pub(super) static G_FLUSH_N: AtomicU64 = AtomicU64::new(0);
 /// C `static unsigned long long g_flush_fail` (src/jit.c:32287).
 pub(super) static G_FLUSH_FAIL: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `jit_flush` (src/jit.c:32289).
+/// Port of C `jit_flush` (src/jit.c:32289): empties the arena once every thread has left translated code.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `jit` valid; the JIT lock not held, the caller in no translated frame but parked ones.
 pub(super) unsafe fn jit_flush(vm: *mut Vm, jit: *mut Jit) -> i32 {
-    todo!("port jit_flush")
+    if cached!(bool, getenv(c"OCERZ_NO_JIT_FLUSH").is_some()) {
+        return 0;
+    }
+    let now = || crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    let t0 = now();
+    if t0 < G_FLUSH_RETRY_NS.load(Relaxed) || G_FLUSH_REQ.compare_exchange(0, 1, SeqCst, SeqCst).is_err() {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let this = jit_thr();
+        if thr_busy(this) {
+            G_FLUSH_REQ.store(0, SeqCst);
+            return 0;
+        }
+        G_FLUSH_GEN.fetch_add(1, SeqCst);
+        jl_acquire(line!() as i32);
+        let full = (*jit).code_full != 0 || jit_space_low(jit) != 0 || G_FLUSH_WANT.load(Relaxed) != 0;
+        if full && (*jit).blocks_translated == G_FLUSH_MARK.load(Relaxed) {
+            jl_release();
+            flush_done();
+            return 0;
+        }
+        let mut n_undo = 0;
+        let undo = if full {
+            stop_sites_force_undoable(jit, &raw mut n_undo)
+        } else {
+            core::ptr::null_mut()
+        };
+        jl_release();
+        if !full {
+            flush_done();
+            return 1;
+        }
+        let mut ok = true;
+        let deadline = t0 + 500_000_000;
+        let log = cached!(bool, getenv(c"OCERZ_FLUSHLOG").is_some());
+        let mut next_report = t0 + 50_000_000;
+        while ok {
+            if !jit_threads().any(|t| t != this && thr_busy(t)) {
+                break;
+            }
+            if log && now() > next_report {
+                next_report += 50_000_000;
+                flush_report_waiting(this);
+            }
+            if now() > deadline {
+                ok = false;
+                G_FLUSH_FAIL.fetch_add(1, Relaxed);
+                G_FLUSH_RETRY_NS.store(t0 + 2_000_000_000, Relaxed);
+                break;
+            }
+            let ts = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 20000,
+            };
+            libc::nanosleep(&raw const ts, core::ptr::null_mut());
+        }
+        jl_acquire(line!() as i32);
+        if !ok {
+            stop_sites_undo(jit, undo, n_undo);
+        }
+        libc::free(undo.cast());
+        jl_release();
+        if ok {
+            jl_acquire(line!() as i32);
+            jit_arena_reset_locked(jit);
+            G_FLUSH_MARK.store((*jit).blocks_translated, Relaxed);
+            jl_release();
+            crate::vm::vm_purge_jit_refs(vm);
+            G_FLUSH_N.fetch_add(1, Relaxed);
+        }
+        let (n, fail) = (G_FLUSH_N.load(Relaxed), G_FLUSH_FAIL.load(Relaxed));
+        if log || (!ok && fail == 1) || (ok && n == 1) {
+            diag!(
+                "ocerz: JIT arena {} (flush #{n}, {fail} failed, {} us)\n",
+                if ok {
+                    "flushed"
+                } else {
+                    "flush gave up waiting for threads to leave translated code"
+                },
+                (now() - t0) / 1000
+            );
+        }
+        flush_done();
+        i32::from(ok)
+    }
 }
 
 /// C `FN_SPAN` (src/jit.c:32387).
@@ -3820,11 +4452,12 @@ pub(super) const FN_SPAN: u64 = 4096u64;
 /// C `FN_BLOCKS` (src/jit.c:32388).
 pub(super) const FN_BLOCKS: u64 = 24u64;
 
-/// Port of C `fn_exits` (src/jit.c:32391).
+/// Port of C `fn_exits` (src/jit.c:32391): the places a translated block goes on to inside its own function: the
+/// targets of its exits, except the function a final call enters, and the instruction that call returns to.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` null or valid; `seen` holds 96 entries with `ns` used, `todo` FN_BLOCKS with `nt` used.
 pub(super) unsafe fn fn_exits(
     b: *const JitBlock,
     lo: u64,
@@ -3834,16 +4467,116 @@ pub(super) unsafe fn fn_exits(
     todo: *mut u64,
     nt: *mut i32,
 ) {
-    todo!("port fn_exits")
+    // SAFETY: per the contract.
+    unsafe {
+        if b.is_null() || (*b).n_insns <= 0 {
+            return;
+        }
+        let last = (*b).n_insns - 1;
+        let calls = blk_insn_op(b, last) == crate::decode::OP_CALL;
+        let after = blk_insn_rip(b, last) + u64::from(blk_insn_len(b, last));
+        let mut want = [0u64; 10];
+        let mut nw = 0;
+        for e in edges_of(b) {
+            if nw >= 8 {
+                break;
+            }
+            if !calls || e.side != 0 || e.target_rip == after {
+                want[nw] = e.target_rip;
+                nw += 1;
+            }
+        }
+        if calls {
+            want[nw] = after;
+            nw += 1;
+        }
+        for &a in &want[..nw] {
+            let dup = a < lo || a >= hi || (0..*ns as usize).any(|s| *seen.add(s) == a);
+            if dup || *ns >= 96 || *nt >= FN_BLOCKS as i32 {
+                continue;
+            }
+            *seen.add(*ns as usize) = a;
+            *ns += 1;
+            *todo.add(*nt as usize) = a;
+            *nt += 1;
+        }
+    }
 }
 
 /// Port of C `fn_fill` (src/jit.c:32417).
 ///
+/// A split block's neighbours in the window are whatever was translated next, which is the callee and its callees, not
+/// the rest of its own function.  When a block is translated because it is about to run ([`jit_step`]), the rest of its
+/// function is translated with it: the blocks its exits lead to within FN_SPAN bytes above it and the one its final
+/// call returns to, lowest address first, then theirs, FN_BLOCKS at most, never the function a call enters.  Only
+/// blocks that will be entered are made: the not-taken side of a branch is already part of the block that holds the
+/// branch.  They are translated with no thread's registers to go by, as a placed continuation is.  OCERZ_SPLIT=2 turns
+/// it on with the split.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `first` null or a block of it; under the JIT lock.
 pub(super) unsafe fn fn_fill(jit: *mut Jit, first: *const JitBlock) {
-    todo!("port fn_fill")
+    const N: usize = FN_BLOCKS as usize;
+    // SAFETY: per the contract.
+    unsafe {
+        if fn_fill_on() == 0
+            || first.is_null()
+            || (*first).hot.is_null()
+            || (*first).n_insns <= 0
+            || (*jit).stop_requested != 0
+            || !G_PLACE.load(Relaxed).is_null()
+        {
+            return;
+        }
+        let base = blk_rip(first);
+        let (lo, hi) = (base, base + FN_SPAN);
+        let mut seen = [0u64; 96];
+        let mut todo = [0u64; N];
+        let mut next = [0u64; N];
+        let (mut ns, mut nt, mut made) = (1i32, 0i32, 0usize);
+        seen[0] = base;
+        fn_exits(
+            first,
+            lo,
+            hi,
+            seen.as_mut_ptr(),
+            &raw mut ns,
+            todo.as_mut_ptr(),
+            &raw mut nt,
+        );
+        let pm = G_PLAIN_MEM.load(Relaxed);
+        while nt != 0 && made < N && (*jit).stop_requested == 0 && jit_space_low(jit) == 0 {
+            todo[..nt as usize].sort_unstable();
+            let mut nn = 0i32;
+            for &at in &todo[..nt as usize] {
+                if made >= N {
+                    break;
+                }
+                let mut b = cache_lookup(jit, at, 0);
+                if b.is_null() && crate::mem::addr_readable(at) != 0 && crate::mem::addr_readable(at + 14) != 0 {
+                    let plain = jit_plain_now(jit) != 0 || crate::dyldapi::dyldapi_memfn(at) != 0;
+                    G_PLAIN_MEM.store(i32::from(plain), Relaxed);
+                    G_XLAT_CPU.store(core::ptr::null_mut(), Relaxed);
+                    G_XLAT_FTOP.store(-1, Relaxed);
+                    b = translate(jit, at, 0);
+                    made += 1;
+                }
+                fn_exits(
+                    b,
+                    lo,
+                    hi,
+                    seen.as_mut_ptr(),
+                    &raw mut ns,
+                    next.as_mut_ptr(),
+                    &raw mut nn,
+                );
+            }
+            todo[..nn as usize].copy_from_slice(&next[..nn as usize]);
+            nt = nn;
+        }
+        G_PLAIN_MEM.store(pm, Relaxed);
+    }
 }
 
 /// C `TIER_GROUP` (src/jit.c:32504).
@@ -4793,4 +5526,119 @@ fn top_k<T: Copy>(items: impl Iterator<Item = (f64, T)>, k: usize) -> Vec<(f64, 
 /// `a` as a percentage of `b`.
 fn percent(a: u64, b: u64) -> f64 {
     if b != 0 { 100.0 * a as f64 / b as f64 } else { 0.0 }
+}
+
+/// Whether thread `t` may be inside translated code (not parked in a call-out).
+///
+/// # Safety
+///
+/// `t` a registered thread's record.
+unsafe fn thr_busy(t: *const JitThr) -> bool {
+    // SAFETY: per the contract; the counts are read while their thread changes them.
+    unsafe {
+        let frames = AtomicI32::from_ptr((&raw const (*t).frames).cast_mut());
+        let parked = AtomicI32::from_ptr((&raw const (*t).parked).cast_mut());
+        frames.load(SeqCst) != parked.load(SeqCst)
+    }
+}
+
+/// The registered JIT threads.
+fn jit_threads() -> impl Iterator<Item = *mut JitThr> {
+    let mut t = G_JIT_THR.load(Acquire);
+    core::iter::from_fn(move || {
+        if t.is_null() {
+            return None;
+        }
+        let this = t;
+        // SAFETY: records are never freed once published.
+        t = unsafe { (*t).next };
+        Some(this)
+    })
+}
+
+/// Whether the probe's counts say to invert the branch.
+fn probe_verdict(tk: i32, ft: i32) -> bool {
+    tk >= 2 * ft && tk >= (1 << (PROBE_BIT - 1))
+}
+
+/// A probe's site rewritten.
+///
+/// # Safety
+///
+/// Both sites in the arena.
+unsafe fn probe_rewrite(ft_site: *mut u32, ft: u32, tk_trip: *mut u32, tk: u32) {
+    // SAFETY: per the contract.
+    unsafe {
+        crate::a64emit::jit_write_protect(false);
+        word_store(ft_site, ft);
+        word_store(tk_trip, tk);
+        crate::a64emit::jit_write_protect(true);
+        crate::a64emit::icache_invalidate(ft_site, 4);
+        crate::a64emit::icache_invalidate(tk_trip, 4);
+    }
+}
+
+/// Whether `blk` is still the live block it was.
+///
+/// # Safety
+///
+/// `jit` and `blk` valid; under the JIT lock.
+unsafe fn block_is_live(jit: *const Jit, blk: *const JitBlock) -> bool {
+    // SAFETY: per the contract.
+    unsafe { (*blk).live_idx < (*jit).n_live && live_block(jit, (*blk).live_idx).cast_const() == blk }
+}
+
+/// pthread_create(3) form of [`trip_report`].
+extern "C" fn trip_thread(arg: *mut c_void) -> *mut c_void {
+    // SAFETY: a detached thread of the process.
+    unsafe { trip_report(arg) }
+}
+
+/// A fresh, empty code index that keeps `old` readable behind it.
+///
+/// # Safety
+///
+/// `old` null or a live index.
+unsafe fn code_index_new(old: *mut JitCodeIndex) -> *mut JitCodeIndex {
+    // SAFETY: the header is written before the index is published.
+    unsafe {
+        let next = libc::malloc(size_of::<JitCodeIndex>() + 4096 * size_of::<*mut JitBlock>()).cast::<JitCodeIndex>();
+        if next.is_null() {
+            libc::abort();
+        }
+        (*next).older = old;
+        (*next).capacity = 4096;
+        (*next).count = 0;
+        next
+    }
+}
+
+/// Lets the flush go: the generation moved and the request dropped.
+fn flush_done() {
+    G_FLUSH_GEN.fetch_add(1, SeqCst);
+    G_FLUSH_REQ.store(0, SeqCst);
+}
+
+/// OCERZ_FLUSHLOG: the threads a flush is still waiting for.
+///
+/// # Safety
+///
+/// Each record's cpu is live while the thread is inside translated code.
+unsafe fn flush_report_waiting(this: *mut JitThr) {
+    for t in jit_threads() {
+        // SAFETY: per the contract.
+        unsafe {
+            if t == this || !thr_busy(t) {
+                continue;
+            }
+            let cpu = (*t).cpu;
+            diag!(
+                "ocerz: JIT flush waiting on cpu#{} frames={} parked={} last block {}\n",
+                if cpu.is_null() { 0 } else { (*cpu).cpu_number },
+                (*t).frames,
+                (*t).parked,
+                Hx(if cpu.is_null() { 0 } else { (*cpu).rip })
+            );
+        }
+    }
 }
