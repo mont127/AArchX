@@ -15,9 +15,11 @@ use core::sync::atomic::{
 };
 
 use crate::a64emit::*;
+use crate::cpu::Cpu;
 use crate::decode::X86Insn;
 use crate::decode::X86Operand;
 use crate::tcache::TcRecHead;
+use crate::vm::Vm;
 
 /// Port of C `veneer_make` (src/jit.c:22063): an absolute jump to `dst` in the pool nearest `site`, or null when none
 /// is in reach.
@@ -3894,49 +3896,155 @@ pub(super) static G_TC_LOG: AtomicI32 = AtomicI32::new(-1);
 pub(super) static G_TC_LF: core::sync::atomic::AtomicPtr<libc::FILE> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `tc_value` (src/jit.c:24515).
+/// Port of C `tc_value` (src/jit.c:24515): the value a relocation of a kept translation takes in this process; `*ok`
+/// is cleared when there is none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit`, `blk` and `ok` valid.
 pub(super) unsafe fn tc_value(jit: *const Jit, blk: *const JitBlock, kind: i32, arg: u64, ok: *mut i32) -> u64 {
-    todo!("port tc_value")
+    // SAFETY: per the contract.
+    unsafe {
+        *ok = 1;
+        match kind {
+            TCR_SYM => {
+                let at = match arg {
+                    TCS_FLAGS_MATERIALIZE => {
+                        crate::flags::ocerz_flags_materialize as unsafe extern "C" fn(*mut Cpu) as usize
+                    }
+                    TCS_RAS_PUSH => ras_push as unsafe extern "C" fn(*mut Vm, *mut Cpu, u64) as usize,
+                    TCS_EXEC_ONE => {
+                        crate::jit::jit_exec_one as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const X86Insn) -> i32
+                            as usize
+                    }
+                    TCS_EXEC_ONE_AT => {
+                        jit_exec_one_at as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const JitBlock, u64) -> i32 as usize
+                    }
+                    TCS_JGB_TRAP => jgb_trap as extern "C" fn(u64, u64) as usize,
+                    TCS_RETIRE_COUNT => crate::jit::JIT_RETIRE_COUNT.as_ptr() as usize,
+                    TCS_EXEC_RUN_AT => {
+                        jit_exec_run_at as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const JitBlock, u64, u64) -> i32
+                            as usize
+                    }
+                    _ => 0,
+                };
+                if at != 0 {
+                    return at as u64;
+                }
+            }
+            TCR_COMMPAGE => {
+                let page = crate::mem::COMMPAGE.load(Relaxed);
+                if !page.is_null() {
+                    return (page as u64)
+                        .wrapping_sub(crate::mem::COMMPAGE_LO)
+                        .wrapping_sub(crate::mem::GUEST_BASE.load(Relaxed));
+                }
+            }
+            TCR_BUCKETS => return (&raw const (*jit).buckets) as u64,
+            TCR_LEAF => {
+                let base = if (*jit).leaf_near.is_null() {
+                    crate::leaf::ocerz_leaf_lo.as_ptr()
+                } else {
+                    (*jit).leaf_near.cast()
+                };
+                return (base as u64).wrapping_add(arg);
+            }
+            TCR_DSTUB => {
+                let j = &*jit;
+                let d = match arg & 3 {
+                    0 => j.dispatch_stub,
+                    1 => j.dispatch_stub32,
+                    2 => j.dispatch_stub_p,
+                    _ => j.dispatch_stub32_p,
+                };
+                if !d.is_null() {
+                    return d as u64;
+                }
+            }
+            TCR_BLK => {
+                if arg < size_of::<JitBlock>() as u64 {
+                    return blk as u64 + arg;
+                }
+            }
+            TCR_INSN => {
+                if !(*blk).insns.is_null() && arg < (*blk).n_insns as u64 {
+                    return (*blk).insns.add(arg as usize) as u64;
+                }
+            }
+            TCR_PROF => {
+                if !(*blk).prof.is_null() && arg < (SIDE_MAX as usize * size_of::<JitProf>()) as u64 {
+                    return (*blk).prof as u64 + arg;
+                }
+            }
+            TCR_IMG => {
+                let (lo, hi) = (G_TC_IMG_LO.load(Relaxed), G_TC_IMG_HI.load(Relaxed));
+                if arg < hi.wrapping_sub(lo) {
+                    return lo + arg;
+                }
+            }
+            _ => {}
+        }
+        *ok = 0;
+    }
+    0
 }
 
-/// Port of C `tc_imm_read` (src/jit.c:24568).
+/// Port of C `tc_imm_read` (src/jit.c:24568): the constant a movz and three movk build.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `w` holds four words.
 pub(super) unsafe fn tc_imm_read(w: *const u32) -> u64 {
-    todo!("port tc_imm_read")
+    // SAFETY: per the contract.
+    (0..4).fold(0, |v, k| {
+        v | u64::from((unsafe { *w.add(k) } >> 5) & 0xffff) << (16 * k)
+    })
 }
 
-/// Port of C `tc_imm_shape` (src/jit.c:24576).
+/// Port of C `tc_imm_shape` (src/jit.c:24576): whether four words are a movz and three movk of one register.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `w` holds four words.
 pub(super) unsafe fn tc_imm_shape(w: *const u32) -> i32 {
-    todo!("port tc_imm_shape")
+    // SAFETY: per the contract.
+    let w = unsafe { core::slice::from_raw_parts(w, 4) };
+    let movk = |k: usize| w[k] & 0xffe0_0000 == 0xf280_0000 | (k as u32) << 21 && w[k] & 31 == w[0] & 31;
+    i32::from(w[0] & 0xffe0_0000 == 0xd280_0000 && (1..4).all(movk))
 }
 
 /// Port of C `tc_imm_write` (src/jit.c:24586).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `w` holds the four words of a constant, writable.
 pub(super) unsafe fn tc_imm_write(w: *mut u32, v: u64) {
-    todo!("port tc_imm_write")
+    for k in 0..4 {
+        // SAFETY: per the contract.
+        unsafe {
+            let p = w.add(k);
+            *p = (*p & !(0xffff << 5)) | ((v >> (16 * k)) as u32 & 0xffff) << 5;
+        }
+    }
 }
 
-/// Port of C `tc_ras_fill` (src/jit.c:24592).
+/// Port of C `tc_ras_fill` (src/jit.c:24592): a return-address cell given the block of `retaddr`, now or when it is
+/// translated.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `cell` valid; under the JIT lock with the arena writable.
 pub(super) unsafe fn tc_ras_fill(jit: *mut Jit, cell: *mut *mut c_void, retaddr: u64, mode32: i32) {
-    todo!("port tc_ras_fill")
+    // SAFETY: per the contract.
+    unsafe {
+        let rb = cache_lookup(jit, retaddr, mode32);
+        if !rb.is_null() && (*rb).code.is_some() {
+            *cell = ras_entry_for(rb);
+        } else {
+            *cell = core::ptr::null_mut();
+            pending_add_ras(jit_key(retaddr, mode32), cell);
+        }
+    }
 }
 
 /// C `static uint64_t[1024] g_tc_val` (src/jit.c:24603).
@@ -3944,11 +4052,11 @@ pub(super) static G_TC_VAL: crate::util::RacyCell<[u64; 1024]> =
     // SAFETY: all-zero bytes are a valid `[u64; 1024]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `tc_bind` (src/jit.c:24605).
+/// Port of C `tc_bind` (src/jit.c:24605): writes a kept translation's relocations into `code`; 0 when one cannot be.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `code` holds `limit` writable words of the arena, `rel` `nrel` relocations; under the JIT lock.
 pub(super) unsafe fn tc_bind(
     jit: *mut Jit,
     blk: *mut JitBlock,
@@ -3958,57 +4066,245 @@ pub(super) unsafe fn tc_bind(
     fresh: i32,
     limit: u32,
 ) -> i32 {
-    todo!("port tc_bind")
+    // SAFETY: per the contract.
+    unsafe {
+        let mode32 = blk_mode32(blk);
+        let rel = core::slice::from_raw_parts(rel, nrel as usize);
+        let val = &mut *G_TC_VAL.get();
+        if fresh != 0 {
+            for (i, r) in rel.iter().enumerate() {
+                let kind = i32::from(r.kind);
+                if kind == TCR_RASCELL || r.off >= limit {
+                    continue;
+                }
+                val[i] = if kind == TCR_RASSLOT {
+                    ras_slot_alloc() as u64
+                } else if kind == TCR_PSC {
+                    psc_alloc() as u64
+                } else {
+                    let mut ok = 0;
+                    let v = tc_value(jit, blk, kind, r.arg, &raw mut ok);
+                    if ok == 0 {
+                        return 0;
+                    }
+                    v
+                };
+                if (kind == TCR_RASSLOT || kind == TCR_PSC) && val[i] == 0 {
+                    return 0;
+                }
+            }
+        }
+        for (i, r) in rel.iter().enumerate() {
+            let w = code.add(r.off as usize);
+            let kind = i32::from(r.kind);
+            if r.off >= limit {
+                continue;
+            }
+            if kind == TCR_RASCELL {
+                ras_cell_register(w.cast());
+                tc_ras_fill(jit, w.cast(), tc_rip(r.arg), mode32);
+                continue;
+            }
+            if fresh == 0 {
+                continue;
+            }
+            if kind == TCR_RASSLOT {
+                tc_ras_fill(jit, val[i] as *mut *mut c_void, tc_rip(r.arg), mode32);
+            }
+            if r.form == 1 {
+                w.cast::<u64>().write(val[i]);
+            } else {
+                tc_imm_write(w, val[i]);
+            }
+        }
+    }
+    1
 }
 
-/// Port of C `tc_pcrel_target` (src/jit.c:24650).
+/// Port of C `tc_pcrel_target` (src/jit.c:24650): where a pc-relative word points; null for an adrp, the word itself
+/// for one that is not pc-relative.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `w` readable.
 pub(super) unsafe fn tc_pcrel_target(w: *const u32) -> *const u32 {
-    todo!("port tc_pcrel_target")
+    // SAFETY: per the contract.
+    let v = unsafe { *w };
+    let s = |shl: u32, shr: u32| i64::from(((v << shl) as i32) >> shr);
+    let off = if v & 0x7c00_0000 == 0x1400_0000 {
+        s(6, 6) * 4
+    } else if v & 0xff00_0010 == 0x5400_0000 || v & 0x7e00_0000 == 0x3400_0000 || v & 0x3b00_0000 == 0x1800_0000 {
+        s(8, 13) * 4
+    } else if v & 0x7e00_0000 == 0x3600_0000 {
+        s(13, 18) * 4
+    } else if v & 0x9f00_0000 == 0x1000_0000 {
+        (s(8, 13) * 4) | i64::from((v >> 29) & 3)
+    } else if v & 0x9f00_0000 == 0x9000_0000 {
+        return core::ptr::null();
+    } else {
+        return w;
+    };
+    w.wrapping_byte_offset(off as isize)
 }
 
 /// Port of C `tc_is_reloc_word` (src/jit.c:24670).
 pub(super) fn tc_is_reloc_word(w: u32) -> i32 {
-    todo!("port tc_is_reloc_word")
+    // SAFETY: the translator's table, under the JIT lock.
+    let rel = unsafe { tc_relocs() };
+    i32::from(rel.iter().any(|r| {
+        let len = if r.form == 1 { 2 } else { 4 };
+        w >= r.off && w < r.off + len
+    }))
 }
 
-/// Port of C `tc_insn_at` (src/jit.c:24680).
+/// Port of C `tc_insn_at` (src/jit.c:24680): the instruction whose code holds word `w`, -1 for none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` valid.
 pub(super) unsafe fn tc_insn_at(blk: *const JitBlock, w: u32) -> i32 {
-    todo!("port tc_insn_at")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut ii = -1;
+        if !(*blk).insn_off.is_null() {
+            for k in 0..(*blk).n_insns {
+                if *(*blk).insn_off.add(k as usize) <= w {
+                    ii = k;
+                }
+            }
+        }
+        ii
+    }
 }
 
-/// Port of C `tc_report` (src/jit.c:24689).
+/// Port of C `tc_report` (src/jit.c:24689): names, under OCERZ_TCACHE_LOG, why a translation could not be kept.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` valid, `what` a NUL-terminated string.
 pub(super) unsafe fn tc_report(blk: *const JitBlock, what: *const c_char, w: u32, v: u32, x: u64) {
-    todo!("port tc_report")
+    static N: AtomicI32 = AtomicI32::new(0);
+    if G_TC_LOG.load(Relaxed) == 0 || N.fetch_add(1, Relaxed) >= 60 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let ii = tc_insn_at(blk, w);
+        tc_logf(&format!(
+            "ocerz: TCACHE[{}] {} rip={} word={w} v={v:08x} x={} insn={ii} {}\n",
+            std::process::id(),
+            core::ffi::CStr::from_ptr(what).to_string_lossy(),
+            Hx(blk_rip(blk)),
+            Hx(x),
+            tc_insn_text(blk, ii)
+        ));
+    }
 }
 
-/// Port of C `tc_host_const` (src/jit.c:24702).
+/// Port of C `tc_host_const` (src/jit.c:24702): whether `x` is an address of this process that a kept translation may
+/// not carry.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `blk` valid.
 pub(super) unsafe fn tc_host_const(jit: *const Jit, blk: *const JitBlock, x: u64) -> i32 {
-    todo!("port tc_host_const")
+    let image_of = |p: *const c_void| {
+        let mut di = core::mem::MaybeUninit::<libc::Dl_info>::zeroed();
+        // SAFETY: dladdr(3) into a local.
+        (unsafe { libc::dladdr(p, di.as_mut_ptr()) } != 0)
+            // SAFETY: dladdr filled it.
+            .then(|| unsafe { di.assume_init() }.dli_fbase as usize)
+    };
+    let self_base = cached!(usize, {
+        let here = crate::jit::jit_exec_one as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const X86Insn) -> i32;
+        image_of(here as *const c_void).unwrap_or(0)
+    });
+    let p = x as usize;
+    let inside = |lo: usize, len: usize| p >= lo && p < lo + len;
+    // SAFETY: per the contract.
+    unsafe {
+        if inside(
+            (*jit).code_base as usize,
+            (*jit).code_end as usize - (*jit).code_base as usize,
+        ) {
+            return 1;
+        }
+        if inside(blk as usize, size_of::<JitBlock>()) {
+            return 1;
+        }
+        if !(*blk).insns.is_null() && inside((*blk).insns as usize, (*blk).n_insns as usize * size_of::<X86Insn>()) {
+            return 1;
+        }
+        if !(*blk).prof.is_null() && inside((*blk).prof as usize, SIDE_MAX as usize * size_of::<JitProf>()) {
+            return 1;
+        }
+        let page = crate::mem::COMMPAGE.load(Relaxed);
+        if !page.is_null()
+            && x == (page as u64)
+                .wrapping_sub(crate::mem::COMMPAGE_LO)
+                .wrapping_sub(crate::mem::GUEST_BASE.load(Relaxed))
+        {
+            return 1;
+        }
+        let slots = G_RAS_SLOTS.load(Relaxed);
+        if !slots.is_null() && inside(slots as usize, RAS_SLOT_CAP * size_of::<*mut c_void>()) {
+            return 1;
+        }
+        if inside(jit as usize, size_of::<Jit>()) {
+            return 1;
+        }
+    }
+    if x >= 0x1_0000_0000 && x < 0x8000_0000_0000 && self_base != 0 && image_of(p as *const c_void) == Some(self_base) {
+        return 1;
+    }
+    0
 }
 
-/// Port of C `tc_scan` (src/jit.c:24732).
+/// Port of C `tc_scan` (src/jit.c:24732): whether a translation holds something that would not survive being moved: a
+/// pc-relative word leaving it, or a host address built in place without a relocation.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `code` holds the block's `words`; under the JIT lock.
 pub(super) unsafe fn tc_scan(jit: *const Jit, blk: *const JitBlock, code: *const u32, words: u32) -> i32 {
-    todo!("port tc_scan")
+    let mut bad = 0;
+    let end = G_TC_POOL_OFF.load(Relaxed).min(words);
+    // SAFETY: per the contract.
+    unsafe {
+        for w in 0..end {
+            if tc_is_reloc_word(w) != 0 {
+                continue;
+            }
+            let at = code.add(w as usize);
+            let t = tc_pcrel_target(at);
+            if t == at {
+                continue;
+            }
+            if t.is_null() || t < code || t >= code.wrapping_add(words as usize) {
+                let off = if t.is_null() {
+                    0
+                } else {
+                    (t as isize - code as isize) / 4
+                };
+                tc_report(blk, c"PCREL".as_ptr(), w, *at, off as u64);
+                G_TC_N_PCREL.fetch_add(1, Relaxed);
+                bad = 1;
+            }
+        }
+        for w in 0..end {
+            let v = *code.add(w as usize);
+            if v & 0xffe0_0000 != 0xd280_0000 || tc_is_reloc_word(w) != 0 {
+                continue;
+            }
+            let (x, len) = tc_built_const(code, w, end);
+            if len > 1 && tc_host_const(jit, blk, x) != 0 {
+                tc_report(blk, c"HOSTCONST".as_ptr(), w, v, x);
+                G_TC_N_CONST.fetch_add(1, Relaxed);
+                bad = 1;
+            }
+        }
+    }
+    bad
 }
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ahead` (src/jit.c:24769).
@@ -4051,25 +4347,25 @@ pub(super) static G_TC_N_VVAR: AtomicU64 = AtomicU64::new(0);
 pub(super) static G_TC_N_VBAD: AtomicU64 = AtomicU64::new(0);
 
 /// C `TCI_EDGE` (src/jit.c).
-pub(super) const TCI_EDGE: i64 = 1;
+pub(super) const TCI_EDGE: usize = 1;
 
 /// C `TCI_INSN` (src/jit.c).
-pub(super) const TCI_INSN: i64 = 2;
+pub(super) const TCI_INSN: usize = 2;
 
 /// C `TCI_DEP` (src/jit.c).
-pub(super) const TCI_DEP: i64 = 3;
+pub(super) const TCI_DEP: usize = 3;
 
 /// C `TCI_RAS` (src/jit.c).
-pub(super) const TCI_RAS: i64 = 4;
+pub(super) const TCI_RAS: usize = 4;
 
 /// C `TCI_ELIDE` (src/jit.c).
-pub(super) const TCI_ELIDE: i64 = 5;
+pub(super) const TCI_ELIDE: usize = 5;
 
 /// C `TCI_CODE` (src/jit.c).
-pub(super) const TCI_CODE: i64 = 6;
+pub(super) const TCI_CODE: usize = 6;
 
 /// C `TCI_N` (src/jit.c).
-pub(super) const TCI_N: i64 = 7;
+pub(super) const TCI_N: usize = 7;
 
 /// C `static _Atomic(unsigned long long) g_tc_n_ifind` (src/jit.c:24772).
 pub(super) static G_TC_N_IFIND: AtomicU64 = AtomicU64::new(0);
@@ -4103,72 +4399,318 @@ pub(super) static G_TC_N_SLOAD: AtomicU64 = AtomicU64::new(0);
 
 /// Port of C `tc_branch_op` (src/jit.c:24777).
 pub(super) fn tc_branch_op(op: u32) -> i32 {
-    todo!("port tc_branch_op")
+    use crate::decode::*;
+    i32::from(matches!(
+        op,
+        OP_JCC | OP_JMP | OP_CALL | OP_LOOP | OP_LOOPE | OP_LOOPNE | OP_JRCXZ
+    ))
 }
 
-/// Port of C `tc_img_addr_ok` (src/jit.c:24783).
+/// Port of C `tc_img_addr_ok` (src/jit.c:24783): whether a guest address can be kept: inside the image, or never
+/// moving.
 pub(super) fn tc_img_addr_ok(a: u64) -> i32 {
-    todo!("port tc_img_addr_ok")
+    i32::from(tc_in_img(a) != 0 || tc_fixed(a) != 0)
 }
 
 /// Port of C `tc_insn_img_ok` (src/jit.c:24788).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn tc_insn_img_ok(in_: *const X86Insn) -> i32 {
-    todo!("port tc_insn_img_ok")
+    use crate::decode::{OPK_IMM, OPK_MEM};
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    if tc_img_addr_ok(x.rip) == 0 {
+        return 0;
+    }
+    for (k, o) in x.ops.iter().enumerate().take(usize::from(x.nops).min(3)) {
+        if u32::from(o.kind) == OPK_MEM && o.riprel != 0 && tc_img_addr_ok(o.disp as u64) == 0 {
+            return 0;
+        }
+        if u32::from(o.kind) == OPK_IMM && k == 0 && tc_branch_op(u32::from(x.op)) != 0 && tc_img_addr_ok(o.imm) == 0 {
+            return 0;
+        }
+    }
+    1
 }
 
-/// Port of C `tc_insn_shift` (src/jit.c:24802).
+/// Port of C `tc_insn_shift` (src/jit.c:24802): an instruction of a disk image's record moved to where the image is.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` writable.
 pub(super) unsafe fn tc_insn_shift(in_: *mut X86Insn) {
-    todo!("port tc_insn_shift")
+    use crate::decode::{OPK_IMM, OPK_MEM};
+    // SAFETY: per the contract.
+    let x = unsafe { &mut *in_ };
+    x.rip = tc_rip(x.rip);
+    let branch = tc_branch_op(u32::from(x.op)) != 0;
+    let nops = usize::from(x.nops).min(3);
+    for (k, o) in x.ops.iter_mut().enumerate().take(nops) {
+        if u32::from(o.kind) == OPK_MEM && o.riprel != 0 {
+            o.disp = tc_rip(o.disp as u64) as i64;
+        } else if u32::from(o.kind) == OPK_IMM && k == 0 && branch {
+            o.imm = tc_rip(o.imm);
+        }
+    }
 }
 
-/// Port of C `tc_img_const` (src/jit.c:24814).
+/// Port of C `tc_img_const` (src/jit.c:24814): whether a constant is an address of a loaded image.
 pub(super) fn tc_img_const(v: u64) -> i32 {
-    todo!("port tc_img_const")
+    let (mut lo, mut hi, mut id) = (0, 0, 0);
+    i32::from(
+        tc_in_img(v) != 0
+            || (v >= crate::mem::ARENA_LO.load(Relaxed)
+                && v < crate::mem::ARENA_HI.load(Relaxed)
+                // SAFETY: three locals.
+                && unsafe { crate::dyld::dyld_image_ident(v, &raw mut lo, &raw mut hi, &raw mut id) } != 0),
+    )
 }
 
-/// Port of C `tc_img_why` (src/jit.c:24822).
+/// Port of C `tc_img_why` (src/jit.c:24822): why a translation of a disk image's code cannot be kept, or 0: a guest
+/// address it holds outside the image and outside what never moves.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` valid, `code` its `words`; under the JIT lock.
 pub(super) unsafe fn tc_img_why(blk: *const JitBlock, code: *const u32, words: u32) -> i32 {
-    todo!("port tc_img_why")
+    // SAFETY: per the contract.
+    unsafe {
+        let b = &*blk;
+        for i in 0..usize::from(b.n_edges) {
+            let e = &*b.edges.cast::<JitBlockEdges>().add(i);
+            if tc_img_addr_ok(e.target_rip) == 0 || (e.jcc_rip != 0 && tc_img_addr_ok(e.jcc_rip) == 0) {
+                return TCI_EDGE as i32;
+            }
+        }
+        for i in 0..b.n_insns {
+            if tc_insn_img_ok(b.insns.add(i as usize)) == 0 {
+                return TCI_INSN as i32;
+            }
+        }
+        for d in &(&*G_TC_DLOG.get())[..G_TC_NDLOG.load(Relaxed) as usize] {
+            let last = d.pc + u64::from(d.len) - 1;
+            if tc_img_addr_ok(d.pc) == 0 || tc_img_addr_ok(last) == 0 || tc_in_img(d.pc) != tc_in_img(last) {
+                return TCI_DEP as i32;
+            }
+        }
+        for r in tc_relocs() {
+            let kind = i32::from(r.kind);
+            if (kind == TCR_RASCELL || kind == TCR_RASSLOT) && tc_img_addr_ok(r.arg) == 0 {
+                return TCI_RAS as i32;
+            }
+        }
+        if !b.pushelide.is_null() {
+            for i in 0..usize::from(b.n_pushelide) {
+                if tc_img_addr_ok((*b.pushelide.cast::<JitPushElide>().add(i)).ra) == 0 {
+                    return TCI_ELIDE as i32;
+                }
+            }
+        }
+        let end = G_TC_POOL_OFF.load(Relaxed).min(words);
+        for w in 0..end {
+            let v = *code.add(w as usize);
+            if v & 0xffe0_0000 != 0xd280_0000 || tc_is_reloc_word(w) != 0 {
+                continue;
+            }
+            let (x, len) = tc_built_const(code, w, end);
+            if len > 1 && tc_img_const(x) != 0 {
+                tc_report(blk, c"IMGCONST".as_ptr(), w, v, x);
+                return TCI_CODE as i32;
+            }
+        }
+        // the epilogue follows the pool
+        let pool_end = if b.epi_off != 0 && b.epi_off >= end {
+            b.epi_off
+        } else {
+            words
+        };
+        let mut w = end;
+        while w + 2 <= pool_end {
+            let x = code.add(w as usize).cast::<u64>().read_unaligned();
+            if tc_is_reloc_word(w) == 0 && tc_img_const(x) != 0 {
+                tc_report(blk, c"IMGCELL".as_ptr(), w, *code.add(w as usize), x);
+                return TCI_CODE as i32;
+            }
+            w += 2;
+        }
+    }
+    0
 }
 
-/// Port of C `tc_summary` (src/jit.c:24871).
-pub(super) fn tc_summary() {
-    todo!("port tc_summary")
+/// Port of C `tc_summary` (src/jit.c:24871): the translation cache's counts, at exit under OCERZ_TCACHE_LOG.
+pub(super) extern "C" fn tc_summary() {
+    let n = |c: &AtomicU64| c.load(Relaxed);
+    let pid = std::process::id();
+    if crate::tcache::tcache_mode() == crate::tcache::TC_ROUNDTRIP as i32 {
+        tc_logf(&format!(
+            "ocerz: TCACHE[{pid}] roundtrip ok={} bad={} pcrel={} hostconst={} mismatch={} full={}\n",
+            n(&G_TC_N_OK),
+            n(&G_TC_N_BAD),
+            n(&G_TC_N_PCREL),
+            n(&G_TC_N_CONST),
+            n(&G_TC_N_MISM),
+            n(&G_TC_N_FULL)
+        ));
+    } else {
+        tc_logf(&format!(
+            "ocerz: TCACHE[{pid}] loaded={} (ahead {}, installer {}, prepped {}, pristine {}, {} words, {} sharing \
+             an epilogue) saved={} stale={} rejected={} verify_ok={} verify_variant={} verify_bad={}\n",
+            n(&G_TC_N_LOAD),
+            n(&G_TC_N_AHEAD),
+            n(&G_TC_N_INST),
+            n(&G_TC_N_PREP),
+            n(&G_TC_N_PRISTINE),
+            n(&G_TC_N_WORDS),
+            n(&G_TC_N_EPIS),
+            n(&G_TC_N_PUT),
+            n(&G_TC_N_STALE),
+            n(&G_TC_N_REJ),
+            n(&G_TC_N_VOK),
+            n(&G_TC_N_VVAR),
+            n(&G_TC_N_VBAD)
+        ));
+    }
+    let bad = |i: usize| n(&G_TC_N_IBAD[i]);
+    tc_logf(&format!(
+        "ocerz: TCACHE[{pid}] images asked={} in={} out={} same={} variant={} unkeepable edge={} insn={} dep={} \
+         ras={} elide={} code={} warm={} ahead={}\n",
+        n(&G_TC_N_IFIND),
+        n(&G_TC_N_ILOAD),
+        n(&G_TC_N_IPUT),
+        n(&G_TC_N_IVOK),
+        n(&G_TC_N_IVVAR),
+        bad(TCI_EDGE),
+        bad(TCI_INSN),
+        bad(TCI_DEP),
+        bad(TCI_RAS),
+        bad(TCI_ELIDE),
+        bad(TCI_CODE),
+        n(&G_TC_N_IWARM),
+        n(&G_TC_N_IAHEAD)
+    ));
+    tc_logf(&format!(
+        "ocerz: TCACHE[{pid}] shared asked={} in={}\n",
+        n(&G_TC_N_SFIND),
+        n(&G_TC_N_SLOAD)
+    ));
+    let file = G_TC_LF.load(Relaxed);
+    if !file.is_null() {
+        // SAFETY: an open stdio stream.
+        unsafe { libc::fflush(file) };
+    }
 }
 
 /// Port of C `ocerz_jit_tcache_final` (src/jit.c:24900).
 pub fn jit_tcache_final() {
-    todo!("port ocerz_jit_tcache_final")
+    crate::tcache::tcache_flush();
+    if G_TC_LOG.load(Relaxed) > 0 {
+        tc_summary();
+    }
 }
 
-/// Port of C `tc_roundtrip` (src/jit.c:24907).
+/// Port of C `tc_roundtrip` (src/jit.c:24907): OCERZ_TCACHE=roundtrip: moves a fresh translation through its
+/// relocations to show it can be kept; the old words are poisoned.  Null when it cannot.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` the block just translated at `entry`; under the JIT lock.
 pub(super) unsafe fn tc_roundtrip(jit: *mut Jit, blk: *mut JitBlock, entry: *mut u32) -> *mut u32 {
-    todo!("port tc_roundtrip")
+    // SAFETY: per the contract.
+    unsafe {
+        let words = (*blk).code_words;
+        let mut bad = G_TC_BAD.load(Relaxed) != 0;
+        if tc_scan(jit, blk, entry, words) != 0 {
+            bad = true;
+        }
+        let rel = tc_relocs();
+        for r in rel {
+            if r.form != 0 {
+                continue;
+            }
+            let kind = i32::from(r.kind);
+            let at = entry.add(r.off as usize);
+            if r.off + 4 > words || tc_imm_shape(at) == 0 {
+                let v = if r.off < words { *at } else { 0 };
+                tc_report(blk, c"SHAPE".as_ptr(), r.off, v, u64::from(r.kind));
+                G_TC_N_MISM.fetch_add(1, Relaxed);
+                bad = true;
+                continue;
+            }
+            if kind == TCR_RASSLOT {
+                continue;
+            }
+            let mut ok = 0;
+            let v = tc_value(jit, blk, kind, r.arg, &raw mut ok);
+            if ok == 0 || v != tc_imm_read(at) {
+                tc_report(blk, c"MISMATCH".as_ptr(), r.off, *at, u64::from(r.kind) << 56 | r.arg);
+                G_TC_N_MISM.fetch_add(1, Relaxed);
+                bad = true;
+            }
+        }
+        if bad {
+            G_TC_N_BAD.fetch_add(1, Relaxed);
+            return core::ptr::null_mut();
+        }
+        let p = (*jit).code_cur.cast::<u8>();
+        let copy = p.wrapping_add((entry as usize).wrapping_sub(p as usize) & 63);
+        if copy as usize + words as usize * 4 > (*jit).code_end as usize {
+            G_TC_N_FULL.fetch_add(1, Relaxed);
+            return core::ptr::null_mut();
+        }
+        let c = copy.cast::<u32>();
+        crate::a64emit::jit_write_protect(false);
+        core::ptr::copy_nonoverlapping(entry, c, words as usize);
+        if tc_bind(jit, blk, c, rel.as_ptr(), rel.len() as i32, 1, words) == 0 {
+            crate::a64emit::jit_write_protect(true);
+            G_TC_N_BAD.fetch_add(1, Relaxed);
+            return core::ptr::null_mut();
+        }
+        for w in 0..words as usize {
+            *entry.add(w) = 0xd420_0000 | (0xc0de << 5);
+        }
+        crate::a64emit::jit_write_protect(true);
+        crate::a64emit::icache_invalidate(entry, words as usize * 4);
+        crate::a64emit::icache_invalidate(c, words as usize * 4);
+        (*jit).code_cur = c.add(words as usize);
+
+        let d = c.offset_from(entry);
+        let moved = |p: *mut u32| if p.is_null() { p } else { p.offset(d) };
+        (*blk).code = Some(core::mem::transmute::<
+            *mut u32,
+            unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32,
+        >(c));
+        (*blk).body_code = moved((*blk).body_code);
+        (*blk).body_noreload = moved((*blk).body_noreload);
+        (*blk).stop_patch = moved((*blk).stop_patch);
+        for i in 0..usize::from((*blk).n_stop_extra) {
+            (*blk).stop_extra[i].site = moved((*blk).stop_extra[i].site);
+        }
+        for i in 0..usize::from((*blk).n_edges) {
+            let e = (*blk).edges.cast::<JitBlockEdges>().add(i);
+            (*e).patch_b = moved((*e).patch_b);
+            (*e).cond_site = moved((*e).cond_site);
+        }
+        if !(*blk).prof.is_null() {
+            for k in 0..SIDE_MAX as usize {
+                let p = (*blk).prof.add(k);
+                (*p).ft_site = moved((*p).ft_site);
+                (*p).tk_trip = moved((*p).tk_trip);
+            }
+        }
+        G_TC_N_OK.fetch_add(1, Relaxed);
+        c
+    }
 }
 
 // TODO(port): C macro TC_RB = ( p ) ( ( p ) ? ( p ) + d : NULL ) (src/jit.c:24959)
 
 /// C `TC_BATCH_MAX` (src/jit.c:24986).
-pub(super) const TC_BATCH_MAX: u64 = 256u64;
+pub(super) const TC_BATCH_MAX: usize = 256;
 
 /// C `TCB_SLOTS` (src/jit.c:24987).
-pub(super) const TCB_SLOTS: u64 = 512u64;
+pub(super) const TCB_SLOTS: usize = 512;
 
 /// C `static JitBlock *[256] g_tcb_blk` (src/jit.c:24988).
 pub(super) static G_TCB_BLK: crate::util::RacyCell<[*mut JitBlock; 256]> =
@@ -4188,43 +4730,125 @@ pub(super) static G_TCB_ON: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `tcb_add` (src/jit.c:24992).
 ///
+/// The records `tc_load_ahead` loads in one go, not in the cache yet (`tc_batch_end`), and an index of them by key:
+/// every edge of the batch whose target is not in the cache asks it, so scanning the batch made bigger batches cost
+/// more than the misses they save.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` live, the batch not full; under the JIT lock.
 pub(super) unsafe fn tcb_add(blk: *mut JitBlock) {
-    todo!("port tcb_add")
+    // SAFETY: per the contract.
+    unsafe {
+        let ix = &mut *G_TCB_IX.get();
+        let mut h = hash_key((*blk).key) as usize & (TCB_SLOTS - 1);
+        while ix[h] != 0 {
+            h = (h + 1) & (TCB_SLOTS - 1);
+        }
+        let n = G_TCB_N.load(Relaxed);
+        (&mut *G_TCB_BLK.get())[n as usize] = blk;
+        G_TCB_N.store(n + 1, Relaxed);
+        ix[h] = (n + 1) as u16;
+    }
 }
 
 /// Port of C `tcb_clear` (src/jit.c:25001).
 pub(super) fn tcb_clear() {
-    todo!("port tcb_clear")
+    G_TCB_N.store(0, Relaxed);
+    // SAFETY: the batch index, under the JIT lock.
+    unsafe { (&mut *G_TCB_IX.get()).fill(0) };
 }
 
 /// Port of C `tcb_find` (src/jit.c:25007).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn tcb_find(key: u64) -> *mut JitBlock {
-    todo!("port tcb_find")
+    if G_TCB_N.load(Relaxed) == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let ix = &*G_TCB_IX.get();
+        let blks = &*G_TCB_BLK.get();
+        let mut h = hash_key(key) as usize & (TCB_SLOTS - 1);
+        while ix[h] != 0 {
+            let b = blks[usize::from(ix[h]) - 1];
+            if (*b).key == key {
+                return b;
+            }
+            h = (h + 1) & (TCB_SLOTS - 1);
+        }
+    }
+    core::ptr::null_mut()
 }
 
-/// Port of C `blk_chain_edges` (src/jit.c:25017).
+/// Port of C `blk_chain_edges` (src/jit.c:25017): chains a block's edges to what is translated and pends the rest.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `blk` valid; under the JIT lock.
 pub(super) unsafe fn blk_chain_edges(jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port blk_chain_edges")
+    // SAFETY: per the contract.
+    unsafe {
+        for i in 0..i32::from((*blk).n_edges) {
+            let e = &*(*blk).edges.cast::<JitBlockEdges>().add(i as usize);
+            if e.patch_b.is_null() {
+                continue;
+            }
+            let cs = if e.probing != 0 {
+                core::ptr::null_mut()
+            } else {
+                e.cond_site
+            };
+            let tk = blk_tkey(blk, e.target_rip);
+            let mut t = if tk == (*blk).key { blk } else { cache_lookup_k(jit, tk) };
+            if t.is_null() && G_TCB_N.load(Relaxed) != 0 {
+                t = tcb_find(tk);
+            }
+            if t.is_null() || (*t).code.is_none() {
+                pending_add(tk, e.patch_b, e.kind, e.pin_class, cs, (*blk).hoist_sig, blk, i);
+                continue;
+            }
+            let mut dst = (*t).code.map_or(core::ptr::null_mut(), |f| f as *mut c_void);
+            if e.kind == EDGE_BODY {
+                let compatible = if e.pin_class != 0 {
+                    (*t).pin_class == e.pin_class
+                } else {
+                    (*t).pin_class == 0 && (*t).n_pinned == 0
+                };
+                dst = if !compatible || (*t).body_code.is_null() {
+                    core::ptr::null_mut()
+                } else {
+                    body_entry_for(t, (*blk).hoist_sig)
+                };
+            }
+            if !dst.is_null() {
+                chain_activate(e.patch_b, dst);
+                chain_cond_short(cs, dst);
+                pred_add(t, blk, i);
+            }
+        }
+    }
 }
 
-/// Port of C `blk_chain_install` (src/jit.c:25050).
+/// Port of C `blk_chain_install` (src/jit.c:25050): a new block's edges chained, and what waited for it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`blk_chain_edges`].
 pub(super) unsafe fn blk_chain_install(jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port blk_chain_install")
+    if G_NO_CHAIN.load(Relaxed) != 0 {
+        return;
+    }
+    chain_batch_begin();
+    // SAFETY: per the contract.
+    unsafe {
+        blk_chain_edges(jit, blk);
+        pending_drain((*blk).key, blk);
+    }
+    chain_batch_end();
 }
 
 /// C `TcRec` (jit.c:25060).
@@ -4429,28 +5053,28 @@ impl Default for TcProf {
 }
 
 /// C `TCF_COMPACT` (src/jit.c).
-pub(super) const TCF_COMPACT: i64 = 1;
+pub(super) const TCF_COMPACT: u8 = 1;
 
 /// C `TCF_FAULTF` (src/jit.c).
-pub(super) const TCF_FAULTF: i64 = 2;
+pub(super) const TCF_FAULTF: u8 = 2;
 
 /// C `TCF_PROF` (src/jit.c).
-pub(super) const TCF_PROF: i64 = 4;
+pub(super) const TCF_PROF: u8 = 4;
 
 /// C `TCF_LEARNED` (src/jit.c).
-pub(super) const TCF_LEARNED: i64 = 8;
+pub(super) const TCF_LEARNED: u8 = 8;
 
 /// C `TCF_PRISTINE` (src/jit.c).
-pub(super) const TCF_PRISTINE: i64 = 16;
+pub(super) const TCF_PRISTINE: u8 = 16;
 
 /// C `TCF_LOWSPEC` (src/jit.c).
-pub(super) const TCF_LOWSPEC: i64 = 32;
+pub(super) const TCF_LOWSPEC: u8 = 32;
 
 /// C `TC_NONE` (src/jit.c:25083).
-pub(super) const TC_NONE: u64 = (u32::MAX as u64);
+pub(super) const TC_NONE: u32 = u32::MAX;
 
 /// C `TC_OUT_MAX` (src/jit.c:25084).
-pub(super) const TC_OUT_MAX: u64 = 256u64 << 10u64;
+pub(super) const TC_OUT_MAX: usize = 256 << 10;
 
 /// C `TC_HASH_SEED` (src/jit.c:25085).
 pub(super) const TC_HASH_SEED: u64 = 0x243f6a8885a308d3u64;
@@ -4526,149 +5150,404 @@ pub(super) static G_TC_OPOS: AtomicUsize = AtomicUsize::new(0);
 
 /// Port of C `tc_log_init` (src/jit.c:25112).
 pub(super) fn tc_log_init() {
-    todo!("port tc_log_init")
+    if G_TC_LOG.load(Relaxed) >= 0 {
+        return;
+    }
+    let lp = getenv(c"OCERZ_TCACHE_LOG");
+    let mut file = core::ptr::null_mut();
+    if let Some(path) = lp.filter(|p| *p != c"1") {
+        // SAFETY: two NUL-terminated strings.
+        file = unsafe { libc::fopen(path.as_ptr(), c"a".as_ptr()) };
+        if !file.is_null() {
+            // SAFETY: a stream just opened, before any output.
+            unsafe { libc::setvbuf(file, core::ptr::null_mut(), libc::_IOLBF, 0) };
+        }
+    }
+    G_TC_LF.store(file, Relaxed);
+    G_TC_LOG.store(i32::from(lp.is_some()), Relaxed);
+    if lp.is_some() {
+        // SAFETY: atexit(3) with a function that stays.
+        unsafe { libc::atexit(tc_summary) };
+    }
 }
 
-/// Port of C `tc_usable` (src/jit.c:25124).
+/// Port of C `tc_usable` (src/jit.c:25124): whether translations are kept in this process.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid.
 pub(super) unsafe fn tc_usable(jit: *const Jit) -> i32 {
-    todo!("port tc_usable")
+    // SAFETY: per the contract.
+    let stopping = unsafe { (*jit).stop_requested } != 0;
+    i32::from(
+        (crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32 || crate::tcache::tcache_native() != 0)
+            && JITSTAT.load(Relaxed) <= 0
+            && crate::jit::PERFSTAT.load(Relaxed) <= 0
+            && !stopping,
+    )
 }
 
-/// Port of C `tc_fixed` (src/jit.c:25130).
+/// Port of C `tc_fixed` (src/jit.c:25130): whether guest address `a` is where it will be in every process.
 pub(super) fn tc_fixed(a: u64) -> i32 {
-    todo!("port tc_fixed")
+    i32::from(
+        crate::mem::LOW_BASE.load(Relaxed) != 0 || crate::cache::ocerz_cache_region(crate::mem::g2h(a) as usize) != 0,
+    )
 }
 
-/// Port of C `tc_image_of` (src/jit.c:25135).
+/// Port of C `tc_image_of` (src/jit.c:25135): whether `rip` is in a disk image whose translations can be kept, noting
+/// which.
 pub(super) fn tc_image_of(rip: u64) -> i32 {
-    todo!("port tc_image_of")
+    static LO: AtomicU64 = AtomicU64::new(0);
+    static HI: AtomicU64 = AtomicU64::new(0);
+    static ID: AtomicU64 = AtomicU64::new(0);
+    static GEN: AtomicU32 = AtomicU32::new(0);
+    if !cached!(bool, getenv(c"OCERZ_NO_TCACHE_IMAGES").is_none()) {
+        return 0;
+    }
+    let g = crate::dyld::dyld_generation();
+    let (mut lo, mut hi, mut id) = (LO.load(Relaxed), HI.load(Relaxed), ID.load(Relaxed));
+    if rip.wrapping_sub(lo) >= hi.wrapping_sub(lo) || g != GEN.load(Relaxed) {
+        GEN.store(g, Relaxed);
+        // SAFETY: three locals.
+        if unsafe { crate::dyld::dyld_image_ident(rip, &raw mut lo, &raw mut hi, &raw mut id) } == 0 {
+            LO.store(0, Relaxed);
+            HI.store(0, Relaxed);
+            return 0;
+        }
+        LO.store(lo, Relaxed);
+        HI.store(hi, Relaxed);
+        ID.store(id, Relaxed);
+    }
+    G_TC_IMG_LO.store(lo, Relaxed);
+    G_TC_IMG_HI.store(hi, Relaxed);
+    G_TC_IMG_ID.store(id, Relaxed);
+    1
 }
 
 /// Port of C `tc_keepable` (src/jit.c:25157).
 pub(super) fn tc_keepable(rip: u64, mode32: i32) -> i32 {
-    todo!("port tc_keepable")
+    G_TC_IMG_LO.store(0, Relaxed);
+    G_TC_IMG_HI.store(0, Relaxed);
+    G_TC_IMG_ID.store(0, Relaxed);
+    if crate::mem::GUEST_BASE.load(Relaxed) != 0 {
+        return 0;
+    }
+    i32::from(tc_fixed(rip) != 0 || (mode32 == 0 && tc_image_of(rip) != 0))
 }
 
 /// C `static int g_tc_from_profile` (src/jit.c:25166).
 pub(super) static G_TC_FROM_PROFILE: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `tc_prof_note` (src/jit.c:25180).
+///
+/// A launch's records go into its profile twice: a shared-cache block's rip, tagged with its memory model, for -aot
+/// (.rips), and every block's record key, a disk image's as well, for the warm thread (.keys, built from when there is
+/// one).  perl's 2.7k libperl and program records were found and decoded on the guest's thread at each launch, being in
+/// no profile.  A record the warm set held is not noted again in the list the set came from.  The Wine layout notes
+/// keys too, each Windows program in a profile of its own (`launch_profile_ident`, src/dyld.c), and no rips, which -aot
+/// reads as the identity layout's: its processes found every one of their 11-42K records on a miss.
 pub(super) fn tc_prof_note(rip: u64) {
-    todo!("port tc_prof_note")
+    use crate::tcache::*;
+    let key = G_TC_KEY.load(Relaxed);
+    if key & TC_KEY_M32 != 0 {
+        return;
+    }
+    // found on this thread before the warm thread reached it, or translated again: still in the profile
+    let known = G_TC_FROM_PROFILE.load(Relaxed) != 0 || (tcache_warm_keys() != 0 && tcache_warm_has(key) != 0);
+    if !known || tcache_warm_keys() == 0 {
+        tcache_profile_note_key(key);
+    }
+    if !known && G_TC_IMG_HI.load(Relaxed) == 0 && crate::mem::LOW_BASE.load(Relaxed) == 0 {
+        tcache_profile_note(
+            rip | if key & TC_KEY_PLAIN != 0 {
+                TC_PROF_PLAIN
+            } else {
+                TC_PROF_ORDERED
+            },
+        );
+    }
 }
 
 /// Port of C `tc_mix` (src/jit.c:25192).
 pub(super) fn tc_mix(h: u64, w: u64) -> u64 {
-    todo!("port tc_mix")
+    let h = (h ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h ^ (h >> 29)
 }
 
 /// C `TC_HWTSO_SALT` (src/jit.c:25205).
 pub(super) const TC_HWTSO_SALT: u64 = 0x48775453784f5244u64;
 
 /// Port of C `tc_key` (src/jit.c:25206).
+///
+/// An ordered block made for hardware TSO accesses memory plainly and is wrong for a process without the order, so its
+/// key differs from a software-ordered one's: `OCERZ_TC_KEY_HWTSO` above an address, or the hash mixed once more for a
+/// disk image's block, whose key has no bit to spare.  A process keeps finding and loading only the model it runs,
+/// however the two shared a store.
 pub(super) fn tc_key(rip: u64, mode32: i32) -> u64 {
-    todo!("port tc_key")
+    use crate::tcache::*;
+    // under the single runner the bit is the mode, of which a rip's memory model follows (memfn)
+    let plain = if G_SR.load(Relaxed) != 0 {
+        T_SR_KBIT.get() != 0
+    } else {
+        G_PLAIN_MEM.load(Relaxed) != 0
+    };
+    let hw = hw_tso_ordered() != 0;
+    let mut k = rip | if hw { TC_KEY_HWTSO } else { 0 };
+    if G_TC_IMG_HI.load(Relaxed) != 0 {
+        let h = tc_mix(G_TC_IMG_ID.load(Relaxed), rip.wrapping_sub(G_TC_IMG_LO.load(Relaxed)));
+        let h = if hw { tc_mix(h, TC_HWTSO_SALT) } else { h };
+        k = TC_KEY_IMAGE | (h & (TC_KEY_IMAGE - 1));
+    }
+    k | if mode32 != 0 { TC_KEY_M32 } else { 0 } | if plain { TC_KEY_PLAIN } else { 0 }
 }
 
-/// Port of C `tc_key_rip` (src/jit.c:25219).
+/// Port of C `tc_key_rip` (src/jit.c:25219): the address of an address-keyed record's block.
 pub(super) fn tc_key_rip(key: u64) -> u64 {
-    todo!("port tc_key_rip")
+    use crate::tcache::{TC_KEY_HWTSO, TC_KEY_IMAGE, TC_KEY_PLAIN};
+    key & !(TC_KEY_PLAIN | if key & TC_KEY_IMAGE != 0 { 0 } else { TC_KEY_HWTSO })
 }
 
 /// Port of C `tc_hash_range` (src/jit.c:25224).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` holds `n` bytes.
 pub(super) unsafe fn tc_hash_range(h: u64, lo: u64, p: *const u8, n: u64) -> u64 {
-    todo!("port tc_hash_range")
+    let mut h = tc_mix(tc_mix(h, lo), n);
+    let mut p = p;
+    let mut left = n;
+    // SAFETY: per the contract.
+    unsafe {
+        while left >= 8 {
+            h = tc_mix(h, p.cast::<u64>().read_unaligned());
+            p = p.add(8);
+            left -= 8;
+        }
+        let t = (0..left).fold(0u64, |t, i| t | u64::from(*p.add(i as usize)) << (8 * i));
+        tc_mix(h, t ^ (left << 56))
+    }
 }
 
-/// Port of C `cmp_dlog` (src/jit.c:25240).
+/// Port of C `cmp_dlog` (src/jit.c:25240): orders the decode log by address, then length.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` and `b` are log entries.
 pub(super) unsafe fn cmp_dlog(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port cmp_dlog")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { (&*a.cast::<GTcDlogT>(), &*b.cast::<GTcDlogT>()) };
+    if x.pc != y.pc {
+        return if x.pc < y.pc { -1 } else { 1 };
+    }
+    x.len as i32 - y.len as i32
 }
 
-/// Port of C `tc_deps_build` (src/jit.c:25248).
+/// Port of C `tc_deps_build` (src/jit.c:25248): the decode log merged into the block's dependencies and their hash; 0
+/// when the bytes changed between two reads.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `ndep` and `hash` writable; under the JIT lock.
 pub(super) unsafe fn tc_deps_build(ndep: *mut u32, hash: *mut u64) -> i32 {
-    todo!("port tc_deps_build")
+    let n = G_TC_NDLOG.load(Relaxed) as usize;
+    if n == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let log = &mut (&mut *G_TC_DLOG.get())[..n];
+        log.sort_by_key(|d| (d.pc, d.len));
+        let bytes = &*G_TC_DBYTES.get();
+        let mdep = &mut *G_TC_MDEP.get();
+        let mbytes = &mut *G_TC_MBYTES.get();
+        let (mut nd, mut mb, mut cur) = (0usize, 0usize, 0usize);
+        for d in log.iter() {
+            let (lo, hi) = (d.pc, d.pc + u64::from(d.len));
+            let src = &bytes[d.at as usize..d.at as usize + d.len as usize];
+            if nd != 0 && lo <= mdep[nd - 1].hi {
+                let m = &mut mdep[nd - 1];
+                let ov = hi.min(m.hi);
+                for a in lo..ov {
+                    if mbytes[cur + (a - m.lo) as usize] != src[(a - lo) as usize] {
+                        return 0;
+                    }
+                }
+                if hi > m.hi {
+                    let tail = &src[(m.hi - lo) as usize..];
+                    mbytes[mb..mb + tail.len()].copy_from_slice(tail);
+                    mb += tail.len();
+                    m.hi = hi;
+                }
+            } else {
+                cur = mb;
+                mdep[nd] = TcDep { lo, hi };
+                nd += 1;
+                mbytes[mb..mb + src.len()].copy_from_slice(src);
+                mb += src.len();
+            }
+        }
+        let mut h = TC_HASH_SEED;
+        let mut at = 0;
+        for m in &mdep[..nd] {
+            let (lo, len) = (m.lo, m.hi - m.lo);
+            let rel = if tc_in_img(lo) != 0 {
+                lo - G_TC_IMG_LO.load(Relaxed)
+            } else {
+                lo
+            };
+            h = tc_hash_range(h, rel, mbytes[at..].as_ptr(), len);
+            at += len as usize;
+        }
+        *ndep = nd as u32;
+        *hash = h;
+    }
+    1
 }
 
 /// C `static int g_cache_text_touched` (src/jit.c:25300).
 pub(super) static G_CACHE_TEXT_TOUCHED: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `tc_cache_tag` (src/jit.c:25302).
+///
+/// A shared-cache record whose deps all lie in the cache's code, made while nothing had touched that code in its
+/// process (no protection to writable, mapping over or unmapping of it: every such change goes through
+/// `ocerz_jit_invalidate_range`), is pristine, and carries 48 bits of the cache's UUID.  Loading it in a process whose
+/// cache code is untouched too, under the same cache, needs no deps check: those bytes are the cache file's, as they
+/// were.  The check hashed 82 bytes in 3 ranges of each of tclsh's 27k loads.  A disk image's record, and every record
+/// in the Wine layout, is checked as before.  OCERZ_NO_TCACHE_PRISTINE=1 checks every record.
 pub(super) fn tc_cache_tag() -> u64 {
-    todo!("port tc_cache_tag")
+    static TAG: AtomicU64 = AtomicU64::new(0);
+    let mut tag = TAG.load(Relaxed);
+    if tag == 0 {
+        // SAFETY: the uuid is null or 16 bytes.
+        let u = unsafe { crate::cache::cache_uuid() };
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        if !u.is_null() {
+            for i in 0..16 {
+                // SAFETY: inside the 16 bytes.
+                h = (h ^ u64::from(unsafe { *u.add(i) })).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        tag = (h & 0xffff_ffff_ffff) | 1;
+        TAG.store(tag, Relaxed);
+    }
+    tag
 }
 
 /// Port of C `tc_pristine_on` (src/jit.c:25315).
 pub(super) fn tc_pristine_on() -> i32 {
-    todo!("port tc_pristine_on")
+    let on = cached!(bool, getenv(c"OCERZ_NO_TCACHE_PRISTINE").is_none());
+    i32::from(
+        on && crate::mem::LOW_BASE.load(Relaxed) == 0
+            && G_TC_IMG_HI.load(Relaxed) == 0
+            && G_CACHE_TEXT_TOUCHED.load(core::sync::atomic::Ordering::Acquire) == 0,
+    )
 }
 
 /// Port of C `tc_rec_pristine` (src/jit.c:25322).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `r` valid.
 pub(super) unsafe fn tc_rec_pristine(r: *const TcRec) -> i32 {
-    todo!("port tc_rec_pristine")
+    // SAFETY: per the contract.
+    let r = unsafe { &*r };
+    let mut t = [0u8; 8];
+    t[..6].copy_from_slice(&r.cache_tag);
+    i32::from(r.flags & TCF_PRISTINE != 0 && u64::from_le_bytes(t) == tc_cache_tag() && tc_pristine_on() != 0)
 }
 
-/// Port of C `tc_deps_check` (src/jit.c:25329).
+/// Port of C `tc_deps_check` (src/jit.c:25329): whether the bytes a record was made from are still what they hash to.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` holds `n` ranges.
 pub(super) unsafe fn tc_deps_check(d: *const TcDep, n: u32, want: u64) -> i32 {
-    todo!("port tc_deps_check")
+    // SAFETY: a fault reading a range no longer there comes back here; the closure holds nothing to unwind.
+    let got = unsafe {
+        decode_guarded(|| {
+            let mut h = TC_HASH_SEED;
+            for i in 0..n as usize {
+                let dep = &*d.add(i);
+                let lo = tc_rip(dep.lo);
+                if dep.hi <= dep.lo || dep.hi - dep.lo > TC_DBYTES_MAX as u64 {
+                    return None;
+                }
+                let rel = if tc_in_img(lo) != 0 {
+                    lo - G_TC_IMG_LO.load(Relaxed)
+                } else {
+                    lo
+                };
+                h = tc_hash_range(h, rel, crate::mem::g2h(lo).cast(), dep.hi - dep.lo);
+            }
+            Some(h)
+        })
+    };
+    i32::from(got.flatten() == Some(want))
 }
 
-/// Port of C `tc_out` (src/jit.c:25354).
+/// Port of C `tc_out` (src/jit.c:25354): appends to the record being made, padded to eight bytes; 0 when it is too
+/// long.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` holds `n` bytes (null allowed when `n` is 0), the output buffer allocated; under the JIT lock.
 pub(super) unsafe fn tc_out(p: *const c_void, n: usize) -> i32 {
-    todo!("port tc_out")
+    let a = (n + 7) & !7;
+    let pos = G_TC_OPOS.load(Relaxed);
+    if pos + a > TC_OUT_MAX {
+        return 0;
+    }
+    // SAFETY: per the contract; the buffer holds TC_OUT_MAX bytes.
+    unsafe {
+        let out = G_TC_OUT.load(Relaxed).add(pos);
+        if n != 0 {
+            core::ptr::copy_nonoverlapping(p.cast::<u8>(), out, n);
+        }
+        core::ptr::write_bytes(out.add(n), 0, a - n);
+    }
+    G_TC_OPOS.store(pos + a, Relaxed);
+    1
 }
 
-/// Port of C `tc_off` (src/jit.c:25366).
+/// Port of C `tc_off` (src/jit.c:25366): a code address as a word offset in its block.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` valid, `p` null or in its code.
 pub(super) unsafe fn tc_off(blk: *const JitBlock, p: *const u32) -> u32 {
-    todo!("port tc_off")
+    if p.is_null() {
+        return TC_NONE;
+    }
+    // SAFETY: per the contract.
+    let code = unsafe { (*blk).code }.map_or(core::ptr::null(), |f| f as *const u32);
+    ((p as isize - code as isize) / 4) as u32
 }
 
-/// Port of C `stop_sites_running` (src/jit.c:25374).
+/// Port of C `stop_sites_running` (src/jit.c:25374): whether every stop site with a known running word holds it.  A
+/// block whose loop is stopped, by an exit or a signal, would come back from the cache stopped for good, so it is not
+/// saved.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` valid.
 pub(super) unsafe fn stop_sites_running(b: *const JitBlock) -> i32 {
-    todo!("port stop_sites_running")
+    // SAFETY: per the contract.
+    unsafe {
+        let b = &*b;
+        if !b.stop_patch.is_null() && b.stop_run != 0 && *b.stop_patch != b.stop_run {
+            return 0;
+        }
+        let extras = &b.stop_extra[..usize::from(b.n_stop_extra)];
+        i32::from(extras.iter().all(|e| e.run == 0 || *e.site == e.run))
+    }
 }
 
 /// C `EPI_MAX_WORDS` (src/jit.c:25398).
-pub(super) const EPI_MAX_WORDS: u64 = 256u64;
+pub(super) const EPI_MAX_WORDS: usize = 256;
 
 /// C `EPI_MAX_REL` (src/jit.c:25399).
-pub(super) const EPI_MAX_REL: u64 = 4u64;
+pub(super) const EPI_MAX_REL: usize = 4;
 
 /// C `EpiShare` (jit.c:25400).
 #[repr(C)]
@@ -4702,15 +5581,24 @@ impl Default for EpiShare {
 }
 
 /// Port of C `epi_share_on` (src/jit.c:25408).
+///
+/// Every block ended in the same 50-odd words that put the guest's registers back in the cpu, restore the host's and
+/// return or go on to the dispatch stub: a quarter of an average block, copied and cache-synced at each load and spread
+/// between the bodies the guest runs.  A block now emits them last, and when a copy of the same words (relocated ones
+/// compared by what they relocate to, not their value) is within a branch of it, keeps only a b to that copy where they
+/// would start, which is where its exits branch.  The copy is the first block's own, and the arena keeps a block's words
+/// until a flush, which forgets them all (`epi_share_reset`).  A record keeps the whole epilogue, so a load can do the
+/// same (`tc_load_rec`).  OCERZ_NO_EPI_SHARE=1 keeps every block's own.
 pub(super) fn epi_share_on() -> i32 {
-    todo!("port epi_share_on")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_EPI_SHARE").is_none()))
 }
 
-/// Port of C `epi_norm` (src/jit.c:25416).
+/// Port of C `epi_norm` (src/jit.c:25416): an epilogue's words at `base` in a block with what its relocations write
+/// masked out, and its key; 0 if it cannot be shared.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `w` holds `n` words, `rel` `nrel` relocations, `out` `EPI_MAX_WORDS`, `orel` `EPI_MAX_REL`, `onrel` writable.
 pub(super) unsafe fn epi_norm(
     w: *const u32,
     n: u32,
@@ -4721,23 +5609,67 @@ pub(super) unsafe fn epi_norm(
     orel: *mut TcReloc,
     onrel: *mut u32,
 ) -> u64 {
-    todo!("port epi_norm")
+    if n == 0 || n as usize > EPI_MAX_WORDS {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        core::ptr::copy_nonoverlapping(w, out, n as usize);
+        let out = core::slice::from_raw_parts_mut(out, n as usize);
+        let mut k = 0;
+        for r in core::slice::from_raw_parts(rel, nrel.max(0) as usize) {
+            if r.off < base || r.off >= base + n {
+                continue;
+            }
+            let o = (r.off - base) as usize;
+            if k >= EPI_MAX_REL || o + if r.form == 1 { 2 } else { 4 } > n as usize {
+                return 0;
+            }
+            if r.form == 1 {
+                out[o] = 0;
+                out[o + 1] = 0;
+            } else {
+                for word in &mut out[o..o + 4] {
+                    *word &= !(0xffff << 5);
+                }
+            }
+            let mut moved = *r;
+            moved.off = o as u32;
+            orel.add(k).write(moved);
+            k += 1;
+        }
+        *onrel = k as u32;
+        let mut h = TC_HASH_SEED ^ u64::from(n);
+        for &word in out.iter() {
+            h = tc_mix(h, u64::from(word));
+        }
+        for i in 0..k {
+            let r = &*orel.add(i);
+            let at = u64::from(r.off) | u64::from(r.kind) << 32 | u64::from(r.form) << 40;
+            h = tc_mix(tc_mix(h, at), r.arg);
+        }
+        h | 1
+    }
 }
 
 /// Port of C `epi_rel_same` (src/jit.c:25446).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` and `b` hold `n` relocations.
 pub(super) unsafe fn epi_rel_same(a: *const TcReloc, b: *const TcReloc, n: u32) -> i32 {
-    todo!("port epi_rel_same")
+    i32::from((0..n as usize).all(|i| {
+        // SAFETY: per the contract.
+        let (a, b) = unsafe { (&*a.add(i), &*b.add(i)) };
+        a.off == b.off && a.kind == b.kind && a.form == b.form && a.arg == b.arg
+    }))
 }
 
-/// Port of C `epi_share_find` (src/jit.c:25455).
+/// Port of C `epi_share_find` (src/jit.c:25455): a shared copy of these words a b at `site` reaches.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `norm` holds `n` words, `orel` `nrel` relocations; under the JIT lock.
 pub(super) unsafe fn epi_share_find(
     jit: *const Jit,
     key: u64,
@@ -4747,14 +5679,26 @@ pub(super) unsafe fn epi_share_find(
     nrel: u32,
     site: *const u32,
 ) -> *const EpiShare {
-    todo!("port epi_share_find")
+    // SAFETY: per the contract.
+    unsafe {
+        let words = core::slice::from_raw_parts(norm, n as usize);
+        epi_shares_near(jit, site)
+            .find(|e| {
+                e.key == key
+                    && e.n == n
+                    && e.nrel == nrel
+                    && core::slice::from_raw_parts(e.norm, n as usize) == words
+                    && epi_rel_same(e.rel.as_ptr(), orel, nrel) != 0
+            })
+            .map_or(core::ptr::null(), core::ptr::from_ref)
+    }
 }
 
 /// Port of C `epi_share_add` (src/jit.c:25469).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`epi_share_find`], `addr` the epilogue's words.
 pub(super) unsafe fn epi_share_add(
     jit: *mut Jit,
     key: u64,
@@ -4764,16 +5708,54 @@ pub(super) unsafe fn epi_share_add(
     orel: *const TcReloc,
     nrel: u32,
 ) {
-    todo!("port epi_share_add")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*jit).n_epi_share == (*jit).cap_epi_share {
+            let cap = if (*jit).cap_epi_share != 0 {
+                2 * (*jit).cap_epi_share
+            } else {
+                16
+            };
+            if cap > 4096 {
+                return;
+            }
+            let v = libc::realloc((*jit).epi_share.cast(), cap as usize * size_of::<EpiShare>()).cast::<EpiShare>();
+            if v.is_null() {
+                return;
+            }
+            (*jit).epi_share = v;
+            (*jit).cap_epi_share = cap;
+        }
+        let nw = libc::malloc(n as usize * 4).cast::<u32>();
+        if nw.is_null() {
+            return;
+        }
+        core::ptr::copy_nonoverlapping(norm, nw, n as usize);
+        let e = (*jit).epi_share.add((*jit).n_epi_share as usize);
+        (*jit).n_epi_share += 1;
+        e.write(core::mem::zeroed());
+        (*e).key = key;
+        (*e).addr = addr;
+        (*e).n = n;
+        (*e).nrel = nrel;
+        (*e).norm = nw;
+        core::ptr::copy_nonoverlapping(orel, (&raw mut (*e).rel).cast::<TcReloc>(), nrel as usize);
+    }
 }
 
 /// Port of C `epi_share_reset` (src/jit.c:25495).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`epi_share_find`].
 pub(super) unsafe fn epi_share_reset(jit: *mut Jit) {
-    todo!("port epi_share_reset")
+    // SAFETY: per the contract.
+    unsafe {
+        for i in 0..(*jit).n_epi_share {
+            libc::free((*(*jit).epi_share.add(i as usize)).norm.cast());
+        }
+        (*jit).n_epi_share = 0;
+    }
 }
 
 /// C `static uint32_t[256] g_epi_save` (src/jit.c:25502).
@@ -4784,92 +5766,513 @@ pub(super) static G_EPI_SAVE: crate::util::RacyCell<[u32; 256]> =
 /// C `static uint64_t g_epi_key` (src/jit.c:25503).
 pub(super) static G_EPI_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `epi_share_find_key` (src/jit.c:25506).
+/// Port of C `epi_share_find_key` (src/jit.c:25506): a copy of the epilogue with this key and size a b at `site`
+/// reaches: the key is the words' and relocations' hash.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`epi_share_find`].
 pub(super) unsafe fn epi_share_find_key(jit: *const Jit, key: u64, n: u32, site: *const u32) -> *const EpiShare {
-    todo!("port epi_share_find_key")
+    // SAFETY: per the contract.
+    unsafe {
+        epi_shares_near(jit, site)
+            .find(|e| e.key == key && e.n == n)
+            .map_or(core::ptr::null(), core::ptr::from_ref)
+    }
 }
 
-/// Port of C `tc_put` (src/jit.c:25517).
+/// Port of C `tc_put` (src/jit.c:25517): saves a block's translation in the cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `blk` valid, `blk` just translated; under the JIT lock.
 pub(super) unsafe fn tc_put(jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port tc_put")
+    let _ = jit;
+    // SAFETY: per the contract.
+    unsafe {
+        let b = &*blk;
+        let n = b.n_insns;
+        let compact = b.insns.is_null();
+        if b.code.is_none() || b.insn_off.is_null() || n <= 0 || (compact && b.iref.is_null()) {
+            return;
+        }
+        if stop_sites_running(blk) == 0 {
+            return;
+        }
+        if G_TC_OUT.load(Relaxed).is_null() {
+            let out = libc::malloc(TC_OUT_MAX).cast::<u8>();
+            if out.is_null() {
+                return;
+            }
+            G_TC_OUT.store(out, Relaxed);
+        }
+        let mut ndep = 0;
+        let mut dh = 0;
+        if tc_deps_build(&raw mut ndep, &raw mut dh) == 0 {
+            return;
+        }
+        let code = b.code.map_or(0, |f| f as usize);
+        let mut r: TcRec = core::mem::zeroed();
+        r.h.magic = crate::tcache::TC_REC_MAGIC;
+        r.h.key = G_TC_KEY.load(Relaxed);
+        r.dep_hash = dh;
+        r.hoist_sig = b.hoist_sig;
+        r.code_words = if b.epi_shared != 0 {
+            b.epi_off + u32::from(b.epi_w)
+        } else {
+            b.code_words
+        };
+        r.epi_off = b.epi_off;
+        r.epi_w = u32::from(b.epi_w);
+        r.epi_key = if b.epi_off != 0 { G_EPI_KEY.load(Relaxed) } else { 0 };
+        r.entry_mod = (code & 63) as u32;
+        r.n_insns = n as u32;
+        r.n_kept = if compact { u32::from(b.n_kept) } else { 0 };
+        r.n_rel = G_TC_NREL.load(Relaxed) as u32;
+        r.n_dep = ndep;
+        r.n_oslow = if b.oslow.is_null() { 0 } else { b.n_oslow as u32 };
+        r.n_lanerec = if b.lanerec.is_null() { 0 } else { b.n_lanerec as u32 };
+        r.n_push_fix = if b.push_fix.is_null() {
+            0
+        } else {
+            u32::from(b.n_push_fix)
+        };
+        r.n_pushelide = if b.pushelide.is_null() {
+            0
+        } else {
+            u32::from(b.n_pushelide)
+        };
+        r.body_code = tc_off(blk, b.body_code);
+        r.body_noreload = tc_off(blk, b.body_noreload);
+        r.stop_patch = tc_off(blk, b.stop_patch);
+        r.stop_insn = b.stop_insn;
+        r.n_inlined = b.n_inlined;
+        r.n_slow = b.n_slow;
+        r.entry_live = b.entry_live;
+        r.xmm_pinned = b.xmm_pinned;
+        r.n_edges = b.n_edges;
+        r.n_stop_extra = b.n_stop_extra;
+        r.n_pinned = b.n_pinned;
+        r.pin_class = b.pin_class;
+        r.ordered_loads = b.ordered_loads;
+        let mut pristine = tc_pristine_on() != 0;
+        for m in &(&*G_TC_MDEP.get())[..ndep as usize] {
+            if !pristine {
+                break;
+            }
+            pristine = crate::cache::cache_text(m.lo, m.hi, 1) != 0;
+        }
+        let flag = |on: bool, f: u8| if on { f } else { 0 };
+        r.flags = flag(compact, TCF_COMPACT)
+            | flag(!b.fault_flags.is_null(), TCF_FAULTF)
+            | flag(!b.prof.is_null(), TCF_PROF)
+            | flag(G_TC_LEARNED.load(Relaxed) != 0, TCF_LEARNED)
+            | flag(pristine, TCF_PRISTINE)
+            | flag(b.lowspec != 0, TCF_LOWSPEC);
+        let tag = if pristine { tc_cache_tag() } else { 0 };
+        r.cache_tag.copy_from_slice(&tag.to_le_bytes()[..6]);
+        r.host_holds = b.host_holds;
+        r.guest_in_host = b.guest_in_host;
+        r.img_id = G_TC_IMG_ID.load(Relaxed);
+        r.img_lo = G_TC_IMG_LO.load(Relaxed);
+        r.img_hi = G_TC_IMG_HI.load(Relaxed);
+
+        if !tc_put_body(blk, &r, compact) {
+            return;
+        }
+        let rec = G_TC_OUT.load(Relaxed).cast::<TcRec>();
+        (*rec).h.size = G_TC_OPOS.load(Relaxed) as u32;
+        crate::tcache::tcache_put(rec.cast_const().cast());
+        G_TC_N_PUT.fetch_add(1, Relaxed);
+        if G_TC_IMG_HI.load(Relaxed) != 0 {
+            G_TC_N_IPUT.fetch_add(1, Relaxed);
+        }
+        tc_prof_note(blk_rip(blk));
+    }
 }
 
 // TODO(port): C macro TC_TAKE = ( dst , type , count ) do { size_t nb_ = ( size_t ) ( count ) * sizeof ( type ) ; if ( p > end || ( size_t ) ( end - p ) < nb_ ) return 0 ; ( dst ) = ( const type * ) ( const void * ) p ; p += ( nb_ + 7 ) & ~ ( size_t ) 7 ; } while ( 0 ) (src/jit.c:25647)
 
-/// Port of C `tc_parse` (src/jit.c:25654).
+/// Port of C `tc_parse` (src/jit.c:25654): a view of a record's parts; 0 when it is malformed.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `h` a record of `h->size` bytes, eight-aligned; `v` writable.
 pub(super) unsafe fn tc_parse(h: *const TcRecHead, v: *mut TcView) -> i32 {
-    todo!("port tc_parse")
+    // SAFETY: per the contract.
+    unsafe {
+        core::ptr::write_bytes(v, 0, 1);
+        let size = (*h).size as usize;
+        if size < size_of::<TcRec>() {
+            return 0;
+        }
+        let r = h.cast::<TcRec>();
+        let rec = &*r;
+        let words = rec.code_words;
+        let n = rec.n_insns;
+        if words == 0
+            || words > 1 << 20
+            || n == 0
+            || u64::from(n) > JIT_MAX_BLOCK_INSNS
+            || rec.n_kept > n
+            || rec.n_rel as usize > TC_RELOC_MAX
+            || rec.n_dep == 0
+            || rec.n_dep as usize > TC_DLOG_MAX
+            || usize::from(rec.n_edges) > JIT_MAX_EDGES
+            || rec.n_stop_extra > 6
+            || rec.n_push_fix > 0xffff
+            || rec.n_pushelide > 0xffff
+            || rec.n_oslow > 1 << 16
+            || rec.n_lanerec > 1 << 16
+            || rec.entry_mod >= 64
+            || rec.entry_mod & 3 != 0
+        {
+            return 0;
+        }
+        if rec.epi_off != 0
+            && (rec.epi_w == 0 || rec.epi_w as usize > EPI_MAX_WORDS || rec.epi_off + rec.epi_w != words)
+        {
+            return 0;
+        }
+        let v = &mut *v;
+        v.r = r;
+        // the parts follow the head, each padded to eight bytes
+        let mut at = size_of::<TcRec>();
+        let mut take = |len: usize| {
+            if at > size || size - at < len {
+                return None;
+            }
+            let p = h.cast::<u8>().add(at);
+            at += (len + 7) & !7;
+            Some(p)
+        };
+        macro_rules! part {
+            ($count:expr, $ty:ty) => {
+                match take($count as usize * size_of::<$ty>()) {
+                    Some(p) => p.cast::<$ty>(),
+                    None => return 0,
+                }
+            };
+        }
+        v.code = part!(words, u32);
+        v.rel = part!(rec.n_rel, TcReloc);
+        v.dep = part!(rec.n_dep, TcDep);
+        v.insn_off = part!(n, u32);
+        if rec.flags & TCF_COMPACT != 0 {
+            v.iref = part!(n, JitInsnRef);
+            v.insns = part!(rec.n_kept, X86Insn);
+        } else {
+            v.insns = part!(n, X86Insn);
+        }
+        if rec.flags & TCF_FAULTF != 0 {
+            v.ff = part!(n, JitFaultFlagRecipe);
+        }
+        v.oslow = part!(rec.n_oslow, JitOslowMap).cast();
+        v.lanerec = part!(rec.n_lanerec, JitLaneRec);
+        v.push_fix = part!(rec.n_push_fix, u32);
+        v.pushelide = part!(rec.n_pushelide, JitPushElide).cast();
+        v.stop = part!(rec.n_stop_extra, TcStop);
+        v.edge = part!(rec.n_edges, TcEdge);
+        if rec.flags & TCF_PROF != 0 {
+            v.prof = part!(SIDE_MAX, TcProf);
+        }
+        for i in 0..rec.n_rel as usize {
+            let rel = &*v.rel.add(i);
+            if rel.off + if rel.form == 1 { 2 } else { 4 } > words
+                || (rel.form == 1 && (rec.entry_mod + 4 * rel.off) & 7 != 0)
+                || (rel.form == 0 && tc_imm_shape(v.code.add(rel.off as usize)) == 0)
+            {
+                return 0;
+            }
+        }
+        if (0..n as usize).any(|i| *v.insn_off.add(i) >= words) {
+            return 0;
+        }
+        let out = |o: u32| o != TC_NONE && o >= words;
+        if out(rec.body_code) || out(rec.body_noreload) || out(rec.stop_patch) {
+            return 0;
+        }
+        if (0..usize::from(rec.n_stop_extra)).any(|i| (*v.stop.add(i)).off >= words) {
+            return 0;
+        }
+        for i in 0..usize::from(rec.n_edges) {
+            let e = &*v.edge.add(i);
+            if e.patch_b >= words || out(e.cond_site) {
+                return 0;
+            }
+        }
+        if !v.prof.is_null() {
+            for k in 0..SIDE_MAX as usize {
+                let p = &*v.prof.add(k);
+                if out(p.ft_site) || out(p.tk_trip) {
+                    return 0;
+                }
+            }
+        }
+    }
+    1
 }
 
-/// Port of C `tc_free_blk` (src/jit.c:25716).
+/// Port of C `tc_free_blk` (src/jit.c:25716): frees a block that never went into the cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` null or a block from [`tc_build_blk`] that nothing else holds.
 pub(super) unsafe fn tc_free_blk(b: *mut JitBlock) {
-    todo!("port tc_free_blk")
+    if b.is_null() {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        if (*b).slab != 0 {
+            libc::free(b.cast());
+            return;
+        }
+        libc::free((*b).edges.cast());
+        libc::free((*b).insn_off.cast());
+        libc::free((*b).iref.cast());
+        libc::free((*b).kept.cast());
+        libc::free((*b).insns.cast());
+        libc::free((*b).fault_flags.cast());
+        libc::free((*b).oslow.cast());
+        libc::free((*b).lanerec.cast());
+        libc::free((*b).push_fix.cast());
+        libc::free((*b).pushelide.cast());
+        libc::free((*b).prof.cast());
+        libc::free(b.cast());
+    }
 }
 
 // TODO(port): C function-like macro `TC_R16` at src/jit.c:25738
 
-/// Port of C `tc_carve` (src/jit.c:25740).
+/// Port of C `tc_carve` (src/jit.c:25740): the next `n` bytes of a slab, copied from `src` or zeroed; null for none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `*at` has room for `n` rounded up to sixteen, `src` null or `n` bytes.
 pub(super) unsafe fn tc_carve(at: *mut *mut u8, src: *const c_void, n: usize) -> *mut c_void {
-    todo!("port tc_carve")
+    if n == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let d = *at;
+        if src.is_null() {
+            core::ptr::write_bytes(d, 0, n);
+        } else {
+            core::ptr::copy_nonoverlapping(src.cast::<u8>(), d, n);
+        }
+        *at = d.add(tc_r16(n));
+        d.cast()
+    }
 }
 
-/// Port of C `tc_dup` (src/jit.c:25753).
+/// Port of C `tc_dup` (src/jit.c:25753): a malloc'd copy of `n` bytes, null for none; sets `*fail` when it cannot.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` holds `n` bytes, `fail` writable.
 pub(super) unsafe fn tc_dup(p: *const c_void, n: usize, fail: *mut i32) -> *mut c_void {
-    todo!("port tc_dup")
+    if n == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let d = libc::malloc(n);
+        if d.is_null() {
+            *fail = 1;
+            return d;
+        }
+        core::ptr::copy_nonoverlapping(p.cast::<u8>(), d.cast::<u8>(), n);
+        d
+    }
 }
 
-/// Port of C `tc_reloc_begin` (src/jit.c:25765).
+/// Port of C `tc_reloc_begin` (src/jit.c:25765): sets the relocation a record of `rip` needs (`tc_rip`): one of a disk
+/// image moves by its image's slide since it was kept, and must name the image now there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `v` a parsed view.
 pub(super) unsafe fn tc_reloc_begin(v: *const TcView, rip: u64) -> i32 {
-    todo!("port tc_reloc_begin")
+    tc_reloc_end();
+    let (lo, hi, id) = (
+        G_TC_IMG_LO.load(Relaxed),
+        G_TC_IMG_HI.load(Relaxed),
+        G_TC_IMG_ID.load(Relaxed),
+    );
+    // SAFETY: per the contract.
+    unsafe {
+        let r = &*(*v).r;
+        if (r.img_hi != 0) != (hi != 0) || r.img_id != id || r.img_hi - r.img_lo != hi - lo {
+            return 0;
+        }
+        G_TC_RLO.store(r.img_lo, Relaxed);
+        G_TC_RHI.store(r.img_hi, Relaxed);
+        G_TC_RD.store(lo.wrapping_sub(r.img_lo), Relaxed);
+        i32::from(tc_rip(tc_first_rip(&*v)) == rip)
+    }
 }
 
-/// Port of C `tc_load` (src/jit.c:25780).
+/// Port of C `tc_load` (src/jit.c:25780): the block a record describes, loaded for `rip`; null when it cannot be.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `h` a record; under the JIT lock.
 pub(super) unsafe fn tc_load(jit: *mut Jit, h: *const TcRecHead, rip: u64, mode32: i32) -> *mut JitBlock {
-    todo!("port tc_load")
+    let mut b = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        let mut v: TcView = core::mem::zeroed();
+        if tc_parse(h, &raw mut v) == 0 || tc_reloc_begin(&v, rip) == 0 {
+            G_TC_N_REJ.fetch_add(1, Relaxed);
+        } else {
+            b = tc_load_rec(jit, &v, rip, mode32);
+            tc_note_loaded(b);
+        }
+    }
+    tc_reloc_end();
+    b
 }
 
 /// C `static int g_tc_slab` (src/jit.c:25800).
 pub(super) static G_TC_SLAB: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `tc_build_blk` (src/jit.c:25802).
+/// Port of C `tc_build_blk` (src/jit.c:25802): the block a record describes, as far as it does not depend on where its
+/// words go: what `tc_load_rec` copies out of the record into one allocation (the slab) or several.  Nothing here reads
+/// or writes the JIT's state, so the warm thread runs it too (`tc_prep`).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vp` a parsed view.
 pub(super) unsafe fn tc_build_blk(vp: *const TcView, rip: u64, mode32: i32) -> *mut JitBlock {
-    todo!("port tc_build_blk")
+    // SAFETY: per the contract.
+    unsafe {
+        let v = *vp;
+        let r = &*v.r;
+        let n = r.n_insns as usize;
+        let compact = r.flags & TCF_COMPACT != 0;
+        let ne = usize::from(r.n_edges).max(1);
+        let n_kept = r.n_kept as usize;
+        let oslow_len = r.n_oslow as usize * size_of::<JitOslowMap>();
+        let lanerec_len = r.n_lanerec as usize * size_of::<JitLaneRec>();
+        let fix_len = r.n_push_fix as usize * size_of::<u32>();
+        let elide_len = r.n_pushelide as usize * size_of::<JitPushElide>();
+        let ff_len = if v.ff.is_null() {
+            0
+        } else {
+            n * size_of::<JitFaultFlagRecipe>()
+        };
+        let prof_len = if v.prof.is_null() {
+            0
+        } else {
+            SIDE_MAX as usize * size_of::<JitProf>()
+        };
+        let insn_off_len = n * size_of::<u32>();
+        let iref_len = if compact { n * size_of::<JitInsnRef>() } else { 0 };
+        let insns_len = if compact {
+            n_kept * size_of::<X86Insn>()
+        } else {
+            n * size_of::<X86Insn>()
+        };
+        let blk;
+        if tc_slab() {
+            let parts = [
+                size_of::<JitBlock>(),
+                ne * size_of::<JitBlockEdges>(),
+                insn_off_len,
+                iref_len,
+                insns_len,
+                ff_len,
+                oslow_len,
+                lanerec_len,
+                fix_len,
+                elide_len,
+                prof_len,
+            ];
+            let mut at = libc::malloc(parts.iter().map(|&p| tc_r16(p)).sum()).cast::<u8>();
+            if at.is_null() {
+                return core::ptr::null_mut();
+            }
+            let mut carve = |src: *const c_void, len: usize| tc_carve(&raw mut at, src, len);
+            blk = carve(core::ptr::null(), size_of::<JitBlock>()).cast::<JitBlock>();
+            (*blk).slab = 1;
+            (*blk).edges = carve(core::ptr::null(), ne * size_of::<JitBlockEdges>()).cast();
+            (*blk).insn_off = carve(v.insn_off.cast(), insn_off_len).cast();
+            if compact {
+                (*blk).iref = carve(v.iref.cast(), iref_len).cast();
+                (*blk).kept = carve(v.insns.cast(), insns_len).cast();
+            } else {
+                (*blk).insns = carve(v.insns.cast(), insns_len).cast();
+            }
+            if !v.ff.is_null() {
+                (*blk).fault_flags = carve(v.ff.cast(), ff_len).cast();
+            }
+            (*blk).oslow = carve(v.oslow, oslow_len).cast();
+            (*blk).lanerec = carve(v.lanerec.cast(), lanerec_len).cast();
+            (*blk).push_fix = carve(v.push_fix.cast(), fix_len).cast();
+            (*blk).pushelide = carve(v.pushelide, elide_len).cast();
+            if !v.prof.is_null() {
+                (*blk).prof = carve(core::ptr::null(), prof_len).cast();
+            }
+        } else {
+            blk = libc::calloc(1, size_of::<JitBlock>()).cast::<JitBlock>();
+            if blk.is_null() {
+                return blk;
+            }
+            let mut fail = 0;
+            (*blk).edges = libc::calloc(JIT_MAX_EDGES, size_of::<JitBlockEdges>()).cast();
+            if (*blk).edges.is_null() {
+                fail = 1;
+            }
+            let mut dup = |src: *const c_void, len: usize| tc_dup(src, len, &raw mut fail);
+            (*blk).insn_off = dup(v.insn_off.cast(), insn_off_len).cast();
+            if compact {
+                (*blk).iref = dup(v.iref.cast(), iref_len).cast();
+                (*blk).kept = dup(v.insns.cast(), insns_len).cast();
+            } else {
+                (*blk).insns = dup(v.insns.cast(), insns_len).cast();
+            }
+            if !v.ff.is_null() {
+                (*blk).fault_flags = dup(v.ff.cast(), ff_len).cast();
+            }
+            (*blk).oslow = dup(v.oslow, oslow_len).cast();
+            (*blk).lanerec = dup(v.lanerec.cast(), lanerec_len).cast();
+            (*blk).push_fix = dup(v.push_fix.cast(), fix_len).cast();
+            (*blk).pushelide = dup(v.pushelide, elide_len).cast();
+            if !v.prof.is_null() {
+                (*blk).prof = libc::calloc(SIDE_MAX as usize, size_of::<JitProf>()).cast();
+                if (*blk).prof.is_null() {
+                    fail = 1;
+                }
+            }
+            if fail != 0 {
+                tc_free_blk(blk);
+                return core::ptr::null_mut();
+            }
+        }
+        (*blk).key = jit_key(rip, mode32);
+        (*blk).cont_ctr = cont_promote_n();
+        (*blk).n_insns = n as i32;
+        (*blk).n_kept = if compact { n_kept as u16 } else { 0 };
+        (*blk).n_oslow = if (*blk).oslow.is_null() { 0 } else { r.n_oslow as i32 };
+        (*blk).n_lanerec = if (*blk).lanerec.is_null() {
+            0
+        } else {
+            r.n_lanerec as i32
+        };
+        (*blk).n_push_fix = if (*blk).push_fix.is_null() {
+            0
+        } else {
+            r.n_push_fix as u16
+        };
+        (*blk).n_pushelide = if (*blk).pushelide.is_null() {
+            0
+        } else {
+            r.n_pushelide as u16
+        };
+        blk
+    }
 }
 
 /// C `TcPrep` (jit.c:25885).
@@ -4897,20 +6300,48 @@ impl Default for TcPrep {
 
 /// Port of C `tc_prep` (src/jit.c:25890).
 ///
+/// A record the warm thread decoded, parsed and built there (tcache.c calls this on its thread,
+/// `ocerz_tcache_set_prep`): a load on the guest's thread then only checks, places, binds, chains and inserts it.  A
+/// disk image's record is built as kept; its key and the slide to where its image is now are the load's
+/// (`tc_load_prepped`).
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn tc_prep(h: *const TcRecHead, key: u64) -> *mut c_void {
-    todo!("port tc_prep")
+/// `h` a record.
+pub(super) unsafe extern "C" fn tc_prep(h: *const TcRecHead, key: u64) -> *mut c_void {
+    // SAFETY: per the contract.
+    unsafe {
+        let p = libc::malloc(size_of::<TcPrep>()).cast::<TcPrep>();
+        if p.is_null() {
+            return core::ptr::null_mut();
+        }
+        let mut built = core::ptr::null_mut();
+        if tc_parse(h, &raw mut (*p).v) != 0 {
+            built = tc_build_blk(&raw const (*p).v, tc_key_rip(key), 0);
+        }
+        if built.is_null() {
+            libc::free(p.cast());
+            return core::ptr::null_mut();
+        }
+        (*p).blk = built;
+        p.cast()
+    }
 }
 
 /// Port of C `tc_unprep` (src/jit.c:25902).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn tc_unprep(pp: *mut c_void) {
-    todo!("port tc_unprep")
+/// `pp` null or from [`tc_prep`], not used again.
+pub(super) unsafe extern "C" fn tc_unprep(pp: *mut c_void) {
+    let p = pp.cast::<TcPrep>();
+    if !p.is_null() {
+        // SAFETY: per the contract.
+        unsafe {
+            tc_free_blk((*p).blk);
+            libc::free(p.cast());
+        }
+    }
 }
 
 /// C `static int g_tc_prep_on` (src/jit.c:25911).
@@ -4918,40 +6349,218 @@ pub(super) static G_TC_PREP_ON: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `tc_prep_init` (src/jit.c:25913).
 pub(super) fn tc_prep_init() {
-    todo!("port tc_prep_init")
+    tc_slab();
+    cont_promote_n();
+    if G_TC_PREP_ON.load(Relaxed) < 0 {
+        let on = getenv(c"OCERZ_NO_TCACHE_PREP").is_none();
+        G_TC_PREP_ON.store(i32::from(on), Relaxed);
+        if on {
+            // SAFETY: the hooks stay for the life of the process.
+            unsafe { crate::tcache::tcache_set_prep(Some(tc_prep), Some(tc_unprep)) };
+        }
+    }
 }
 
 /// Port of C `tc_load_rec` (src/jit.c:25927).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`tc_load_built`].
 pub(super) unsafe fn tc_load_rec(jit: *mut Jit, vp: *const TcView, rip: u64, mode32: i32) -> *mut JitBlock {
-    todo!("port tc_load_rec")
+    // SAFETY: per the contract.
+    unsafe { tc_load_built(jit, vp, rip, mode32, core::ptr::null_mut()) }
 }
 
-/// Port of C `tc_load_prepped` (src/jit.c:25937).
+/// Port of C `tc_load_prepped` (src/jit.c:25937): a load of a record [`tc_prep`] made: the deps and the image check are
+/// the guest thread's, as for any load, and so is what depends on where the record's image is now, its key and the
+/// slide [`tc_load_built`] applies (`G_TC_RD`).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`tc_load`], `p` from [`tc_prep`] of `h`, consumed.
 pub(super) unsafe fn tc_load_prepped(jit: *mut Jit, h: *const TcRecHead, p: *mut TcPrep, rip: u64) -> *mut JitBlock {
-    todo!("port tc_load_prepped")
+    let mut b = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        if tc_reloc_begin(&raw const (*p).v, rip) == 0 || (*p).v.r.cast::<TcRecHead>() != h {
+            G_TC_N_REJ.fetch_add(1, Relaxed);
+            tc_free_blk((*p).blk);
+        } else {
+            (*(*p).blk).key = jit_key(rip, 0);
+            b = tc_load_built(jit, &raw const (*p).v, rip, 0, (*p).blk);
+            tc_note_loaded(b);
+        }
+        tc_reloc_end();
+        libc::free(p.cast());
+    }
+    b
 }
 
-/// Port of C `tc_load_built` (src/jit.c:25955).
+/// Port of C `tc_load_built` (src/jit.c:25955): places a record's words in the arena and puts its block in the cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `vp` a parsed view under [`tc_reloc_begin`], `blk` null or its built block; under the JIT lock.
 pub(super) unsafe fn tc_load_built(
     jit: *mut Jit,
     vp: *const TcView,
     rip: u64,
     mode32: i32,
-    blk: *mut JitBlock,
+    mut blk: *mut JitBlock,
 ) -> *mut JitBlock {
-    todo!("port tc_load_built")
+    let none = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        let v = *vp;
+        let r = &*v.r;
+        if tc_rec_pristine(r) != 0 {
+            G_TC_N_PRISTINE.fetch_add(1, Relaxed);
+        } else if tc_deps_check(v.dep, r.n_dep, r.dep_hash) == 0 {
+            G_TC_N_STALE.fetch_add(1, Relaxed);
+            tc_free_blk(blk);
+            return none;
+        }
+        let n = r.n_insns as usize;
+        let words = r.code_words;
+        tc_slab();
+        if blk.is_null() {
+            blk = tc_build_blk(vp, rip, mode32);
+            if blk.is_null() {
+                return none;
+            }
+        }
+        if G_TC_RD.load(Relaxed) != 0 {
+            if !(*blk).insns.is_null() {
+                (0..n).for_each(|i| tc_insn_shift((*blk).insns.add(i)));
+            }
+            if !(*blk).kept.is_null() {
+                (0..r.n_kept as usize).for_each(|i| tc_insn_shift((*blk).kept.add(i)));
+            }
+            if !(*blk).iref.is_null() {
+                for i in 0..n {
+                    let x = (*blk).iref.add(i);
+                    (*x).rip = tc_rip((*x).rip);
+                }
+            }
+            if !(*blk).pushelide.is_null() {
+                for i in 0..usize::from((*blk).n_pushelide) {
+                    let p = (*blk).pushelide.cast::<JitPushElide>().add(i);
+                    (*p).ra = tc_rip((*p).ra);
+                }
+            }
+        }
+
+        jit_wx(0);
+        if !env_set!(c"OCERZ_NO_DISPATCH_STUB")
+            && (*jit_dstub_slot(jit, mode32, i32::from(T_SR_KBIT.get() != 0))).is_null()
+        {
+            emit_dispatch_stub(jit, mode32);
+        }
+        veneer_pool_check(jit);
+        let pp = (*jit).code_cur.cast::<u8>();
+        let c = pp
+            .wrapping_add((r.entry_mod as usize).wrapping_sub(pp as usize) & 63)
+            .cast::<u32>();
+        if (*jit).code_full != 0 || c.wrapping_add(words as usize) as usize > (*jit).code_end as usize {
+            jit_wx(1);
+            tc_free_blk(blk);
+            return none;
+        }
+        // the epilogue a copy in reach already holds: one b to it instead (epi_share)
+        let mut keep = words;
+        let mut norm = [0u32; EPI_MAX_WORDS];
+        let mut nrel_e = 0;
+        let mut orel: [TcReloc; EPI_MAX_REL] = core::mem::zeroed();
+        let mut ekey = 0;
+        let mut share: *const EpiShare = core::ptr::null();
+        if r.epi_off != 0 && epi_share_on() != 0 && crate::tcache::tcache_mode() == crate::tcache::TC_ON as i32 {
+            let site = c.add(r.epi_off as usize);
+            if r.epi_key != 0 {
+                share = epi_share_find_key(jit, r.epi_key, r.epi_w, site);
+            }
+            if share.is_null() {
+                ekey = epi_norm(
+                    v.code.add(r.epi_off as usize),
+                    r.epi_w,
+                    v.rel,
+                    r.n_rel as i32,
+                    r.epi_off,
+                    norm.as_mut_ptr(),
+                    orel.as_mut_ptr(),
+                    &raw mut nrel_e,
+                );
+                if ekey != 0 {
+                    share = epi_share_find(jit, ekey, norm.as_ptr(), r.epi_w, orel.as_ptr(), nrel_e, site);
+                }
+            }
+            if !share.is_null() {
+                keep = r.epi_off + 1;
+            }
+        }
+        let body = if share.is_null() { words } else { r.epi_off };
+        core::ptr::copy_nonoverlapping(v.code, c, body as usize);
+        if !share.is_null() {
+            let site = c.add(r.epi_off as usize);
+            *site = 0x1400_0000 | (((*share).addr as isize - site as isize) / 4) as u32 & 0x03ff_ffff;
+        }
+
+        if tc_bind(jit, blk, c, v.rel, r.n_rel as i32, 1, body) == 0 {
+            jit_wx(1);
+            tc_free_blk(blk);
+            return none;
+        }
+        let fold = cached!(bool, getenv(c"OCERZ_NO_TCACHE_FOLD").is_none());
+        if !fold {
+            jit_wx(1);
+            crate::a64emit::icache_invalidate(c, keep as usize * 4);
+        }
+        (*jit).code_cur = c.add(keep as usize);
+        (*blk).epi_off = r.epi_off;
+        (*blk).epi_w = r.epi_w as u16;
+        (*blk).epi_shared = u8::from(!share.is_null());
+        G_TC_N_EPIS.fetch_add(u64::from(!share.is_null()), Relaxed);
+        G_TC_N_WORDS.fetch_add(u64::from(keep), Relaxed);
+        if share.is_null() && ekey != 0 {
+            epi_share_add(
+                jit,
+                ekey,
+                c.add(r.epi_off as usize),
+                norm.as_ptr(),
+                r.epi_w,
+                orel.as_ptr(),
+                nrel_e,
+            );
+        }
+
+        tc_fill_blk(blk, &v, c, keep);
+        if !(*blk).stop_patch.is_null() || (*blk).n_stop_extra != 0 {
+            (*blk).stop_next = (*jit).stop_blocks;
+            (*jit).stop_blocks = blk;
+        }
+        if code_index_append_locked(jit, blk) == 0 {
+            if fold {
+                jit_wx(1);
+            }
+            (*blk).code = None;
+            return none;
+        }
+        if fold && G_TCB_ON.load(Relaxed) != 0 && (G_TCB_N.load(Relaxed) as usize) < TC_BATCH_MAX {
+            jit_wx(1);
+            tcb_add(blk);
+            G_TC_N_LOAD.fetch_add(1, Relaxed);
+            tc_prof_note(rip);
+            return blk;
+        }
+        if fold {
+            tc_insert_folded(jit, blk, c, keep);
+        } else {
+            cache_insert(jit, blk);
+            blk_chain_install(jit, blk);
+        }
+    }
+    G_TC_N_LOAD.fetch_add(1, Relaxed);
+    tc_prof_note(rip);
+    blk
 }
 
 // TODO(port): C macro TC_AT = ( o ) ( ( o ) == TC_NONE ? NULL : c + ( o ) ) (src/jit.c:26034)
@@ -5047,16 +6656,16 @@ pub(super) unsafe fn tc_load_ahead(jit: *mut Jit) {
 }
 
 /// C `TCI_BATCH` (src/jit.c:26332).
-pub(super) const TCI_BATCH: u64 = 32u64;
+pub(super) const TCI_BATCH: i32 = 32;
 
 /// C `TCI_IDLE_NS` (src/jit.c:26333).
 pub(super) const TCI_IDLE_NS: u64 = 3000000000u64;
 
 /// C `TCI_MIN` (src/jit.c:26334).
-pub(super) const TCI_MIN: u64 = 12000u64;
+pub(super) const TCI_MIN: i64 = 12000;
 
 /// C `TCI_DEFER` (src/jit.c:26335).
-pub(super) const TCI_DEFER: u64 = 4096u64;
+pub(super) const TCI_DEFER: usize = 4096;
 
 /// C `static int g_tci_started` (src/jit.c:26337).
 pub(super) static G_TCI_STARTED: AtomicI32 = AtomicI32::new(0);
@@ -5589,4 +7198,336 @@ unsafe fn last_flag_writer(insns: *const X86Insn, upto: i32) -> Option<u32> {
             (def & JIT_ARITH_FLAGS != 0).then(|| u32::from((*at).op))
         }
     })
+}
+
+/// A line into the translation cache's log (stderr unless OCERZ_TCACHE_LOG names a file).
+fn tc_logf(line: &str) {
+    let file = G_TC_LF.load(Relaxed);
+    let Ok(text) = std::ffi::CString::new(line) else { return };
+    if file.is_null() {
+        diag!("{line}");
+    } else {
+        // SAFETY: an open stdio stream and a NUL-terminated string.
+        unsafe { libc::fputs(text.as_ptr(), file) };
+    }
+}
+
+/// The relocations noted for the block being translated.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn tc_relocs() -> &'static [TcReloc] {
+    // SAFETY: per the contract.
+    unsafe { &(&*G_TC_REL.get())[..G_TC_NREL.load(Relaxed) as usize] }
+}
+
+/// The disassembly of `blk`'s instruction `ii`, empty when it has none.
+///
+/// # Safety
+///
+/// `blk` valid.
+unsafe fn tc_insn_text(blk: *const JitBlock, ii: i32) -> String {
+    let mut tb = [0 as c_char; 128];
+    // SAFETY: per the contract.
+    unsafe {
+        if ii >= 0 && !(*blk).insns.is_null() {
+            crate::decode::format_insn((*blk).insns.add(ii as usize), tb.as_mut_ptr(), tb.len());
+        }
+        core::ffi::CStr::from_ptr(tb.as_ptr()).to_string_lossy().into_owned()
+    }
+}
+
+/// The constant a movz at `w` and the movks after it (before `end`) build, and how many words it takes.
+///
+/// # Safety
+///
+/// `code` holds `end` words, `w < end` a movz.
+unsafe fn tc_built_const(code: *const u32, w: u32, end: u32) -> (u64, u32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let v = *code.add(w as usize);
+        let rd = v & 31;
+        let mut x = u64::from((v >> 5) & 0xffff);
+        let mut k = w + 1;
+        while k < end {
+            let c = *code.add(k as usize);
+            if c & 0xff80_0000 != 0xf280_0000 || c & 31 != rd {
+                break;
+            }
+            let hw = (c >> 21) & 3;
+            x = (x & !(0xffff << (16 * hw))) | u64::from((c >> 5) & 0xffff) << (16 * hw);
+            k += 1;
+        }
+        (x, k - w)
+    }
+}
+
+/// The shared epilogues, newest first, that a b at `site` reaches (a margin inside its 128 MB).
+///
+/// # Safety
+///
+/// `jit` valid; under the JIT lock.
+unsafe fn epi_shares_near(jit: *const Jit, site: *const u32) -> impl Iterator<Item = &'static EpiShare> {
+    // SAFETY: per the contract.
+    let all: &[EpiShare] = unsafe {
+        if (*jit).n_epi_share > 0 {
+            core::slice::from_raw_parts((*jit).epi_share, (*jit).n_epi_share as usize)
+        } else {
+            &[]
+        }
+    };
+    all.iter().rev().filter(move |e| {
+        let d = (e.addr as isize - site as isize) / 4;
+        d > -(1 << 24) && d < (1 << 24)
+    })
+}
+
+/// The record of `blk` written to the output buffer; `false` when it does not fit.
+///
+/// # Safety
+///
+/// As [`tc_put`], `r` the record's head.
+unsafe fn tc_put_body(blk: *mut JitBlock, r: &TcRec, compact: bool) -> bool {
+    // SAFETY: per the contract.
+    unsafe {
+        let b = &*blk;
+        let n = b.n_insns as usize;
+        let ndep = r.n_dep as usize;
+        let code = b.code.map_or(core::ptr::null(), |f| f as *const u8);
+        let out = |p: *const c_void, len: usize| tc_out(p, len) != 0;
+        let mut st = [TcStop { off: 0, insn: 0 }; 6];
+        for i in 0..usize::from(b.n_stop_extra).min(6) {
+            st[i].off = tc_off(blk, b.stop_extra[i].site);
+            st[i].insn = b.stop_extra[i].insn;
+        }
+        let mut ed: [TcEdge; JIT_MAX_EDGES] = core::mem::zeroed();
+        for i in 0..usize::from(b.n_edges).min(JIT_MAX_EDGES) {
+            let e = &*b.edges.cast::<JitBlockEdges>().add(i);
+            ed[i].target_rip = e.target_rip;
+            ed[i].jcc_rip = e.jcc_rip;
+            ed[i].patch_b = tc_off(blk, e.patch_b);
+            ed[i].fallback_insn = e.fallback_insn;
+            ed[i].cond_site = tc_off(blk, e.cond_site);
+            ed[i].cond_orig = e.cond_orig;
+            ed[i].kind = e.kind;
+            ed[i].pin_class = e.pin_class;
+            ed[i].side = e.side;
+            ed[i].probing = e.probing;
+        }
+        let mut pf = [TcProf { ft_site: 0, tk_trip: 0 }; SIDE_MAX as usize];
+        if !b.prof.is_null() {
+            for (k, p) in pf.iter_mut().enumerate() {
+                p.ft_site = tc_off(blk, (*b.prof.add(k)).ft_site);
+                p.tk_trip = tc_off(blk, (*b.prof.add(k)).tk_trip);
+            }
+        }
+
+        G_TC_OPOS.store(0, Relaxed);
+        if !out((&raw const *r).cast(), size_of::<TcRec>()) {
+            return false;
+        }
+        if b.epi_shared != 0 {
+            // the body and the epilogue it branches away from, as one stretch (tc_out pads each piece)
+            let head = b.epi_off as usize * 4;
+            let nb = head + usize::from(b.epi_w) * 4;
+            let a = (nb + 7) & !7;
+            let pos = G_TC_OPOS.load(Relaxed);
+            if pos + a > TC_OUT_MAX {
+                return false;
+            }
+            let at = G_TC_OUT.load(Relaxed).add(pos);
+            core::ptr::copy_nonoverlapping(code, at, head);
+            core::ptr::copy_nonoverlapping(G_EPI_SAVE.get().cast::<u8>(), at.add(head), nb - head);
+            core::ptr::write_bytes(at.add(nb), 0, a - nb);
+            G_TC_OPOS.store(pos + a, Relaxed);
+        } else if !out(code.cast(), b.code_words as usize * 4) {
+            return false;
+        }
+        let nrel = r.n_rel as usize;
+        if !(out(G_TC_REL.get().cast(), nrel * size_of::<TcReloc>())
+            && out(G_TC_MDEP.get().cast(), ndep * size_of::<TcDep>())
+            && out(b.insn_off.cast(), n * size_of::<u32>()))
+        {
+            return false;
+        }
+        let ok = if compact {
+            out(b.iref.cast(), n * size_of::<JitInsnRef>())
+                && out(b.kept.cast(), r.n_kept as usize * size_of::<X86Insn>())
+        } else {
+            out(b.insns.cast(), n * size_of::<X86Insn>())
+        };
+        ok && (b.fault_flags.is_null() || out(b.fault_flags.cast(), n * size_of::<JitFaultFlagRecipe>()))
+            && out(b.oslow.cast(), r.n_oslow as usize * size_of::<JitOslowMap>())
+            && out(b.lanerec.cast(), r.n_lanerec as usize * size_of::<JitLaneRec>())
+            && out(b.push_fix.cast(), r.n_push_fix as usize * size_of::<u32>())
+            && out(b.pushelide.cast(), r.n_pushelide as usize * size_of::<JitPushElide>())
+            && out(st.as_ptr().cast(), usize::from(r.n_stop_extra) * size_of::<TcStop>())
+            && out(ed.as_ptr().cast(), usize::from(r.n_edges) * size_of::<TcEdge>())
+            && (b.prof.is_null() || out(pf.as_ptr().cast(), size_of_val(&pf)))
+    }
+}
+
+/// `x` rounded up to sixteen.
+const fn tc_r16(x: usize) -> usize {
+    (x + 15) & !15
+}
+
+/// The guest address of a record's first instruction.
+///
+/// # Safety
+///
+/// `v` a parsed view.
+unsafe fn tc_first_rip(v: &TcView) -> u64 {
+    // SAFETY: per the contract.
+    unsafe {
+        if (*v.r).flags & TCF_COMPACT != 0 {
+            (*v.iref).rip
+        } else {
+            (*v.insns).rip
+        }
+    }
+}
+
+/// The record's slide cleared.
+fn tc_reloc_end() {
+    G_TC_RLO.store(0, Relaxed);
+    G_TC_RHI.store(0, Relaxed);
+    G_TC_RD.store(0, Relaxed);
+}
+
+/// Counts a loaded block by where it came from.
+fn tc_note_loaded(b: *mut JitBlock) {
+    if b.is_null() {
+        return;
+    }
+    if G_TC_IMG_HI.load(Relaxed) != 0 {
+        G_TC_N_ILOAD.fetch_add(1, Relaxed);
+    } else if crate::mem::LOW_BASE.load(Relaxed) == 0 {
+        G_TC_N_SLOAD.fetch_add(1, Relaxed);
+    }
+}
+
+/// Whether records are loaded into one allocation each (OCERZ_NO_TCACHE_SLAB).
+fn tc_slab() -> bool {
+    let mut slab = G_TC_SLAB.load(Relaxed);
+    if slab < 0 {
+        slab = i32::from(getenv(c"OCERZ_NO_TCACHE_SLAB").is_none());
+        G_TC_SLAB.store(slab, Relaxed);
+    }
+    slab != 0
+}
+
+/// The chains of a block a load folded into one flush: its own edges, then what waited for it, its patched words left
+/// for the next flush where they can be.
+///
+/// # Safety
+///
+/// `blk`'s code is `keep` words at `c`, in the code index; under the JIT lock with the arena writable.
+unsafe fn tc_insert_folded(jit: *mut Jit, blk: *mut JitBlock, c: *mut u32, keep: u32) {
+    let chain = G_NO_CHAIN.load(Relaxed) == 0;
+    // SAFETY: per the contract.
+    unsafe {
+        if chain {
+            G_CHAIN_NPATCHED.store(0, Relaxed);
+            G_CHAIN_BATCHING.store(1, Relaxed);
+            blk_chain_edges(jit, blk);
+            G_CHAIN_NPATCHED.store(0, Relaxed);
+            G_CHAIN_BATCHING.store(0, Relaxed);
+        }
+        chain_sync_with_defer(c, keep as usize * 4); // by address: write access does not matter
+        cache_insert(jit, blk);
+        if chain {
+            chain_batch_begin();
+            G_CHAIN_COND.store(0, Relaxed);
+            pending_drain((*blk).key, blk);
+            let n = G_CHAIN_NPATCHED.load(Relaxed);
+            let nd = G_CHAIN_NDEFER.load(Relaxed);
+            if G_CHAIN_COND.load(Relaxed) == 0 && n <= CHAIN_BATCH_MAX as i32 - nd {
+                jit_wx(1);
+                let patched = &*G_CHAIN_PATCHED.get();
+                let defer = &mut *G_CHAIN_DEFER.get();
+                defer[nd as usize..(nd + n) as usize].copy_from_slice(&patched[..n as usize]);
+                G_CHAIN_NDEFER.store(nd + n, Relaxed);
+                G_CHAIN_NPATCHED.store(0, Relaxed);
+                G_CHAIN_BATCHING.store(0, Relaxed);
+            } else {
+                chain_batch_end();
+            }
+        }
+    }
+    jit_wx(1);
+}
+
+/// The block's place, edges and pins as the record has them, its code at `c`.
+///
+/// # Safety
+///
+/// `blk` built from `v`, `c` its words.
+unsafe fn tc_fill_blk(blk: *mut JitBlock, v: &TcView, c: *mut u32, keep: u32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let r = &*v.r;
+        let at = |o: u32| {
+            if o == TC_NONE {
+                core::ptr::null_mut()
+            } else {
+                c.add(o as usize)
+            }
+        };
+        let running = |site: *mut u32, insn: u32| if *site != insn { *site } else { 0 };
+        (*blk).code = Some(core::mem::transmute::<
+            *mut u32,
+            unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32,
+        >(c));
+        (*blk).code_words = keep;
+        (*blk).body_code = at(r.body_code);
+        (*blk).body_noreload = at(r.body_noreload);
+        (*blk).hoist_sig = r.hoist_sig;
+        (*blk).ordered_loads = r.ordered_loads;
+        (*blk).lowspec = u8::from(r.flags & TCF_LOWSPEC != 0);
+        (*blk).stop_patch = at(r.stop_patch);
+        (*blk).stop_insn = r.stop_insn;
+        // tc_put saves only blocks whose stop sites hold their running words
+        let stop = (*blk).stop_patch;
+        (*blk).stop_run = if stop.is_null() { 0 } else { running(stop, r.stop_insn) };
+        (*blk).n_stop_extra = r.n_stop_extra;
+        for i in 0..usize::from(r.n_stop_extra) {
+            let s = &*v.stop.add(i);
+            let site = c.add(s.off as usize);
+            (*blk).stop_extra[i].site = site;
+            (*blk).stop_extra[i].insn = s.insn;
+            (*blk).stop_extra[i].run = running(site, s.insn);
+        }
+        (*blk).n_edges = r.n_edges;
+        for i in 0..usize::from(r.n_edges) {
+            let from = &*v.edge.add(i);
+            let e = (*blk).edges.cast::<JitBlockEdges>().add(i);
+            (*e).target_rip = tc_rip(from.target_rip);
+            (*e).jcc_rip = tc_rip(from.jcc_rip);
+            (*e).patch_b = c.add(from.patch_b as usize);
+            (*e).fallback_insn = from.fallback_insn;
+            (*e).cond_site = at(from.cond_site);
+            (*e).cond_orig = from.cond_orig;
+            (*e).kind = from.kind;
+            (*e).pin_class = from.pin_class;
+            (*e).side = from.side;
+            (*e).probing = from.probing;
+        }
+        if !v.prof.is_null() {
+            for k in 0..SIDE_MAX as usize {
+                let from = &*v.prof.add(k);
+                (*(*blk).prof.add(k)).ft_site = at(from.ft_site);
+                (*(*blk).prof.add(k)).tk_trip = at(from.tk_trip);
+            }
+        }
+        (*blk).n_inlined = r.n_inlined;
+        (*blk).n_slow = r.n_slow;
+        (*blk).entry_live = r.entry_live;
+        (*blk).xmm_pinned = r.xmm_pinned;
+        (*blk).n_pinned = r.n_pinned;
+        (*blk).pin_class = r.pin_class;
+        (*blk).host_holds = r.host_holds;
+        (*blk).guest_in_host = r.guest_in_host;
+    }
 }

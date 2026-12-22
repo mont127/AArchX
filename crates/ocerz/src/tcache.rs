@@ -173,7 +173,7 @@ pub const TC_KEY_IMAGE: u64 = 1u64 << 61u64;
 pub const TC_KEY_HWTSO: u64 = 1u64 << 60u64;
 
 /// C `OCERZ_TC_REC_MAGIC`.
-pub const TC_REC_MAGIC: u64 = 0x32524354u64;
+pub const TC_REC_MAGIC: u32 = 0x3252_4354;
 
 /// C `OCERZ_TC_PROF_PLAIN`.
 pub const TC_PROF_PLAIN: u64 = 1u64 << 62u64;

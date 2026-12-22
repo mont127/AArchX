@@ -189,7 +189,7 @@ impl Default for JitProf {
 }
 
 /// C `JIT_MAX_EDGES` (src/jit.c:952).
-pub(super) const JIT_MAX_EDGES: u64 = 8u64;
+pub(super) const JIT_MAX_EDGES: usize = 8;
 
 /// C `JitInsnRef` (jit.c:954).
 #[repr(C)]
@@ -1356,7 +1356,7 @@ impl Default for TcReloc {
 }
 
 /// C `TC_RELOC_MAX` (src/jit.c:1293).
-pub(super) const TC_RELOC_MAX: u64 = 1024u64;
+pub(super) const TC_RELOC_MAX: usize = 1024;
 
 /// C `static TcReloc[1024] g_tc_rel` (src/jit.c:1294).
 pub(super) static G_TC_REL: crate::util::RacyCell<[TcReloc; 1024]> =
@@ -1565,10 +1565,10 @@ pub(super) unsafe fn tc_img_imm(b: *mut A64Buf, rd: i32, value: u64) {
 }
 
 /// C `TC_DLOG_MAX` (src/jit.c:1373).
-pub(super) const TC_DLOG_MAX: u64 = 4096u64;
+pub(super) const TC_DLOG_MAX: usize = 4096;
 
 /// C `TC_DBYTES_MAX` (src/jit.c:1374).
-pub(super) const TC_DBYTES_MAX: u64 = 64u64 << 10u64;
+pub(super) const TC_DBYTES_MAX: usize = 64 << 10;
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1375:8)` (jit.c:1375).
 #[repr(C)]
@@ -4821,7 +4821,7 @@ pub(super) unsafe fn shrink_edges(b: *mut JitBlock) {
     // SAFETY: per the contract; the edge array is the block's own allocation unless it is in a slab.
     unsafe {
         let n = if (*b).n_edges != 0 { u64::from((*b).n_edges) } else { 1 };
-        if !(*b).edges.is_null() && (*b).slab == 0 && n < JIT_MAX_EDGES {
+        if !(*b).edges.is_null() && (*b).slab == 0 && (n as usize) < JIT_MAX_EDGES {
             let p = libc::realloc((*b).edges.cast(), n as usize * size_of::<JitBlockEdges>());
             if !p.is_null() {
                 (*b).edges = p.cast();
@@ -5213,7 +5213,7 @@ pub(super) unsafe fn xlive_deps_replay(d: &[XliveDep], want: u64) -> bool {
     let nbytes = G_TC_NBYTES.load(Relaxed) as usize;
     // SAFETY: the decode log and its byte store, under the JIT lock.
     let (log, bytes) = unsafe { (&mut *G_TC_DLOG.get(), &mut *G_TC_DBYTES.get()) };
-    if ndlog as u64 + d.len() as u64 > TC_DLOG_MAX
+    if ndlog as usize + d.len() > TC_DLOG_MAX
         || !xlive_deps_fetch(d, &mut bytes[nbytes..])
         || xlive_dep_hash(d, &bytes[nbytes..]) != want
     {
