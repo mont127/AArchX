@@ -7241,7 +7241,7 @@ pub(super) unsafe fn translate(jit: *mut Jit, rip: u64, mode32: i32) -> *mut Jit
 }
 
 /// C `VENEER_REACH`: how far a veneer pool may be from the branch that uses it.
-const VENEER_REACH: isize = 120 << 20;
+pub(super) const VENEER_REACH: isize = 120 << 20;
 
 /// Notes a patched word for the chain batch's one flush, or flushes it now.
 ///
