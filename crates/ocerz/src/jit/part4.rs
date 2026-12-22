@@ -1005,11 +1005,13 @@ pub(super) unsafe fn emit_flag_neutral(b: *mut A64Buf, in_: *const X86Insn) -> i
     }
 }
 
-/// Port of C `emit_cmp_test_jcc` (src/jit.c:18074).
+/// Port of C `emit_cmp_test_jcc` (src/jit.c:18074): a cmp or test and the jcc after it as one compare-and-branch,
+/// `gap` (with its label in `gap_label`) a flag-neutral instruction between them.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, the instructions those being translated, the site arrays the block's; under the JIT
+/// lock.
 pub(super) unsafe fn emit_cmp_test_jcc(
     b: *mut A64Buf,
     producer: *const X86Insn,
@@ -1022,42 +1024,514 @@ pub(super) unsafe fn emit_cmp_test_jcc(
     gap: *const X86Insn,
     gap_label: *mut *mut u32,
 ) -> i32 {
-    todo!("port emit_cmp_test_jcc")
+    use crate::decode::*;
+    use crate::flags::{CC_LOGIC, CC_SUB, cc_pack};
+    // SAFETY: per the contract.
+    unsafe {
+        let self_rip = G_SELF_RIP.load(Relaxed);
+        if can_fuse_cmp_test_jcc(producer, jcc, self_rip) == 0 || G_DEFER.load(Relaxed) == 0 {
+            return 0;
+        }
+        let (p, j) = (&*producer, &*jcc);
+        if !gap.is_null() {
+            for o in &p.ops[..2] {
+                if u32::from(o.kind) == OPK_REG && insn_writes_reg(gap, u32::from(o.reg)) != 0 {
+                    return 0;
+                }
+            }
+            if jcc_gap_ok(gap) == 0 {
+                return 0;
+            }
+            // a trial emission: does the gap instruction have this form here?
+            let mut tmpw = [0u32; 128];
+            let start = tmpw.as_mut_ptr();
+            let mut tb = A64Buf {
+                start,
+                p: start,
+                end: start.add(tmpw.len()),
+                overflow: 0,
+                sink: 0,
+            };
+            let saved = *G_EA_CACHE.get();
+            let saved_wb = *G_WB.get();
+            let saved_lits = G_N_RASLIT.load(Relaxed);
+            ea_cache_reset();
+            let ok = emit_flag_neutral(&raw mut tb, gap) != 0 && tb.overflow == 0;
+            *G_EA_CACHE.get() = saved;
+            *G_WB.get() = saved_wb;
+            G_N_RASLIT.store(saved_lits, Relaxed);
+            if !ok {
+                return 0;
+            }
+        }
+        let pre_rec = !gap.is_null() && stack_gap_load_ok(gap) != 0;
+
+        let (d, s) = (&p.ops[0], &p.ops[1]);
+        let size = i32::from(d.size);
+        let sf = i32::from(size == 8);
+        let (dr, sr) = (u32::from(d.reg), u32::from(s.reg));
+        let cc = u32::from(j.cc);
+        let is_cmp = u32::from(p.op) == OP_CMP;
+        let taken = j.ops[0].imm;
+        let mut fall = j.rip + u64::from(j.len);
+        if j.mode32 != 0 {
+            fall = u64::from(fall as u32);
+        }
+        let self_loop = taken == self_rip;
+        let mut test_sf = 0;
+        // the register a compare with zero branches on, and its width
+        let mut cbz: Option<(i32, i32)> = None;
+        let cc_is_zero_test = cc == CC_E || cc == CC_NE;
+        let mut rec = FusedRec {
+            cmp: is_cmp,
+            ccop: 0,
+            src: JT2,
+            dst: JT2,
+            imm: None,
+            test_bit: -1,
+            test_rn: -1,
+            test_mask: 0,
+        };
+        let d_mem = u32::from(d.kind) == OPK_MEM;
+        let s_mem = u32::from(s.kind) == OPK_MEM;
+        let s_reg = u32::from(s.kind) == OPK_REG;
+        let s_imm = u32::from(s.kind) == OPK_IMM;
+        let (mut d_in_jt0, mut s_in_jt1) = (false, false);
+        if d_mem || s_mem {
+            let m = if d_mem { d } else { s };
+            let into = if d_mem { JT0 } else { JT1 };
+            if emit_mem_load_plain(b, producer, m, size, into) == 0 {
+                if emit_mem_ea(b, producer, m, JTA) == 0 {
+                    return 0;
+                }
+                let skip = emit_commpage_guard(b, producer, JTA, exit_sites, n_exits);
+                emit_add_const(b, JTA, crate::mem::GUEST_BASE.load(Relaxed).wrapping_sub(ea_fold()));
+                emit_guest_load_ordered(b, size, into, JTA, JTU);
+                patch_guard_skip(skip, a64_label(b));
+            }
+            if d_mem {
+                d_in_jt0 = true;
+            } else {
+                s_in_jt1 = true;
+            }
+        }
+        let narrow = size == 1 || size == 2;
+        let mask: u64 = if size == 1 { 0xff } else { 0xffff };
+        let narrow_direct = narrow
+            && is_cmp
+            && matches!(cc, CC_E | CC_NE | CC_B | CC_AE | CC_A | CC_BE)
+            && d.high8 == 0
+            && (!s_reg || s.high8 == 0);
+        if narrow_direct {
+            let rn = JT0;
+            if !d_in_jt0 {
+                emit_narrow_rd(b, size, dr, JT0);
+            }
+            rec.src = rn;
+            let mut rm = JT1;
+            if s_in_jt1 {
+                a64_subs_reg(b, 0, A64_ZR as i32, rn, rm, 0);
+            } else if s_reg {
+                emit_narrow_rd(b, size, sr, JT1);
+                a64_subs_reg(b, 0, A64_ZR as i32, rn, rm, 0);
+            } else {
+                let v = s.imm & mask;
+                if v == 0 && cc_is_zero_test {
+                    cbz = Some((rn, 0));
+                    rm = A64_ZR as i32;
+                } else {
+                    a64_mov_imm64(b, JT1, v);
+                    if v <= 4095 {
+                        a64_subs_imm(b, 0, A64_ZR as i32, rn, v as u32);
+                    } else {
+                        a64_subs_reg(b, 0, A64_ZR as i32, rn, rm, 0);
+                    }
+                }
+            }
+            rec.dst = rm;
+            rec.ccop = cc_pack(CC_SUB, size, 0);
+        } else if narrow && !is_cmp && !d_mem && d.high8 == 0 && s_imm && cc_is_zero_test {
+            let v = s.imm & mask;
+            let ds = pin_slot(dr);
+            let rn = if ds >= 0 { pin_hreg(ds) } else { JT0 };
+            if ds < 0 {
+                emit_gpr_rd(b, 1, JT0, dr);
+            }
+            if v != 0 && v & (v - 1) == 0 {
+                rec.test_bit = v.trailing_zeros() as i32;
+                rec.test_rn = rn;
+                rec.test_mask = v;
+                test_sf = 0;
+            } else if a64_try_ands_imm(b, 0, JT2, rn, v) == 0 {
+                a64_mov_imm64(b, JT1, v);
+                a64_ands_reg(b, 0, JT2, rn, JT1, 0);
+            }
+            rec.ccop = cc_pack(CC_LOGIC, size, 0);
+        } else if narrow && !is_cmp && !d_mem && !s_mem && s_reg && d.high8 == 0 && s.high8 == 0 && cc_is_zero_test {
+            let (ds, ss) = (pin_slot(dr), pin_slot(sr));
+            let ra = if ds >= 0 { pin_hreg(ds) } else { JT0 };
+            let rb = if ss >= 0 { pin_hreg(ss) } else { JT1 };
+            if ds < 0 {
+                emit_gpr_rd(b, 1, JT0, dr);
+            }
+            if ss < 0 && sr != dr {
+                emit_gpr_rd(b, 1, JT1, sr);
+            }
+            if dr == sr {
+                a64_try_ands_imm(b, 0, JT2, ra, mask);
+            } else {
+                a64_and_reg(b, 0, JT2, ra, rb, 0);
+                a64_try_ands_imm(b, 0, JT2, JT2, mask);
+            }
+            rec.ccop = cc_pack(CC_LOGIC, size, 0);
+        } else if narrow {
+            let sh = 32 - 8 * size;
+            if !d_in_jt0 {
+                emit_gpr_rd(b, 1, JT0, dr);
+                if size == 1 {
+                    a64_uxtb(b, JT0, JT0);
+                } else {
+                    a64_uxth(b, JT0, JT0);
+                }
+            }
+            if s_in_jt1 {
+            } else if s_reg {
+                emit_gpr_rd(b, 1, JT1, sr);
+                if size == 1 {
+                    a64_uxtb(b, JT1, JT1);
+                } else {
+                    a64_uxth(b, JT1, JT1);
+                }
+            } else {
+                a64_mov_imm64(b, JT1, s.imm & mask);
+            }
+            a64_lsl_imm(b, 0, JTA, JT0, sh);
+            a64_lsl_imm(b, 0, JTU, JT1, sh);
+            if is_cmp {
+                a64_subs_reg(b, 0, A64_ZR as i32, JTA, JTU, 0);
+                rec.src = JT0;
+                rec.dst = JT1;
+                rec.ccop = cc_pack(CC_SUB, size, 0);
+            } else {
+                a64_ands_reg(b, 0, JT2, JTA, JTU, 0);
+                a64_lsr_imm(b, 0, JT2, JT2, sh);
+                rec.ccop = cc_pack(CC_LOGIC, size, 0);
+            }
+        } else if is_cmp {
+            let ds = if d_in_jt0 { -1 } else { val_slot(dr) };
+            rec.src = if ds >= 0 { pin_hreg(ds) } else { JT0 };
+            if ds < 0 && !d_in_jt0 {
+                emit_gpr_rd(b, sf, JT0, dr);
+            }
+            let mut compared = false;
+            if s_in_jt1 {
+                rec.dst = JT1;
+            } else if s_reg && s.high8 == 0 {
+                let ss = val_slot(sr);
+                rec.dst = if ss >= 0 { pin_hreg(ss) } else { JT1 };
+                if ss < 0 {
+                    emit_gpr_rd(b, sf, JT1, sr);
+                }
+            } else if s_imm {
+                let mut v = s.imm;
+                if sf == 0 {
+                    v &= 0xffff_ffff;
+                }
+                if v == 0 && cc_is_zero_test {
+                    cbz = Some((rec.src, sf));
+                    rec.dst = A64_ZR as i32;
+                } else if v <= 4095 || (v & 0xfff == 0 && v >> 12 <= 4095) {
+                    if v <= 4095 {
+                        a64_subs_imm(b, sf, A64_ZR as i32, rec.src, v as u32);
+                    } else {
+                        a64_subs_imm_sh12(b, sf, A64_ZR as i32, rec.src, (v >> 12) as u32);
+                    }
+                    rec.imm = Some(v);
+                    rec.dst = JT1;
+                    compared = true;
+                } else {
+                    a64_mov_imm64(b, JT1, v);
+                    rec.dst = JT1;
+                }
+            } else {
+                return 0;
+            }
+            if !compared && cbz.is_none() {
+                a64_subs_reg(b, sf, A64_ZR as i32, rec.src, rec.dst, 0);
+            }
+            rec.ccop = cc_pack(CC_SUB, size, 0);
+        } else {
+            let ds = if d_in_jt0 { -1 } else { val_slot(dr) };
+            let rn = if ds >= 0 { pin_hreg(ds) } else { JT0 };
+            if ds < 0 && !d_in_jt0 {
+                emit_gpr_rd(b, sf, JT0, dr);
+            }
+            if s_in_jt1 {
+                a64_ands_reg(b, sf, JT2, rn, JT1, 0);
+            } else if s_imm {
+                let mut v = s.imm;
+                if sf == 0 {
+                    v &= 0xffff_ffff;
+                }
+                if v != 0 && v & (v - 1) == 0 && cc_is_zero_test {
+                    rec.test_bit = v.trailing_zeros() as i32;
+                    rec.test_rn = rn;
+                    rec.test_mask = v;
+                    test_sf = sf;
+                } else if a64_try_ands_imm(b, sf, JT2, rn, v) == 0 {
+                    a64_mov_imm64(b, JT1, v);
+                    a64_ands_reg(b, sf, JT2, rn, JT1, 0);
+                }
+            } else if s_reg && s.high8 == 0 {
+                let ss = val_slot(sr);
+                let rm = if ss >= 0 { pin_hreg(ss) } else { JT1 };
+                if ss < 0 {
+                    emit_gpr_rd(b, sf, JT1, sr);
+                }
+                a64_ands_reg(b, sf, JT2, rn, rm, 0);
+            } else {
+                return 0;
+            }
+            rec.ccop = cc_pack(CC_LOGIC, size, 0);
+        }
+        if pre_rec {
+            rec.emit(b);
+        }
+        if !gap.is_null() {
+            let gl = a64_label(b);
+            let ok = emit_flag_neutral(b, gap);
+            assert!(ok != 0, "flag_neutral_ok admitted an unhandled shape");
+            if !gap_label.is_null() {
+                *gap_label = gl;
+            }
+        }
+        *jcc_label = a64_label(b);
+        let taken_cond = fused_jcc_cond(producer, jcc);
+        let test_bit = rec.test_bit;
+        let test_rn = rec.test_rn;
+        // the branch to the taken side, `off` words away
+        let branch = |b: *mut A64Buf, off: i32| {
+            if test_bit >= 0 {
+                if cc == CC_E {
+                    a64_tbz(b, test_rn, test_bit, off);
+                } else {
+                    a64_tbnz(b, test_rn, test_bit, off);
+                }
+            } else if let Some((reg, csf)) = cbz {
+                if cc == CC_E {
+                    a64_cbz(b, csf, reg, off);
+                } else {
+                    a64_cbnz(b, csf, reg, off);
+                }
+            } else {
+                a64_bcond(b, taken_cond, off);
+            }
+        };
+        let jit = G_XLAT_JIT.load(Relaxed);
+        let no_xlive = G_NO_XLIVE.load(Relaxed) != 0;
+        let live_at = |rip: u64| no_xlive || xlive_succ_live(jit, rip) != 0;
+
+        if G_JCC_SIDE_MODE.load(Relaxed) != 0 && !self_loop {
+            let taken_live = live_at(taken);
+            let need_rec = !pre_rec && (G_JCC_SIDE_NEED.load(Relaxed) != 0 || taken_live);
+            let rec_after = need_rec && !taken_live;
+            let nostub = cached!(bool, getenv(c"OCERZ_NO_RECSTUB").is_some());
+            let scratch = |r: i32| (9..=15).contains(&r);
+            let rec_stub = !nostub
+                && need_rec
+                && taken_live
+                && G_JCC_SIDE_FALL_NEED.load(Relaxed) == 0
+                && is_cmp
+                && G_N_SIDE.load(Relaxed) < SIDE_MAX
+                && rec.src >= 0
+                && rec.dst >= 0
+                && !scratch(rec.src)
+                && (!scratch(rec.dst) || (rec.imm.is_some() && rec.dst == JT1));
+            if need_rec && !rec_after && !rec_stub {
+                rec.emit(b);
+            }
+            if G_N_SIDE.load(Relaxed) >= SIDE_MAX {
+                return 0;
+            }
+            let probe = !need_rec
+                && !(G_SPLIT.load(Relaxed) != 0 && G_SPLIT_PROBE.load(Relaxed) == 0)
+                && probe_wanted(j.rip, j.rip + u64::from(j.len)) != 0;
+            side_exit_add(a64_label(b), j, taken, probe, rec_stub.then_some(rec));
+            branch(b, 0);
+            if probe {
+                let k = G_N_SIDE.load(Relaxed) as usize - 1;
+                (&mut *G_SIDE.get())[k].ft_site = a64_label(b);
+                a64_b(b, 0);
+            }
+            if rec_after {
+                rec.emit(b);
+            }
+            return 1;
+        }
+
+        if !self_loop {
+            let edge_class = body_edge_pin_class();
+            let body_edge = i32::from(edge_class >= 0);
+            let to_taken = a64_label(b);
+            branch(b, 0);
+
+            if !pre_rec && live_at(fall) {
+                rec.emit_known(b, cc == CC_E);
+            }
+            let pb_fall =
+                emit_static_chain_tail(b, fall, i32::from(fall <= self_rip), body_edge, epilogue_sites, n_epi);
+
+            let taken_label = a64_label(b);
+            if test_bit >= 0 {
+                a64_patch_tbz(to_taken, taken_label);
+            } else if cbz.is_some() {
+                a64_patch_cbz(to_taken, taken_label);
+            } else {
+                a64_patch_bcond(to_taken, taken_label);
+            }
+            let taken_rec = !pre_rec && live_at(taken);
+            if taken_rec {
+                rec.emit_known(b, cc != CC_E);
+            }
+            let pb_taken =
+                emit_static_chain_tail(b, taken, i32::from(taken <= self_rip), body_edge, epilogue_sites, n_epi);
+
+            set_jcc_edge(0, fall, pb_fall, edge_class);
+            set_jcc_edge(1, taken, pb_taken, edge_class);
+            set_jcc_cond_site(1, cond_short_site(to_taken, i32::from(taken_rec), body_edge));
+            G_N_JCC_EDGES.store(2, Relaxed);
+            return 1;
+        }
+
+        let loop_entry = G_LOOP_ENTRY.load(Relaxed);
+        if loop_entry.is_null() {
+            return 0;
+        }
+
+        l0_fixed_backedge(b);
+        let mut tb_ok = false;
+        if test_bit >= 0 {
+            let reach = loop_entry.offset_from(a64_label(b));
+            tb_ok = reach >= -(1 << 13) && reach < (1 << 13);
+            if !tb_ok && a64_try_ands_imm(b, test_sf, JT2, test_rn, rec.test_mask) == 0 {
+                a64_mov_imm64(b, JT1, rec.test_mask);
+                a64_ands_reg(b, test_sf, JT2, test_rn, JT1, 0);
+            }
+        }
+        let patch = a64_label(b);
+        G_STOP_PATCH.store(patch, Relaxed);
+        let off = loop_entry.offset_from(patch) as i32;
+        if test_bit >= 0 && !tb_ok {
+            a64_bcond(b, taken_cond, off);
+        } else {
+            branch(b, off);
+        }
+        stop_flush_note();
+        l0_fixed_fallthrough(b);
+        fpb_emit_exit_check(b);
+
+        if !pre_rec && live_at(fall) {
+            rec.emit_known(b, cc == CC_E);
+        }
+        {
+            let edge_class = body_edge_pin_class();
+            let body_edge = i32::from(edge_class >= 0);
+            let pb_fall =
+                emit_static_chain_tail(b, fall, i32::from(fall <= self_rip), body_edge, epilogue_sites, n_epi);
+            set_jcc_edge(0, fall, pb_fall, edge_class);
+            G_N_JCC_EDGES.store(1, Relaxed);
+        }
+
+        emit_stop_target(b);
+        if !pre_rec && live_at(taken) {
+            rec.emit_known(b, cc != CC_E);
+        }
+        emit_set_rip(b, taken);
+        emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+    }
+    1
 }
 
 /// Port of C `can_fuse_incdec_jcc` (src/jit.c:18527).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `producer` and `jcc` valid.
 pub(super) unsafe fn can_fuse_incdec_jcc(producer: *const X86Insn, jcc: *const X86Insn) -> i32 {
-    todo!("port can_fuse_incdec_jcc")
+    use crate::decode::{CC_E, CC_NE, OP_DEC, OP_INC, OP_JCC, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    let (p, j) = unsafe { (&*producer, &*jcc) };
+    let cc = u32::from(j.cc);
+    let op = u32::from(p.op);
+    if G_NO_JCCFUSE.load(Relaxed) != 0
+        || G_NO_REGFLAGS.load(Relaxed) != 0
+        || G_NO_CHAIN.load(Relaxed) != 0
+        || G_NO_JCCLINK.load(Relaxed) != 0
+        || u32::from(j.op) != OP_JCC
+        || u32::from(j.ops[0].kind) != OPK_IMM
+        || (cc != CC_E && cc != CC_NE)
+        || (op != OP_INC && op != OP_DEC)
+    {
+        return 0;
+    }
+    let d = &p.ops[0];
+    i32::from(u32::from(d.kind) == OPK_REG && d.high8 == 0 && (d.size == 4 || d.size == 8))
 }
 
-/// Port of C `emit_incdec_jcc_arm` (src/jit.c:18539).
+/// Port of C `emit_incdec_jcc_arm` (src/jit.c:18539): one arm of a fused inc or dec and jcc: the flags recorded when
+/// `target` reads them, then the chain tail to it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_incdec_jcc_arm(
     b: *mut A64Buf,
     producer: *const X86Insn,
     target: u64,
     poll: i32,
     body_edge: i32,
-    cf_reg: i32,
+    mut cf_reg: i32,
     epilogue_sites: *mut *mut u32,
     n_epi: *mut i32,
     recorded: *mut i32,
 ) -> *mut u32 {
-    todo!("port emit_incdec_jcc_arm")
+    use crate::flags::{CC_DEC, CC_INC, cc_pack};
+    // SAFETY: per the contract.
+    unsafe {
+        let live = if G_NO_XLIVE.load(Relaxed) != 0 {
+            crate::flags_live::FL_ALL
+        } else {
+            xlive_succ_live(G_XLAT_JIT.load(Relaxed), target)
+        };
+        if !recorded.is_null() {
+            *recorded = i32::from(live != 0);
+        }
+        if live != 0 {
+            let p = &*producer;
+            let d = &p.ops[0];
+            if cf_reg < 0 {
+                emit_materialize(b);
+                a64_ldr(b, 8, JTT, 20, RF_OFF);
+                a64_ubfx(b, 1, JT0, JTT, 0, 1);
+                cf_reg = JT0;
+            }
+            emit_gpr_rd(b, 1, JT1, u32::from(d.reg));
+            let kind = if u32::from(p.op) == crate::decode::OP_INC {
+                CC_INC
+            } else {
+                CC_DEC
+            };
+            emit_defer_flags(b, cc_pack(kind, i32::from(d.size), 0), cf_reg, JT1);
+        }
+        emit_static_chain_tail(b, target, poll, body_edge, epilogue_sites, n_epi)
+    }
 }
 
-/// Port of C `emit_incdec_jcc` (src/jit.c:18567).
+/// Port of C `emit_incdec_jcc` (src/jit.c:18567): an inc or dec and the je or jne after it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_incdec_jcc(
     b: *mut A64Buf,
     producer: *const X86Insn,
@@ -1066,14 +1540,69 @@ pub(super) unsafe fn emit_incdec_jcc(
     n_epi: *mut i32,
     jcc_label: *mut *mut u32,
 ) -> i32 {
-    todo!("port emit_incdec_jcc")
+    // SAFETY: per the contract.
+    unsafe {
+        if can_fuse_incdec_jcc(producer, jcc) == 0 || G_DEFER.load(Relaxed) == 0 {
+            return 0;
+        }
+        let (p, j) = (&*producer, &*jcc);
+        emit_incdec_s(b, p);
+
+        *jcc_label = a64_label(b);
+        let taken_cond = if u32::from(j.cc) == crate::decode::CC_E {
+            A64_EQ
+        } else {
+            A64_NE
+        } as i32;
+        let taken = j.ops[0].imm;
+        let fall = jcc_fall(j);
+        let edge_class = body_edge_pin_class();
+        let body_edge = i32::from(edge_class >= 0);
+        let self_rip = G_SELF_RIP.load(Relaxed);
+        // A block that loops on itself goes straight back to its loop entry, as emit_jcc's and emit_cmp_test_jcc's
+        // do, when its head reads none of the flags the inc or dec leaves.  As a chained edge it went to the block's
+        // body entry instead and ran whatever stands before the loop entry, the hoists' checks and the fixed lanes'
+        // setup, every time round.  OCERZ_NO_INCDEC_LOOP=1 chains it again.
+        if taken == self_rip
+            && !G_LOOP_ENTRY.load(Relaxed).is_null()
+            && G_NO_XLIVE.load(Relaxed) == 0
+            && xlive_succ_live(G_XLAT_JIT.load(Relaxed), taken) == 0
+            && !env_set!(c"OCERZ_NO_INCDEC_LOOP")
+        {
+            emit_loop_back(b, Some(taken_cond));
+            let pb = emit_incdec_jcc_arm(
+                b,
+                producer,
+                fall,
+                i32::from(fall <= self_rip),
+                body_edge,
+                -1,
+                epilogue_sites,
+                n_epi,
+                core::ptr::null_mut(),
+            );
+            set_jcc_edge(0, fall, pb, edge_class);
+            G_N_JCC_EDGES.store(1, Relaxed);
+            emit_stop_target(b);
+            emit_set_rip(b, taken);
+            emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+            return 1;
+        }
+        // Both arms leave the block, the taken one too when it is the block's own head: the fixed lanes go back to
+        // their registers first.  The loop that calls this skips its own flush before the last two instructions of a
+        // block with fixed lanes, and without this one a double carried round addsd; dec; jnz came out wrong.
+        l0_flush_all(b);
+        emit_incdec_both_arms(b, producer, j, fall, -1, epilogue_sites, n_epi);
+    }
+    1
 }
 
-/// Port of C `emit_arith_incdec_jcc` (src/jit.c:18666).
+/// Port of C `emit_arith_incdec_jcc` (src/jit.c:18666): an add or sub whose CF alone is read, the inc or dec after it,
+/// and the je or jne.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_arith_incdec_jcc(
     b: *mut A64Buf,
     arith: *const X86Insn,
@@ -1085,14 +1614,130 @@ pub(super) unsafe fn emit_arith_incdec_jcc(
     incdec_label: *mut *mut u32,
     jcc_label: *mut *mut u32,
 ) -> i32 {
-    todo!("port emit_arith_incdec_jcc")
+    use crate::cpu::{CF, RSP};
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let (a, i, j) = (&*arith, &*incdec, &*jcc);
+        let (aop, iop) = (u32::from(a.op), u32::from(i.op));
+        let cc = u32::from(j.cc);
+        if G_DEFER.load(Relaxed) == 0
+            || G_NO_JCCFUSE.load(Relaxed) != 0
+            || G_NO_REGFLAGS.load(Relaxed) != 0
+            || G_NO_CHAIN.load(Relaxed) != 0
+            || G_NO_JCCLINK.load(Relaxed) != 0
+            || arith_need != CF
+            || (aop != OP_ADD && aop != OP_SUB)
+            || (iop != OP_INC && iop != OP_DEC)
+            || u32::from(j.op) != OP_JCC
+            || (cc != CC_E && cc != CC_NE)
+            || u32::from(j.ops[0].kind) != OPK_IMM
+            || a.lock != 0
+            || i.lock != 0
+            || a.rip + u64::from(a.len) != i.rip
+            || i.rip + u64::from(i.len) != j.rip
+        {
+            return 0;
+        }
+        let (d, s, id) = (&a.ops[0], &a.ops[1], &i.ops[0]);
+        let (dr, sr, ir) = (u32::from(d.reg), u32::from(s.reg), u32::from(id.reg));
+        let s_reg = u32::from(s.kind) == OPK_REG;
+        if a.nops != 2
+            || i.nops != 1
+            || u32::from(d.kind) != OPK_REG
+            || u32::from(id.kind) != OPK_REG
+            || d.high8 != 0
+            || id.high8 != 0
+            || (d.size != 4 && d.size != 8)
+            || id.size != d.size
+            || ir == dr
+        {
+            return 0;
+        }
+        if rsp_is_ptr() != 0 && (dr == RSP || ir == RSP || (s_reg && sr == RSP)) {
+            return 0;
+        }
+        if s_reg {
+            if s.high8 != 0 || s.size != d.size {
+                return 0;
+            }
+        } else if u32::from(s.kind) != OPK_IMM || s.size != d.size {
+            return 0;
+        }
+
+        let sf = i32::from(d.size == 8);
+        let ds = pin_slot(dr);
+        let rn = if ds >= 0 { pin_hreg(ds) } else { JT2 };
+        if ds < 0 {
+            emit_gpr_rd(b, sf, rn, dr);
+        }
+
+        let mut emitted = false;
+        let mut rm = JT1;
+        if !s_reg {
+            let mut v = s.imm;
+            if sf == 0 {
+                v &= 0xffff_ffff;
+            }
+            if v <= 4095 {
+                if aop == OP_ADD {
+                    a64_adds_imm(b, sf, rn, rn, v as u32);
+                } else {
+                    a64_subs_imm(b, sf, rn, rn, v as u32);
+                }
+                emitted = true;
+            } else {
+                a64_mov_imm64(b, JT1, v);
+            }
+        } else {
+            let ss = pin_slot(sr);
+            if sr == dr {
+                rm = rn;
+            } else if ss >= 0 {
+                rm = pin_hreg(ss);
+            } else {
+                emit_gpr_rd(b, sf, JT1, sr);
+            }
+        }
+        if !emitted {
+            if aop == OP_ADD {
+                a64_adds_reg(b, sf, rn, rn, rm, 0);
+            } else {
+                a64_subs_reg(b, sf, rn, rn, rm, 0);
+            }
+        }
+        if ds < 0 {
+            emit_gpr_wr(b, rn, dr);
+        }
+        a64_cset(b, JT0, if aop == OP_ADD { A64_CS } else { A64_CC } as i32);
+
+        *incdec_label = a64_label(b);
+        let ids = pin_slot(ir);
+        let ird = if ids >= 0 { pin_hreg(ids) } else { JT2 };
+        if ids < 0 {
+            emit_gpr_rd(b, sf, ird, ir);
+        }
+        if iop == OP_INC {
+            a64_adds_imm(b, sf, ird, ird, 1);
+        } else {
+            a64_subs_imm(b, sf, ird, ird, 1);
+        }
+        if ids < 0 {
+            emit_gpr_wr(b, ird, ir);
+        }
+
+        *jcc_label = a64_label(b);
+        l0_flush_all(b); // as emit_incdec_jcc: both arms leave the block
+        emit_incdec_both_arms(b, incdec, j, jcc_fall(j), JT0, epilogue_sites, n_epi);
+    }
+    1
 }
 
-/// Port of C `emit_logic_jmp_incdec_jcc` (src/jit.c:18790).
+/// Port of C `emit_logic_jmp_incdec_jcc` (src/jit.c:18790): a logic op, a jmp, and the inc or dec and jcc it lands on.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_logic_jmp_incdec_jcc(
     b: *mut A64Buf,
     logic: *const X86Insn,
@@ -1102,7 +1747,66 @@ pub(super) unsafe fn emit_logic_jmp_incdec_jcc(
     n_epi: *mut i32,
     jmp_label: *mut *mut u32,
 ) -> i32 {
-    todo!("port emit_logic_jmp_incdec_jcc")
+    use crate::decode::*;
+    if G_XLAT_MODE32.load(Relaxed) != 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let (lg, jp) = (&*logic, &*jmp);
+        let lop = u32::from(lg.op);
+        if G_DEFER.load(Relaxed) == 0
+            || G_NO_JCCFUSE.load(Relaxed) != 0
+            || G_NO_REGFLAGS.load(Relaxed) != 0
+            || G_NO_CHAIN.load(Relaxed) != 0
+            || G_NO_JCCLINK.load(Relaxed) != 0
+            || G_PIN_CLASS.load(Relaxed) != 1
+            || logic_need != crate::cpu::CF
+            || (lop != OP_AND && lop != OP_OR && lop != OP_XOR)
+            || lg.lock != 0
+            || u32::from(jp.op) != OP_JMP
+            || u32::from(jp.ops[0].kind) != OPK_IMM
+            || lg.rip + u64::from(lg.len) != jp.rip
+        {
+            return 0;
+        }
+
+        let mut target = [X86Insn::default(); 2];
+        if decode_block_prefix(jp.ops[0].imm, target.as_mut_ptr(), 2) != 2
+            || can_fuse_incdec_jcc(&target[0], &target[1]) == 0
+        {
+            return 0;
+        }
+
+        let (ld, ls) = (&lg.ops[0], &lg.ops[1]);
+        if lg.nops != 2
+            || u32::from(ld.kind) != OPK_REG
+            || ld.high8 != 0
+            || (ld.size != 4 && ld.size != 8)
+            || ls.size != ld.size
+        {
+            return 0;
+        }
+        if u32::from(ls.kind) == OPK_REG {
+            if ls.high8 != 0 {
+                return 0;
+            }
+        } else if u32::from(ls.kind) != OPK_IMM {
+            return 0;
+        }
+
+        if emit_arith(b, logic, 0) == 0 {
+            return 0;
+        }
+        *jmp_label = a64_label(b);
+
+        let (incdec, jcc) = (&target[0], &target[1]);
+        emit_incdec_s(b, incdec);
+        let fall = jcc.rip + u64::from(jcc.len);
+        l0_flush_all(b);
+        emit_incdec_both_arms(b, incdec, jcc, fall, A64_ZR as i32, epilogue_sites, n_epi);
+    }
+    1
 }
 
 /// C `IfConvDiamond` (jit.c:18892).
@@ -1142,70 +1846,255 @@ impl Default for IfConvDiamond {
     }
 }
 
-/// Port of C `decode_ifconv_block` (src/jit.c:18904).
+/// Port of C `decode_ifconv_block` (src/jit.c:18904): a whole block of at most `cap` instructions at `rip`; 0 when it
+/// is longer or cannot be read.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `out` holds `cap` instructions; under the JIT lock.
 pub(super) unsafe fn decode_ifconv_block(rip: u64, out: *mut X86Insn, cap: i32) -> i32 {
-    todo!("port decode_ifconv_block")
+    // SAFETY: per the contract.
+    unsafe {
+        let n = decode_block_prefix(rip, out, cap);
+        let terminated = n > 0 && is_terminator(u32::from((*out.add(n as usize - 1)).op)) != 0;
+        if terminated { n } else { 0 }
+    }
 }
 
-/// Port of C `ifconv_test_bit` (src/jit.c:18932).
+/// Port of C `ifconv_test_bit` (src/jit.c:18932): a test of one register bit and the je or jne after it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `test`, `jcc` and `bit` valid.
 pub(super) unsafe fn ifconv_test_bit(test: *const X86Insn, jcc: *const X86Insn, bit: *mut i32) -> i32 {
-    todo!("port ifconv_test_bit")
+    use crate::decode::{CC_E, CC_NE, OP_JCC, OP_TEST, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    let (t, j) = unsafe { (&*test, &*jcc) };
+    let cc = u32::from(j.cc);
+    if u32::from(t.op) != OP_TEST
+        || t.lock != 0
+        || t.nops != 2
+        || u32::from(j.op) != OP_JCC
+        || u32::from(j.ops[0].kind) != OPK_IMM
+        || (cc != CC_E && cc != CC_NE)
+        || t.rip + u64::from(t.len) != j.rip
+    {
+        return 0;
+    }
+    let (d, s) = (&t.ops[0], &t.ops[1]);
+    if u32::from(d.kind) != OPK_REG
+        || d.high8 != 0
+        || (d.size != 4 && d.size != 8)
+        || u32::from(s.kind) != OPK_IMM
+        || s.size != d.size
+    {
+        return 0;
+    }
+    let mask = s.imm & if d.size == 8 { u64::MAX } else { 0xffff_ffff };
+    if !mask.is_power_of_two() {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe { *bit = mask.trailing_zeros() as i32 };
+    1
 }
 
-/// Port of C `ifconv_direct_latch` (src/jit.c:18953).
+/// Port of C `ifconv_direct_latch` (src/jit.c:18953): an add or sub of a constant, an inc or dec, and the branch back
+/// to the loop.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` holds three instructions; `latch_rip` and `exit_rip` valid.
 pub(super) unsafe fn ifconv_direct_latch(
     p: *const X86Insn,
     loop_rip: u64,
     latch_rip: *mut u64,
     exit_rip: *mut u64,
 ) -> i32 {
-    todo!("port ifconv_direct_latch")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let [arith, latch, jcc] = unsafe { *p.cast::<[X86Insn; 3]>() };
+    let (ad, als, ld) = (&arith.ops[0], &arith.ops[1], &latch.ops[0]);
+    let (aop, lop, cc) = (u32::from(arith.op), u32::from(latch.op), u32::from(jcc.cc));
+    if (aop != OP_ADD && aop != OP_SUB)
+        || arith.lock != 0
+        || arith.nops != 2
+        || u32::from(ad.kind) != OPK_REG
+        || ad.high8 != 0
+        || (ad.size != 4 && ad.size != 8)
+        || u32::from(als.kind) != OPK_IMM
+        || als.size != ad.size
+        || (lop != OP_INC && lop != OP_DEC)
+        || latch.lock != 0
+        || latch.nops != 1
+        || u32::from(ld.kind) != OPK_REG
+        || ld.high8 != 0
+        || (ld.size != 4 && ld.size != 8)
+        || u32::from(jcc.op) != OP_JCC
+        || u32::from(jcc.ops[0].kind) != OPK_IMM
+        || (cc != CC_E && cc != CC_NE)
+        || arith.rip + u64::from(arith.len) != latch.rip
+        || latch.rip + u64::from(latch.len) != jcc.rip
+    {
+        return 0;
+    }
+    let taken = jcc.ops[0].imm;
+    let fall = jcc.rip + u64::from(jcc.len);
+    let taken_self = taken == loop_rip;
+    if taken_self == (fall == loop_rip) {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        *latch_rip = latch.rip;
+        *exit_rip = if taken_self { fall } else { taken };
+    }
+    1
 }
 
-/// Port of C `ifconv_simple_path` (src/jit.c:18988).
+/// Port of C `ifconv_simple_path` (src/jit.c:18988): an inc or dec of the accumulator, then the latch.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` holds two instructions.
 pub(super) unsafe fn ifconv_simple_path(p: *const X86Insn, latch_rip: u64, acc: u32, size: u32) -> i32 {
-    todo!("port ifconv_simple_path")
+    use crate::decode::{OP_DEC, OP_INC, OPK_REG};
+    // SAFETY: per the contract.
+    let [step, jmp] = unsafe { *p.cast::<[X86Insn; 2]>() };
+    let d = &step.ops[0];
+    let op = u32::from(step.op);
+    i32::from(
+        (op == OP_INC || op == OP_DEC)
+            && step.lock == 0
+            && step.nops == 1
+            && u32::from(d.kind) == OPK_REG
+            && d.high8 == 0
+            && u32::from(d.reg) == acc
+            && u32::from(d.size) == size
+            && is_jmp_to(&jmp, latch_rip),
+    )
 }
 
-/// Port of C `ifconv_complex_path` (src/jit.c:19000).
+/// Port of C `ifconv_complex_path` (src/jit.c:19000): a mov, a shr and a xor into the accumulator, then the latch.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` holds four instructions.
 pub(super) unsafe fn ifconv_complex_path(p: *const X86Insn, latch_rip: u64, acc: u32, size: u32) -> i32 {
-    todo!("port ifconv_complex_path")
+    use crate::decode::{OP_MOV, OP_SHR, OP_XOR, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    let [mov, shr, xor, jmp] = unsafe { *p.cast::<[X86Insn; 4]>() };
+    let (md, ms) = (&mov.ops[0], &mov.ops[1]);
+    let (sd, ss) = (&shr.ops[0], &shr.ops[1]);
+    let (xd, xs) = (&xor.ops[0], &xor.ops[1]);
+    let reg = |o: &X86Operand| u32::from(o.kind) == OPK_REG && o.high8 == 0;
+    let sized = |o: &X86Operand| u32::from(o.size) == size;
+    let ok = u32::from(mov.op) == OP_MOV
+        && mov.lock == 0
+        && mov.nops == 2
+        && reg(md)
+        && reg(ms)
+        && u32::from(md.reg) != acc
+        && sized(md)
+        && sized(ms)
+        && u32::from(shr.op) == OP_SHR
+        && shr.lock == 0
+        && shr.nops == 2
+        && reg(sd)
+        && sd.reg == md.reg
+        && sized(sd)
+        && u32::from(ss.kind) == OPK_IMM
+        && u32::from(xor.op) == OP_XOR
+        && xor.lock == 0
+        && xor.nops == 2
+        && reg(xd)
+        && reg(xs)
+        && u32::from(xd.reg) == acc
+        && sized(xd)
+        && xs.reg == md.reg
+        && sized(xs)
+        && is_jmp_to(&jmp, latch_rip);
+    i32::from(ok)
 }
 
-/// Port of C `match_ifconv_diamond` (src/jit.c:19027).
+/// Port of C `match_ifconv_diamond` (src/jit.c:19027): the two-level bit test of a CRC-like loop, as one straight line.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `test` and `jcc` valid, `m` writable; under the JIT lock.
 pub(super) unsafe fn match_ifconv_diamond(test: *const X86Insn, jcc: *const X86Insn, m: *mut IfConvDiamond) -> i32 {
-    todo!("port match_ifconv_diamond")
+    // SAFETY: per the contract.
+    unsafe {
+        core::ptr::write_bytes(m, 0, 1);
+        let m = &mut *m;
+        if G_DEFER.load(Relaxed) == 0
+            || G_NO_JCCFUSE.load(Relaxed) != 0
+            || G_NO_REGFLAGS.load(Relaxed) != 0
+            || G_NO_CHAIN.load(Relaxed) != 0
+            || G_NO_JCCLINK.load(Relaxed) != 0
+            || G_PIN_CLASS.load(Relaxed) != 1
+            || G_LOOP_ENTRY.load(Relaxed).is_null()
+            || ifconv_test_bit(test, jcc, &raw mut m.first_bit) == 0
+        {
+            return 0;
+        }
+        let (t, j) = (&*test, &*jcc);
+        let self_rip = G_SELF_RIP.load(Relaxed);
+        let first_succ = [j.rip + u64::from(j.len), j.ops[0].imm];
+        for direct_taken in 0..2 {
+            let direct_rip = first_succ[direct_taken];
+            let nested_rip = first_succ[1 - direct_taken];
+            let mut latch_rip = 0;
+            let mut exit_rip = 0;
+            if decode_ifconv_block(direct_rip, m.direct.as_mut_ptr(), 3) != 3
+                || ifconv_direct_latch(m.direct.as_ptr(), self_rip, &raw mut latch_rip, &raw mut exit_rip) == 0
+                || decode_ifconv_block(nested_rip, m.nested.as_mut_ptr(), 2) != 2
+                || ifconv_test_bit(&m.nested[0], &m.nested[1], &raw mut m.nested_bit) == 0
+            {
+                continue;
+            }
+
+            let acc = m.direct[0].ops[0];
+            let (ar, asize) = (u32::from(acc.reg), u32::from(acc.size));
+            let nested_succ = [m.nested[1].rip + u64::from(m.nested[1].len), m.nested[1].ops[0].imm];
+            for simple_taken in 0..2 {
+                let simple_rip = nested_succ[simple_taken];
+                let complex_rip = nested_succ[1 - simple_taken];
+                if decode_ifconv_block(simple_rip, m.simple.as_mut_ptr(), 2) != 2
+                    || ifconv_simple_path(m.simple.as_ptr(), latch_rip, ar, asize) == 0
+                    || decode_ifconv_block(complex_rip, m.complex.as_mut_ptr(), 4) != 4
+                    || ifconv_complex_path(m.complex.as_ptr(), latch_rip, ar, asize) == 0
+                {
+                    continue;
+                }
+
+                let regs = [
+                    t.ops[0].reg,
+                    m.nested[0].ops[0].reg,
+                    acc.reg,
+                    m.complex[0].ops[0].reg,
+                    m.complex[0].ops[1].reg,
+                    m.direct[1].ops[0].reg,
+                ];
+                if regs.iter().any(|&r| val_slot(u32::from(r)) < 0) {
+                    continue;
+                }
+
+                m.direct_is_taken = direct_taken as i32;
+                m.simple_is_taken = simple_taken as i32;
+                m.exit_rip = exit_rip;
+                return 1;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `emit_ifconv_diamond` (src/jit.c:19084).
+/// Port of C `emit_ifconv_diamond` (src/jit.c:19084): the matched diamond, its branches as conditional selects.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_ifconv_diamond(
     b: *mut A64Buf,
     test: *const X86Insn,
@@ -1214,68 +2103,364 @@ pub(super) unsafe fn emit_ifconv_diamond(
     n_epi: *mut i32,
     jcc_label: *mut *mut u32,
 ) -> i32 {
-    todo!("port emit_ifconv_diamond")
+    use crate::decode::{CC_E, CC_NE, OP_ADD, OP_INC};
+    use crate::flags::{CC_DEC, CC_INC, cc_pack};
+    if G_XLAT_MODE32.load(Relaxed) != 0 {
+        return 0;
+    }
+    // SAFETY: per the contract; an all-zero IfConvDiamond is valid.
+    unsafe {
+        let mut m: IfConvDiamond = core::mem::zeroed();
+        if match_ifconv_diamond(test, jcc, &raw mut m) == 0 {
+            return 0;
+        }
+        let (t, j) = (&*test, &*jcc);
+        let [arith, latch, latch_jcc] = m.direct;
+        let simple = m.simple[0];
+        let acc = &arith.ops[0];
+        let tmp = &m.complex[0].ops[0];
+        let src = &m.complex[0].ops[1];
+        let ld = &latch.ops[0];
+        let sf = i32::from(acc.size == 8);
+        let hreg = |o: &X86Operand| pin_hreg(pin_slot(u32::from(o.reg)));
+        let (acc_hr, tmp_hr, src_hr, latch_hr) = (hreg(acc), hreg(tmp), hreg(src), hreg(ld));
+        let adds = u32::from(arith.op) == OP_ADD;
+
+        a64_ubfx(b, 1, JT0, hreg(&t.ops[0]), m.first_bit, 1);
+        *jcc_label = a64_label(b);
+        a64_ubfx(b, 1, JT1, hreg(&m.nested[0].ops[0]), m.nested_bit, 1);
+
+        let imm = arith.ops[1].imm & if sf != 0 { u64::MAX } else { 0xffff_ffff };
+        if imm <= 4095 {
+            if adds {
+                a64_adds_imm(b, sf, JT2, acc_hr, imm as u32);
+            } else {
+                a64_subs_imm(b, sf, JT2, acc_hr, imm as u32);
+            }
+        } else {
+            a64_mov_imm64(b, JTT, imm);
+            if adds {
+                a64_adds_reg(b, sf, JT2, acc_hr, JTT, 0);
+            } else {
+                a64_subs_reg(b, sf, JT2, acc_hr, JTT, 0);
+            }
+        }
+        a64_cset(b, JTF, if adds { A64_CS } else { A64_CC } as i32);
+
+        if u32::from(simple.op) == OP_INC {
+            a64_add_imm(b, sf, JTT, acc_hr, 1);
+        } else {
+            a64_sub_imm(b, sf, JTT, acc_hr, 1);
+        }
+
+        let shift = m.complex[1].ops[1].imm as u32 & if sf != 0 { 63 } else { 31 };
+        a64_lsr_imm(b, sf, JTU, src_hr, shift as i32);
+        a64_eor_reg(b, sf, JTA, acc_hr, JTU, 0);
+
+        let pick = |nonzero: bool| if nonzero { A64_NE } else { A64_EQ } as i32;
+        let simple_on_nonzero = (u32::from(m.nested[1].cc) == CC_NE) == (m.simple_is_taken != 0);
+        let simple_cond = pick(simple_on_nonzero);
+        a64_subs_imm(b, 1, A64_ZR as i32, JT1, 0);
+        a64_csel(b, sf, JTA, JTT, JTA, simple_cond);
+        a64_csel(b, sf, JTU, tmp_hr, JTU, simple_cond);
+
+        let direct_on_nonzero = (u32::from(j.cc) == CC_NE) == (m.direct_is_taken != 0);
+        let direct_cond = pick(direct_on_nonzero);
+        a64_subs_imm(b, 1, A64_ZR as i32, JT0, 0);
+        a64_csel(b, sf, acc_hr, JT2, JTA, direct_cond);
+        a64_csel(b, sf, tmp_hr, tmp_hr, JTU, direct_cond);
+        a64_csel(b, 1, JT0, JTF, A64_ZR as i32, direct_cond);
+
+        let lsf = i32::from(ld.size == 8);
+        let inc = u32::from(latch.op) == OP_INC;
+        if inc {
+            a64_adds_imm(b, lsf, latch_hr, latch_hr, 1);
+        } else {
+            a64_subs_imm(b, lsf, latch_hr, latch_hr, 1);
+        }
+
+        let self_rip = G_SELF_RIP.load(Relaxed);
+        let latch_taken = latch_jcc.ops[0].imm;
+        let taken_cond = if u32::from(latch_jcc.cc) == CC_E {
+            A64_EQ
+        } else {
+            A64_NE
+        } as i32;
+        let self_cond = if latch_taken == self_rip {
+            taken_cond
+        } else {
+            a64_inv(taken_cond)
+        };
+        emit_loop_back(b, Some(self_cond));
+
+        let edge_class = body_edge_pin_class();
+        let body_edge = i32::from(edge_class >= 0);
+        let pb_exit = emit_incdec_jcc_arm(
+            b,
+            &latch,
+            m.exit_rip,
+            i32::from(m.exit_rip <= self_rip),
+            body_edge,
+            JT0,
+            epilogue_sites,
+            n_epi,
+            core::ptr::null_mut(),
+        );
+
+        emit_stop_target(b);
+        emit_gpr_rd(b, 1, JT1, u32::from(ld.reg));
+        emit_defer_flags(
+            b,
+            cc_pack(if inc { CC_INC } else { CC_DEC }, i32::from(ld.size), 0),
+            JT0,
+            JT1,
+        );
+        a64_mov_imm64(b, JT2, self_rip);
+        a64_str(b, 8, JT2, 20, RIP_OFF);
+        emit_materialize(b);
+        emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+
+        set_jcc_edge(0, m.exit_rip, pb_exit, edge_class);
+        G_N_JCC_EDGES.store(1, Relaxed);
+    }
+    1
 }
 
-/// Port of C `emit_jcc` (src/jit.c:19201).
+/// Port of C `emit_jcc` (src/jit.c:19201): a jcc ending the block.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_jcc(
     b: *mut A64Buf,
     insn: *const X86Insn,
     epilogue_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) -> i32 {
-    todo!("port emit_jcc")
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        if u32::from(x.op) != crate::decode::OP_JCC {
+            return 0;
+        }
+        let cc = u32::from(x.cc);
+        let taken = x.ops[0].imm;
+        let fall = jcc_fall(x);
+        let self_rip = G_SELF_RIP.load(Relaxed);
+        let no_chain = G_NO_CHAIN.load(Relaxed) != 0;
+
+        let self_loop = !no_chain && !G_LOOP_ENTRY.load(Relaxed).is_null() && taken == self_rip;
+        let two_way = !self_loop && !no_chain && G_NO_JCCLINK.load(Relaxed) == 0;
+        G_CC_WANT_CBZ.store(i32::from(two_way), Relaxed);
+        emit_cc_predicate_ex(b, cc, i32::from(two_way || self_loop));
+        G_CC_WANT_CBZ.store(0, Relaxed);
+        let direct = if two_way || self_loop {
+            G_CC_DIRECT.load(Relaxed)
+        } else {
+            -1
+        };
+        if self_loop && direct >= 0 {
+            emit_loop_back(b, Some(direct));
+            let edge_class = body_edge_pin_class();
+            let body_edge = i32::from(edge_class >= 0);
+            let pb_fall =
+                emit_static_chain_tail(b, fall, i32::from(fall <= self_rip), body_edge, epilogue_sites, n_epi);
+            set_jcc_edge(0, fall, pb_fall, edge_class);
+            G_N_JCC_EDGES.store(1, Relaxed);
+            emit_stop_target(b);
+            emit_set_rip(b, taken);
+            emit_materialize(b);
+            emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+            return 1;
+        }
+        if !two_way {
+            a64_mov_imm64(b, JT1, fall);
+            a64_mov_imm64(b, JT2, taken);
+            a64_csel(b, 1, JT0, JT2, JT1, A64_NE as i32);
+            a64_str(b, 8, JT0, 20, RIP_OFF);
+        }
+
+        if self_loop {
+            a64_mov_imm64(b, JT1, self_rip);
+            a64_subs_reg(b, 1, A64_ZR as i32, JT0, JT1, 0);
+            emit_loop_back(b, Some(A64_EQ as i32));
+            let edge_class = body_edge_pin_class();
+            let body_edge = i32::from(edge_class >= 0);
+            let pb_fall =
+                emit_static_chain_tail(b, fall, i32::from(fall <= self_rip), body_edge, epilogue_sites, n_epi);
+            set_jcc_edge(0, fall, pb_fall, edge_class);
+            G_N_JCC_EDGES.store(1, Relaxed);
+            emit_stop_target(b);
+            emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+            return 1;
+        }
+
+        if two_way {
+            let edge_class = body_edge_pin_class();
+            let body_edge = i32::from(edge_class >= 0);
+            let to_taken = a64_label(b);
+            let cbz_reg = G_CC_CBZ_REG.load(Relaxed);
+            if cbz_reg >= 0 {
+                let csf = G_CC_CBZ_SF.load(Relaxed);
+                if G_CC_CBZ_NZ.load(Relaxed) != 0 {
+                    a64_cbnz(b, csf, cbz_reg, 0);
+                } else {
+                    a64_cbz(b, csf, cbz_reg, 0);
+                }
+            } else {
+                a64_bcond(b, if direct >= 0 { direct } else { A64_NE as i32 }, 0);
+            }
+
+            let pb_fall =
+                emit_static_chain_tail(b, fall, i32::from(fall <= self_rip), body_edge, epilogue_sites, n_epi);
+
+            let ltaken = a64_label(b);
+            if *to_taken & 0x7e00_0000 == 0x3400_0000 {
+                a64_patch_cbz(to_taken, ltaken);
+            } else {
+                a64_patch_bcond(to_taken, ltaken);
+            }
+            let pb_taken =
+                emit_static_chain_tail(b, taken, i32::from(taken <= self_rip), body_edge, epilogue_sites, n_epi);
+            set_jcc_edge(0, fall, pb_fall, edge_class);
+            set_jcc_edge(1, taken, pb_taken, edge_class);
+            set_jcc_cond_site(1, cond_short_site(to_taken, 0, body_edge));
+            G_N_JCC_EDGES.store(2, Relaxed);
+            return 1;
+        }
+
+        emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+    }
+    1
 }
 
 /// Port of C `jmp_inline_enabled` (src/jit.c:19320).
 pub(super) fn jmp_inline_enabled() -> i32 {
-    todo!("port jmp_inline_enabled")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_INLINE_JMP").is_none()))
 }
 
-/// Port of C `emit_jmp` (src/jit.c:19328).
+/// Port of C `emit_jmp` (src/jit.c:19328): a direct jmp ending the block.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_jmp(
     b: *mut A64Buf,
     insn: *const X86Insn,
     epilogue_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) -> i32 {
-    todo!("port emit_jmp")
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        if u32::from(x.op) != crate::decode::OP_JMP || jmp_inline_enabled() == 0 {
+            return 0;
+        }
+        if u32::from(x.ops[0].kind) != crate::decode::OPK_IMM {
+            return 0;
+        }
+        let target = x.ops[0].imm;
+        let self_rip = G_SELF_RIP.load(Relaxed);
+        let no_chain = G_NO_CHAIN.load(Relaxed) != 0;
+
+        if !no_chain && !G_LOOP_ENTRY.load(Relaxed).is_null() && target == self_rip {
+            emit_loop_back(b, None);
+            emit_stop_target(b);
+            emit_set_rip(b, target);
+            emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+            return 1;
+        }
+
+        if !no_chain {
+            let edge_class = body_edge_pin_class();
+            let body_edge = i32::from(edge_class >= 0);
+            let pb = emit_static_chain_tail(
+                b,
+                target,
+                i32::from(target <= self_rip),
+                body_edge,
+                epilogue_sites,
+                n_epi,
+            );
+            set_jcc_edge(0, target, pb, edge_class);
+            G_N_JCC_EDGES.store(1, Relaxed);
+            return 1;
+        }
+
+        emit_set_rip(b, target);
+        emit_step_epilogue_branch(b, epilogue_sites, n_epi);
+    }
+    1
 }
 
 /// Port of C `callret_inline_enabled` (src/jit.c:19377).
 pub(super) fn callret_inline_enabled() -> i32 {
-    todo!("port callret_inline_enabled")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_INLINE_CALLRET").is_none()))
 }
 
-/// Port of C `ras_body_only` (src/jit.c:19385).
+/// Port of C `ras_body_only` (src/jit.c:19385): whether the shadow stack holds body entries only.
 pub(super) fn ras_body_only() -> i32 {
-    todo!("port ras_body_only")
+    i32::from(
+        fullpin_enabled() != 0
+            && G_NO_REGFLAGS.load(Relaxed) == 0
+            && stack_plain_access_ok() != 0
+            && stack_fast() != 0
+            && G_NO_CHAIN.load(Relaxed) == 0
+            && G_NO_RAS.load(Relaxed) == 0,
+    )
 }
 
-/// Port of C `ras_entry_for` (src/jit.c:19390).
+/// Port of C `ras_entry_for` (src/jit.c:19390): the host address a return to `blk` goes to, bit 0 set for a body
+/// entry among plain ones.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` null or a live block.
 pub(super) unsafe fn ras_entry_for(blk: *const JitBlock) -> *mut c_void {
-    todo!("port ras_entry_for")
+    // SAFETY: per the contract.
+    unsafe {
+        if blk.is_null() || (*blk).code.is_none() {
+            return core::ptr::null_mut();
+        }
+        let blk = &*blk;
+        let body = blk.pin_class == 3 && !blk.body_code.is_null();
+        if ras_body_only() != 0 {
+            return if body {
+                blk.body_code.cast()
+            } else {
+                core::ptr::null_mut()
+            };
+        }
+        if body {
+            return (blk.body_code as usize | 1) as *mut c_void;
+        }
+        blk.code.map_or(core::ptr::null_mut(), |f| f as *mut c_void)
+    }
 }
 
-/// Port of C `ocerz_ras_push` (src/jit.c:19400).
+/// Port of C `ocerz_ras_push` (src/jit.c:19400): pushes the shadow entry for a call returning to `retaddr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cpu` valid; under the JIT lock.
 pub unsafe fn ras_push(vm: *mut Vm, cpu: *mut Cpu, retaddr: u64) {
-    todo!("port ocerz_ras_push")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &mut *cpu;
+        let t = c.ras_top;
+        let size = crate::cpu::RAS_SIZE as u32;
+        let slot = if ras_body_only() != 0 {
+            (t & (size - 1)) as usize
+        } else if t >= size {
+            return;
+        } else {
+            t as usize
+        };
+        let blk = cache_lookup((*vm).jit, retaddr, c.mode32 as i32);
+        c.ras[slot].guest_rip = retaddr;
+        c.ras[slot].host_entry = ras_entry_for(blk);
+        c.ras_top = t + 1;
+    }
 }
 
 /// C `uint64_t g_fps_frames`.
@@ -1284,18 +2469,54 @@ pub static G_FPS_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// C `static uint64_t g_fps_start` (src/jit.c:19421).
 pub(super) static G_FPS_START: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `fps_report` (src/jit.c:19423).
+/// Port of C `fps_report` (src/jit.c:19423): prints the frame rate once a second (OCERZ_FPS).
 ///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn fps_report(arg: *mut c_void) -> *mut c_void {
-    todo!("port fps_report")
+pub(super) extern "C" fn fps_report(arg: *mut c_void) -> *mut c_void {
+    use crate::util::clock_gettime_nsec_np;
+    let mut last = G_FPS_FRAMES.load(Relaxed);
+    let mut t0 = clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    let start = t0;
+    loop {
+        // SAFETY: usleep(3).
+        unsafe { libc::usleep(1_000_000) };
+        let now = G_FPS_FRAMES.load(Relaxed);
+        let t1 = clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+        if now != last {
+            diag!(
+                "ocerz: FPS[{}] {:.1} t={:.1}\n",
+                std::process::id(),
+                (now - last) as f64 * 1e9 / (t1 - t0) as f64,
+                (t1 - start) as f64 / 1e9
+            );
+        }
+        last = now;
+        t0 = t1;
+    }
 }
 
-/// Port of C `fps_watch` (src/jit.c:19442).
+/// Port of C `fps_watch` (src/jit.c:19442): whether `rip` is the guest's frame flush, under OCERZ_FPS.
 pub(super) fn fps_watch(rip: u64) -> i32 {
-    todo!("port fps_watch")
+    let target = cached!(u64, {
+        if getenv(c"OCERZ_FPS").is_none() {
+            0
+        } else {
+            // in native mode the name resolves to its virtual stub
+            // SAFETY: a NUL-terminated name; the thread routine takes no argument.
+            unsafe {
+                let target = crate::dyld::dyld_resolve_guest_sym(c"_CGLFlushDrawable".as_ptr());
+                let mut t = core::mem::zeroed();
+                if target != 0
+                    && libc::pthread_create(&mut t, core::ptr::null(), fps_report, core::ptr::null_mut()) == 0
+                {
+                    libc::pthread_detach(t);
+                    target
+                } else {
+                    0
+                }
+            }
+        }
+    });
+    i32::from(target != 0 && rip == target)
 }
 
 /// C `static uint32_t ** g_ind_call_cont` (src/jit.c:19461).
@@ -1305,29 +2526,42 @@ pub(super) static G_IND_CALL_CONT: core::sync::atomic::AtomicPtr<*mut u32> =
 /// C `static int g_ind_m32` (src/jit.c:19465).
 pub(super) static G_IND_M32: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `patch_local_adr` (src/jit.c:19469).
+/// Port of C `patch_local_adr` (src/jit.c:19469): the adr at `at` made to take `target`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `at` writable and in the same code buffer as `target`.
 pub(super) unsafe fn patch_local_adr(at: *mut u32, target: *mut u32, rd: i32) {
-    todo!("port patch_local_adr")
+    let off = (target as isize).wrapping_sub(at as isize);
+    if !(-(1 << 20)..(1 << 20)).contains(&off) {
+        A64_RANGE_BAD.store(1, Relaxed);
+        return;
+    }
+    let imm = (off as u64 & 0x1f_ffff) as u32;
+    // SAFETY: per the contract.
+    unsafe { *at = 0x1000_0000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7_ffff) << 5) | (rd & 31) as u32 };
 }
 
-/// Port of C `emit_step_epilogue_branch` (src/jit.c:19481).
+/// Ends an exit with `STEP_OK` through the epilogue.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `epi_sites` with room for one more.
 pub(super) unsafe fn emit_step_epilogue_branch(b: *mut A64Buf, epi_sites: *mut *mut u32, n_epi: *mut i32) {
-    todo!("port emit_step_epilogue_branch")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_OK));
+        *epi_sites.add(*n_epi as usize) = a64_label(b);
+        a64_b(b, 0);
+        *n_epi += 1;
+    }
 }
 
-/// Port of C `emit_call_region_call` (src/jit.c:19489).
+/// Port of C `emit_call_region_call` (src/jit.c:19489): a call in a pin-class-2 block, to the callee's body and back.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_call_region_call(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -1336,14 +2570,72 @@ pub(super) unsafe fn emit_call_region_call(
     epi_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) -> i32 {
-    todo!("port emit_call_region_call")
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        if G_PIN_CLASS.load(Relaxed) != 2
+            || G_NO_CHAIN.load(Relaxed) != 0
+            || G_BODY_ENTRY.load(Relaxed).is_null()
+            || u32::from(x.ops[0].kind) != crate::decode::OPK_IMM
+            || mem_native_store_ok() == 0
+        {
+            return 0;
+        }
+
+        let retaddr = x.rip + u64::from(x.len);
+        let target = x.ops[0].imm;
+        let rs = pin_slot(crate::cpu::RSP);
+        assert!(rs >= 0);
+        let rsp = pin_hreg(rs);
+
+        a64_mov_imm64(b, JRET_GUEST, retaddr);
+        let mut skip = core::ptr::null_mut();
+        if stack_plain_access_ok() != 0 && stack_guard_needed() == 0 {
+            a64_str_pre64(b, JRET_GUEST, rsp, -8);
+        } else {
+            a64_sub_imm(b, 1, JTA, rsp, 8);
+            skip = emit_commpage_guard(b, insn, JTA, exit_sites, n_exits);
+            G_EA_PLAIN.store(stack_plain_now(), Relaxed);
+            emit_guest_store_ordered(b, 8, JRET_GUEST, JTA, JTU);
+            a64_sub_imm(b, 1, rsp, rsp, 8);
+        }
+        patch_guard_skip(skip, a64_label(b));
+
+        emit_xmm_pin_spill_all(b);
+        let adr = a64_label(b);
+        a64_emit32(b, 0x1000_0000 | JRET_HOST as u32);
+        let callee_patch = a64_label(b);
+        a64_b(b, 0);
+
+        let host_cont = a64_label(b);
+        patch_local_adr(adr, host_cont, JRET_HOST);
+        emit_xmm_pin_load_all(b);
+        let return_patch = emit_body_chain_tail(b, retaddr, 0, epi_sites, n_epi);
+
+        let callee_fallback = a64_label(b);
+        a64_patch_b(callee_patch, callee_fallback);
+
+        if target <= G_SELF_RIP.load(Relaxed) {
+            assert!(G_STOP_PATCH.load(Relaxed).is_null());
+            G_STOP_PATCH.store(callee_patch, Relaxed);
+            G_STOP_TARGET.store(callee_fallback, Relaxed);
+        }
+        a64_add_imm(b, 1, 31, 29, 0);
+        emit_set_rip(b, target);
+        emit_step_epilogue_branch(b, epi_sites, n_epi);
+
+        set_call_edge(0, target, callee_patch);
+        set_call_edge(1, retaddr, return_patch);
+        G_N_CALL_EDGES.store(2, Relaxed);
+    }
+    1
 }
 
-/// Port of C `emit_call_region_ret` (src/jit.c:19552).
+/// Port of C `emit_call_region_ret` (src/jit.c:19552): the ret matching [`emit_call_region_call`].
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_cmp_test_jcc`].
 pub(super) unsafe fn emit_call_region_ret(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -1352,25 +2644,98 @@ pub(super) unsafe fn emit_call_region_ret(
     epi_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) -> i32 {
-    todo!("port emit_call_region_ret")
+    // SAFETY: per the contract.
+    unsafe {
+        if G_PIN_CLASS.load(Relaxed) != 2
+            || G_NO_CHAIN.load(Relaxed) != 0
+            || G_BODY_ENTRY.load(Relaxed).is_null()
+            || (*insn).nops != 0
+        {
+            return 0;
+        }
+
+        let rs = pin_slot(crate::cpu::RSP);
+        assert!(rs >= 0);
+        let rsp = pin_hreg(rs);
+        let mut skip = core::ptr::null_mut();
+        if stack_plain_access_ok() != 0 && stack_guard_needed() == 0 {
+            a64_ldr_post64(b, JT1, rsp, 8);
+        } else {
+            skip = emit_commpage_guard(b, insn, rsp, exit_sites, n_exits);
+            G_EA_PLAIN.store(stack_plain_now(), Relaxed);
+            emit_guest_load_ordered(b, 8, JT1, rsp, JTU);
+            a64_add_imm(b, 1, rsp, rsp, 8);
+        }
+
+        let check = a64_label(b);
+        let no_cache = a64_label(b);
+        a64_cbz(b, 1, JRET_HOST, 0);
+        a64_subs_reg(b, 1, A64_ZR as i32, JRET_GUEST, JT1, 0);
+        let mismatch = a64_label(b);
+        a64_bcond(b, A64_NE as i32, 0);
+        emit_xmm_pin_spill_all(b);
+        a64_br(b, JRET_HOST);
+
+        let fallback = a64_label(b);
+        a64_patch_cbz(no_cache, fallback);
+        a64_patch_bcond(mismatch, fallback);
+        a64_add_imm(b, 1, 31, 29, 0);
+        a64_str(b, 8, JT1, 20, RIP_OFF);
+        emit_step_epilogue_branch(b, epi_sites, n_epi);
+
+        let slow = a64_label(b);
+        a64_ldr(b, 8, JT1, 20, RIP_OFF);
+        let to_check = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_b(to_check, check);
+        patch_guard_skip(skip, slow);
+    }
+    1
 }
 
 /// Port of C `m32_ras_ok` (src/jit.c:19606).
 ///
+/// A 32-bit call and its ret through the host shadow stack, as 64-bit ones go: the call pushes {return address tagged
+/// `JIT_KEY_M32`, host continuation} and bl's (or, indirect, blr's) into the callee's body, and the ret compares the
+/// address it popped with the shadow's and returns with a real ret, which the return predictor has seen coming.  The
+/// tag keeps a 64-bit ret from taking a 32-bit entry and the reverse.  A mismatch, a stale entry or an empty shadow
+/// takes the per-site cache as before.  OCERZ_NO_M32_RAS=1 turns it off.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid; under the JIT lock.
 pub(super) unsafe fn m32_ras_ok(insn: *const X86Insn) -> i32 {
-    todo!("port m32_ras_ok")
+    let no_blret = cached!(bool, getenv(c"OCERZ_NO_BLRET").is_some());
+    // SAFETY: per the contract.
+    let stack_ok = || unsafe { m32_stack_ok(insn) } != 0;
+    i32::from(
+        G_PIN_CLASS.load(Relaxed) == 3
+            && fullpin_enabled() != 0
+            && G_NO_REGFLAGS.load(Relaxed) == 0
+            && G_NO_CHAIN.load(Relaxed) == 0
+            && G_NO_RAS.load(Relaxed) == 0
+            && host_ras_enabled() != 0
+            && !no_blret
+            && !env_set!(c"OCERZ_NO_M32_RAS")
+            && stack_ok(),
+    )
 }
 
-/// Port of C `m32_ras_push` (src/jit.c:19614).
+/// Port of C `m32_ras_push` (src/jit.c:19614): pushes the shadow pair for a 32-bit call returning to `retaddr`; the
+/// adr it returns is patched to the continuation.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer.
 pub(super) unsafe fn m32_ras_push(b: *mut A64Buf, retaddr: u64) -> *mut u32 {
-    todo!("port m32_ras_push")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_mov_imm64(b, JT2, retaddr | JIT_KEY_M32);
+        let adr_site = a64_label(b);
+        a64_emit32(b, 0x1000_0000 | JT0 as u32);
+        a64_stp_pre(b, JT2, JT0, 31, -16);
+        adr_site
+    }
 }
 
 /// Port of C `emit_call_ret32` (src/jit.c:19623).
@@ -2292,4 +3657,347 @@ unsafe fn side_fuse_pair_ok(insns: *const X86Insn, i: i32, gap: i32) -> bool {
 /// Whether side-exit fusion is off: 32-bit code, or OCERZ_NO_SIDEFUSE.
 fn side_fuse_off() -> bool {
     G_XLAT_MODE32.load(Relaxed) != 0 || cached!(bool, getenv(c"OCERZ_NO_SIDEFUSE").is_some())
+}
+
+/// What a fused compare or test leaves to be recorded as the deferred flags.
+#[derive(Clone, Copy)]
+struct FusedRec {
+    cmp: bool,
+    ccop: u32,
+    src: i32,
+    dst: i32,
+    /// The compare's immediate, not yet in JT1.
+    imm: Option<u64>,
+    /// The bit a single-bit test branches on, -1 for none.
+    test_bit: i32,
+    test_rn: i32,
+    test_mask: u64,
+}
+
+impl FusedRec {
+    /// Records the flags as the deferred ones.
+    ///
+    /// # Safety
+    ///
+    /// `b` a valid emission buffer; under the JIT lock.
+    unsafe fn emit(&self, b: *mut A64Buf) {
+        // SAFETY: per the contract.
+        unsafe {
+            if self.cmp {
+                if let Some(imm) = self.imm {
+                    a64_mov_imm64(b, JT1, imm);
+                }
+                emit_defer_flags(b, self.ccop, self.src, self.dst);
+            } else {
+                if self.test_bit >= 0 {
+                    a64_mov_imm64(b, JT2, self.test_mask);
+                    a64_and_reg(b, 1, JT2, self.test_rn, JT2, 0);
+                }
+                emit_defer_flags(b, self.ccop, JT2, JT2);
+            }
+        }
+    }
+
+    /// As [`FusedRec::emit`] where the branch already tells whether the tested bit is set.
+    ///
+    /// # Safety
+    ///
+    /// As [`FusedRec::emit`].
+    unsafe fn emit_known(&self, b: *mut A64Buf, set: bool) {
+        // SAFETY: per the contract.
+        unsafe {
+            if self.cmp {
+                if let Some(imm) = self.imm {
+                    a64_mov_imm64(b, JT1, imm);
+                }
+                emit_defer_flags(b, self.ccop, self.src, self.dst);
+            } else {
+                if self.test_bit >= 0 {
+                    a64_mov_imm64(b, JT2, if set { self.test_mask } else { 0 });
+                }
+                emit_defer_flags(b, self.ccop, JT2, JT2);
+            }
+        }
+    }
+}
+
+/// Records edge `k` of the block's jcc: a static chain tail at `patch_b` to `target`.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn set_jcc_edge(k: usize, target: u64, patch_b: *mut u32, edge_class: i32) {
+    let body = edge_class >= 0;
+    // SAFETY: per the contract.
+    let e = unsafe { &mut (&mut *G_JCC_EDGE.get())[k] };
+    e.target_rip = target;
+    e.patch_b = patch_b;
+    e.cond_site = core::ptr::null_mut();
+    e.kind = if body { EDGE_BODY } else { EDGE_XBLOCK };
+    e.pin_class = if body { edge_class as u8 } else { 0 };
+}
+
+/// Sets the conditional site that edge `k` may be retargeted through.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn set_jcc_cond_site(k: usize, site: *mut u32) {
+    // SAFETY: per the contract.
+    unsafe { (&mut *G_JCC_EDGE.get())[k].cond_site = site };
+}
+
+/// Branches back to the block's loop entry on `cond` (None: always), flushing what a stop leaves through.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer inside the block being translated; under the JIT lock.
+unsafe fn emit_loop_back(b: *mut A64Buf, cond: Option<i32>) {
+    // SAFETY: per the contract.
+    unsafe {
+        l0_fixed_backedge(b);
+        let patch = a64_label(b);
+        G_STOP_PATCH.store(patch, Relaxed);
+        let off = G_LOOP_ENTRY.load(Relaxed).offset_from(patch) as i32;
+        match cond {
+            Some(cond) => a64_bcond(b, cond, off),
+            None => a64_b(b, off),
+        }
+        stop_flush_note();
+        l0_fixed_fallthrough(b);
+        fpb_emit_exit_check(b);
+    }
+}
+
+/// Where a stopped loop lands: the flushes it noted.
+///
+/// # Safety
+///
+/// As [`emit_loop_back`].
+unsafe fn emit_stop_target(b: *mut A64Buf) {
+    // SAFETY: per the contract.
+    unsafe {
+        G_STOP_TARGET.store(a64_label(b), Relaxed);
+        stop_flush_emit(b);
+    }
+}
+
+/// `value` into the guest's RIP.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_set_rip(b: *mut A64Buf, value: u64) {
+    // SAFETY: per the contract.
+    unsafe {
+        a64_mov_imm64(b, JT0, value);
+        a64_str(b, 8, JT0, 20, RIP_OFF);
+    }
+}
+
+/// The arm64 register holding the low `size` (1 or 2) bytes of `greg`, zero-extended into `into`.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer; under the JIT lock.
+unsafe fn emit_narrow_rd(b: *mut A64Buf, size: i32, greg: u32, into: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let slot = pin_slot(greg);
+        let from = if slot >= 0 {
+            pin_hreg(slot)
+        } else {
+            emit_gpr_rd(b, 1, into, greg);
+            into
+        };
+        if size == 1 {
+            a64_uxtb(b, into, from);
+        } else {
+            a64_uxth(b, into, from);
+        }
+    }
+}
+
+/// The block's next side exit, on the branch about to be emitted.
+///
+/// # Safety
+///
+/// Under the JIT lock, `G_N_SIDE` below `SIDE_MAX`.
+unsafe fn side_exit_add(site: *mut u32, jcc: &X86Insn, taken: u64, probe: bool, rec: Option<FusedRec>) {
+    let k = G_N_SIDE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let s = &mut (&mut *G_SIDE.get())[k as usize];
+        s.site = site;
+        s.taken = taken;
+        s.idx = -1;
+        s.stub = core::ptr::null_mut();
+        s.patch_b = core::ptr::null_mut();
+        s.rec = i32::from(rec.is_some());
+        s.fpb = -1;
+        s.fpb_chk = 0;
+        s.l0_dirty = G_L0_DIRTY.load(Relaxed);
+        s.yc_dirty = G_YC_DIRTY.load(Relaxed);
+        s.l0 = *G_L0.get();
+        s.l0_dbl = *G_L0_DBL.get();
+        s.jcc_rip = jcc.rip;
+        s.ft_rip = jcc.rip + u64::from(jcc.len);
+        s.ft_site = core::ptr::null_mut();
+        s.probe = i32::from(probe);
+        if let Some(rec) = rec {
+            s.rec_ccop = rec.ccop;
+            s.rec_src = rec.src;
+            s.rec_dst = rec.dst;
+            s.rec_imm_pending = i32::from(rec.imm.is_some());
+            s.rec_imm = rec.imm.unwrap_or(0);
+        }
+    }
+    G_N_SIDE.store(k + 1, Relaxed);
+}
+
+/// Both arms of a fused inc/dec and jcc, each a chain tail: the branch, the fallthrough, then the taken side.
+///
+/// # Safety
+///
+/// As [`emit_cmp_test_jcc`].
+unsafe fn emit_incdec_both_arms(
+    b: *mut A64Buf,
+    incdec: *const X86Insn,
+    jcc: &X86Insn,
+    fall: u64,
+    cf_reg: i32,
+    epilogue_sites: *mut *mut u32,
+    n_epi: *mut i32,
+) {
+    let taken = jcc.ops[0].imm;
+    let taken_cond = if u32::from(jcc.cc) == crate::decode::CC_E {
+        A64_EQ
+    } else {
+        A64_NE
+    } as i32;
+    let edge_class = body_edge_pin_class();
+    let body_edge = i32::from(edge_class >= 0);
+    let self_rip = G_SELF_RIP.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let to_taken = a64_label(b);
+        a64_bcond(b, taken_cond, 0);
+        let pb_fall = emit_incdec_jcc_arm(
+            b,
+            incdec,
+            fall,
+            i32::from(fall <= self_rip),
+            body_edge,
+            cf_reg,
+            epilogue_sites,
+            n_epi,
+            core::ptr::null_mut(),
+        );
+        let taken_label = a64_label(b);
+        a64_patch_bcond(to_taken, taken_label);
+        let mut taken_rec = 0;
+        let pb_taken = emit_incdec_jcc_arm(
+            b,
+            incdec,
+            taken,
+            i32::from(taken <= self_rip),
+            body_edge,
+            cf_reg,
+            epilogue_sites,
+            n_epi,
+            &raw mut taken_rec,
+        );
+        set_jcc_edge(0, fall, pb_fall, edge_class);
+        set_jcc_edge(1, taken, pb_taken, edge_class);
+        set_jcc_cond_site(1, cond_short_site(to_taken, taken_rec, body_edge));
+        G_N_JCC_EDGES.store(2, Relaxed);
+    }
+}
+
+/// An inc or dec of a guest register, setting the host flags.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer, `insn` a register inc or dec; under the JIT lock.
+unsafe fn emit_incdec_s(b: *mut A64Buf, insn: &X86Insn) {
+    let d = &insn.ops[0];
+    let sf = i32::from(d.size == 8);
+    let dr = u32::from(d.reg);
+    let ds = val_slot(dr);
+    let rd = if ds >= 0 { pin_hreg(ds) } else { JT2 };
+    let inc = u32::from(insn.op) == crate::decode::OP_INC;
+    // SAFETY: per the contract.
+    unsafe {
+        let from = if ds >= 0 {
+            rd
+        } else {
+            emit_gpr_rd(b, sf, JT0, dr);
+            JT0
+        };
+        if inc {
+            a64_adds_imm(b, sf, rd, from, 1);
+        } else {
+            a64_subs_imm(b, sf, rd, from, 1);
+        }
+        if ds < 0 {
+            emit_gpr_wr(b, rd, dr);
+        }
+    }
+}
+
+/// The guest address after a jcc.
+fn jcc_fall(j: &X86Insn) -> u64 {
+    let fall = j.rip + u64::from(j.len);
+    if j.mode32 != 0 { u64::from(fall as u32) } else { fall }
+}
+
+/// Decodes up to `cap` instructions from `rip`, stopping after a terminator or before one that does not decode;
+/// 0 when the guest code cannot be read.
+///
+/// # Safety
+///
+/// `out` holds `cap` instructions.
+unsafe fn decode_block_prefix(rip: u64, out: *mut X86Insn, cap: i32) -> i32 {
+    let mode32 = G_XLAT_MODE32.load(Relaxed);
+    // SAFETY: a fault while decoding comes back here; the closure holds nothing to unwind.
+    unsafe {
+        decode_guarded(|| {
+            let mut n = 0;
+            let mut pc = rip;
+            while n < cap {
+                let insn = out.add(n as usize);
+                if jit_decode(pc, insn, mode32) != crate::types::OK {
+                    break;
+                }
+                pc += u64::from((*insn).len);
+                n += 1;
+                if is_terminator(u32::from((*insn).op)) != 0 {
+                    break;
+                }
+            }
+            n
+        })
+        .unwrap_or(0)
+    }
+}
+
+/// Whether `insn` is a jmp to `to`.
+fn is_jmp_to(insn: &X86Insn, to: u64) -> bool {
+    u32::from(insn.op) == crate::decode::OP_JMP
+        && u32::from(insn.ops[0].kind) == crate::decode::OPK_IMM
+        && insn.ops[0].imm == to
+}
+
+/// Records call edge `k` of the block.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn set_call_edge(k: usize, target: u64, patch_b: *mut u32) {
+    // SAFETY: per the contract.
+    let e = unsafe { &mut (&mut *G_CALL_EDGE.get())[k] };
+    e.target_rip = target;
+    e.patch_b = patch_b;
+    e.kind = EDGE_BODY;
+    e.pin_class = 2;
 }
