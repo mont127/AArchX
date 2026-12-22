@@ -8708,7 +8708,7 @@ unsafe fn emit_incdec_kept_cf(b: *mut A64Buf, rd: i32) {
 }
 
 /// The CC kind of the record an shl, shr or sar leaves.
-fn shift_cc_kind(op: u32) -> u32 {
+pub(super) fn shift_cc_kind(op: u32) -> u32 {
     if op == crate::decode::OP_SHL {
         crate::flags::CC_SHL
     } else if op == crate::decode::OP_SHR {

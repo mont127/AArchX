@@ -3518,160 +3518,508 @@ pub(super) fn cc_after_subs(cc: u32) -> i32 {
     T.get(cc as usize).copied().unwrap_or(-1)
 }
 
-/// Port of C `cc_after_ands` (src/jit.c:8102).
+/// Port of C `cc_after_ands` (src/jit.c:8102): the host condition that means x86 condition `cc` after a host ANDS.
 pub(super) fn cc_after_ands(cc: u32) -> i32 {
-    todo!("port cc_after_ands")
+    use crate::decode::*;
+    let c = match cc {
+        CC_O | CC_B => A64_NV,
+        CC_NO | CC_AE => A64_AL,
+        CC_E | CC_BE => A64_EQ,
+        CC_NE | CC_A => A64_NE,
+        CC_S | CC_L => A64_MI,
+        CC_NS | CC_GE => A64_PL,
+        CC_LE => A64_LE,
+        CC_G => A64_GT,
+        _ => return -1,
+    };
+    c as i32
 }
 
-/// Port of C `producer_record_kind` (src/jit.c:8116).
+/// Port of C `producer_record_kind` (src/jit.c:8116): the flag record a producer leaves, its size in `size`; 0 for
+/// none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` null or valid, `size` writable.
 pub(super) unsafe fn producer_record_kind(p: *const X86Insn, size: *mut i32) -> u32 {
-    todo!("port producer_record_kind")
+    use crate::decode::*;
+    use crate::flags::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let Some(p) = p.as_ref() else { return 0 };
+        let op = u32::from(p.op);
+        let kind = match op {
+            OP_CMP | OP_SUB => CC_SUB,
+            OP_TEST | OP_AND | OP_OR | OP_XOR => CC_LOGIC,
+            OP_ADD => CC_ADD,
+            OP_INC => CC_INC,
+            OP_DEC => CC_DEC,
+            OP_SHL | OP_SHR | OP_SAR
+                if u32::from(p.ops[1].kind) == OPK_IMM
+                    && u32::from(p.ops[0].kind) == OPK_REG
+                    && (p.ops[0].size == 4 || p.ops[0].size == 8) =>
+            {
+                shift_cc_kind(op)
+            }
+            _ => return 0,
+        };
+        *size = i32::from(p.ops[0].size);
+        kind
+    }
 }
 
 /// C `static uint64_t g_cur_need` (src/jit.c:8137).
 pub(super) static G_CUR_NEED: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `cc_consumer_inline_ok` (src/jit.c:8140).
+/// Port of C `cc_consumer_inline_ok` (src/jit.c:8140): whether a jcc, setcc, cmovcc, adc or sbb has an inline form.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `c` valid.
 pub(super) unsafe fn cc_consumer_inline_ok(c: *const X86Insn) -> i32 {
-    todo!("port cc_consumer_inline_ok")
+    use crate::cpu::RSP;
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*c };
+    let d = &x.ops[0];
+    let op = u32::from(x.op);
+    // SAFETY: as above.
+    if x.mode32 != 0 && op != OP_JCC && unsafe { m32_inline_ok(c) } == 0 {
+        return 0;
+    }
+    let is_rsp = |o: &X86Operand| u32::from(o.kind) == OPK_REG && u32::from(o.reg) == RSP;
+    let wide = |o: &X86Operand| u32::from(o.kind) == OPK_REG && o.high8 == 0 && (o.size == 4 || o.size == 8);
+    let same_reg = |o: &X86Operand| o.high8 == 0 && o.size == d.size;
+    let ok = match op {
+        OP_JCC => true,
+        OP_SETCC => {
+            !cached!(bool, getenv(c"OCERZ_NO_INLINE_SETCC").is_some())
+                && u32::from(d.kind) == OPK_REG
+                && d.high8 == 0
+                && d.size == 1
+                && !(rsp_is_ptr() != 0 && u32::from(d.reg) == RSP)
+        }
+        OP_CMOVCC => {
+            let sr = &x.ops[1];
+            !cached!(bool, getenv(c"OCERZ_NO_INLINE_CMOV").is_some())
+                && wide(d)
+                && !(rsp_is_ptr() != 0 && (u32::from(d.reg) == RSP || is_rsp(sr)))
+                && if u32::from(sr.kind) == OPK_REG {
+                    same_reg(sr)
+                } else {
+                    u32::from(sr.kind) == OPK_MEM && (x.addrsize == 8 || x.mode32 != 0)
+                }
+        }
+        OP_ADC | OP_SBB => {
+            let sr = &x.ops[1];
+            G_DEFER.load(Relaxed) != 0
+                && wide(d)
+                && !(rsp_is_ptr() != 0 && u32::from(d.reg) == RSP)
+                && if u32::from(sr.kind) == OPK_REG { same_reg(sr) } else { u32::from(sr.kind) == OPK_IMM }
+        }
+        _ => false,
+    };
+    i32::from(ok)
 }
 
-/// Port of C `comis_fuse_producer` (src/jit.c:8175).
+/// Port of C `comis_fuse_producer` (src/jit.c:8175): the comis a jcc, setcc or cmovcc can test the result of
+/// directly, -1 for none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds more than `ci` instructions; under the JIT lock.
 pub(super) unsafe fn comis_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 {
-    todo!("port comis_fuse_producer")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let c = insns.add(ci as usize);
+        if cc_consumer_inline_ok(c) == 0 {
+            return -1;
+        }
+        if !matches!(u32::from((*c).cc), CC_A | CC_AE | CC_B | CC_BE | CC_P | CC_NP | CC_E | CC_NE) {
+            return -1;
+        }
+        let pi = last_flag_writer(insns, ci);
+        if pi < 0 {
+            return -1;
+        }
+        let p = &*insns.add(pi as usize);
+        if !matches!(u32::from(p.op), OP_UCOMISD | OP_UCOMISS | OP_COMISD | OP_COMISS) {
+            return -1;
+        }
+        if u32::from(p.ops[0].kind) != OPK_XMM || xmm_is_pinned(u32::from(p.ops[0].reg)) == 0 {
+            return -1;
+        }
+        let smem = u32::from(p.ops[1].kind) == OPK_MEM && !env_set!(c"OCERZ_NO_COMIS_MEM_FUSE");
+        if !smem && (u32::from(p.ops[1].kind) != OPK_XMM || xmm_is_pinned(u32::from(p.ops[1].reg)) == 0) {
+            return -1;
+        }
+        let other = (!smem).then_some(p.ops[1].reg);
+        if xmm_window_clear(insns, pi, ci, p.ops[0].reg, other) { pi } else { -1 }
+    }
 }
 
-/// Port of C `ptest_fuse_producer` (src/jit.c:8214).
+/// Port of C `ptest_fuse_producer` (src/jit.c:8214): a jcc, setcc or cmovcc on ZF or CF after a ptest of two pinned
+/// registers, neither written in between, tests the registers itself (OCERZ_NO_PTEST_FUSE=1 keeps them apart).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`comis_fuse_producer`].
 pub(super) unsafe fn ptest_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 {
-    todo!("port ptest_fuse_producer")
+    use crate::decode::*;
+    if env_set!(c"OCERZ_NO_PTEST_FUSE") || env_set!(c"OCERZ_NO_INLINE_PTEST") {
+        return -1;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let c = insns.add(ci as usize);
+        if cc_consumer_inline_ok(c) == 0 {
+            return -1;
+        }
+        if !matches!(u32::from((*c).cc), CC_E | CC_NE | CC_B | CC_AE | CC_BE | CC_A) {
+            return -1;
+        }
+        let pi = last_flag_writer(insns, ci);
+        if pi < 0 {
+            return -1;
+        }
+        let p = &*insns.add(pi as usize);
+        if u32::from(p.op) != OP_PTEST
+            || p.nops != 2
+            || u64::from(p.vex) & VEX_L != 0
+            || u32::from(p.ops[0].kind) != OPK_XMM
+            || u32::from(p.ops[1].kind) != OPK_XMM
+            || xmm_is_pinned(u32::from(p.ops[0].reg)) == 0
+            || xmm_is_pinned(u32::from(p.ops[1].reg)) == 0
+        {
+            return -1;
+        }
+        if xmm_window_clear(insns, pi, ci, p.ops[0].reg, Some(p.ops[1].reg)) { pi } else { -1 }
+    }
 }
 
-/// Port of C `value_cond_fuse_producer` (src/jit.c:8247).
+/// Port of C `value_cond_fuse_producer` (src/jit.c:8247): the producer whose result register a zero or sign
+/// condition can test directly, -1 for none (OCERZ_NO_VALCC=1; OCERZ_VALCC_ONLY restricts it to one op).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`comis_fuse_producer`].
 pub(super) unsafe fn value_cond_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 {
-    todo!("port value_cond_fuse_producer")
+    use crate::decode::*;
+    if cached!(bool, getenv(c"OCERZ_NO_VALCC").is_some()) {
+        return -1;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let c = insns.add(ci as usize);
+        if cc_consumer_inline_ok(c) == 0 {
+            return -1;
+        }
+        if !matches!(u32::from((*c).cc), CC_E | CC_NE | CC_S | CC_NS) {
+            return -1;
+        }
+        let pi = last_flag_writer(insns, ci);
+        if pi < 0 {
+            return -1;
+        }
+        let p = &*insns.add(pi as usize);
+        let only = cached!(i64, crate::util::env_int(c"OCERZ_VALCC_ONLY").unwrap_or(-1));
+        if only >= 0 && i64::from(p.op) != only {
+            return -1;
+        }
+        match u32::from(p.op) {
+            OP_ADD | OP_SUB | OP_AND | OP_OR | OP_XOR | OP_INC | OP_DEC | OP_NEG => {}
+            OP_SHL | OP_SHR | OP_SAR => {
+                let mask = if p.ops[0].size == 8 { 63 } else { 31 };
+                if p.nops < 2 || u32::from(p.ops[1].kind) != OPK_IMM || p.ops[1].imm & mask == 0 {
+                    return -1;
+                }
+            }
+            _ => return -1,
+        }
+        let d = &p.ops[0];
+        if u32::from(d.kind) != OPK_REG || d.high8 != 0 || (d.size != 4 && d.size != 8) {
+            return -1;
+        }
+        let dreg = u32::from(d.reg);
+        if pin_slot(dreg) < 0 {
+            return -1;
+        }
+        if rsp_is_ptr() != 0 && dreg == crate::cpu::RSP {
+            return -1;
+        }
+        for k in pi + 1..ci {
+            let m = insns.add(k as usize);
+            if insn_may_write_gpr(m, dreg) != 0 || reads_all_flags(m) {
+                return -1;
+            }
+        }
+        pi
+    }
 }
 
-/// Port of C `mem_plain_ok` (src/jit.c:8292).
+/// Port of C `mem_plain_ok` (src/jit.c:8292): whether an operand has an identity form.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` and `op` valid.
 pub(super) unsafe fn mem_plain_ok(insn: *const X86Insn, op: *const X86Operand) -> i32 {
-    todo!("port mem_plain_ok")
+    // SAFETY: per the contract.
+    let (x, o) = unsafe { (&*insn, &*op) };
+    i32::from(mem_fast_forms_ok() != 0 && mem_shape_inline(x, o) && (o.riprel != 0 || mem_regs_pinned(o)))
 }
 
-/// Port of C `mem_inline_ok` (src/jit.c:8310).
+/// Port of C `mem_inline_ok` (src/jit.c:8310): a flag producer's memory operand whose emitter reaches it inline and
+/// sets NZCV after: identity forms, or in the Wine layout any operand without a segment (OCERZ_NO_LOW_NZCV_MEM=1).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` and `op` valid.
 pub(super) unsafe fn mem_inline_ok(insn: *const X86Insn, op: *const X86Operand) -> i32 {
-    todo!("port mem_inline_ok")
+    // SAFETY: per the contract.
+    if unsafe { mem_plain_ok(insn, op) } != 0 {
+        return 1;
+    }
+    if crate::mem::LOW_BASE.load(Relaxed) == 0
+        || G_PIN_CLASS.load(Relaxed) != 3
+        || env_set!(c"OCERZ_NO_LOW_NZCV_MEM")
+    {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let (x, o) = unsafe { (&*insn, &*op) };
+    i32::from(mem_shape_inline(x, o) && (o.riprel != 0 || mem_regs_pinned(o)))
 }
 
-/// Port of C `rmw_nzcv_ok` (src/jit.c:8322).
+/// Port of C `rmw_nzcv_ok` (src/jit.c:8322): a cmp or test whose first operand is memory, as emit_rmw_mem emits it
+/// inline with NZCV set.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` and `m` valid.
 pub(super) unsafe fn rmw_nzcv_ok(p: *const X86Insn, m: *const X86Operand) -> i32 {
-    todo!("port rmw_nzcv_ok")
+    if env_set!(c"OCERZ_NO_INLINE_RMW") || env_set!(c"OCERZ_NO_NZCV_MEMDST") {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let (p, m) = unsafe { (&*p, &*m) };
+    if u32::from(p.seg) != crate::cpu::SEG_NONE || p.addrsize != 8 || p.lock != 0 || mem_native_store_ok() == 0 {
+        return 0;
+    }
+    i32::from(!(rsp_is_ptr() != 0 && u32::from(m.index) == crate::cpu::RSP))
 }
 
-/// C `NZCV_GAP_MAX` (src/jit.c:8332).
-pub(super) const NZCV_GAP_MAX: u64 = 8u64;
+/// C `NZCV_GAP_MAX` (src/jit.c:8331).
+pub(super) const NZCV_GAP_MAX: i32 = 8;
 
-/// Port of C `nzcv_gap_max` (src/jit.c:8333).
+/// Port of C `nzcv_gap_max` (src/jit.c:8333): how many instructions may sit between a producer and its consumer
+/// (OCERZ_NZCV_GAP).
 pub(super) fn nzcv_gap_max() -> i32 {
-    todo!("port nzcv_gap_max")
+    cached!(
+        i32,
+        crate::util::env_int(c"OCERZ_NZCV_GAP").map_or(NZCV_GAP_MAX, |v| v.clamp(0, i64::from(NZCV_GAP_MAX)) as i32)
+    )
 }
 
 /// Port of C `nzcv_producer_candidate` (src/jit.c:8339).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` valid.
 pub(super) unsafe fn nzcv_producer_candidate(p: *const X86Insn) -> i32 {
-    todo!("port nzcv_producer_candidate")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let p = unsafe { &*p };
+    i32::from(match u32::from(p.op) {
+        OP_CMP | OP_SUB | OP_ADD | OP_TEST | OP_AND | OP_OR | OP_XOR | OP_BSF | OP_BSR | OP_BT | OP_BTS | OP_BTR
+        | OP_BTC => true,
+        OP_SHL | OP_SHR | OP_SAR => {
+            p.nops == 2 && u32::from(p.ops[1].kind) == OPK_IMM && !env_set!(c"OCERZ_NO_SHIFT_CF_NZCV")
+        }
+        _ => false,
+    })
 }
 
-/// Port of C `nzcv_gap_load` (src/jit.c:8363).
+/// Port of C `nzcv_gap_load` (src/jit.c:8363): a load into a pinned register, flag-free in x86 terms, which may sit
+/// in the window too; its translation may clobber NZCV, which is then built again after it
+/// (OCERZ_NO_NZCV_GAP_LOAD=1 ends the window at a load).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn nzcv_gap_load(in_: *const X86Insn) -> i32 {
-    todo!("port nzcv_gap_load")
+    use crate::decode::*;
+    let off = cached!(bool, getenv(c"OCERZ_NO_NZCV_GAP_LOAD").is_some());
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    if off
+        || x.nops != 2
+        || x.mode32 != 0
+        || u32::from(x.seg) != crate::cpu::SEG_NONE
+        || x.addrsize != 8
+        || G_PIN_CLASS.load(Relaxed) != 3
+    {
+        return 0;
+    }
+    let (d, m) = (&x.ops[0], &x.ops[1]);
+    if u32::from(d.kind) != OPK_REG
+        || d.high8 != 0
+        || (d.size != 4 && d.size != 8)
+        || val_slot(u32::from(d.reg)) < 0
+    {
+        return 0;
+    }
+    if u32::from(m.kind) != OPK_MEM {
+        return 0;
+    }
+    i32::from(match u32::from(x.op) {
+        OP_MOV => m.size == d.size,
+        OP_MOVZX | OP_MOVSX => m.size == 1 || m.size == 2,
+        OP_MOVSXD => m.size == 4 && d.size == 8,
+        _ => false,
+    })
 }
 
-/// Port of C `nzcv_jcc_gap_on` (src/jit.c:8388).
+/// Port of C `nzcv_jcc_gap_on` (src/jit.c:8388): a side exit reading the producer's flags may sit in the window too
+/// (OCERZ_NO_NZCV_JCC_GAP=1 ends it there).
 pub(super) fn nzcv_jcc_gap_on() -> i32 {
-    todo!("port nzcv_jcc_gap_on")
+    cached!(i32, i32::from(getenv(c"OCERZ_NO_NZCV_JCC_GAP").is_none()))
 }
 
-/// Port of C `nzcv_gap_shape` (src/jit.c:8395).
+/// Port of C `nzcv_gap_shape` (src/jit.c:8395): whether an instruction may sit between a producer and a consumer,
+/// by its form.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid; under the JIT lock.
 pub(super) unsafe fn nzcv_gap_shape(in_: *const X86Insn) -> i32 {
-    todo!("port nzcv_gap_shape")
+    use crate::decode::*;
+    if nzcv_gap_max() == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    let (d, sr) = (&x.ops[0], &x.ops[1]);
+    let op = u32::from(x.op);
+    let class3 = G_PIN_CLASS.load(Relaxed) == 3;
+    if op == OP_JCC {
+        return i32::from(nzcv_jcc_gap_on() != 0 && u32::from(d.kind) == OPK_IMM && x.mode32 == 0 && class3);
+    }
+    if op == OP_CMOVCC {
+        return i32::from(
+            u32::from(d.kind) == OPK_REG
+                && d.high8 == 0
+                && (d.size == 4 || d.size == 8)
+                && u32::from(sr.kind) == OPK_REG
+                && sr.high8 == 0
+                && sr.size == d.size
+                && val_slot(u32::from(d.reg)) >= 0
+                && val_slot(u32::from(sr.reg)) >= 0
+                && class3,
+        );
+    }
+    if op == OP_SETCC {
+        return i32::from(u32::from(d.kind) == OPK_REG && d.high8 == 0 && d.size == 1 && class3);
+    }
+    // SAFETY: per the contract.
+    unsafe { i32::from(nzcv_gap_load(in_) != 0 || flag_neutral_ok(in_) != 0) }
 }
 
-/// Port of C `nzcv_gap_ok` (src/jit.c:8414).
+/// Port of C `nzcv_gap_ok` (src/jit.c:8414): whether instruction `m` may sit in the window of producer `k`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds more than `m` instructions; under the JIT lock.
 pub(super) unsafe fn nzcv_gap_ok(insns: *const X86Insn, m: i32, k: i32) -> i32 {
-    todo!("port nzcv_gap_ok")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let in_ = insns.add(m as usize);
+        let op = u32::from((*in_).op);
+        if op == OP_JCC {
+            // no FP batch can be open: one checks its NaNs at a side exit, with a compare
+            for j in 0..m {
+                let (mut pk, mut dbl, mut fm, mut sq) = (0, 0, 0, 0);
+                if fpb_class(insns.add(j as usize), &raw mut pk, &raw mut dbl, &raw mut fm, &raw mut sq) > 0 {
+                    return 0;
+                }
+            }
+        }
+        if op == OP_CMOVCC || op == OP_SETCC || op == OP_JCC {
+            if nzcv_gap_shape(in_) == 0 {
+                return 0;
+            }
+            if nzcv_fuse_producer(insns, m) != k {
+                return 0;
+            }
+            let kind = nzcv_kind_of(u32::from((*insns.add(k as usize)).op));
+            let dc = nzcv_dc_for(kind, u32::from((*in_).cc));
+            return i32::from(dc >= 0 && dc != A64_AL as i32 && dc != A64_NV as i32);
+        }
+        i32::from(nzcv_gap_load(in_) != 0 || flag_neutral_ok(in_) != 0)
+    }
 }
 
-/// Port of C `nzcv_regen_producer` (src/jit.c:8441).
+/// Port of C `nzcv_regen_producer` (src/jit.c:8441): a producer whose NZCV can be built again after a load.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` valid.
 pub(super) unsafe fn nzcv_regen_producer(p: *const X86Insn) -> i32 {
-    todo!("port nzcv_regen_producer")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let p = unsafe { &*p };
+    if p.nops != 2 || u32::from(p.seg) != crate::cpu::SEG_NONE || p.mode32 != 0 {
+        return 0;
+    }
+    if !matches!(u32::from(p.op), OP_CMP | OP_SUB | OP_ADD) {
+        return 0;
+    }
+    let (d, r) = (&p.ops[0], &p.ops[1]);
+    if u32::from(d.kind) != OPK_REG || d.high8 != 0 || (d.size != 4 && d.size != 8) {
+        return 0;
+    }
+    if u32::from(r.kind) == OPK_REG {
+        return i32::from(r.high8 == 0 && r.size == d.size);
+    }
+    i32::from(u32::from(r.kind) == OPK_IMM)
 }
 
 /// Port of C `nzcv_window_has_load` (src/jit.c:8450).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`nzcv_gap_ok`].
 pub(super) unsafe fn nzcv_window_has_load(insns: *const X86Insn, k: i32, ci: i32) -> i32 {
-    todo!("port nzcv_window_has_load")
+    // SAFETY: per the contract.
+    i32::from((k + 1..ci).any(|m| unsafe { nzcv_gap_load(insns.add(m as usize)) } != 0))
 }
 
-/// Port of C `nzcv_fuse_producer` (src/jit.c:8456).
+/// Port of C `nzcv_fuse_producer` (src/jit.c:8456): the producer whose NZCV the consumer at `ci` takes, -1 for
+/// none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`nzcv_gap_ok`].
 pub(super) unsafe fn nzcv_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 {
-    todo!("port nzcv_fuse_producer")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let k = nzcv_fuse_producer_core(insns, ci);
+        if k >= 0 && nzcv_window_has_load(insns, k, ci) != 0 {
+            if nzcv_regen_producer(insns.add(k as usize)) == 0 {
+                return -1;
+            }
+            // A jcc, setcc or cmov testing ZF or SF after an add or sub may test the result's register instead
+            // (value_cond_fuse_producer), and the liveness pass then drops its flag use, so the producer writes
+            // no record to build NZCV again from: such a consumer takes that path.
+            let op = u32::from((*insns.add(ci as usize)).op);
+            if (op == OP_JCC || op == OP_SETCC || op == OP_CMOVCC) && value_cond_fuse_producer(insns, ci) >= 0 {
+                return -1;
+            }
+        }
+        k
+    }
 }
 
 /// C `static int16_t[256] g_nzcv_prod` (src/jit.c:8485).
@@ -3683,22 +4031,43 @@ pub(super) static G_NZCV_PROD: crate::util::RacyCell<[i16; 256]> =
 pub(super) static G_NZCV_PROD_OF: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `nzcv_prod_fill` (src/jit.c:8487).
+/// Port of C `nzcv_prod_fill` (src/jit.c:8487): [`nzcv_fuse_producer`] of every instruction of the block, worked
+/// out once before its liveness pass.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `n` instructions; under the JIT lock.
 pub(super) unsafe fn nzcv_prod_fill(insns: *const X86Insn, n: i32) {
-    todo!("port nzcv_prod_fill")
+    G_NZCV_PROD_OF.store(core::ptr::null_mut(), Relaxed);
+    for j in 0..n {
+        // SAFETY: per the contract; `j` is below the block limit.
+        unsafe { (*G_NZCV_PROD.get())[j as usize] = nzcv_fuse_producer(insns, j) as i16 };
+    }
+    G_NZCV_PROD_OF.store(insns.cast_mut(), Relaxed);
 }
 
-/// Port of C `nzcv_producer_of` (src/jit.c:8494).
+/// Port of C `nzcv_producer_of` (src/jit.c:8494): the table's answer for the block being translated, else asked
+/// (OCERZ_NZCV_PROD_CHECK=1 asks again at every read and stops on a difference).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`nzcv_gap_ok`].
 pub(super) unsafe fn nzcv_producer_of(insns: *const X86Insn, ci: i32) -> i32 {
-    todo!("port nzcv_producer_of")
+    // SAFETY: per the contract.
+    unsafe {
+        if insns != G_NZCV_PROD_OF.load(Relaxed).cast_const() {
+            return nzcv_fuse_producer(insns, ci);
+        }
+        let have = i32::from((*G_NZCV_PROD.get())[ci as usize]);
+        if env_set!(c"OCERZ_NZCV_PROD_CHECK") {
+            let k = nzcv_fuse_producer(insns, ci);
+            if k != have {
+                diag!("ocerz: NZCV-PROD rip={} insn {ci}: table {have}, asked again {k}\n", Hx((*insns.add(ci as usize)).rip));
+                libc::abort();
+            }
+        }
+        have
+    }
 }
 
 /// C `static int16_t[256] g_nzcv_regen` (src/jit.c:8508).
@@ -3711,61 +4080,194 @@ pub(super) static G_NZCV_REGS_OK: crate::util::RacyCell<[u8; 256]> =
     // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `nzcv_regs_fill` (src/jit.c:8516).
+/// Port of C `nzcv_regs_fill` (src/jit.c:8516): whether each producer's registers still hold its operands at every
+/// consumer it hands NZCV to.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`nzcv_prod_fill`].
 pub(super) unsafe fn nzcv_regs_fill(insns: *const X86Insn, n: i32) {
-    todo!("port nzcv_regs_fill")
+    use crate::decode::{OP_ADD, OPK_REG};
+    let mut last = [-1i16; JIT_MAX_BLOCK_INSNS as usize];
+    // SAFETY: per the contract.
+    unsafe {
+        for ci in 1..n {
+            let k = nzcv_producer_of(insns, ci);
+            if k >= 0 && k < ci {
+                last[k as usize] = ci as i16;
+            }
+        }
+        let regs_ok = &mut *G_NZCV_REGS_OK.get();
+        for k in 0..n as usize {
+            regs_ok[k] = 0;
+            let p = &*insns.add(k);
+            if last[k] < 0 || p.nops != 2 || u32::from(p.ops[0].kind) != OPK_REG {
+                continue;
+            }
+            let (a, r) = (&p.ops[0], &p.ops[1]);
+            let r_reg = u32::from(r.kind) == OPK_REG;
+            // add of a register to itself: the result no longer gives its operand back
+            if u32::from(p.op) == OP_ADD && r_reg && r.reg == a.reg {
+                continue;
+            }
+            let written = (k + 1..last[k] as usize).any(|m| {
+                let m = insns.add(m);
+                insn_writes_reg(m, u32::from(a.reg)) != 0 || (r_reg && insn_writes_reg(m, u32::from(r.reg)) != 0)
+            });
+            regs_ok[k] = u8::from(!written);
+        }
+    }
 }
 
-/// Port of C `nzcv_regen_scan` (src/jit.c:8540).
+/// Port of C `nzcv_regen_scan` (src/jit.c:8540): which loads sit in a window a consumer takes NZCV through, and
+/// from which producer.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`nzcv_prod_fill`].
 pub(super) unsafe fn nzcv_regen_scan(insns: *const X86Insn, n: i32) {
-    todo!("port nzcv_regen_scan")
+    use crate::decode::{OP_ADC, OP_CMOVCC, OP_JCC, OP_SBB, OP_SETCC};
+    // SAFETY: per the contract.
+    unsafe {
+        let regen = &mut *G_NZCV_REGEN.get();
+        regen[..n as usize].fill(-1);
+        for ci in 1..n {
+            if !matches!(u32::from((*insns.add(ci as usize)).op), OP_SETCC | OP_CMOVCC | OP_ADC | OP_SBB | OP_JCC) {
+                continue;
+            }
+            let k = nzcv_producer_of(insns, ci);
+            if k < 0 {
+                continue;
+            }
+            for m in k + 1..ci {
+                if nzcv_gap_load(insns.add(m as usize)) != 0 {
+                    regen[m as usize] = k as i16;
+                }
+            }
+        }
+    }
 }
 
-/// Port of C `a64_word_keeps_nzcv` (src/jit.c:8563).
+/// Port of C `a64_word_keeps_nzcv` (src/jit.c:8563): an allow-list of the instruction words that leave NZCV alone:
+/// loads and stores, moves, bitfield and address arithmetic, register arithmetic, conditional selects and
+/// multiplies that set no flags.  Anything else counts as a clobber.
 pub(super) fn a64_word_keeps_nzcv(w: u32) -> i32 {
-    todo!("port a64_word_keeps_nzcv")
+    let keeps = if w & 0x0a00_0000 == 0x0800_0000 {
+        true // loads and stores
+    } else if w & 0x1c00_0000 == 0x1000_0000 {
+        // data processing, immediate
+        if w & 0x1f00_0000 == 0x1100_0000 {
+            w & 0x2000_0000 == 0 // add/sub immediate: S is bit 29
+        } else if w & 0x1f80_0000 == 0x1200_0000 {
+            w & 0x6000_0000 != 0x6000_0000 // logical immediate: ANDS is opc 11
+        } else {
+            w & 0x1f80_0000 != 0x1180_0000 // adr/adrp, move wide, bitfield, extract (not tag ops)
+        }
+    } else if w & 0x0e00_0000 == 0x0a00_0000 {
+        // data processing, register
+        let c = (w >> 21) & 0xff; // bits 28:21
+        if c & 0xf8 == 0x50 {
+            w & 0x6000_0000 != 0x6000_0000 // logical shifted: ANDS/BICS are opc 11
+        } else if c & 0xf8 == 0x58 || c == 0xd0 {
+            w & 0x2000_0000 == 0 // add/sub shifted or extended, adc/sbc: S is bit 29
+        } else {
+            // conditional select, data processing 1/2/3 source; not ccmp/ccmn, setf, rmif and the rest
+            c == 0xd4 || c == 0xd6 || c & 0xf8 == 0xd8
+        }
+    } else {
+        false
+    };
+    i32::from(keeps)
 }
 
-/// Port of C `a64_words_keep_nzcv` (src/jit.c:8590).
+/// Port of C `a64_words_keep_nzcv` (src/jit.c:8590): whether the words from `lo` to `hi` leave NZCV alone
+/// (OCERZ_NO_NZCV_KEEP_SCAN=1 always says no).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The words are emitted ones.
 pub(super) unsafe fn a64_words_keep_nzcv(lo: *const u32, hi: *const u32) -> i32 {
-    todo!("port a64_words_keep_nzcv")
+    let off = cached!(bool, getenv(c"OCERZ_NO_NZCV_KEEP_SCAN").is_some());
+    if off || lo.is_null() || hi < lo {
+        return 0;
+    }
+    let mut w = lo;
+    while w < hi {
+        // SAFETY: per the contract.
+        unsafe {
+            if a64_word_keeps_nzcv(*w) == 0 {
+                return 0;
+            }
+            w = w.add(1);
+        }
+    }
+    1
 }
 
-/// Port of C `nzcv_regen_from_regs` (src/jit.c:8617).
+/// Port of C `nzcv_regen_from_regs` (src/jit.c:8617): whether NZCV is built again from the producer's registers
+/// rather than its record (OCERZ_NO_NZCV_REGS_REGEN=1 goes back to the record).  rsp's register may be a host
+/// pointer, or lag behind (lazy rsp): its record stays.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` valid.
 pub(super) unsafe fn nzcv_regen_from_regs(p: *const X86Insn) -> i32 {
-    todo!("port nzcv_regen_from_regs")
+    let on = cached!(bool, getenv(c"OCERZ_NO_NZCV_REGS_REGEN").is_none());
+    // SAFETY: per the contract.
+    let p = unsafe { &*p };
+    let rsp = crate::cpu::RSP;
+    i32::from(
+        on && u32::from(p.ops[0].reg) != rsp
+            && (u32::from(p.ops[1].kind) != crate::decode::OPK_REG || u32::from(p.ops[1].reg) != rsp),
+    )
 }
 
-/// Port of C `nzcv_regen_emit` (src/jit.c:8624).
+/// Port of C `nzcv_regen_emit` (src/jit.c:8624): NZCV built again after a gap load that clobbered it: from the
+/// producer's registers when nothing in the window writes them (a sub's or add's first operand comes back from its
+/// result), else from its record.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `p` the producer at index `k`; under the JIT lock.
 pub(super) unsafe fn nzcv_regen_emit(b: *mut A64Buf, p: *const X86Insn, k: i32) {
-    todo!("port nzcv_regen_emit")
+    use crate::decode::{OP_ADD, OP_SUB};
+    let zr = A64_ZR as i32;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*p;
+        let sf = i32::from(x.ops[0].size == 8);
+        let op = u32::from(x.op);
+        if nzcv_regen_from_regs(p) == 0 || (*G_NZCV_REGS_OK.get())[k as usize] == 0 {
+            a64_ldp_off(b, JT0, JT1, 20, CC_SRC_OFF as i32);
+        } else {
+            emit_gpr_rd(b, 1, JT0, u32::from(x.ops[0].reg));
+            if u32::from(x.ops[1].kind) == crate::decode::OPK_REG {
+                emit_gpr_rd(b, 1, JT1, u32::from(x.ops[1].reg));
+            } else {
+                let v = crate::flags::sext(x.ops[1].imm, i32::from(x.ops[1].size)) as u64;
+                a64_mov_imm64(b, JT1, if sf != 0 { v } else { u64::from(v as u32) });
+            }
+            if op == OP_SUB {
+                a64_add_reg(b, sf, JT0, JT0, JT1, 0);
+            } else if op == OP_ADD {
+                a64_sub_reg(b, sf, JT0, JT0, JT1, 0);
+            }
+        }
+        if op == OP_ADD {
+            a64_adds_reg(b, sf, zr, JT0, JT1, 0);
+        } else {
+            a64_subs_reg(b, sf, zr, JT0, JT1, 0);
+        }
+    }
 }
 
-/// Port of C `nzcv_regen_recipes` (src/jit.c:8652).
+/// Port of C `nzcv_regen_recipes` (src/jit.c:8652): whether the consumer at `ci` may take producer `k`'s NZCV
+/// across the loads in between with no record behind it: the registers rebuild it, and a fault at each of those
+/// loads gets the recipe that rebuilds the record from them, which this assigns.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds more than `ci` instructions, `recipes` one entry each, `n_recipes` writable; under the JIT lock.
 pub(super) unsafe fn nzcv_regen_recipes(
     insns: *const X86Insn,
     k: i32,
@@ -3773,7 +4275,41 @@ pub(super) unsafe fn nzcv_regen_recipes(
     recipes: *mut JitFaultFlagRecipe,
     n_recipes: *mut i32,
 ) -> i32 {
-    todo!("port nzcv_regen_recipes")
+    use crate::decode::{OP_CMP, OP_SUB, OPK_REG};
+    // SAFETY: per the contract.
+    unsafe {
+        let p = &*insns.add(k as usize);
+        let r = &p.ops[1];
+        if nzcv_regen_from_regs(p) == 0
+            || (*G_NZCV_REGS_OK.get())[k as usize] == 0
+            || G_NO_FAULT_RECIPES.load(Relaxed) != 0
+            || r.size != p.ops[0].size
+            || (u32::from(r.kind) == OPK_REG && r.high8 != 0)
+        {
+            return 0; // fault_recipe_rhs takes an operand of the producer's size only
+        }
+        let kind = match u32::from(p.op) {
+            OP_CMP => JFF_CMP_OPS,
+            OP_SUB => JFF_SUB_RESULT_SRC,
+            _ => JFF_ADD_RESULT_SRC,
+        } as u8;
+        let gap_load = |m: i32| nzcv_gap_load(insns.add(m as usize)) != 0;
+        for m in k + 1..ci {
+            let rc = &*recipes.add(m as usize);
+            if gap_load(m) && i64::from(rc.kind) != JFF_NONE && (rc.kind != kind || rc.producer != k as u8) {
+                return 0;
+            }
+        }
+        for m in k + 1..ci {
+            let rc = &mut *recipes.add(m as usize);
+            if gap_load(m) && i64::from(rc.kind) == JFF_NONE {
+                rc.kind = kind;
+                rc.producer = k as u8;
+                *n_recipes += 1;
+            }
+        }
+    }
+    1
 }
 
 /// Port of C `nzcv_fuse_producer_core` (src/jit.c:8672).
@@ -5471,4 +6007,83 @@ unsafe fn emit_alu_flags(b: *mut A64Buf, op: u32, sf: i32) -> bool {
         }
     }
     true
+}
+
+/// The index of the last instruction before `ci` that writes an arithmetic flag, -1 for none.
+///
+/// # Safety
+///
+/// `insns` holds more than `ci` instructions.
+unsafe fn last_flag_writer(insns: *const X86Insn, ci: i32) -> i32 {
+    for k in (0..ci).rev() {
+        let (mut def, mut used) = (0u64, 0u64);
+        // SAFETY: per the contract.
+        unsafe { crate::flags_live::flags_defuse(insns.add(k as usize), &raw mut def, &raw mut used) };
+        if def & JIT_ARITH_FLAGS != 0 {
+            return k;
+        }
+    }
+    -1
+}
+
+/// Whether an instruction between a fused producer and consumer reads every arithmetic flag without setting one.
+///
+/// # Safety
+///
+/// `m` valid.
+unsafe fn reads_all_flags(m: *const X86Insn) -> bool {
+    let (mut def, mut used) = (0u64, 0u64);
+    // SAFETY: per the contract.
+    unsafe { crate::flags_live::flags_defuse_nofault(m, &raw mut def, &raw mut used) };
+    def & JIT_ARITH_FLAGS == 0 && used & JIT_ARITH_FLAGS == JIT_ARITH_FLAGS
+}
+
+/// The instructions between `pi` and `ci` leave the XMM registers `a` and `b` alone and none reads every flag.
+///
+/// # Safety
+///
+/// `insns` holds more than `ci` instructions.
+unsafe fn xmm_window_clear(insns: *const X86Insn, pi: i32, ci: i32, a: u8, b: Option<u8>) -> bool {
+    for k in pi + 1..ci {
+        // SAFETY: per the contract.
+        unsafe {
+            let m = &*insns.add(k as usize);
+            if m.nops > 0
+                && u32::from(m.ops[0].kind) == crate::decode::OPK_XMM
+                && (m.ops[0].reg == a || Some(m.ops[0].reg) == b)
+            {
+                return false;
+            }
+            if reads_all_flags(m) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether an operand's address registers are pinned (or absent).
+fn mem_regs_pinned(op: &X86Operand) -> bool {
+    let none = crate::cpu::REG_NONE;
+    let ok = |r: u32| r == none || pin_slot(r) >= 0;
+    ok(u32::from(op.base)) && ok(u32::from(op.index))
+}
+
+/// Whether a segment-less 64-bit memory operand can be reached without going through the CPU state for rsp.
+fn mem_shape_inline(insn: &X86Insn, op: &X86Operand) -> bool {
+    let rsp = crate::cpu::RSP;
+    u32::from(insn.seg) == crate::cpu::SEG_NONE
+        && insn.addrsize == 8
+        && !(rsp_is_ptr() != 0 && (u32::from(op.base) == rsp || u32::from(op.index) == rsp))
+}
+
+/// The NZCV kind a producer op leaves for [`nzcv_dc_for`].
+fn nzcv_kind_of(op: u32) -> u32 {
+    use crate::decode::*;
+    match op {
+        OP_CMP | OP_SUB | OP_BSF | OP_BSR => crate::flags::CC_SUB,
+        OP_ADD => crate::flags::CC_ADD,
+        OP_BT | OP_BTS | OP_BTR | OP_BTC | OP_SHL | OP_SHR | OP_SAR => NZCV_KIND_BT as u32,
+        _ => crate::flags::CC_LOGIC,
+    }
 }
