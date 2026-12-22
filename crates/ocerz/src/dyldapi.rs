@@ -108,6 +108,7 @@ use core::sync::atomic::{
 
 use crate::cache::Cache;
 use crate::cpu::Cpu;
+use crate::macho::{LC_SEGMENT_64, LoadCommand, MH_MAGIC_64, MachHeader64, SegmentCommand64};
 use crate::vm::Vm;
 
 // TODO(port): C macro OCERZ_DYLDAPI_LO = 0x00000000dda00000ull
@@ -327,7 +328,28 @@ unsafe fn find_section_any(mh: u64, sect: *const c_char) -> u64 {
 
 /// Port of C `image_slide` (src/dyldapi.c:395).
 fn image_slide(mh: u64) -> u64 {
-    todo!("port image_slide")
+    if mh == 0 {
+        return 0;
+    }
+    // SAFETY: `mh` is the guest address of a mapped image header, whose load commands follow it.
+    unsafe {
+        let h = crate::mem::g2h(mh).cast::<MachHeader64>();
+        if (*h).magic != MH_MAGIC_64 {
+            return 0;
+        }
+        let mut lc = h.add(1).cast::<u8>().cast_const();
+        for _ in 0..(*h).ncmds {
+            let l = lc.cast::<LoadCommand>().read_unaligned();
+            if l.cmd == LC_SEGMENT_64 {
+                let s = lc.cast::<SegmentCommand64>().read_unaligned();
+                if s.fileoff == 0 && s.filesize != 0 {
+                    return mh.wrapping_sub(s.vmaddr);
+                }
+            }
+            lc = lc.add(l.cmdsize as usize);
+        }
+    }
+    0
 }
 
 /// C `CACHE_HDR_OBJC_OPTS` (src/dyldapi.c:413).
@@ -339,22 +361,46 @@ const OBJC_OPTS_SEL_TABLE: u64 = 0x18u64;
 /// C `OBJC_OPTS_SEL_BASE` (src/dyldapi.c:415).
 const OBJC_OPTS_SEL_BASE: u64 = 0x30u64;
 
-/// Port of C `cache_find_path_ex` (src/dyldapi.c:418).
+/// Port of C `cache_find_path_ex` (src/dyldapi.c:418): the cache's image of a path, by its own index
+/// (ocerz_cache_image_of_path), then an alias.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid, `path` a C string, `cache_path` null or writable.
 unsafe fn cache_find_path_ex(cache: *mut Cache, path: *const c_char, cache_path: *mut *const c_char) -> u64 {
-    todo!("port cache_find_path_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        let mh = crate::cache::cache_image_of_path(cache, path, cache_path);
+        if mh != 0 {
+            return mh;
+        }
+        let alias = crate::cache::cache_find_alias(cache, path);
+        if alias != 0 && !cache_path.is_null() {
+            *cache_path = core::ptr::null();
+            let mut i = 0;
+            while i < (*cache).images_cnt && (*cache_path).is_null() {
+                let mut p = core::ptr::null();
+                if crate::cache::cache_image_addr(cache, i, &raw mut p) == alias {
+                    *cache_path = p;
+                }
+                i += 1;
+            }
+            if (*cache_path).is_null() {
+                return 0;
+            }
+        }
+        alias
+    }
 }
 
 /// Port of C `cache_find_path` (src/dyldapi.c:437).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid and `path` a C string.
 unsafe fn cache_find_path(cache: *mut Cache, path: *const c_char) -> u64 {
-    todo!("port cache_find_path")
+    // SAFETY: per the contract.
+    unsafe { cache_find_path_ex(cache, path, core::ptr::null_mut()) }
 }
 
 /// Port of C `cache_find_canonical` (src/dyldapi.c:442).
@@ -899,9 +945,7 @@ static G_MEMFN: crate::util::RacyCell<[GMemfnT; 128]> =
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `static _Atomic(int) g_memfn_n` (src/dyldapi.c:1773).
-static G_MEMFN_N: crate::util::RacyCell<AtomicI32> =
-    // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+static G_MEMFN_N: AtomicI32 = AtomicI32::new(0);
 
 /// C `static uint64_t[128] g_memfn_slot` (src/dyldapi.c:1774).
 static G_MEMFN_SLOT: crate::util::RacyCell<[u64; 128]> =
@@ -924,44 +968,11 @@ static G_MEMFN_TEXT_LO: AtomicU64 = AtomicU64::new(0);
 static G_MEMFN_TEXT_HI: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic(int) g_memfn_built` (src/dyldapi.c:1779).
-static G_MEMFN_BUILT: crate::util::RacyCell<AtomicI32> =
-    // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+static G_MEMFN_BUILT: AtomicI32 = AtomicI32::new(0);
 
 /// C `static pthread_mutex_t g_memfn_lock` (src/dyldapi.c:1780).
 static G_MEMFN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyldapi.c:1782:14)` (dyldapi.c:1782).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct GLeafNamesT {
-    pub name: *const c_char,
-    pub routine: Option<unsafe extern "C" fn()>,
-    pub writes: i32,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(GLeafNamesT, name) == 0);
-    assert!(core::mem::offset_of!(GLeafNamesT, routine) == 8);
-    assert!(core::mem::offset_of!(GLeafNamesT, writes) == 16);
-    assert!(core::mem::size_of::<GLeafNamesT>() == 24);
-    assert!(core::mem::align_of::<GLeafNamesT>() == 8);
-};
-
-impl Default for GLeafNamesT {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-// TODO(port): initializer at src/dyldapi.c:1786
-/// C `static const struct (unnamed struct at /Users/maitr/AArchX/src/dyldapi.c:1782:14)[10] g_leaf_names` (src/dyldapi.c:1786).
-static G_LEAF_NAMES: crate::util::RacyCell<[GLeafNamesT; 10]> =
-    // SAFETY: all-zero bytes are a valid `[GLeafNamesT; 10]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `LEAF_ENTRY_MAX` (src/dyldapi.c:1793).
 const LEAF_ENTRY_MAX: u64 = 16u64;
@@ -999,48 +1010,210 @@ static G_LEAF_ENTRY: crate::util::RacyCell<[GLeafEntryT; 16]> =
 /// C `static int g_leaf_entries` (src/dyldapi.c:1799).
 static G_LEAF_ENTRIES: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/dyldapi.c:1801
-/// C `static const char *const[21] g_memfn_names` (src/dyldapi.c:1801).
-static G_MEMFN_NAMES: crate::util::RacyCell<[*const c_char; 21]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 21]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `memfn_function` (src/dyldapi.c:1807).
+/// Port of C `memfn_function` (src/dyldapi.c:1807): the bounds of the function of libsystem_platform's text that holds
+/// `addr`, if it is small enough to be one of the routines.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `lo_out` and `hi_out` writable; called after the build.
 unsafe fn memfn_function(addr: u64, lo_out: *mut u64, hi_out: *mut u64) -> i32 {
-    todo!("port memfn_function")
+    let n = G_MEMFN_NSTARTS.load(Relaxed);
+    let text_hi = G_MEMFN_TEXT_HI.load(Relaxed);
+    let starts = G_MEMFN_STARTS.load(Relaxed);
+    if n == 0 {
+        return 0;
+    }
+    // SAFETY: the build leaves `n` ascending starts, never freed.
+    unsafe {
+        let starts = core::slice::from_raw_parts(starts, n);
+        if addr < starts[0] || addr >= text_hi {
+            return 0;
+        }
+        let at = starts.partition_point(|&s| s <= addr) - 1;
+        let end = starts.get(at + 1).copied().unwrap_or(text_hi);
+        if end - starts[at] > MEMFN_BYTES_MAX {
+            return 0;
+        }
+        *lo_out = starts[at];
+        *hi_out = end;
+    }
+    1
 }
 
-/// Port of C `memfn_confirm_locked` (src/dyldapi.c:1829).
+/// Port of C `memfn_confirm_locked` (src/dyldapi.c:1829): records a routine's bounds; under `G_MEMFN_LOCK`.
 fn memfn_confirm_locked(lo: u64, hi: u64) {
-    todo!("port memfn_confirm_locked")
+    let count = &G_MEMFN_N;
+    let n = count.load(SeqCst) as usize;
+    // SAFETY: entries below the count are never rewritten, and the lock keeps writers apart.
+    unsafe {
+        let table = G_MEMFN.get();
+        if (0..n).any(|k| (*table)[k].lo == lo) {
+            return;
+        }
+        if n < MEMFN_MAX as usize {
+            (*table)[n].lo = lo;
+            (*table)[n].hi = hi;
+            count.store(n as i32 + 1, SeqCst);
+        }
+    }
 }
 
-/// Port of C `memfn_build` (src/dyldapi.c:1842).
+/// Port of C `memfn_build` (src/dyldapi.c:1842): reads libsystem_platform's function starts and resolves the routines'
+/// names.
 fn memfn_build() {
-    todo!("port memfn_build")
+    let cache = G_CACHE.load(Acquire);
+    // SAFETY: the cache is set and mapped; load commands and linkedit are read where the image says they are.
+    unsafe {
+        let mh = cache_find_path(cache, c"/usr/lib/system/libsystem_platform.dylib".as_ptr());
+        if mh == 0 {
+            return;
+        }
+        let h = crate::mem::g2h(mh).cast::<MachHeader64>();
+        if (*h).magic != MH_MAGIC_64 {
+            return;
+        }
+        let slide = image_slide(mh);
+        let (mut le_addr, mut le_fileoff, mut fs_off, mut fs_size) = (0u64, 0u64, 0u64, 0u64);
+        let (mut text_lo, mut text_hi) = (0u64, 0u64);
+        let mut lc = h.add(1).cast::<u8>().cast_const();
+        for _ in 0..(*h).ncmds {
+            let l = lc.cast::<LoadCommand>().read_unaligned();
+            if l.cmd == LC_SEGMENT_64 {
+                let sg = lc.cast::<SegmentCommand64>().read_unaligned();
+                if sg.segname.starts_with(b"__TEXT\0") {
+                    text_lo = sg.vmaddr.wrapping_add(slide);
+                    text_hi = text_lo + sg.vmsize;
+                } else if sg.segname.starts_with(b"__LINKEDIT\0") {
+                    le_addr = sg.vmaddr.wrapping_add(slide);
+                    le_fileoff = sg.fileoff;
+                }
+            } else if l.cmd == LC_FUNCTION_STARTS {
+                let d = lc.cast::<LinkeditDataCommand>().read_unaligned();
+                fs_off = u64::from(d.dataoff);
+                fs_size = u64::from(d.datasize);
+            }
+            lc = lc.add(l.cmdsize as usize);
+        }
+        if text_hi == 0 || le_addr == 0 || fs_size == 0 || fs_off < le_fileoff {
+            return;
+        }
+        G_MEMFN_TEXT_LO.store(text_lo, Relaxed);
+        G_MEMFN_TEXT_HI.store(text_hi, Relaxed);
+        let data = core::slice::from_raw_parts(
+            crate::mem::g2h(le_addr + (fs_off - le_fileoff)).cast::<u8>(),
+            fs_size as usize,
+        );
+        let starts = function_starts(data, text_lo).leak();
+        G_MEMFN_STARTS.store(starts.as_mut_ptr(), Relaxed);
+        G_MEMFN_NSTARTS.store(starts.len(), Relaxed);
+
+        let sys = cache_find_path(cache, c"/usr/lib/libSystem.B.dylib".as_ptr());
+        let names = leaf_names();
+        for name in MEMFN_NAMES.iter().filter(|_| !starts.is_empty()) {
+            let mut found = 0;
+            let a = crate::cache::cache_resolve_from_image(
+                cache,
+                if sys != 0 { sys } else { mh },
+                name.as_ptr(),
+                &raw mut found,
+            );
+            if found == 0 || a < text_lo || a + 6 > text_hi {
+                continue;
+            }
+            for &(leaf, routine, writes) in &names {
+                let n = G_LEAF_ENTRIES.load(Relaxed);
+                if leaf == *name && (n as u64) < LEAF_ENTRY_MAX {
+                    (*G_LEAF_ENTRY.get())[n as usize] = GLeafEntryT {
+                        entry: a,
+                        routine: Some(routine),
+                        writes,
+                    };
+                    G_LEAF_ENTRIES.store(n + 1, Relaxed);
+                }
+            }
+            let code = crate::mem::g2h(a).cast::<u8>();
+            if *code == 0xff && *code.add(1) == 0x25 {
+                let rel = code.add(2).cast::<i32>().read_unaligned();
+                let slots = G_MEMFN_SLOTS.load(Relaxed);
+                if (slots as u64) < MEMFN_MAX {
+                    (*G_MEMFN_SLOT.get())[slots as usize] = (a + 6).wrapping_add(rel as i64 as u64);
+                    G_MEMFN_SLOTS.store(slots + 1, Relaxed);
+                }
+            } else {
+                let (mut lo, mut hi) = (0, 0);
+                if memfn_function(a, &raw mut lo, &raw mut hi) != 0 {
+                    memfn_confirm_locked(lo, hi);
+                }
+            }
+        }
+    }
+    ocerz_log!(
+        "dyldapi: libsystem_platform has {} string and memory routines of its own and {} chosen through a pointer; both \
+         kinds are translated with plain accesses\n",
+        G_MEMFN_N.load(SeqCst),
+        G_MEMFN_SLOTS.load(Relaxed)
+    );
 }
 
 /// Port of C `memfn_ensure` (src/dyldapi.c:1927).
 fn memfn_ensure() {
-    todo!("port memfn_ensure")
+    if G_MEMFN_BUILT.load(SeqCst) != 0 {
+        return;
+    }
+    memfn_locked(|| {
+        if G_MEMFN_BUILT.load(SeqCst) == 0 {
+            memfn_build();
+            G_MEMFN_BUILT.store(1, SeqCst);
+        }
+    });
 }
 
 /// Port of C `ocerz_dyldapi_leaf_entry` (src/dyldapi.c:1939).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `writes` null or writable.
 pub unsafe fn dyldapi_leaf_entry(rip: u64, writes: *mut i32) -> *const c_void {
-    todo!("port ocerz_dyldapi_leaf_entry")
+    if writes.is_null() || !memfn_text(rip) {
+        return core::ptr::null();
+    }
+    // SAFETY: entries below the count are complete.
+    unsafe {
+        let n = G_LEAF_ENTRIES.load(Relaxed) as usize;
+        let table = &*G_LEAF_ENTRY.get();
+        let Some(e) = table[..n].iter().find(|e| e.entry == rip) else {
+            return core::ptr::null();
+        };
+        *writes = e.writes;
+        e.routine.map_or(core::ptr::null(), |f| f as *const c_void)
+    }
 }
 
-/// Port of C `ocerz_dyldapi_memfn` (src/dyldapi.c:1954).
+/// Port of C `ocerz_dyldapi_memfn` (src/dyldapi.c:1954): whether `rip` is inside one of the string and memory routines.
 pub fn dyldapi_memfn(rip: u64) -> i32 {
-    todo!("port ocerz_dyldapi_memfn")
+    if cached!(bool, getenv(c"OCERZ_NO_MEMFN_PLAIN").is_some()) || !memfn_text(rip) {
+        return 0;
+    }
+    let n = G_MEMFN_N.load(SeqCst) as usize;
+    // SAFETY: entries below the count are complete.
+    let known = unsafe { (&*G_MEMFN.get())[..n].iter().any(|r| rip >= r.lo && rip < r.hi) };
+    if known {
+        return 1;
+    }
+    let (mut lo, mut hi) = (0, 0);
+    // SAFETY: the out pointers are locals.
+    if unsafe { memfn_function(rip, &raw mut lo, &raw mut hi) } == 0 {
+        return 0;
+    }
+    for k in 0..G_MEMFN_SLOTS.load(Relaxed) as usize {
+        // SAFETY: slots below the count are complete and hold readable guest addresses.
+        let target = unsafe { crate::mem::ld((&*G_MEMFN_SLOT.get())[k], 8) };
+        if target >= lo && target < hi {
+            memfn_locked(|| memfn_confirm_locked(lo, hi));
+            return 1;
+        }
+    }
+    0
 }
 
 /// Port of C `ocerz_dyldapi_canonical_selector` (src/dyldapi.c:1983).
@@ -1144,4 +1317,97 @@ fn mh_copy_uuid(mh: u64, out: u64) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ocerz_dyldapi_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port ocerz_dyldapi_dispatch")
+}
+
+/// C `LC_FUNCTION_STARTS`.
+const LC_FUNCTION_STARTS: u32 = 0x26;
+
+/// C `struct linkedit_data_command`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LinkeditDataCommand {
+    cmd: u32,
+    cmdsize: u32,
+    dataoff: u32,
+    datasize: u32,
+}
+
+/// The routines of src/asm/leaf.s by the name libSystem exports, and whether they write.
+fn leaf_names() -> [(&'static core::ffi::CStr, unsafe extern "C" fn(), i32); 10] {
+    use crate::leaf::*;
+    [
+        (c"_strlen", ocerz_leaf_strlen, 0),
+        (c"_strnlen", ocerz_leaf_strnlen, 0),
+        (c"_strcmp", ocerz_leaf_strcmp, 0),
+        (c"_strncmp", ocerz_leaf_strncmp, 0),
+        (c"_memcmp", ocerz_leaf_memcmp, 0),
+        (c"_strchr", ocerz_leaf_strchr, 0),
+        (c"_memchr", ocerz_leaf_memchr, 0),
+        (c"_memcpy", ocerz_leaf_memmove, 1),
+        (c"_memmove", ocerz_leaf_memmove, 1),
+        (c"_memset", ocerz_leaf_memset, 1),
+    ]
+}
+
+/// The names of libsystem_platform's string and memory routines.
+const MEMFN_NAMES: [&core::ffi::CStr; 21] = [
+    c"_memmove",
+    c"_memcpy",
+    c"_memset",
+    c"_bzero",
+    c"___bzero",
+    c"_memset_pattern4",
+    c"_memset_pattern8",
+    c"_memset_pattern16",
+    c"_memccpy",
+    c"_memchr",
+    c"_memcmp",
+    c"_strchr",
+    c"_strcmp",
+    c"_strncmp",
+    c"_strcpy",
+    c"_strlcpy",
+    c"_strlcat",
+    c"_strlen",
+    c"_strncpy",
+    c"_strnlen",
+    c"_strstr",
+];
+
+/// The function starts of LC_FUNCTION_STARTS data `p`, ULEB128 deltas from `at`.
+fn function_starts(p: &[u8], mut at: u64) -> Vec<u64> {
+    let mut starts = Vec::with_capacity(4096);
+    let mut bytes = p.iter().copied().peekable();
+    while bytes.peek().is_some_and(|&b| b != 0) {
+        let mut delta = 0u64;
+        let mut shift = 0;
+        for byte in bytes.by_ref() {
+            delta |= u64::from(byte & 0x7f) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 || shift > 63 {
+                break;
+            }
+        }
+        at = at.wrapping_add(delta);
+        starts.push(at);
+    }
+    starts
+}
+
+/// Runs `f` under `G_MEMFN_LOCK`.
+fn memfn_locked(f: impl FnOnce()) {
+    // SAFETY: the lock is a static initialised mutex.
+    unsafe { libc::pthread_mutex_lock(G_MEMFN_LOCK.get()) };
+    f();
+    // SAFETY: held by this thread.
+    unsafe { libc::pthread_mutex_unlock(G_MEMFN_LOCK.get()) };
+}
+
+/// Whether `rip` is in libsystem_platform's text, the tables built.
+fn memfn_text(rip: u64) -> bool {
+    if G_CACHE.load(Acquire).is_null() {
+        return false;
+    }
+    memfn_ensure();
+    rip >= G_MEMFN_TEXT_LO.load(Relaxed) && rip < G_MEMFN_TEXT_HI.load(Relaxed)
 }
