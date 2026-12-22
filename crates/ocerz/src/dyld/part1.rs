@@ -17,6 +17,8 @@ use core::sync::atomic::{
 use crate::apidb::ApiEntry;
 use crate::cache::Cache;
 use crate::cpu::Cpu;
+use crate::macho::{LC_DYSYMTAB, LC_SYMTAB, LC_UUID, MH_EXECUTE, MH_PIE, MachHeader64};
+use crate::types::{EFORMAT, ENOMEM, OK};
 use crate::util::{cbuf, cbuf_set, cstr_bytes};
 use crate::vm::Vm;
 
@@ -972,103 +974,383 @@ pub(super) unsafe fn ident_mix(h: u64, p: *const c_void, n: usize) -> u64 {
         .fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// Port of C `ocerz_dyld_image_ident` (src/dyld.c:1102).
+/// Port of C `ocerz_dyld_image_ident` (src/dyld.c:1104): the extent and identity of the image holding `addr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The out pointers writable.
 pub unsafe fn dyld_image_ident(addr: u64, lo: *mut u64, hi: *mut u64, ident: *mut u64) -> i32 {
-    todo!("port ocerz_dyld_image_ident")
+    // SAFETY: per the contract; the image list is changed by the loading thread only.
+    unsafe {
+        let d = dimg_containing(addr);
+        let id = if d.is_null() { 0 } else { dimg_tc_ident(d) };
+        if id == 0 {
+            return 0;
+        }
+        *lo = (*d).ext_lo;
+        *hi = (*d).ext_hi;
+        *ident = id;
+    }
+    1
 }
 
-/// Port of C `ocerz_dyld_image_of_ident` (src/dyld.c:1115).
+/// Port of C `ocerz_dyld_image_of_ident` (src/dyld.c:1117): the image whose identity [`dyld_image_ident`] gave as
+/// `ident`, where it is now.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The out pointers writable.
 pub unsafe fn dyld_image_of_ident(ident: u64, lo: *mut u64, hi: *mut u64) -> i32 {
-    todo!("port ocerz_dyld_image_of_ident")
+    if ident == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let n = G_DIMGS_N.load(Relaxed);
+        for i in -1..n {
+            let d: *mut DynImage = if i >= 0 {
+                &raw mut (*G_DIMGS.get())[i as usize]
+            } else if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+                G_MAIN_DIMG.get()
+            } else {
+                continue;
+            };
+            if dimg_tc_ident(d) == ident {
+                *lo = (*d).ext_lo;
+                *hi = (*d).ext_hi;
+                return 1;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `dimg_tc_ident` (src/dyld.c:1128).
+/// Port of C `dimg_tc_ident` (src/dyld.c:1131): an identity for the image's code, for the translation cache.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` a live image.
 pub(super) unsafe fn dimg_tc_ident(d: *mut DynImage) -> u64 {
-    todo!("port dimg_tc_ident")
+    // SAFETY: per the contract.
+    unsafe {
+        let img = &mut *d;
+        if img.is_virtual != 0
+            || img.slice.is_null()
+            || img.ext_slice != img.slice
+            || img.ext_slide != img.slide
+            || img.ext_hi <= img.ext_lo
+        {
+            return 0;
+        }
+        if img.tc_ident == 0 {
+            let mut h = ident_mix(0xcbf2_9ce4_8422_2325, c"ocerz-img-1".as_ptr().cast(), 11);
+            let span = img.ext_hi - img.ext_lo;
+            h = ident_mix(h, (&raw const span).cast(), size_of::<u64>());
+            let mh = img.slice;
+            let mut have_uuid = false;
+            for (cmd, lc) in load_commands(mh) {
+                if cmd == LC_UUID {
+                    h = ident_mix(h, lc.add(8).cast(), 16);
+                    have_uuid = true;
+                }
+            }
+            if !have_uuid {
+                h = ident_mix_stat(h, img.path.as_ptr());
+                h = ident_mix(h, mh.cast(), size_of::<MachHeader64>() + rd32(mh.add(20)) as usize);
+            }
+            img.tc_ident = if h != 0 { h } else { 1 };
+        }
+        img.tc_ident
+    }
 }
 
-/// Port of C `profile_ident` (src/dyld.c:1163).
+/// Port of C `profile_ident` (src/dyld.c:1166).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slice` a whole Mach-O header and commands, `path` a C string.
 pub(super) unsafe fn profile_ident(slice: *const u8, path: *const c_char) -> u64 {
-    todo!("port profile_ident")
+    // SAFETY: per the contract.
+    unsafe {
+        let h = ident_mix(0xcbf2_9ce4_8422_2325, c"ocerz-prof-1".as_ptr().cast(), 12);
+        match load_commands(slice).find(|c| c.0 == LC_UUID) {
+            Some((_, lc)) => ident_mix(h, lc.add(8).cast(), 16) | 1,
+            None => ident_mix_stat(h, path) | 1,
+        }
+    }
 }
 
-/// Port of C `launch_profile_ident` (src/dyld.c:1186).
+/// Port of C `launch_profile_ident` (src/dyld.c:1189).
+///
+/// The profile a launch keeps (tcache.rs): its program's, except in the Wine layout, where every process runs the same
+/// loader and the loader's profile would be every Windows program's at once.  There the first .exe on the command line
+/// (its summary, cli.rs) is part of it, so services.exe, cmd.exe and each game have their own.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`profile_ident`].
 pub(super) unsafe fn launch_profile_ident(slice: *const u8, path: *const c_char) -> u64 {
-    todo!("port launch_profile_ident")
+    // SAFETY: per the contract.
+    let id = unsafe { profile_ident(slice, path) };
+    if crate::mem::LOW_BASE.load(Relaxed) == 0 {
+        return id;
+    }
+    // SAFETY: the summary is written once at startup.
+    let summary = cbuf(unsafe { &*crate::globals::CMDLINE_SUMMARY.get() });
+    let exe = summary
+        .split(|&c| c == b' ')
+        .find(|w| w.len() > 4 && w[w.len() - 4..].eq_ignore_ascii_case(b".exe"));
+    match exe {
+        Some(w) => {
+            let low = w[..w.len().min(256)].to_ascii_lowercase();
+            // SAFETY: the slice's own bytes.
+            unsafe { ident_mix(id, low.as_ptr().cast(), low.len()) | 1 }
+        }
+        None => id,
+    }
 }
 
-/// Port of C `ocerz_dyld_file_ident` (src/dyld.c:1210).
+/// Port of C `ocerz_dyld_file_ident` (src/dyld.c:1211): the profile identity of the executable at `path`, or 0.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string.
 pub unsafe fn dyld_file_ident(path: *const c_char) -> u64 {
-    todo!("port ocerz_dyld_file_ident")
+    let mut abspath = [0 as c_char; libc::PATH_MAX as usize];
+    // SAFETY: per the contract; realpath(3) writes at most PATH_MAX bytes.
+    unsafe {
+        let path = if libc::realpath(path, abspath.as_mut_ptr()).is_null() {
+            path
+        } else {
+            abspath.as_ptr()
+        };
+        let mut flen = 0;
+        let buf = read_file(path, &raw mut flen);
+        let slice = if buf.is_null() {
+            core::ptr::null()
+        } else {
+            select_slice(buf, flen)
+        };
+        let id = if !slice.is_null() && rd32(slice.add(12)) == MH_EXECUTE {
+            profile_ident(slice, path)
+        } else {
+            0
+        };
+        free_file(buf.cast());
+        id
+    }
 }
 
-/// Port of C `ocerz_dyld_main_path` (src/dyld.c:1223).
+/// Port of C `ocerz_dyld_main_path` (src/dyld.c:1224).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Set before guest threads run.
 pub unsafe fn dyld_main_path() -> *const c_char {
-    todo!("port ocerz_dyld_main_path")
+    // SAFETY: the buffer is written while the program is loaded.
+    let path = unsafe { &*G_MAIN_HOSTPATH.get() };
+    if path[0] != 0 { path.as_ptr() } else { core::ptr::null() }
 }
 
-/// Port of C `ocerz_dyld_set_main_path` (src/dyld.c:1228).
+/// Port of C `ocerz_dyld_set_main_path` (src/dyld.c:1229).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string; before guest threads run.
 pub unsafe fn dyld_set_main_path(path: *const c_char) {
-    todo!("port ocerz_dyld_set_main_path")
+    // SAFETY: per the contract.
+    unsafe { cbuf_set(&mut *G_MAIN_HOSTPATH.get(), core::ffi::CStr::from_ptr(path).to_bytes()) };
 }
 
-/// Port of C `map_segments` (src/dyld.c:1233).
+/// Port of C `map_segments` (src/dyld.c:1232): maps an image read-write, copies its segments and records its entry
+/// points and linkedit ranges.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a parsed image whose slice outlives it; on the loading thread.
 pub(super) unsafe fn map_segments(img: *mut DynImage, is_main: i32) -> i32 {
-    todo!("port map_segments")
+    use crate::mem::{LOW_LIMIT, map_fixed, ocerz_map_anywhere};
+    let rw = libc::PROT_READ | libc::PROT_WRITE;
+    // SAFETY: per the contract.
+    unsafe {
+        let img = &mut *img;
+        let mh = img.slice;
+        img.is_pie = i32::from(rd32(mh.add(24)) & MH_PIE != 0);
+        let text =
+            load_commands(mh).find(|&(cmd, lc)| cmd == LC_SEGMENT_64 && rd64(lc.add(40)) == 0 && rd64(lc.add(48)) != 0);
+        let Some((_, text)) = text else { return EFORMAT };
+        let text_vmaddr = rd64(text.add(24));
+
+        let (mut vmlo, mut vmhi, mut pagezero) = (u64::MAX, 0, 0);
+        for (cmd, lc) in load_commands(mh) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            let (vmaddr, vmsize, initprot) = (rd64(lc.add(24)), rd64(lc.add(32)), rd32(lc.add(56)));
+            if vmaddr == 0 && initprot == 0 {
+                pagezero = vmsize;
+            } else {
+                vmlo = vmlo.min(vmaddr);
+                vmhi = vmhi.max(vmaddr + vmsize);
+            }
+        }
+        if vmhi <= vmlo {
+            return EFORMAT;
+        }
+
+        // A non-PIE executable below the low limit would need the low shadow, and native mode shares the address space
+        // with a host whose heap and shared-cache pointers it hands the guest directly: an ordinary one, Objective-C
+        // classes and all, crashed there.  So it is slid into the arena like a PIE, and scan_rebase fixes the absolute
+        // pointers such an image carries no rebase information for.  Wine's loader keeps the low shadow: it gives
+        // itself a page zero smaller than the default 4 GB to reserve the low addresses Windows programs expect, and
+        // that layout is what the shadow exists for.  OCERZ_NOPIE_LOW=1 keeps any other where it asked to be too.
+        // FEXCore has no low shadow at all - guest addresses are host addresses, and the host keeps everything below
+        // 4 GB plus its own slide - so -fex slides such an image the same way.
+        let native = crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32;
+        let engine = (*crate::vm::ENGINE_RUN.get()).is_some();
+        if is_main != 0
+            && img.is_pie == 0
+            && (native || engine)
+            && vmlo < LOW_LIMIT
+            && pagezero >= (1 << 32)
+            && crate::mem::WINE_PROCESS.load(Relaxed) == 0
+            && getenv(c"OCERZ_NOPIE_LOW").is_none()
+        {
+            img.scan_lo = vmlo;
+            img.scan_hi = vmhi;
+        }
+        if is_main != 0 && img.is_pie == 0 && img.scan_hi == 0 {
+            img.load_base = text_vmaddr;
+            img.slide = 0;
+            let rc = map_fixed_executable(img);
+            if rc != OK {
+                return rc;
+            }
+            crate::mem::mem_pin_host_low();
+        } else if is_main != 0 {
+            img.load_base = crate::mem::ARENA_LO.load(Relaxed) + crate::mem::GUEST_SLIDE.load(Relaxed);
+            img.slide = img.load_base.wrapping_sub(text_vmaddr);
+            if map_fixed(vmlo.wrapping_add(img.slide), vmhi - vmlo, rw) != OK {
+                return ENOMEM;
+            }
+        } else {
+            let region = ocerz_map_anywhere(vmhi - vmlo, rw);
+            if region == 0 {
+                return ENOMEM;
+            }
+            img.map_base = region;
+            img.map_size = vmhi - vmlo;
+            img.slide = region.wrapping_sub(vmlo);
+            img.load_base = text_vmaddr.wrapping_add(img.slide);
+        }
+        if is_main != 0 {
+            MAIN_MH.store(img.load_base, Relaxed);
+        }
+        dimg_record_extent(img);
+
+        for (cmd, lc) in load_commands(mh) {
+            let csize = rd32(lc.add(4));
+            match cmd {
+                LC_SEGMENT_64 => {
+                    let vmaddr = rd64(lc.add(24));
+                    let (fileoff, filesize) = (rd64(lc.add(40)), rd64(lc.add(48)));
+                    if (img.seg_count as u64) < DYN_SEG_MAX {
+                        img.seg_vmaddr[img.seg_count as usize] = vmaddr;
+                        img.seg_count += 1;
+                    }
+                    if !(vmaddr == 0 && rd32(lc.add(56)) == 0) && filesize != 0 {
+                        core::ptr::copy_nonoverlapping(
+                            img.slice.add(fileoff as usize),
+                            crate::mem::g2h(vmaddr.wrapping_add(img.slide)).cast(),
+                            filesize as usize,
+                        );
+                    }
+                }
+                0x8000_0028 => img.main_entry = text_vmaddr.wrapping_add(rd64(lc.add(8))).wrapping_add(img.slide),
+                LC_UNIXTHREAD if csize >= 152 && rd32(lc.add(8)) == 4 => {
+                    img.thread_entry = rd64(lc.add(144)).wrapping_add(img.slide);
+                }
+                0x8000_0034 => {
+                    img.cf_off = rd32(lc.add(8));
+                    img.cf_size = rd32(lc.add(12));
+                }
+                0x22 | 0x8000_0022 => {
+                    img.has_dyld_info = 1;
+                    img.rebase_off = rd32(lc.add(8));
+                    img.rebase_size = rd32(lc.add(12));
+                    img.bind_off = rd32(lc.add(0x10));
+                    img.bind_size = rd32(lc.add(0x14));
+                    img.weak_bind_off = rd32(lc.add(0x18));
+                    img.weak_bind_size = rd32(lc.add(0x1c));
+                    img.lazy_bind_off = rd32(lc.add(0x20));
+                    img.lazy_bind_size = rd32(lc.add(0x24));
+                }
+                0x0c | 0x8000_001f | 0x8000_0018 => {
+                    img.links_dylib = 1;
+                    let noff = rd32(lc.add(8));
+                    if noff < csize {
+                        let dp = core::ffi::CStr::from_ptr(lc.add(noff as usize).cast()).to_bytes();
+                        let links = [
+                            &b"/CoreFoundation.framework/"[..],
+                            b"/Foundation.framework/",
+                            b"/AppKit.framework/",
+                        ];
+                        if links.iter().any(|f| dp.windows(f.len()).any(|w| w == *f)) {
+                            img.links_cf = 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    OK
 }
 
-/// Port of C `self_uleb` (src/dyld.c:1391).
+/// Port of C `self_uleb` (src/dyld.c:1389).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `*pp..end` readable.
 pub(super) unsafe fn self_uleb(pp: *mut *const u8, end: *const u8) -> u64 {
-    todo!("port self_uleb")
+    let mut r = 0u64;
+    let mut sh = 0u32;
+    // SAFETY: per the contract.
+    unsafe {
+        while *pp < end {
+            let b = **pp;
+            *pp = (*pp).add(1);
+            r |= u64::from(b & 0x7f).checked_shl(sh).unwrap_or(0);
+            if b & 0x80 == 0 {
+                break;
+            }
+            sh += 7;
+        }
+    }
+    r
 }
 
-/// Port of C `image_export_trie` (src/dyld.c:1405).
+/// Port of C `image_export_trie` (src/dyld.c:1403): the file offset of the export trie, 0 without one.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slice` a whole Mach-O; `size_out` writable.
 pub(super) unsafe fn image_export_trie(slice: *const u8, size_out: *mut u32) -> u64 {
-    todo!("port image_export_trie")
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands(slice) {
+            if cmd == 0x8000_0033 {
+                *size_out = rd32(lc.add(12));
+                return rd32(lc.add(8)).into();
+            }
+            if cmd == 0x22 || cmd == 0x8000_0022 {
+                *size_out = rd32(lc.add(0x2c));
+                return rd32(lc.add(0x28)).into();
+            }
+        }
+        *size_out = 0;
+    }
+    0
 }
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/dyld.c:1447:5)` (dyld.c:1447).
@@ -1121,31 +1403,150 @@ impl Default for SymIndex {
     }
 }
 
-/// Port of C `symidx_hash` (src/dyld.c:1450).
+/// Port of C `symidx_hash` (src/dyld.c:1449).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `s` a C string.
 pub(super) unsafe fn symidx_hash(s: *const c_char) -> u32 {
-    todo!("port symidx_hash")
+    // SAFETY: per the contract.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(s) }.to_bytes();
+    bytes
+        .iter()
+        .fold(2_166_136_261u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
 }
 
-/// Port of C `symidx_build` (src/dyld.c:1458).
+/// Port of C `symidx_build` (src/dyld.c:1457).
+///
+/// Exports of an image that has no export trie.  A dylib built by an old enough toolchain, or linked without one,
+/// carries its exports only in the classic symbol table that LC_SYMTAB points at, and says nothing in LC_DYLD_INFO or
+/// LC_DYLD_EXPORTS_TRIE.  Resolving through the trie alone therefore finds nothing in it at all, and every import
+/// naming it goes unresolved - twenty-one of the sixty dylibs Photoshop ships are of that kind, which is how its
+/// OpenCV could not find a single Intel IPP entry point.
+///
+/// The table is read once per image and turned into an open-addressed index of the external symbols it defines, which
+/// is what an export trie holds.  LC_DYSYMTAB names the run of them, so the scan touches those and not the image's
+/// local symbols.  Only an image with no trie is indexed: where there is one it is the whole truth about what the
+/// image exports, and a miss in it is a real miss rather than a reason to go looking somewhere slower.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slice` a whole Mach-O file that outlives the index.
 pub(super) unsafe fn symidx_build(slice: *const u8, text_vmaddr: u64) -> *mut SymIndex {
-    todo!("port symidx_build")
+    let none = core::ptr::null_mut();
+    let (mut symoff, mut nsyms, mut stroff, mut strsize) = (0, 0u32, 0, 0);
+    let (mut iextdef, mut nextdef, mut have_dysym) = (0u32, 0u32, false);
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands(slice) {
+            if cmd == LC_SYMTAB {
+                symoff = rd32(lc.add(8));
+                nsyms = rd32(lc.add(12));
+                stroff = rd32(lc.add(16));
+                strsize = rd32(lc.add(20));
+            } else if cmd == LC_DYSYMTAB {
+                iextdef = rd32(lc.add(8 + 3 * 4));
+                nextdef = rd32(lc.add(8 + 4 * 4));
+                have_dysym = true;
+            }
+        }
+        if symoff == 0 || nsyms == 0 || stroff == 0 || strsize == 0 {
+            return none;
+        }
+        let (mut first, mut count) = (0, nsyms);
+        if have_dysym && nextdef != 0 && u64::from(iextdef) + u64::from(nextdef) <= u64::from(nsyms) {
+            first = iextdef;
+            count = nextdef;
+        }
+        let ix = libc::calloc(1, size_of::<SymIndex>()).cast::<SymIndex>();
+        if ix.is_null() {
+            return none;
+        }
+        let mut cap = 64u32;
+        while cap < count.wrapping_mul(2) {
+            cap <<= 1;
+        }
+        (*ix).ent = libc::calloc(cap as usize, size_of::<SymIndexEnt>()).cast();
+        if (*ix).ent.is_null() {
+            libc::free(ix.cast());
+            return none;
+        }
+        (*ix).cap = cap;
+        (*ix).strtab = slice.add(stroff as usize).cast();
+        for k in 0..count {
+            let nl = slice.add(symoff as usize + (first + k) as usize * 16);
+            let strx = rd32(nl);
+            let kind = *nl.add(4);
+            if strx == 0 || strx >= strsize || kind & N_EXT == 0 || kind & N_TYPE != N_SECT {
+                continue;
+            }
+            let value = rd64(nl.add(8));
+            if value == 0 {
+                continue;
+            }
+            let mut h = symidx_hash((*ix).strtab.add(strx as usize)) & (cap - 1);
+            while (*(*ix).ent.add(h as usize)).stroff != 0 {
+                h = (h + 1) & (cap - 1);
+            }
+            *(*ix).ent.add(h as usize) = SymIndexEnt {
+                stroff: strx,
+                value: value.wrapping_sub(text_vmaddr),
+            };
+            (*ix).n += 1;
+        }
+        ix
+    }
 }
 
-/// Port of C `symtab_export_resolve` (src/dyld.c:1518).
+/// Port of C `symtab_export_resolve` (src/dyld.c:1511).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image, `sym` a C string, `found` null or writable.
 pub(super) unsafe fn symtab_export_resolve(img: *mut DynImage, sym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port symtab_export_resolve")
+    // SAFETY: per the contract; the index is built by the loading thread.
+    unsafe {
+        let img = &mut *img;
+        if img.symidx.is_null() {
+            let mut tsize = 0;
+            if image_export_trie(img.slice, &raw mut tsize) != 0 && tsize != 0 {
+                return 0;
+            }
+            let text = if img.seg_count > 0 { img.seg_vmaddr[0] } else { 0 };
+            img.symidx = symidx_build(img.slice, text);
+            if img.symidx.is_null() {
+                return 0;
+            }
+            let name = if img.install_name[0] != 0 {
+                &img.install_name[..]
+            } else {
+                &img.path[..]
+            };
+            ocerz_log!(
+                "dynamic: {} has no export trie; indexed {} exports from its symbol table\n",
+                String::from_utf8_lossy(cbuf(name)),
+                (*img.symidx).n
+            );
+        }
+        let ix = &*img.symidx;
+        if ix.cap == 0 {
+            return 0;
+        }
+        let mut h = symidx_hash(sym) & (ix.cap - 1);
+        loop {
+            let e = *ix.ent.add(h as usize);
+            if e.stroff == 0 {
+                return 0;
+            }
+            if libc::strcmp(ix.strtab.add(e.stroff as usize), sym) == 0 {
+                if !found.is_null() {
+                    *found = 1;
+                }
+                return img.load_base.wrapping_add(e.value);
+            }
+            h = (h + 1) & (ix.cap - 1);
+        }
+    }
 }
 
 /// Port of C `ocerz_dyld_trie_resolve` (src/dyld.c:1546).
@@ -2590,3 +2991,98 @@ pub(super) fn dimg_name(d: &DynImage) -> &[u8] {
     let i = cbuf(&d.install_name);
     if i.is_empty() { cbuf(&d.path) } else { i }
 }
+
+/// The load commands of the 64-bit Mach-O at `mh`, as (command, pointer).
+///
+/// # Safety
+///
+/// `mh` a whole header and load commands.
+pub(super) unsafe fn load_commands(mh: *const u8) -> impl Iterator<Item = (u32, *const u8)> {
+    // SAFETY: per the contract.
+    let n = unsafe { rd32(mh.add(16)) };
+    let mut lc = mh.wrapping_add(size_of::<MachHeader64>());
+    (0..n).map(move |_| {
+        let at = lc;
+        // SAFETY: per the contract.
+        unsafe {
+            lc = lc.add(rd32(at.add(4)) as usize);
+            (rd32(at), at)
+        }
+    })
+}
+
+/// Adds the modification identity of the file at `path` to `h`.
+///
+/// # Safety
+///
+/// `path` a C string.
+unsafe fn ident_mix_stat(mut h: u64, path: *const c_char) -> u64 {
+    // SAFETY: per the contract.
+    unsafe {
+        h = ident_mix(h, path.cast(), libc::strlen(path));
+        let mut st: libc::stat = core::mem::zeroed();
+        if libc::stat(path, &raw mut st) == 0 {
+            let v = [st.st_size as u64, st.st_mtime as u64, st.st_mtime_nsec as u64];
+            h = ident_mix(h, v.as_ptr().cast(), size_of_val(&v));
+        }
+    }
+    h
+}
+
+/// Maps the segments of a non-PIE executable where it asks to be.
+///
+/// # Safety
+///
+/// As [`map_segments`].
+unsafe fn map_fixed_executable(img: &DynImage) -> i32 {
+    use crate::mem::{ARENA_HI, ARENA_LO, LOW_LIMIT, map_fixed};
+    let native = crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32;
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands(img.slice) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            let vmaddr = rd64(lc.add(24));
+            let vmsize = rd64(lc.add(32));
+            let initprot = rd32(lc.add(56));
+            if (vmaddr == 0 && initprot == 0) || vmsize == 0 {
+                continue;
+            }
+            let mut unmapped = false;
+            if vmaddr < LOW_LIMIT {
+                if vmaddr + vmsize > LOW_LIMIT || crate::mem::ocerz_mem_init_low_shadow() != OK {
+                    return ENOMEM;
+                }
+                if native && rd64(lc.add(48)) == 0 && crate::mem::host_low_readable(vmaddr, vmaddr + vmsize) != 0 {
+                    let name = core::slice::from_raw_parts(lc.add(8), 16);
+                    let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(16)];
+                    ocerz_log!(
+                        "dynamic: zero-fill segment {} [{}, {}) overlaps host memory and stays unmapped\n",
+                        String::from_utf8_lossy(name),
+                        Hx(vmaddr),
+                        Hx(vmaddr + vmsize)
+                    );
+                    unmapped = true;
+                }
+            } else if !(vmaddr >= ARENA_LO.load(Relaxed) && vmaddr + vmsize <= ARENA_HI.load(Relaxed))
+                && crate::mem::mem_register_range(vmaddr, vmaddr + vmsize) != OK
+            {
+                return ENOMEM;
+            }
+            if !unmapped && map_fixed(vmaddr, vmsize, libc::PROT_READ | libc::PROT_WRITE) != OK {
+                return ENOMEM;
+            }
+        }
+    }
+    OK
+}
+
+/// C `N_EXT` (mach-o/nlist.h).
+const N_EXT: u8 = 0x01;
+
+/// C `N_TYPE` (mach-o/nlist.h).
+const N_TYPE: u8 = 0x0e;
+
+/// C `N_SECT` (mach-o/nlist.h).
+const N_SECT: u8 = 0x0e;
