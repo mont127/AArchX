@@ -24,3 +24,9 @@ static SYSLINK_CHECK: ocerz::syslink::Initializer = ocerz::syslink::sl_check;
 #[used]
 #[unsafe(link_section = "__DATA,__objc_fork_ok")]
 static OBJC_FORK_OK: i32 = 1;
+
+/// libobjc looks for the section above only in an image that carries Objective-C metadata, which a Rust binary does
+/// not of itself (version 0, class properties).
+#[used]
+#[unsafe(link_section = "__DATA,__objc_imageinfo")]
+static OBJC_IMAGE_INFO: [u32; 2] = [0, 0x40];
