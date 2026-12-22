@@ -8,252 +8,231 @@
 //! out-words in guest memory.  Only the CFTypeRefs cross: a key or an allocator in, a property or a path out.  The
 //! notification calls, whose callbacks would need the guest's, are not here.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
 use crate::cpu::Cpu;
-use crate::vm::Vm;
+use crate::m32::{M32SpecialEntry, m32_arg, m32_h, m32_ok};
+use crate::m32_handle::{m32_handle, m32_host};
+use crate::{m32_handlers, m32_table};
+use core::ffi::{CStr, c_void};
+use std::sync::LazyLock;
 
-// TODO(port): C function-like macro `RET` at src/m32_iokit.c:20
+type P = *mut c_void;
+type EntryPlaneOut = unsafe extern "C" fn(u32, P, P) -> i32;
+type EntryOut = unsafe extern "C" fn(u32, P) -> i32;
+type EntryPlaneOptsOut = unsafe extern "C" fn(u32, P, u32, P) -> i32;
+type EntryName = unsafe extern "C" fn(u32, P) -> i32;
+type PortPath = unsafe extern "C" fn(u32, P) -> u32;
+type EntryPlaneCf = unsafe extern "C" fn(u32, P) -> P;
+type SearchCf = unsafe extern "C" fn(u32, P, P, P, u32) -> P;
 
-// TODO(port): C function-like macro `A` at src/m32_iokit.c:21
+const PARENT: usize = 0;
+const CHILD: usize = 1;
+const PARENT_ITER: usize = 2;
+const CHILD_ITER: usize = 3;
+const NAME_IN_PLANE: usize = 4;
+const LOCATION: usize = 5;
+const PATH: usize = 6;
+const CREATE_ITER: usize = 7;
+const REGISTRY_ITER: usize = 8;
+const NAME: usize = 9;
+const CLASS: usize = 10;
+const IN_PLANE: usize = 11;
+const CONFORMS: usize = 12;
+const FROM_PATH: usize = 13;
+const COPY_PATH: usize = 14;
+const SEARCH: usize = 15;
 
-// TODO(port): C function-like macro `G` at src/m32_iokit.c:22
+const NAMES: [&CStr; 16] = [
+    c"IORegistryEntryGetParentEntry",
+    c"IORegistryEntryGetChildEntry",
+    c"IORegistryEntryGetParentIterator",
+    c"IORegistryEntryGetChildIterator",
+    c"IORegistryEntryGetNameInPlane",
+    c"IORegistryEntryGetLocationInPlane",
+    c"IORegistryEntryGetPath",
+    c"IORegistryEntryCreateIterator",
+    c"IORegistryCreateIterator",
+    c"IORegistryEntryGetName",
+    c"IOObjectGetClass",
+    c"IORegistryEntryInPlane",
+    c"IOObjectConformsTo",
+    c"IORegistryEntryFromPath",
+    c"IORegistryEntryCopyPath",
+    c"IORegistryEntrySearchCFProperty",
+];
 
-/// C `PARENT` (src/m32_iokit.c).
-const PARENT: i64 = 0;
+static FNS: LazyLock<[usize; 16]> = LazyLock::new(|| {
+    // SAFETY: a fixed path and C strings.
+    unsafe {
+        let io = libc::dlopen(
+            c"/System/Library/Frameworks/IOKit.framework/IOKit".as_ptr(),
+            libc::RTLD_LAZY | libc::RTLD_LOCAL,
+        );
+        NAMES.map(|n| {
+            if io.is_null() {
+                0
+            } else {
+                libc::dlsym(io, n.as_ptr()) as usize
+            }
+        })
+    }
+});
 
-/// C `CHILD` (src/m32_iokit.c).
-const CHILD: i64 = 1;
-
-/// C `PARENT_ITER` (src/m32_iokit.c).
-const PARENT_ITER: i64 = 2;
-
-/// C `CHILD_ITER` (src/m32_iokit.c).
-const CHILD_ITER: i64 = 3;
-
-/// C `NAME_IN_PLANE` (src/m32_iokit.c).
-const NAME_IN_PLANE: i64 = 4;
-
-/// C `LOCATION` (src/m32_iokit.c).
-const LOCATION: i64 = 5;
-
-/// C `PATH` (src/m32_iokit.c).
-const PATH: i64 = 6;
-
-/// C `CREATE_ITER` (src/m32_iokit.c).
-const CREATE_ITER: i64 = 7;
-
-/// C `REGISTRY_ITER` (src/m32_iokit.c).
-const REGISTRY_ITER: i64 = 8;
-
-/// C `NAME` (src/m32_iokit.c).
-const NAME: i64 = 9;
-
-/// C `CLASS` (src/m32_iokit.c).
-const CLASS: i64 = 10;
-
-/// C `IN_PLANE` (src/m32_iokit.c).
-const IN_PLANE: i64 = 11;
-
-/// C `CONFORMS` (src/m32_iokit.c).
-const CONFORMS: i64 = 12;
-
-/// C `FROM_PATH` (src/m32_iokit.c).
-const FROM_PATH: i64 = 13;
-
-/// C `COPY_PATH` (src/m32_iokit.c).
-const COPY_PATH: i64 = 14;
-
-/// C `SEARCH` (src/m32_iokit.c).
-const SEARCH: i64 = 15;
-
-/// C `NFN` (src/m32_iokit.c).
-const NFN: i64 = 16;
-
-// TODO(port): initializer at src/m32_iokit.c:34
-/// C `static const char *const[16] g_names` (src/m32_iokit.c:34).
-static G_NAMES: crate::util::RacyCell<[*const c_char; 16]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 16]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static void *[16] g_fn` (src/m32_iokit.c:41).
-static G_FN: crate::util::RacyCell<[*mut c_void; 16]> =
-    // SAFETY: all-zero bytes are a valid `[*mut c_void; 16]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static pthread_once_t g_once` (src/m32_iokit.c:42).
-static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> = crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
-
-/// Port of C `load` (src/m32_iokit.c:44).
-fn load() {
-    todo!("port load")
+/// # Safety
+///
+/// `F` the function's pointer type.
+unsafe fn func<F: Copy>(which: usize) -> Option<F> {
+    const { assert!(size_of::<F>() == size_of::<usize>()) };
+    let f = FNS[which];
+    // SAFETY: per the contract.
+    (f != 0).then(|| unsafe { core::mem::transmute_copy(&f) })
 }
 
-/// Port of C `fn` (src/m32_iokit.c:51).
+const KERN_FAILURE: u32 = 5;
+
+/// A guest name or out-word, as a pointer the host writes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn fn_(which: i32) -> *mut c_void {
-    todo!("port fn")
+/// `cpu` at the call.
+unsafe fn g(cpu: *const Cpu, n: i32) -> P {
+    // SAFETY: per the contract.
+    let a = unsafe { m32_arg(cpu, n) };
+    if a != 0 { m32_h(a) } else { core::ptr::null_mut() }
 }
 
-/// C `KERN_FAILURE_` (src/m32_iokit.c:57).
-const KERN_FAILURE_: u64 = 5u64;
-
-// TODO(port): C function-like macro `CALL` at src/m32_iokit.c:58
-
-/// Port of C `sp_parent` (src/m32_iokit.c:61).
+/// (entry, plane, out): the parent or child entry, an iterator over them, a name, a location or a path.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_parent(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_parent")
+/// `cpu` at the call.
+unsafe fn entry_plane_out(cpu: *mut Cpu, which: usize) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let r = match func::<EntryPlaneOut>(which) {
+            Some(f) => f(m32_arg(cpu, 0), g(cpu, 1), g(cpu, 2)) as u32,
+            None => KERN_FAILURE,
+        };
+        m32_ok(cpu, r)
+    }
 }
 
-/// Port of C `sp_child` (src/m32_iokit.c:62).
+/// (entry or main port, plane, options, iterator out)
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_child(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_child")
+/// `cpu` at the call.
+unsafe fn create_iterator(cpu: *mut Cpu, which: usize) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let r = match func::<EntryPlaneOptsOut>(which) {
+            Some(f) => f(m32_arg(cpu, 0), g(cpu, 1), m32_arg(cpu, 2), g(cpu, 3)) as u32,
+            None => KERN_FAILURE,
+        };
+        m32_ok(cpu, r)
+    }
 }
 
-/// Port of C `sp_parent_iter` (src/m32_iokit.c:63).
+/// (object, name out)
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_parent_iter(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_parent_iter")
+/// `cpu` at the call.
+unsafe fn object_name(cpu: *mut Cpu, which: usize) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let r = match func::<EntryOut>(which) {
+            Some(f) => f(m32_arg(cpu, 0), g(cpu, 1)) as u32,
+            None => KERN_FAILURE,
+        };
+        m32_ok(cpu, r)
+    }
 }
 
-/// Port of C `sp_child_iter` (src/m32_iokit.c:64).
+/// boolean_t (object, name): false when IOKit is not there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_child_iter(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_child_iter")
+/// `cpu` at the call.
+unsafe fn test_name(cpu: *mut Cpu, which: usize) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let r = func::<EntryName>(which).map_or(0, |f| f(m32_arg(cpu, 0), g(cpu, 1)) as u32);
+        m32_ok(cpu, r)
+    }
 }
 
-/// Port of C `sp_name_in_plane` (src/m32_iokit.c:65).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_name_in_plane(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_name_in_plane")
+fn handle_of(p: P) -> u32 {
+    // SAFETY: an object of the host's, or null.
+    unsafe { m32_handle(p) }
 }
 
-/// Port of C `sp_location` (src/m32_iokit.c:66).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_location(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_location")
+m32_handlers! {
+    fn sp_parent(_vm, cpu) {
+        entry_plane_out(cpu, PARENT)
+    }
+    fn sp_child(_vm, cpu) {
+        entry_plane_out(cpu, CHILD)
+    }
+    fn sp_parent_iter(_vm, cpu) {
+        entry_plane_out(cpu, PARENT_ITER)
+    }
+    fn sp_child_iter(_vm, cpu) {
+        entry_plane_out(cpu, CHILD_ITER)
+    }
+    fn sp_name_in_plane(_vm, cpu) {
+        entry_plane_out(cpu, NAME_IN_PLANE)
+    }
+    fn sp_location(_vm, cpu) {
+        entry_plane_out(cpu, LOCATION)
+    }
+    fn sp_path(_vm, cpu) {
+        entry_plane_out(cpu, PATH)
+    }
+    fn sp_create_iter(_vm, cpu) {
+        create_iterator(cpu, CREATE_ITER)
+    }
+    fn sp_registry_iter(_vm, cpu) {
+        create_iterator(cpu, REGISTRY_ITER)
+    }
+    fn sp_name(_vm, cpu) {
+        object_name(cpu, NAME)
+    }
+    fn sp_class(_vm, cpu) {
+        object_name(cpu, CLASS)
+    }
+    fn sp_in_plane(_vm, cpu) {
+        test_name(cpu, IN_PLANE)
+    }
+    fn sp_conforms(_vm, cpu) {
+        test_name(cpu, CONFORMS)
+    }
+    // io_registry_entry_t (main port, path): MACH_PORT_NULL when there is no such entry
+    fn sp_from_path(_vm, cpu) {
+        let r = func::<PortPath>(FROM_PATH).map_or(0, |f| f(m32_arg(cpu, 0), g(cpu, 1)));
+        m32_ok(cpu, r)
+    }
+    fn sp_copy_path(_vm, cpu) {
+        let r = func::<EntryPlaneCf>(COPY_PATH).map_or(0, |f| handle_of(f(m32_arg(cpu, 0), g(cpu, 1))));
+        m32_ok(cpu, r)
+    }
+    // (entry, plane, key, allocator, options): a property of the entry or of one above or below it in the plane
+    fn sp_search(_vm, cpu) {
+        let r = func::<SearchCf>(SEARCH).map_or(0, |f| {
+            let (key, alloc) = (m32_host(m32_arg(cpu, 2)), m32_host(m32_arg(cpu, 3)));
+            handle_of(f(m32_arg(cpu, 0), g(cpu, 1), key, alloc, m32_arg(cpu, 4)))
+        });
+        m32_ok(cpu, r)
+    }
 }
 
-/// Port of C `sp_path` (src/m32_iokit.c:67).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_path(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_path")
-}
-
-/// Port of C `sp_create_iter` (src/m32_iokit.c:69).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_create_iter(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_create_iter")
-}
-
-/// Port of C `sp_registry_iter` (src/m32_iokit.c:70).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_registry_iter(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_registry_iter")
-}
-
-/// Port of C `sp_name` (src/m32_iokit.c:72).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_name(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_name")
-}
-
-/// Port of C `sp_class` (src/m32_iokit.c:73).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_class(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_class")
-}
-
-/// Port of C `sp_in_plane` (src/m32_iokit.c:76).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_in_plane(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_in_plane")
-}
-
-/// Port of C `sp_conforms` (src/m32_iokit.c:81).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_conforms(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_conforms")
-}
-
-/// Port of C `sp_from_path` (src/m32_iokit.c:88).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_from_path(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_from_path")
-}
-
-/// Port of C `sp_copy_path` (src/m32_iokit.c:94).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_copy_path(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_copy_path")
-}
-
-/// Port of C `sp_search` (src/m32_iokit.c:101).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_search(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_search")
-}
-
-/// C `const M32SpecialEntry[17] m32_iokit_specials`.
-pub static M32_IOKIT_SPECIALS: &[crate::m32::M32SpecialEntry] = &[]; // TODO(port): table
+/// C `const M32SpecialEntry[] m32_iokit_specials`.
+pub static M32_IOKIT_SPECIALS: &[M32SpecialEntry] = m32_table! {
+    c"_IORegistryEntryGetParentEntry" => sp_parent, c"_IORegistryEntryGetChildEntry" => sp_child,
+    c"_IORegistryEntryGetParentIterator" => sp_parent_iter, c"_IORegistryEntryGetChildIterator" => sp_child_iter,
+    c"_IORegistryEntryGetNameInPlane" => sp_name_in_plane, c"_IORegistryEntryGetLocationInPlane" => sp_location,
+    c"_IORegistryEntryGetPath" => sp_path, c"_IORegistryEntryCreateIterator" => sp_create_iter,
+    c"_IORegistryCreateIterator" => sp_registry_iter, c"_IORegistryEntryGetName" => sp_name,
+    c"_IOObjectGetClass" => sp_class, c"_IORegistryEntryInPlane" => sp_in_plane,
+    c"_IOObjectConformsTo" => sp_conforms, c"_IORegistryEntryFromPath" => sp_from_path,
+    c"_IORegistryEntryCopyPath" => sp_copy_path, c"_IORegistryEntrySearchCFProperty" => sp_search,
+};
