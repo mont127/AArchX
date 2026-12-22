@@ -5373,25 +5373,139 @@ pub(super) unsafe fn emit_vex_ld128(
     1
 }
 
-/// Port of C `emit_vex_lane128` (src/jit.c:14604).
+/// Port of C `emit_vex_lane128` (src/jit.c:14604): vinsertf128/i128, vextractf128/i128 and vperm2f128/i128.  Every
+/// lane a result takes is in scratch before any destination is written, memory included (OCERZ_NO_VEX_LANE128=1
+/// interprets them).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated, `exit_sites` and `n_exits` the block's
+/// exit list; under the JIT lock.
 pub(super) unsafe fn emit_vex_lane128(
     b: *mut A64Buf,
     insn: *const X86Insn,
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_vex_lane128")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        if x.nops != 3 || u32::from(x.ops[2].kind) != OPK_IMM || env_set!(c"OCERZ_NO_VEX_LANE128") {
+            return 0;
+        }
+        let imm = x.ops[2].imm as u32;
+        let op = u32::from(x.op);
+        let (dk, sk) = (u32::from(d.kind), u32::from(s.kind));
+        let (dr, sr) = (u32::from(d.reg), u32::from(s.reg));
+        let pinned = |r: u32| xmm_is_pinned(r) != 0;
+        if op == OP_VEXTRACTF128 || op == OP_VEXTRACTI128 {
+            if sk != OPK_XMM || !pinned(sr) {
+                return 0;
+            }
+            if dk == OPK_XMM {
+                if !pinned(dr) {
+                    return 0;
+                }
+                if imm & 1 != 0 {
+                    emit_ymmh_ld(b, xmm_vreg(dr), sr);
+                } else if dr != sr {
+                    a64_v_mov(b, xmm_vreg(dr), xmm_vreg(sr));
+                }
+                emit_ymmh_clear(b, dr);
+                return 1;
+            }
+            if dk != OPK_MEM {
+                return 0;
+            }
+            let half = |b: *mut A64Buf| if imm & 1 != 0 { ymmh_src(b, sr, VX1) } else { xmm_vreg(sr) };
+            let v = half(b);
+            if emit_plain_mem_fast(b, insn, d, 16, v, 1, 1) != 0 {
+                return 1;
+            }
+            let mut skip = core::ptr::null_mut();
+            if emit_sse_mem_addr(b, insn, d, 16, exit_sites, n_exits, &raw mut skip) == 0 {
+                return 0;
+            }
+            let v = half(b);
+            emit_sse_mem_st(b, 16, v);
+            patch_guard_skip(skip, a64_label(b));
+            return 1;
+        }
+        let v1 = u32::from(x.vvvv);
+        if dk != OPK_XMM || !pinned(dr) || !pinned(v1) {
+            return 0;
+        }
+        if op == OP_VINSERTF128 || op == OP_VINSERTI128 {
+            if !emit_vex_src128_to(b, insn, s, VX1, exit_sites, n_exits) {
+                return 0;
+            }
+            if imm & 1 != 0 {
+                if v1 != dr {
+                    a64_v_mov(b, xmm_vreg(dr), xmm_vreg(v1));
+                }
+                emit_ymmh_st(b, VX1, dr);
+            } else {
+                if v1 != dr {
+                    let h = ymmh_src(b, v1, VX2);
+                    emit_ymmh_st(b, h, dr);
+                }
+                a64_v_mov(b, xmm_vreg(dr), VX1);
+            }
+            return 1;
+        }
+        if op != OP_VPERM2F128 && op != OP_VPERM2I128 {
+            return 0;
+        }
+        if (sk == OPK_XMM && !pinned(sr)) || (sk != OPK_XMM && sk != OPK_MEM) {
+            return 0;
+        }
+        let sel = [imm & 3, (imm >> 4) & 3];
+        let zero = [imm & 0x08 != 0, imm & 0x80 != 0];
+        let dst = [VX0, VX1];
+        let from_mem = |k: usize| sk == OPK_MEM && !zero[k] && sel[k] >= 2;
+        if from_mem(0) || from_mem(1) {
+            if emit_vex_mem_addr(b, insn, s, exit_sites, n_exits) == 0 {
+                return 0;
+            }
+            for k in 0..2 {
+                if from_mem(k) {
+                    emit_vex_mem_acc(b, dst[k], if sel[k] == 3 { 16 } else { 0 }, 0);
+                }
+            }
+            emit_vex_mem_done(b);
+        }
+        for k in 0..2 {
+            if zero[k] || (sel[k] >= 2 && sk == OPK_MEM) {
+                continue;
+            }
+            let xr = if sel[k] >= 2 { sr } else { v1 };
+            if sel[k] & 1 != 0 {
+                emit_ymmh_ld(b, dst[k], xr);
+            } else {
+                a64_v_mov(b, dst[k], xmm_vreg(xr));
+            }
+        }
+        if zero[0] {
+            a64_v_zero(b, xmm_vreg(dr));
+        } else {
+            a64_v_mov(b, xmm_vreg(dr), VX0);
+        }
+        if zero[1] {
+            emit_ymmh_clear(b, dr);
+        } else {
+            emit_ymmh_st(b, VX1, dr);
+        }
+    }
+    1
 }
 
-/// Port of C `vex_src256_to` (src/jit.c:14679).
+/// Port of C `vex_src256_to` (src/jit.c:14679): a 32-byte source into `vlo` and `vhi`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_vex_lane128`].
 pub(super) unsafe fn vex_src256_to(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -5401,28 +5515,56 @@ pub(super) unsafe fn vex_src256_to(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port vex_src256_to")
+    // SAFETY: per the contract.
+    unsafe {
+        let o = &*s;
+        if u32::from(o.kind) == crate::decode::OPK_XMM {
+            let sr = u32::from(o.reg);
+            if xmm_is_pinned(sr) == 0 {
+                return 0;
+            }
+            a64_v_mov(b, vlo, xmm_vreg(sr));
+            emit_ymmh_ld(b, vhi, sr);
+            return 1;
+        }
+        i32::from(
+            u32::from(o.kind) == crate::decode::OPK_MEM
+                && emit_vex_ld256(b, insn, s, vlo, vhi, exit_sites, n_exits),
+        )
+    }
 }
 
-/// Port of C `vperm_bytes` (src/jit.c:14694).
-pub(super) fn vperm_bytes(elem: u32, k: u32, esz: u32) -> u64 {
-    todo!("port vperm_bytes")
+/// Port of C `vperm_bytes` (src/jit.c:14694): the table indices of element `k`, `esz` bytes wide.
+pub(super) fn vperm_bytes(_elem: u32, k: u32, esz: u32) -> u64 {
+    (0..esz).fold(0, |v, j| v | u64::from(k * esz + j) << (8 * j))
 }
 
-/// Port of C `emit_permd_idx` (src/jit.c:14702).
+/// Port of C `emit_permd_idx` (src/jit.c:14702): byte indices from dword indices: (k & 7) * 4 in each byte of a
+/// dword, then + 0, 1, 2, 3.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock; a literal slot free.
 pub(super) unsafe fn emit_permd_idx(b: *mut A64Buf, vd: i32, vsrc: i32, vt: i32) {
-    todo!("port emit_permd_idx")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_v_shl_imm(b, 2, vd, vsrc, 29);
+        a64_v_ushr_imm(b, 2, vd, vd, 27);
+        a64_v_shl_imm(b, 2, vt, vd, 8);
+        a64_v_orr(b, vd, vd, vt);
+        a64_v_shl_imm(b, 2, vt, vd, 16);
+        a64_v_orr(b, vd, vd, vt);
+        emit_v_literal(b, vt, 0x0302_0100_0302_0100, 0x0302_0100_0302_0100);
+        a64_v_add(b, 0, vd, vd, vt);
+    }
 }
 
-/// Port of C `emit_vex_perm` (src/jit.c:14713).
+/// Port of C `emit_vex_perm` (src/jit.c:14713): vpermq/vpermpd and vpermilps/vpermilpd with an immediate,
+/// vpermd/vpermps, vpblendd and the 256-bit vcvtps2pd (OCERZ_NO_VEX_PERM=1 interprets them).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_vex_lane128`].
 pub(super) unsafe fn emit_vex_perm(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -5430,14 +5572,125 @@ pub(super) unsafe fn emit_vex_perm(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_vex_perm")
+    use crate::decode::*;
+    let wide = l != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        let op = u32::from(x.op);
+        let dr = u32::from(d.reg);
+        if u32::from(d.kind) != OPK_XMM || xmm_is_pinned(dr) == 0 || env_set!(c"OCERZ_NO_VEX_PERM") {
+            return 0;
+        }
+        if G_N_RASLIT.load(Relaxed) as u64 + 2 > RASLIT_MAX {
+            return 0;
+        }
+        let nds = u64::from(x.vex) & VEX_NDS != 0;
+        let has_imm = x.nops == 3 && u32::from(x.ops[2].kind) == OPK_IMM;
+        let imm = x.ops[2].imm as u32;
+        let v1 = u32::from(x.vvvv);
+        match op {
+            OP_VPERMQ | OP_VPERMPD => {
+                if !wide || !has_imm || !emit_vex_src(b, insn, s, true, exit_sites, n_exits) {
+                    return 0;
+                }
+                let q: [u64; 4] = core::array::from_fn(|i| vperm_bytes(i as u32, (imm >> (2 * i)) & 3, 8));
+                emit_v_literal(b, VX2, q[0], q[1]);
+                a64_v_tbl2(b, VX2, VX0, VX2);
+                emit_v_literal(b, VX3, q[2], q[3]);
+                a64_v_tbl2(b, VX3, VX0, VX3);
+                emit_vex_result(b, dr, VX2, VX3, true);
+            }
+            OP_VPERMD | OP_VPERMPS => {
+                if !wide || x.nops != 2 || !nds || xmm_is_pinned(v1) == 0 {
+                    return 0;
+                }
+                if !emit_vex_src(b, insn, s, true, exit_sites, n_exits) {
+                    return 0;
+                }
+                emit_permd_idx(b, VX2, xmm_vreg(v1), VX3);
+                a64_v_tbl2(b, VX2, VX0, VX2);
+                a64_v_mov(b, xmm_vreg(dr), VX2);
+                emit_ymmh_ld(b, VX2, v1);
+                emit_permd_idx(b, VX2, VX2, VX3);
+                a64_v_tbl2(b, VX2, VX0, VX2);
+                emit_ymmh_st(b, VX2, dr);
+            }
+            OP_VPERMILPS | OP_VPERMILPD => {
+                if !has_imm || nds || !emit_vex_src(b, insn, s, wide, exit_sites, n_exits) {
+                    return 0;
+                }
+                let (lo, hi) = if op == OP_VPERMILPS {
+                    let w: [u64; 4] =
+                        core::array::from_fn(|i| u64::from(vperm_bytes(i as u32, (imm >> (2 * i)) & 3, 4) as u32));
+                    let lo = [w[0] | w[1] << 32, w[2] | w[3] << 32];
+                    (lo, lo)
+                } else {
+                    (
+                        [vperm_bytes(0, imm & 1, 8), vperm_bytes(1, (imm >> 1) & 1, 8)],
+                        [vperm_bytes(0, (imm >> 2) & 1, 8), vperm_bytes(1, (imm >> 3) & 1, 8)],
+                    )
+                };
+                emit_v_literal(b, VX2, lo[0], lo[1]);
+                a64_v_tbl1(b, VX3, VX0, VX2);
+                if wide {
+                    if hi != lo {
+                        emit_v_literal(b, VX2, hi[0], hi[1]);
+                    }
+                    a64_v_tbl1(b, VX1, VX1, VX2);
+                }
+                emit_vex_result(b, dr, VX3, VX1, wide);
+            }
+            OP_VPBLENDD => {
+                if !has_imm || !nds || xmm_is_pinned(v1) == 0 {
+                    return 0;
+                }
+                if !emit_vex_src(b, insn, s, wide, exit_sites, n_exits) {
+                    return 0;
+                }
+                let m: [u64; 4] = core::array::from_fn(|i| {
+                    let lane = |bit: usize, v: u64| if (imm >> bit) & 1 != 0 { v } else { 0 };
+                    lane(2 * i, 0xffff_ffff) | lane(2 * i + 1, 0xffff_ffff << 32)
+                });
+                emit_v_literal(b, VX2, m[0], m[1]);
+                a64_v_bsl(b, VX2, VX0, xmm_vreg(v1));
+                if wide {
+                    emit_v_literal(b, VX3, m[2], m[3]);
+                    emit_ymmh_ld(b, VX0, v1);
+                    a64_v_bsl(b, VX3, VX1, VX0);
+                }
+                emit_vex_result(b, dr, VX2, VX3, wide);
+            }
+            OP_CVTPS2PD => {
+                if !wide || x.nops != 2 {
+                    return 0;
+                }
+                let mut vs = VX0;
+                if u32::from(s.kind) == OPK_XMM {
+                    let sr = u32::from(s.reg);
+                    if xmm_is_pinned(sr) == 0 {
+                        return 0;
+                    }
+                    vs = xmm_vreg(sr);
+                } else if emit_vex_ld128(b, insn, s, 16, VX0, exit_sites, n_exits) == 0 {
+                    return 0;
+                }
+                a64_v_fcvtl(b, VX2, vs);
+                a64_v_fcvtl2(b, VX3, vs);
+                emit_vex_result(b, dr, VX2, VX3, true);
+            }
+            _ => return 0,
+        }
+    }
+    1
 }
 
-/// Port of C `emit_vex_mov` (src/jit.c:14809).
+/// Port of C `emit_vex_mov` (src/jit.c:14809): the VEX full moves, 16 or 32 bytes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_vex_lane128`].
 pub(super) unsafe fn emit_vex_mov(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -5445,14 +5698,99 @@ pub(super) unsafe fn emit_vex_mov(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_vex_mov")
+    use crate::decode::{OPK_MEM, OPK_XMM, VEX_NDS};
+    let wide = l != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        if x.nops != 2 || u64::from(x.vex) & VEX_NDS != 0 {
+            return 0;
+        }
+        let (dk, sk) = (u32::from(d.kind), u32::from(s.kind));
+        let (dr, sr) = (u32::from(d.reg), u32::from(s.reg));
+        if dk == OPK_XMM {
+            if xmm_is_pinned(dr) == 0 {
+                return 0;
+            }
+            let vd = xmm_vreg(dr);
+            if sk == OPK_XMM {
+                if xmm_is_pinned(sr) == 0 {
+                    return 0;
+                }
+                if sr != dr {
+                    a64_v_mov(b, vd, xmm_vreg(sr));
+                    if wide {
+                        let h = ymmh_src(b, sr, VX0);
+                        emit_ymmh_st(b, h, dr);
+                    }
+                }
+                if !wide {
+                    emit_ymmh_clear(b, dr);
+                }
+                return 1;
+            }
+            if sk != OPK_MEM {
+                return 0;
+            }
+            if !wide {
+                if emit_vex_ld128(b, insn, s, 16, vd, exit_sites, n_exits) == 0 {
+                    return 0;
+                }
+                emit_ymmh_clear(b, dr);
+                return 1;
+            }
+            if emit_vex_mem_addr(b, insn, s, exit_sites, n_exits) == 0 {
+                return 0;
+            }
+            let vh = ymmh_dst(dr, VX1);
+            let dl = G_SSE_MEM_DISP.load(Relaxed) as i32;
+            if (G_SSE_MEM_PLAINACC.load(Relaxed) != 0 || vec_tso_relaxed() != 0)
+                && dl % 16 == 0
+                && (-1024..=1008).contains(&dl)
+            {
+                a64_ldp_q_off(b, VX0, vh, G_SSE_MEM_RA.load(Relaxed), dl);
+            } else {
+                emit_vex_mem_acc(b, VX0, 0, 0);
+                emit_vex_mem_acc(b, vh, 16, 0);
+            }
+            a64_v_mov(b, vd, VX0);
+            emit_vex_mem_done(b);
+            emit_ymmh_st(b, vh, dr);
+            return 1;
+        }
+        if dk != OPK_MEM || sk != OPK_XMM || xmm_is_pinned(sr) == 0 {
+            return 0;
+        }
+        let vs = xmm_vreg(sr);
+        if !wide {
+            if emit_plain_mem_fast(b, insn, d, 16, vs, 1, 1) != 0 {
+                return 1;
+            }
+            let mut skip = core::ptr::null_mut();
+            if emit_sse_mem_addr(b, insn, d, 16, exit_sites, n_exits, &raw mut skip) == 0 {
+                return 0;
+            }
+            emit_sse_mem_st(b, 16, vs);
+            patch_guard_skip(skip, a64_label(b));
+            return 1;
+        }
+        if emit_vex_mem_addr(b, insn, d, exit_sites, n_exits) == 0 {
+            return 0;
+        }
+        let vh = ymmh_src(b, sr, VX1);
+        emit_vex_mem_acc(b, vs, 0, 1);
+        emit_vex_mem_acc(b, vh, 16, 1);
+        emit_vex_mem_done(b);
+    }
+    1
 }
 
-/// Port of C `emit_vex_int` (src/jit.c:14863).
+/// Port of C `emit_vex_int` (src/jit.c:14863): a three-operand integer or bitwise VEX op of kind `kind`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_vex_lane128`].
 pub(super) unsafe fn emit_vex_int(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -5462,23 +5800,116 @@ pub(super) unsafe fn emit_vex_int(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_vex_int")
+    use crate::decode::{OPK_MEM, OPK_XMM, VEX_NDS};
+    let wide = l != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        if u64::from(x.vex) & VEX_NDS == 0 || x.nops != 2 || u32::from(d.kind) != OPK_XMM {
+            return 0;
+        }
+        let (dr, sr, v1) = (u32::from(d.reg), u32::from(s.reg), u32::from(x.vvvv));
+        if xmm_is_pinned(dr) == 0 || xmm_is_pinned(v1) == 0 {
+            return 0;
+        }
+        let s_xmm = u32::from(s.kind) == OPK_XMM;
+        if s_xmm {
+            if xmm_is_pinned(sr) == 0 {
+                return 0;
+            }
+        } else if u32::from(s.kind) != OPK_MEM {
+            return 0;
+        }
+        let vd = xmm_vreg(dr);
+        let va = xmm_vreg(v1);
+        let mut vb = VX0;
+        if s_xmm && sr == v1 && sse_int_self_zero(kind) != 0 {
+            a64_v_zero(b, vd);
+            emit_ymmh_clear(b, dr);
+            return 1;
+        }
+        let mut vbh = VX1;
+        if s_xmm {
+            vb = xmm_vreg(sr);
+            if wide {
+                vbh = ymmh_src(b, sr, VX1);
+            }
+        } else if wide {
+            if !emit_vex_ld256(b, insn, s, VX0, VX1, exit_sites, n_exits) {
+                return 0;
+            }
+        } else if emit_vex_ld128(b, insn, s, 16, VX0, exit_sites, n_exits) == 0 {
+            return 0;
+        }
+        if wide {
+            let vah = ymmh_src(b, v1, VX2);
+            let vdh = ymmh_dst(dr, VX2);
+            emit_sse_int_op(b, kind, esz, vdh, vah, vbh);
+            emit_sse_int_op(b, kind, esz, vd, va, vb);
+            emit_ymmh_st(b, vdh, dr);
+            return 1;
+        }
+        emit_sse_int_op(b, kind, esz, vd, va, vb);
+        emit_ymmh_clear(b, dr);
+    }
+    1
 }
 
-/// Port of C `emit_vex_pmovmskb` (src/jit.c:14900).
+/// Port of C `emit_vex_pmovmskb` (src/jit.c:14900): vpmovmskb, 16 or 32 bytes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
 pub(super) unsafe fn emit_vex_pmovmskb(b: *mut A64Buf, insn: *const X86Insn, l: i32) -> i32 {
-    todo!("port emit_vex_pmovmskb")
+    use crate::decode::{OPK_REG, OPK_XMM};
+    // SAFETY: per the contract.
+    unsafe {
+        if l == 0 {
+            return emit_pmovmskb(b, insn);
+        }
+        let x = &*insn;
+        if x.nops != 2 {
+            return 0;
+        }
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        if u32::from(d.kind) != OPK_REG || d.high8 != 0 || (d.size != 4 && d.size != 8) {
+            return 0;
+        }
+        let sr = u32::from(s.reg);
+        if u32::from(s.kind) != OPK_XMM || xmm_is_pinned(sr) == 0 {
+            return 0;
+        }
+        if G_N_RASLIT.load(Relaxed) as u64 >= RASLIT_MAX {
+            return 0;
+        }
+        let dreg = u32::from(d.reg);
+        let ds = pin_slot(dreg);
+        if ds < 0 || (rsp_is_ptr() != 0 && dreg == crate::cpu::RSP) {
+            return 0;
+        }
+        emit_mskb_bits(b, VX1);
+        emit_ymmh_ld(b, VX2, sr);
+        a64_v_sshr_16b(b, VX0, xmm_vreg(sr), 7);
+        a64_v_sshr_16b(b, VX2, VX2, 7);
+        a64_v_and(b, VX0, VX0, VX1);
+        a64_v_and(b, VX2, VX2, VX1);
+        for _ in 0..3 {
+            a64_v_addp_16b(b, VX0, VX0, VX0);
+            a64_v_addp_16b(b, VX2, VX2, VX2);
+        }
+        a64_umov_w_h(b, JT0, VX0, 0);
+        a64_umov_w_h(b, JT1, VX2, 0);
+        a64_orr_reg(b, 0, pin_hreg(ds), JT0, JT1, 16);
+    }
+    1
 }
 
-/// Port of C `emit_vex_broadcast` (src/jit.c:14926).
+/// Port of C `emit_vex_broadcast` (src/jit.c:14926): the broadcasts of 1 to 16 bytes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_vex_lane128`].
 pub(super) unsafe fn emit_vex_broadcast(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -5487,14 +5918,61 @@ pub(super) unsafe fn emit_vex_broadcast(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_vex_broadcast")
+    use crate::decode::{OP_VBROADCASTSD, OPK_MEM, OPK_XMM};
+    let wide = l != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        let dr = u32::from(d.reg);
+        if x.nops != 2 || u32::from(d.kind) != OPK_XMM || xmm_is_pinned(dr) == 0 {
+            return 0;
+        }
+        if !wide && (esz == 16 || u32::from(x.op) == OP_VBROADCASTSD) {
+            return 0;
+        }
+        let vd = xmm_vreg(dr);
+        if u32::from(s.kind) == OPK_XMM {
+            let sr = u32::from(s.reg);
+            if esz == 16 || xmm_is_pinned(sr) == 0 {
+                return 0;
+            }
+            let vs = xmm_vreg(sr);
+            match esz {
+                1 => a64_v_dup_b(b, vd, vs, 0),
+                2 => a64_v_dup_h(b, vd, vs, 0),
+                4 => a64_v_dup_s(b, vd, vs, 0),
+                _ => a64_v_dup_d(b, vd, vs, 0),
+            }
+        } else if u32::from(s.kind) != OPK_MEM {
+            return 0;
+        } else if esz == 16 {
+            if emit_vex_ld128(b, insn, s, 16, vd, exit_sites, n_exits) == 0 {
+                return 0;
+            }
+        } else {
+            let mut skip = core::ptr::null_mut();
+            if emit_sse_mem_addr(b, insn, s, esz, exit_sites, n_exits, &raw mut skip) == 0 {
+                return 0;
+            }
+            emit_sse_mem_ld_gpr(b, esz, JT0);
+            patch_guard_skip(skip, a64_label(b));
+            a64_v_dup_gpr(b, esz, vd, JT0);
+        }
+        if wide {
+            emit_ymmh_st(b, vd, dr);
+        } else {
+            emit_ymmh_clear(b, dr);
+        }
+    }
+    1
 }
 
-/// Port of C `emit_vex_pmovx` (src/jit.c:14956).
+/// Port of C `emit_vex_pmovx` (src/jit.c:14956): the VEX sign and zero extensions by one step.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_vex_lane128`].
 pub(super) unsafe fn emit_vex_pmovx(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -5504,21 +5982,87 @@ pub(super) unsafe fn emit_vex_pmovx(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_vex_pmovx")
+    use crate::decode::{OPK_MEM, OPK_XMM};
+    let wide = l != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let (d, s) = (&x.ops[0], &x.ops[1]);
+        let dr = u32::from(d.reg);
+        if x.nops != 2 || u32::from(d.kind) != OPK_XMM || xmm_is_pinned(dr) == 0 {
+            return 0;
+        }
+        let vd = xmm_vreg(dr);
+        let mut vs = VX1;
+        if u32::from(s.kind) == OPK_XMM {
+            let sr = u32::from(s.reg);
+            if xmm_is_pinned(sr) == 0 {
+                return 0;
+            }
+            vs = xmm_vreg(sr);
+        } else if u32::from(s.kind) != OPK_MEM
+            || emit_vex_ld128(b, insn, s, if wide { 16 } else { 8 }, VX1, exit_sites, n_exits) == 0
+        {
+            return 0;
+        }
+        if wide {
+            a64_v_xtl2(b, sgn, from, VX0, vs);
+            a64_v_xtl(b, sgn, from, vd, vs);
+            emit_ymmh_st(b, VX0, dr);
+        } else {
+            a64_v_xtl(b, sgn, from, vd, vs);
+            emit_ymmh_clear(b, dr);
+        }
+    }
+    1
 }
 
-/// Port of C `emit_vex_shift_imm` (src/jit.c:14979).
+/// Port of C `emit_vex_shift_imm` (src/jit.c:14979): the VEX packed shifts by a constant.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn emit_vex_shift_imm(b: *mut A64Buf, insn: *const X86Insn, kind: i32, esz: i32, l: i32) -> i32 {
-    todo!("port emit_vex_shift_imm")
+/// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
+pub(super) unsafe fn emit_vex_shift_imm(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    kind: i32,
+    esz: i32,
+    l: i32,
+) -> i32 {
+    use crate::decode::{OPK_IMM, OPK_XMM, VEX_NDD};
+    let wide = l != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        if u64::from(x.vex) & VEX_NDD == 0 || x.nops != 3 {
+            return 0;
+        }
+        let (d, c, s) = (&x.ops[0], &x.ops[1], &x.ops[2]);
+        if u32::from(d.kind) != OPK_XMM || u32::from(c.kind) != OPK_IMM || u32::from(s.kind) != OPK_XMM {
+            return 0;
+        }
+        let (dr, sr) = (u32::from(d.reg), u32::from(s.reg));
+        if xmm_is_pinned(dr) == 0 || xmm_is_pinned(sr) == 0 {
+            return 0;
+        }
+        let cnt = c.imm as u32 & 0xff;
+        if wide {
+            emit_ymmh_ld(b, VX1, sr);
+            emit_simd_shift_imm(b, kind, esz, VX1, VX1, cnt);
+        }
+        emit_simd_shift_imm(b, kind, esz, xmm_vreg(dr), xmm_vreg(sr), cnt);
+        if wide {
+            emit_ymmh_st(b, VX1, dr);
+        } else {
+            emit_ymmh_clear(b, dr);
+        }
+    }
+    1
 }
 
 /// Port of C `inexact_nan_env` (src/jit.c:14996).
 pub(super) fn inexact_nan_env() -> i32 {
-    todo!("port inexact_nan_env")
+    i32::from(inexact_env())
 }
 
 /// Port of C `emit_vex_fp_op` (src/jit.c:15002).
@@ -7158,4 +7702,97 @@ fn yc_reg(xr: u32) -> i32 {
 /// Whether `d` is an offset a 16-byte load or store encodes.
 fn q_offset_ok(d: i32) -> bool {
     (d >= 0 && d & 15 == 0 && d / 16 <= 4095) || (-256..=255).contains(&d)
+}
+
+/// A memory operand of 32 bytes: its two halves into `lo` and `hi`.
+///
+/// # Safety
+///
+/// As [`emit_vex_mem_addr`].
+unsafe fn emit_vex_ld256(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    m: *const X86Operand,
+    lo: i32,
+    hi: i32,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> bool {
+    // SAFETY: per the contract.
+    unsafe {
+        if emit_vex_mem_addr(b, insn, m, exit_sites, n_exits) == 0 {
+            return false;
+        }
+        emit_vex_mem_acc(b, lo, 0, 0);
+        emit_vex_mem_acc(b, hi, 16, 0);
+        emit_vex_mem_done(b);
+    }
+    true
+}
+
+/// A 16-byte source into `vt`: a pinned register moved there, or memory.
+///
+/// # Safety
+///
+/// As [`emit_vex_mem_addr`].
+unsafe fn emit_vex_src128_to(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    s: &X86Operand,
+    vt: i32,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> bool {
+    // SAFETY: per the contract.
+    unsafe {
+        if u32::from(s.kind) == crate::decode::OPK_XMM {
+            let sr = u32::from(s.reg);
+            if xmm_is_pinned(sr) == 0 {
+                return false;
+            }
+            a64_v_mov(b, vt, xmm_vreg(sr));
+            return true;
+        }
+        emit_vex_ld128(b, insn, s, 16, vt, exit_sites, n_exits) != 0
+    }
+}
+
+/// The xmm destination's low half from `lo`, and its high half from `hi` (256-bit) or zeroed.
+///
+/// # Safety
+///
+/// As [`emit_vex_lane128`].
+unsafe fn emit_vex_result(b: *mut A64Buf, dr: u32, lo: i32, hi: i32, wide: bool) {
+    // SAFETY: per the contract.
+    unsafe {
+        a64_v_mov(b, xmm_vreg(dr), lo);
+        if wide {
+            emit_ymmh_st(b, hi, dr);
+        } else {
+            emit_ymmh_clear(b, dr);
+        }
+    }
+}
+
+/// The source of a VEX permute or blend: VX0 (and VX1 when 256-bit).
+///
+/// # Safety
+///
+/// As [`emit_vex_lane128`].
+unsafe fn emit_vex_src(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    s: &X86Operand,
+    wide: bool,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> bool {
+    // SAFETY: per the contract.
+    unsafe {
+        if wide {
+            vex_src256_to(b, insn, s, VX0, VX1, exit_sites, n_exits) != 0
+        } else {
+            emit_vex_src128_to(b, insn, s, VX0, exit_sites, n_exits)
+        }
+    }
 }
