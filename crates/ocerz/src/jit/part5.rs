@@ -6565,22 +6565,85 @@ pub(super) unsafe fn tc_load_built(
 
 // TODO(port): C macro TC_AT = ( o ) ( ( o ) == TC_NONE ? NULL : c + ( o ) ) (src/jit.c:26034)
 
-/// Port of C `tc_batch_end` (src/jit.c:26139).
+/// Port of C `tc_batch_end` (src/jit.c:26139): the end of a batch `tc_load_ahead` loaded: the blocks chain to each
+/// other and to what is in the cache, then one barrier pair makes all of their words and the chain words older loads
+/// deferred visible to instruction fetch, where each block paid its own (half of an 860-byte block's sync is the two
+/// barriers, 190 ns against 80 without them), and only then do they go into the cache, where another thread's dispatch
+/// can find them, and patch the exits waiting for them (the words of those, one more pair).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock with the arena writable or held open.
 pub(super) unsafe fn tc_batch_end(jit: *mut Jit) {
-    todo!("port tc_batch_end")
+    let n = G_TCB_N.load(Relaxed) as usize;
+    if n == 0 {
+        return;
+    }
+    // SAFETY: per the contract; the batch's blocks are live.
+    unsafe {
+        let blks = &(&*G_TCB_BLK.get())[..n];
+        if G_NO_CHAIN.load(Relaxed) == 0 {
+            chain_batch_begin();
+            for &b in blks {
+                G_CHAIN_NPATCHED.store(0, Relaxed); // all inside the batch's own words
+                blk_chain_edges(jit, b);
+            }
+            G_CHAIN_NPATCHED.store(0, Relaxed);
+            G_CHAIN_BATCHING.store(0, Relaxed);
+        }
+        let defer = &(&*G_CHAIN_DEFER.get())[..G_CHAIN_NDEFER.load(Relaxed) as usize];
+        sync_lines(|| {
+            blks.iter()
+                .flat_map(|&b| blk_lines(b))
+                .chain(defer.iter().map(|&s| s as usize))
+        });
+        G_CHAIN_NDEFER.store(0, Relaxed);
+        let blks: [*mut JitBlock; TC_BATCH_MAX] = *G_TCB_BLK.get();
+        tcb_clear();
+        for &b in &blks[..n] {
+            cache_insert(jit, b);
+        }
+        if G_NO_CHAIN.load(Relaxed) == 0 {
+            chain_batch_begin();
+            for &b in &blks[..n] {
+                pending_drain((*b).key, b);
+            }
+            chain_batch_end();
+        }
+    }
+    jit_wx(1);
 }
 
-/// Port of C `tc_image_rec_rip` (src/jit.c:26187).
+/// Port of C `tc_image_rec_rip` (src/jit.c:26187): where a disk image's record is now: its first instruction's rip as
+/// kept, moved by however far its image (by identity) is from where it was then.  0 when that image is not loaded.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `h` a record, `p` null or its prep.
 pub(super) unsafe fn tc_image_rec_rip(h: *const TcRecHead, p: *const TcPrep) -> u64 {
-    todo!("port tc_image_rec_rip")
+    // SAFETY: per the contract.
+    unsafe {
+        let v = if p.is_null() {
+            let mut v: TcView = core::mem::zeroed();
+            if tc_parse(h, &raw mut v) == 0 {
+                return 0;
+            }
+            v
+        } else {
+            (*p).v
+        };
+        let r = &*v.r;
+        let at = tc_first_rip(&v);
+        let (mut lo, mut hi) = (0, 0);
+        if r.img_hi == 0
+            || at.wrapping_sub(r.img_lo) >= r.img_hi - r.img_lo
+            || crate::dyld::dyld_image_of_ident(r.img_id, &raw mut lo, &raw mut hi) == 0
+            || hi - lo != r.img_hi - r.img_lo
+        {
+            return 0;
+        }
+        at - r.img_lo + lo
+    }
 }
 
 /// C `TcAheadSave` (jit.c:26201).
@@ -6616,43 +6679,151 @@ impl Default for TcAheadSave {
 
 /// Port of C `tc_wx_hold_on` (src/jit.c:26206).
 pub(super) fn tc_wx_hold_on() -> i32 {
-    todo!("port tc_wx_hold_on")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_WX_HOLD").is_none()))
 }
 
-/// Port of C `tc_ahead_begin` (src/jit.c:26214).
+/// Port of C `tc_ahead_begin` (src/jit.c:26214): what loading records ahead changes, kept to put back in
+/// [`tc_ahead_end`]; the JIT lock is held.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sv` writable; under the JIT lock.
 pub(super) unsafe fn tc_ahead_begin(sv: *mut TcAheadSave) {
-    todo!("port tc_ahead_begin")
+    // SAFETY: per the contract.
+    unsafe {
+        sv.write(TcAheadSave {
+            pm: G_PLAIN_MEM.load(Relaxed),
+            // a deps check that faults (a dep in an image now mapped elsewhere) leaves through the decode recovery, so
+            // the handler must reopen the pages
+            pwo: JIT_WX_OPEN.get(),
+            pk: G_TC_KEY.load(Relaxed),
+            plo: G_TC_IMG_LO.load(Relaxed),
+            phi: G_TC_IMG_HI.load(Relaxed),
+            pid: G_TC_IMG_ID.load(Relaxed),
+        });
+    }
+    if tc_wx_hold_on() != 0 {
+        crate::a64emit::jit_write_protect(false);
+        G_WX_HOLD.store(1, Relaxed);
+        JIT_WX_OPEN.set(1);
+    }
+    G_TCB_ON.store(
+        i32::from(cached!(bool, getenv(c"OCERZ_NO_TCACHE_BATCH").is_none())),
+        Relaxed,
+    );
+    G_TC_FROM_PROFILE.store(1, Relaxed);
 }
 
-/// Port of C `tc_ahead_one` (src/jit.c:26237).
+/// Port of C `tc_ahead_one` (src/jit.c:26237): one record of the warm set loaded ahead, with the checks a miss's load
+/// makes; `rec` and `prep` are consumed; 1 when it went in.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn tc_ahead_one(jit: *mut Jit, rec: *mut TcRecHead, key: u64, prep: *mut c_void) -> i32 {
-    todo!("port tc_ahead_one")
+/// `jit` valid, `rec` a malloc'd record and `prep` null or its prep, both the caller's; between
+/// [`tc_ahead_begin`] and [`tc_ahead_end`].
+pub(super) unsafe fn tc_ahead_one(jit: *mut Jit, rec: *mut TcRecHead, key: u64, mut prep: *mut c_void) -> i32 {
+    use crate::tcache::{TC_KEY_IMAGE, TC_KEY_M32};
+    // SAFETY: per the contract.
+    unsafe {
+        if G_TCB_N.load(Relaxed) as usize == TC_BATCH_MAX {
+            tc_batch_end(jit);
+        }
+        let img = key & TC_KEY_IMAGE != 0;
+        let rip = if img {
+            tc_image_rec_rip(rec, prep.cast())
+        } else {
+            tc_key_rip(key)
+        };
+        let jk = jit_key(rip, 0);
+        let mut got = false;
+        let mut ok = key & TC_KEY_M32 == 0
+            && rip != 0
+            && cache_lookup(jit, rip, 0).is_null()
+            && tcb_find(jk).is_null()
+            && tc_keepable(rip, 0) != 0
+            && (G_TC_IMG_HI.load(Relaxed) != 0) == img
+            && al_marked(jk) == 0
+            && al_marked(jk | AL_BLK_TAG) == 0
+            && cp_marked(jk) == 0
+            && tc_noload_has(jk) == 0;
+        if ok {
+            let plain = jit_plain_now(jit) != 0 || crate::dyldapi::dyldapi_memfn(rip) != 0;
+            G_PLAIN_MEM.store(i32::from(plain), Relaxed);
+            ok = tc_key(rip, 0) == key;
+        }
+        if ok {
+            G_TC_KEY.store(key, Relaxed);
+            let blk = if prep.is_null() {
+                tc_load(jit, rec, rip, 0)
+            } else {
+                tc_load_prepped(jit, rec, prep.cast(), rip)
+            };
+            got = !blk.is_null();
+            G_TC_N_AHEAD.fetch_add(u64::from(got), Relaxed);
+            G_TC_N_IAHEAD.fetch_add(u64::from(got && img), Relaxed);
+            G_TC_N_PREP.fetch_add(u64::from(!prep.is_null()), Relaxed);
+            prep = core::ptr::null_mut();
+        }
+        tc_unprep(prep);
+        libc::free(rec.cast());
+        i32::from(got)
+    }
 }
 
 /// Port of C `tc_ahead_end` (src/jit.c:26265).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `sv` from the matching [`tc_ahead_begin`].
 pub(super) unsafe fn tc_ahead_end(jit: *mut Jit, sv: *const TcAheadSave) {
-    todo!("port tc_ahead_end")
+    // SAFETY: per the contract.
+    unsafe {
+        tc_batch_end(jit);
+        G_TCB_ON.store(0, Relaxed);
+        G_TC_FROM_PROFILE.store(0, Relaxed);
+        let sv = &*sv;
+        if tc_wx_hold_on() != 0 {
+            JIT_WX_OPEN.set(sv.pwo);
+            G_WX_HOLD.store(0, Relaxed);
+            crate::a64emit::jit_write_protect(true);
+        }
+        G_PLAIN_MEM.store(sv.pm, Relaxed);
+        G_TC_KEY.store(sv.pk, Relaxed);
+        G_TC_IMG_LO.store(sv.plo, Relaxed);
+        G_TC_IMG_HI.store(sv.phi, Relaxed);
+        G_TC_IMG_ID.store(sv.pid, Relaxed);
+    }
 }
 
 /// Port of C `tc_load_ahead` (src/jit.c:26293).
 ///
+/// After a miss loaded a record the warm thread had decoded, the next ones its profile names are loaded too, while the
+/// JIT lock is held anyway: they are the blocks the launch ran next last time.  Each such block costs the guest no trip
+/// out of translated code, no lookup, lock or find, and its exits chain as it goes in.  The same checks as a miss's
+/// load: a shared-cache record of the process's memory model, not loaded yet, nothing learned against it.  A disk
+/// image's record is loaded where its image is now (`tc_image_rec_rip`); a 32-bit one waits for the translator.
+/// OCERZ_TCACHE_AHEAD=<n> loads up to n (127), 0 none.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock.
 pub(super) unsafe fn tc_load_ahead(jit: *mut Jit) {
-    todo!("port tc_load_ahead")
+    let max = cached!(i32, getenv(c"OCERZ_TCACHE_AHEAD").map_or(127, crate::util::atoi));
+    let mut sv = TC_AHEAD_NONE;
+    // SAFETY: per the contract.
+    unsafe {
+        tc_ahead_begin(&raw mut sv);
+        for _ in 0..max {
+            let mut key = 0;
+            let mut prep = core::ptr::null_mut();
+            let rec = crate::tcache::tcache_warm_next(&raw mut key, &raw mut prep);
+            if rec.is_null() {
+                break;
+            }
+            tc_ahead_one(jit, rec, key, prep);
+        }
+        tc_ahead_end(jit, &sv);
+    }
 }
 
 /// C `TCI_BATCH` (src/jit.c:26332).
@@ -6672,115 +6843,401 @@ pub(super) static G_TCI_STARTED: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `tc_installer_on` (src/jit.c:26339).
 pub(super) fn tc_installer_on() -> i32 {
-    todo!("port tc_installer_on")
+    let on = cached!(bool, getenv(c"OCERZ_NO_TCACHE_INSTALLER").is_none());
+    let min = cached!(
+        i64,
+        crate::util::env_int(c"OCERZ_TCACHE_INSTALLER_MIN").unwrap_or(TCI_MIN)
+    );
+    i32::from(
+        on && G_SR.load(Relaxed) == 0
+            && crate::tcache::tcache_mode() == crate::tcache::TC_ON as i32
+            && crate::tcache::tcache_profile_entries() >= min as usize,
+    )
 }
 
 /// Port of C `tc_installer_main` (src/jit.c:26349).
 ///
+/// The installer: a thread of ocerz's that loads the warm set's records ahead of the guest, in the profile's order,
+/// while the guest's thread runs the code already in place.  Loading them on the guest's thread, a batch after each miss
+/// the warm set answered, was a third of a warm launch (8.4 of perl -MPOSIX's 30 ms, 11 of tclsh's 33).  It takes the
+/// JIT lock for a batch of `TCI_BATCH` records at a time, with the same checks and the same code as that load
+/// (`tc_ahead_one`), and lets go between batches, so a miss on the guest's thread waits at most one batch.  A disk
+/// image's record whose image is not loaded yet is put back and set aside (up to `TCI_DEFER` of them), and the installer
+/// goes on with the ones after it, coming back to those when an image loads: waiting at the first, as it did, it sat
+/// behind perl -MPOSIX's POSIX.bundle records until the bundle's dlopen, and ruby -e 1 took 91 ms instead of 87.  It
+/// stops when the warm set is done, or after `TCI_IDLE_NS` with nothing new.  A launch whose profile names fewer than
+/// `TCI_MIN` records starts none: a thread started costs about 0.15 ms, which uname (3.3K records) and perl -e 1 (6.2K)
+/// paid and got nothing back for, where tclsh (27K) gained 4 ms.  OCERZ_TCACHE_INSTALLER_MIN=<n> moves the line.  A
+/// fork child has none.  In the Wine layout too, since its processes have profiles of their own.
+/// OCERZ_NO_TCACHE_INSTALLER=1 leaves all of it to the guest's thread, as before.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn tc_installer_main(arg: *mut c_void) -> *mut c_void {
-    todo!("port tc_installer_main")
+/// A thread start routine; `arg` the `Jit`, which outlives the process's translation.
+pub(super) extern "C" fn tc_installer_main(arg: *mut c_void) -> *mut c_void {
+    use crate::util::clock_gettime_nsec_np;
+    let jit = arg.cast::<Jit>();
+    // SAFETY: a NUL-terminated name.
+    unsafe { libc::pthread_setname_np(c"ocerz-tcache-install".as_ptr()) };
+    crate::vm::INTERNAL_THREAD.set(c"tcache installer".as_ptr());
+    let mut at = 0usize;
+    let mut wait_gen = 0;
+    let mut waiting = false;
+    let mut deferred = vec![0usize; TCI_DEFER];
+    let mut ndef = 0;
+    let mut def_gen = crate::dyld::dyld_generation();
+    let mut idle_since = clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    let nap = |ns: i64| {
+        let ts = libc::timespec { tv_sec: 0, tv_nsec: ns };
+        // SAFETY: a local timespec.
+        unsafe { libc::nanosleep(&ts, core::ptr::null_mut()) };
+    };
+    loop {
+        let mut rec = core::ptr::null_mut();
+        let mut key = 0;
+        let mut prep = core::ptr::null_mut();
+        // SAFETY: the warm set's records are handed to this thread; loads run under the JIT lock.
+        unsafe {
+            if ndef != 0
+                && crate::dyld::dyld_generation() != def_gen
+                && G_JL_WAITING.load(Relaxed) == 0
+                && jl_try_acquire() != 0
+            {
+                // an image loaded: the records set aside for want of theirs, again
+                def_gen = crate::dyld::dyld_generation();
+                let mut sv = TC_AHEAD_NONE;
+                tc_ahead_begin(&raw mut sv);
+                let mut keep = 0;
+                for d in 0..ndef {
+                    if crate::tcache::tcache_warm_take_at(deferred[d], &raw mut rec, &raw mut key, &raw mut prep) == 0 {
+                        continue;
+                    }
+                    if tc_image_rec_rip(rec, prep.cast()) == 0 {
+                        crate::tcache::tcache_warm_untake(deferred[d], rec);
+                        deferred[keep] = deferred[d];
+                        keep += 1;
+                        continue;
+                    }
+                    G_TC_N_INST.fetch_add(tc_ahead_one(jit, rec, key, prep) as u64, Relaxed);
+                }
+                ndef = keep;
+                tc_ahead_end(jit, &sv);
+                jl_release();
+            }
+            let rc = crate::tcache::tcache_warm_at(&raw mut at, 0, &raw mut rec, &raw mut key, &raw mut prep);
+            if rc < 0 {
+                break;
+            }
+            if rc == 0 || (waiting && crate::dyld::dyld_generation() == wait_gen) {
+                if clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) - idle_since > TCI_IDLE_NS {
+                    break;
+                }
+                nap(100_000);
+                continue;
+            }
+            waiting = false;
+            // never ahead of a guest thread: only when nobody waits, and without waiting itself
+            if G_JL_WAITING.load(Relaxed) != 0 || jl_try_acquire() == 0 {
+                nap(50_000);
+                continue;
+            }
+            let mut sv = TC_AHEAD_NONE;
+            tc_ahead_begin(&raw mut sv);
+            for _ in 0..TCI_BATCH {
+                if crate::tcache::tcache_warm_at(&raw mut at, 1, &raw mut rec, &raw mut key, &raw mut prep) <= 0 {
+                    break;
+                }
+                if key & crate::tcache::TC_KEY_IMAGE != 0 && tc_image_rec_rip(rec, prep.cast()) == 0 {
+                    crate::tcache::tcache_warm_untake(at - 1, rec); // its image is not loaded yet: put back
+                    if ndef < TCI_DEFER {
+                        deferred[ndef] = at - 1; // and come back to it when an image loads
+                        ndef += 1;
+                        continue;
+                    }
+                    at -= 1; // or, with no room to set it aside, wait here for one to load
+                    wait_gen = crate::dyld::dyld_generation();
+                    waiting = true;
+                    break;
+                }
+                G_TC_N_INST.fetch_add(tc_ahead_one(jit, rec, key, prep) as u64, Relaxed);
+                if G_JL_WAITING.load(Relaxed) != 0 {
+                    break; // a guest thread wants the lock: it waits for this record, not the batch
+                }
+            }
+            tc_ahead_end(jit, &sv);
+            jl_release();
+        }
+        idle_since = clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    }
+    core::ptr::null_mut()
 }
 
-/// Port of C `tc_installer_start` (src/jit.c:26431).
+/// Port of C `tc_installer_start` (src/jit.c:26431): the guest's first miss the warm set answered starts it
+/// (`translate_one`).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` outlives the process's translation; under the JIT lock.
 pub(super) unsafe fn tc_installer_start(jit: *mut Jit) {
-    todo!("port tc_installer_start")
+    if G_TCI_STARTED.load(Relaxed) != 0 || tc_installer_on() == 0 {
+        return;
+    }
+    G_TCI_STARTED.store(1, Relaxed);
+    // SAFETY: a detached thread with a start routine of the right shape.
+    unsafe {
+        let mut t = core::mem::zeroed();
+        let mut at = core::mem::zeroed();
+        libc::pthread_attr_init(&mut at);
+        libc::pthread_attr_setdetachstate(&mut at, libc::PTHREAD_CREATE_DETACHED);
+        if libc::pthread_create(&mut t, &at, tc_installer_main, jit.cast()) != 0 {
+            G_TCI_STARTED.store(0, Relaxed);
+        }
+        libc::pthread_attr_destroy(&mut at);
+    }
 }
 
-/// Port of C `tc_verify` (src/jit.c:26447).
+/// Port of C `tc_verify` (src/jit.c:26447): OCERZ_TCACHE=verify: compares a fresh translation with its record.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` just translated, `h` the record of its key; under the JIT lock.
 pub(super) unsafe fn tc_verify(jit: *mut Jit, blk: *mut JitBlock, h: *const TcRecHead) {
-    todo!("port tc_verify")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut v: TcView = core::mem::zeroed();
+        if tc_parse(h, &raw mut v) == 0 || tc_reloc_begin(&v, blk_rip(blk)) == 0 {
+            G_TC_N_REJ.fetch_add(1, Relaxed);
+        } else {
+            tc_verify_rec(jit, blk, &v);
+        }
+    }
+    tc_reloc_end();
 }
 
-/// Port of C `tc_insns_differ` (src/jit.c:26457).
+/// Port of C `tc_insns_differ` (src/jit.c:26457): whether the record's instructions, moved to where the image is, are
+/// not the block's.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` and `v` valid.
 pub(super) unsafe fn tc_insns_differ(blk: *const JitBlock, v: *const TcView) -> i32 {
-    todo!("port tc_insns_differ")
+    // SAFETY: per the contract.
+    unsafe {
+        let (b, v) = (&*blk, &*v);
+        let r = &*v.r;
+        let n = r.n_insns as usize;
+        let compact = r.flags & TCF_COMPACT != 0;
+        let k = if compact { r.n_kept as usize } else { n };
+        if compact != b.insns.is_null() || (compact && k != usize::from(b.n_kept)) {
+            return 0;
+        }
+        if !v.iref.is_null() {
+            for i in 0..n {
+                if tc_rip((*v.iref.add(i)).rip) != (*b.iref.add(i)).rip {
+                    return 1;
+                }
+            }
+        }
+        let mine = if b.insns.is_null() { b.kept } else { b.insns };
+        if mine.is_null() {
+            return 0;
+        }
+        for i in 0..k {
+            let mut t = v.insns.add(i).read();
+            tc_insn_shift(&raw mut t);
+            // compared byte for byte, as the C's memcmp does
+            if libc::memcmp((&raw const t).cast(), mine.add(i).cast(), size_of::<X86Insn>()) != 0 {
+                return 1;
+            }
+        }
+    }
+    0
 }
 
 /// Port of C `tc_verify_rec` (src/jit.c:26476).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`tc_verify`], `vp` parsed and under `tc_reloc_begin`.
 pub(super) unsafe fn tc_verify_rec(jit: *mut Jit, blk: *mut JitBlock, vp: *const TcView) {
-    todo!("port tc_verify_rec")
+    // SAFETY: per the contract.
+    unsafe {
+        let r = &*(*vp).r;
+        if tc_deps_check((*vp).dep, r.n_dep, r.dep_hash) == 0 {
+            G_TC_N_STALE.fetch_add(1, Relaxed);
+            tc_put(jit, blk);
+            return;
+        }
+        let img = r.img_hi != 0;
+        let Some((why, at, rel_i)) = tc_verify_why(blk, vp) else {
+            G_TC_N_VOK.fetch_add(1, Relaxed);
+            G_TC_N_IVOK.fetch_add(u64::from(img), Relaxed);
+            return;
+        };
+        if r.code_words != (*blk).code_words
+            || r.n_insns as i32 != (*blk).n_insns
+            || r.flags & TCF_LEARNED != 0
+            || G_TC_LEARNED.load(Relaxed) != 0
+        {
+            G_TC_N_VVAR.fetch_add(1, Relaxed);
+            G_TC_N_IVVAR.fetch_add(u64::from(img), Relaxed);
+            return;
+        }
+        G_TC_N_VBAD.fetch_add(1, Relaxed);
+        static NREP: AtomicI32 = AtomicI32::new(0);
+        if G_TC_LOG.load(Relaxed) == 0 {
+            return;
+        }
+        let nrep = NREP.fetch_add(1, Relaxed);
+        if nrep >= 60 {
+            return;
+        }
+        tc_verify_report(blk, vp, why, at, rel_i, nrep + 1);
+    }
 }
 
-/// Port of C `pending_drop` (src/jit.c:26590).
+/// Port of C `pending_drop` (src/jit.c:26590): forgets the pending chain of edge `edge` of `src` to `key`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn pending_drop(key: u64, src: *const JitBlock, edge: i32) {
-    todo!("port pending_drop")
+    let h = hash_key(key) as usize & PEND_MASK;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut pp: *mut *mut PendingChain = &raw mut (&mut *G_PENDING.get())[h];
+        while !(*pp).is_null() {
+            let e = *pp;
+            if (*e).target_key == key
+                && (*e).src.cast_const() == src
+                && i32::from((*e).edge) == edge
+                && (*e).ras_slot.is_null()
+            {
+                *pp = (*e).next;
+                pend_del(e);
+            } else {
+                pp = &raw mut (*e).next;
+            }
+        }
+    }
 }
 
-/// Port of C `cont_publish` (src/jit.c:26605).
+/// Port of C `cont_publish` (src/jit.c:26605): the copy is complete and in the code index: take the caller's edge out
+/// of service and open H.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` the copy `G_PLACE` describes; under the JIT lock.
 pub(super) unsafe fn cont_publish(blk: *mut JitBlock) {
-    todo!("port cont_publish")
+    use core::sync::atomic::Ordering::Release;
+    // SAFETY: per the contract.
+    unsafe {
+        let l = G_PLACE.load(Relaxed);
+        let c = (*l).caller;
+        edge_patch(c, (*l).edge).store(core::ptr::null_mut(), Release);
+        pending_drop(blk_tkey(c, (*l).rip), c, i32::from((*l).edge));
+        core::sync::atomic::AtomicPtr::from_ptr(&raw mut (*l).child).store(blk, Release);
+        (*l).placed = 1;
+        cont_write((*l).h, A64_NOP);
+    }
 }
 
-/// Port of C `cont_unplace` (src/jit.c:26620).
+/// Port of C `cont_unplace` (src/jit.c:26620): H back to the edge's fallback, and the edge back in service.
+/// `l->child` stays, since its words are still its.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `l` a placed layout; under the JIT lock.
 pub(super) unsafe fn cont_unplace(l: *mut JitLayout) {
-    todo!("port cont_unplace")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = (*l).caller;
+        (*l).placed = 0;
+        let fallback = (*(*c).edges.cast::<JitBlockEdges>().add(usize::from((*l).edge))).fallback_insn;
+        cont_write((*l).h, fallback);
+        edge_patch(c, (*l).edge).store((*l).h, core::sync::atomic::Ordering::Release);
+    }
 }
 
-/// Port of C `cont_detach` (src/jit.c:26632).
+/// Port of C `cont_detach` (src/jit.c:26632): `blk` is being retired: if it is the copy H opens into, close H and
+/// chain the edge to whatever the cache holds now.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `blk` valid; under the JIT lock.
 pub(super) unsafe fn cont_detach(jit: *mut Jit, blk: *mut JitBlock) {
-    todo!("port cont_detach")
+    // SAFETY: per the contract.
+    unsafe {
+        let l = (*blk).lay;
+        if l.is_null() || (*blk).pro_w == 0 || (*l).child != blk || (*l).placed == 0 {
+            return;
+        }
+        cont_unplace(l);
+        if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+            PS_CONT_DETACH.fetch_add(1, Relaxed);
+        }
+        if G_NO_CHAIN.load(Relaxed) == 0 && live_index_of(jit, (*l).caller) != (*jit).n_live {
+            chain_edge_now(jit, (*l).caller, i32::from((*l).edge));
+        }
+    }
 }
 
-/// Port of C `cont_place` (src/jit.c:26644).
+/// Port of C `cont_place` (src/jit.c:26644): translates the return-address block into the caller's reservation.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` and `l` valid; under the JIT lock.
 pub(super) unsafe fn cont_place(jit: *mut Jit, l: *mut JitLayout) {
-    todo!("port cont_place")
+    // SAFETY: per the contract.
+    unsafe {
+        let c = (*l).caller;
+        let pb = (*(*c).edges.cast::<JitBlockEdges>().add(usize::from((*l).edge))).patch_b;
+        if (*l).placed != 0
+            || (*c).code.is_none()
+            || (!pb.is_null() && pb != (*l).h)
+            || live_index_of(jit, c) == (*jit).n_live
+        {
+            return;
+        }
+        let cpu = G_XLAT_CPU.load(Relaxed);
+        let ftop = G_XLAT_FTOP.load(Relaxed);
+        let pm = G_PLAIN_MEM.load(Relaxed);
+        let m32 = G_XLAT_MODE32.load(Relaxed);
+        G_XLAT_CPU.store(core::ptr::null_mut(), Relaxed);
+        G_XLAT_FTOP.store(-1, Relaxed);
+        let plain = jit_plain_now(jit) != 0 || crate::dyldapi::dyldapi_memfn((*l).rip) != 0;
+        G_PLAIN_MEM.store(i32::from(plain), Relaxed);
+        G_PLACE.store(l, Relaxed);
+        let over = PS_CONT_OVER.load(Relaxed);
+        translate_one(jit, (*l).rip, 0);
+        if crate::jit::PERFSTAT.load(Relaxed) > 0 && (*l).placed == 0 && PS_CONT_OVER.load(Relaxed) == over {
+            PS_CONT_SKIP.fetch_add(1, Relaxed);
+        }
+        G_PLACE.store(core::ptr::null_mut(), Relaxed);
+        G_PLACE_PRO.store(core::ptr::null_mut(), Relaxed);
+        G_XLAT_CPU.store(cpu, Relaxed);
+        G_XLAT_FTOP.store(ftop, Relaxed);
+        G_PLAIN_MEM.store(pm, Relaxed);
+        G_XLAT_MODE32.store(m32, Relaxed);
+    }
 }
 
-/// Port of C `translate` (src/jit.c:26668).
+/// Port of C `translate` (src/jit.c:26668): translates the block at `rip`, then the continuation copy it reserved.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock.
 pub(super) unsafe fn translate(jit: *mut Jit, rip: u64, mode32: i32) -> *mut JitBlock {
-    todo!("port translate")
-}
-
-/// Port of C `translate_one` (src/jit.c:26679).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn translate_one(jit: *mut Jit, rip: u64, mode32: i32) -> *mut JitBlock {
-    todo!("port translate_one")
+    G_CONT_NEW.store(core::ptr::null_mut(), Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let blk = translate_one(jit, rip, mode32);
+        let l = G_CONT_NEW.swap(core::ptr::null_mut(), Relaxed);
+        if !l.is_null() {
+            cont_place(jit, l);
+        }
+        blk
+    }
 }
 
 /// C `VENEER_REACH`: how far a veneer pool may be from the branch that uses it.
@@ -7529,5 +7986,4361 @@ unsafe fn tc_fill_blk(blk: *mut JitBlock, v: &TcView, c: *mut u32, keep: u32) {
         (*blk).pin_class = r.pin_class;
         (*blk).host_holds = r.host_holds;
         (*blk).guest_in_host = r.guest_in_host;
+    }
+}
+
+/// The words of a block's code, a cache line at a time.
+///
+/// # Safety
+///
+/// `b` a live block.
+unsafe fn blk_lines(b: *const JitBlock) -> impl Iterator<Item = usize> {
+    // SAFETY: per the contract.
+    let (code, words) = unsafe { ((*b).code.map_or(0, |f| f as usize), (*b).code_words as usize) };
+    ((code & !63)..code + words * 4).step_by(64)
+}
+
+/// An all-zero save, to be filled by [`tc_ahead_begin`].
+const TC_AHEAD_NONE: TcAheadSave = TcAheadSave {
+    pm: 0,
+    pwo: 0,
+    pk: 0,
+    plo: 0,
+    phi: 0,
+    pid: 0,
+};
+
+/// The first way the record and the fresh translation differ, and where: (why, word or index, relocation).
+///
+/// # Safety
+///
+/// `blk` and `vp` valid; under the JIT lock.
+unsafe fn tc_verify_why(blk: *const JitBlock, vp: *const TcView) -> Option<(&'static str, u32, u32)> {
+    // SAFETY: per the contract.
+    unsafe {
+        let (b, v) = (&*blk, &*vp);
+        let r = &*v.r;
+        let code = b.code.map_or(core::ptr::null(), |f| f as *const u32);
+        if r.entry_mod != (code as usize & 63) as u32 {
+            return Some(("align", 0, 0));
+        }
+        if r.code_words != b.code_words {
+            return Some(("words", 0, 0));
+        }
+        let now = tc_relocs();
+        if r.n_rel as usize != now.len() {
+            return Some(("nrel", 0, 0));
+        }
+        for (i, mine) in now.iter().enumerate() {
+            let rec = &*v.rel.add(i);
+            let kind = i32::from(rec.kind);
+            let arg = if kind == TCR_RASCELL || kind == TCR_RASSLOT {
+                tc_rip(rec.arg)
+            } else {
+                rec.arg
+            };
+            if rec.off != mine.off || rec.kind != mine.kind || rec.form != mine.form || arg != mine.arg {
+                return Some(("rel", rec.off, i as u32));
+            }
+        }
+        for w in 0..r.code_words {
+            if *code.add(w as usize) != *v.code.add(w as usize) && tc_is_reloc_word(w) == 0 {
+                return Some(("code", w, 0));
+            }
+        }
+        if r.n_insns as i32 != b.n_insns
+            || r.n_edges != b.n_edges
+            || r.pin_class != b.pin_class
+            || r.n_pinned != b.n_pinned
+            || r.entry_live != b.entry_live
+            || r.xmm_pinned != b.xmm_pinned
+            || r.hoist_sig != b.hoist_sig
+            || r.ordered_loads != b.ordered_loads
+            || r.body_code != tc_off(blk, b.body_code)
+            || r.body_noreload != tc_off(blk, b.body_noreload)
+            || r.stop_patch != tc_off(blk, b.stop_patch)
+            || r.n_stop_extra != b.n_stop_extra
+        {
+            return Some(("meta", 0, 0));
+        }
+        for i in 0..r.n_insns {
+            if *v.insn_off.add(i as usize) != *b.insn_off.add(i as usize) {
+                return Some(("insn_off", i, 0));
+            }
+        }
+        for i in 0..u32::from(r.n_edges) {
+            let rec = &*v.edge.add(i as usize);
+            let mine = &*b.edges.cast::<JitBlockEdges>().add(i as usize);
+            if tc_rip(rec.target_rip) != mine.target_rip
+                || rec.patch_b != tc_off(blk, mine.patch_b)
+                || rec.cond_site != tc_off(blk, mine.cond_site)
+                || rec.fallback_insn != mine.fallback_insn
+                || rec.kind != mine.kind
+            {
+                return Some(("edge", i, 0));
+            }
+        }
+        if r.img_hi != 0 && tc_insns_differ(blk, v) != 0 {
+            return Some(("insns", 0, 0));
+        }
+        None
+    }
+}
+
+/// The detail of a verify failure, for OCERZ_TCACHE_LOG.
+///
+/// # Safety
+///
+/// As [`tc_verify_why`].
+unsafe fn tc_verify_report(blk: *const JitBlock, vp: *const TcView, why: &str, at: u32, rel_i: u32, nrep: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let (b, v) = (&*blk, &*vp);
+        let r = &*v.r;
+        let pid = std::process::id();
+        let code = b.code.map_or(core::ptr::null(), |f| f as *const u32);
+        let ii = if why == "code" || why == "rel" {
+            tc_insn_at(blk, at)
+        } else {
+            -1
+        };
+        let irip = if ii < 0 {
+            0
+        } else if !b.insns.is_null() {
+            (*b.insns.add(ii as usize)).rip
+        } else if !b.iref.is_null() {
+            (*b.iref.add(ii as usize)).rip
+        } else {
+            0
+        };
+        let word = |p: *const u32| if why == "code" { *p.add(at as usize) } else { 0 };
+        tc_logf(&format!(
+            "ocerz: TCACHE[{pid}] VERIFY {why} rip={} at={at} insn={ii} insn_rip={} now={:08x} rec={:08x} \
+             words={}/{} insns={}/{}\n",
+            Hx(blk_rip(blk)),
+            Hx(irip),
+            word(code),
+            word(v.code),
+            b.code_words,
+            r.code_words,
+            b.n_insns,
+            r.n_insns
+        ));
+        if why == "meta" {
+            tc_logf(&format!(
+                "ocerz: TCACHE[{pid}]   meta now/rec edges={}/{} pin_class={}/{} pinned={}/{} live={}/{} xmm={}/{} \
+                 hoist={}/{} ordered={}/{} body={}/{} noreload={}/{} stop={}/{} extra={}/{}\n",
+                b.n_edges,
+                r.n_edges,
+                b.pin_class,
+                r.pin_class,
+                b.n_pinned,
+                r.n_pinned,
+                Hx(u64::from(b.entry_live)),
+                Hx(u64::from(r.entry_live)),
+                Hx(u64::from(b.xmm_pinned)),
+                Hx(u64::from(r.xmm_pinned)),
+                Hx(b.hoist_sig),
+                Hx(r.hoist_sig),
+                b.ordered_loads,
+                r.ordered_loads,
+                tc_off(blk, b.body_code),
+                r.body_code,
+                tc_off(blk, b.body_noreload),
+                r.body_noreload,
+                tc_off(blk, b.stop_patch),
+                r.stop_patch,
+                b.n_stop_extra,
+                r.n_stop_extra
+            ));
+        }
+        if why == "rel" {
+            let mine = &tc_relocs()[rel_i as usize];
+            let rec = &*v.rel.add(rel_i as usize);
+            tc_logf(&format!(
+                "ocerz: TCACHE[{pid}]   rel {rel_i} now off={} kind={} form={} arg={} rec off={} kind={} form={} \
+                 arg={}\n",
+                mine.off,
+                mine.kind,
+                mine.form,
+                Hx(mine.arg),
+                rec.off,
+                rec.kind,
+                rec.form,
+                Hx(rec.arg)
+            ));
+        }
+        if nrep > 4 {
+            return;
+        }
+        for (side, cw, io, nw, ni) in [
+            ("now", code, b.insn_off.cast_const(), b.code_words, b.n_insns as usize),
+            ("rec", v.code, v.insn_off, r.code_words, r.n_insns as usize),
+        ] {
+            let mut line = format!("ocerz: TCACHE[{pid}]   {side} insn_off:");
+            for i in 0..ni {
+                line += &format!(" {}", *io.add(i));
+            }
+            for w in 0..nw {
+                line += if w % 8 != 0 { " " } else { "\nocerz:     " };
+                line += &format!("{:08x}", *cw.add(w as usize));
+            }
+            line.push('\n');
+            tc_logf(&line);
+        }
+    }
+}
+
+/// The word at `h` rewritten with the arena opened for it, and made visible to instruction fetch.
+///
+/// # Safety
+///
+/// `h` a word of the arena.
+unsafe fn cont_write(h: *mut u32, w: u32) {
+    crate::a64emit::jit_write_protect(false);
+    // SAFETY: per the contract.
+    unsafe { AtomicU32::from_ptr(h).store(w, core::sync::atomic::Ordering::Release) };
+    crate::a64emit::jit_write_protect(true);
+    // SAFETY: per the contract.
+    unsafe { crate::a64emit::icache_invalidate(h, 4) };
+}
+
+/// The `patch_b` of edge `edge` of block `c`, which other threads read.
+///
+/// # Safety
+///
+/// `c` live, `edge` one of its edges.
+unsafe fn edge_patch<'a>(c: *mut JitBlock, edge: u8) -> &'a core::sync::atomic::AtomicPtr<u32> {
+    // SAFETY: per the contract.
+    unsafe {
+        let e = (*c).edges.cast::<JitBlockEdges>().add(usize::from(edge));
+        core::sync::atomic::AtomicPtr::from_ptr(&raw mut (*e).patch_b)
+    }
+}
+
+/// Whether `rip` is one the translator refuses: the exception traps, a block that keeps being invalidated, or a range
+/// named for the interpreter (OCERZ_INTERP_LO/HI, LO2/HI2, OCERZ_INTERP_RIP).
+fn xlat_refused(rip: u64) -> bool {
+    use core::sync::atomic::Ordering;
+    let trap = crate::vm::EXC_TRAP_RIP.load(Ordering::Relaxed);
+    if trap != 0 && rip == trap {
+        return true;
+    }
+    let throw = crate::vm::CXA_THROW_RIP.load(Ordering::Relaxed);
+    if throw != 0 && rip == throw {
+        return true;
+    }
+    if churn_blacklisted(rip) != 0 {
+        churn_note_refusal(rip);
+        static REFN: AtomicU64 = AtomicU64::new(0);
+        let clog = cached!(bool, getenv(c"OCERZ_CHURNLOG").is_some());
+        if clog {
+            let n = REFN.fetch_add(1, Relaxed) + 1;
+            if n & 0xfff == 0 {
+                diag!("ocerz: CHURNREF[{}] n={n} rip={}\n", std::process::id(), Hx(rip));
+            }
+        }
+        return true;
+    }
+    let num = |name| {
+        // SAFETY: getenv's string is NUL-terminated.
+        getenv(name).map(|v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) })
+    };
+    let ranges = cached!([(u64, u64); 2], {
+        let range = |lo, hi| num(lo).zip(num(hi)).unwrap_or((0, 0));
+        [
+            range(c"OCERZ_INTERP_LO", c"OCERZ_INTERP_HI"),
+            range(c"OCERZ_INTERP_LO2", c"OCERZ_INTERP_HI2"),
+        ]
+    });
+    if ranges.iter().any(|&(lo, hi)| rip >= lo && rip < hi) {
+        return true;
+    }
+    let rips = cached!(([u64; 8], usize), {
+        let mut rips = [0; 8];
+        let mut n = 0;
+        if let Some(e) = getenv(c"OCERZ_INTERP_RIP") {
+            let mut p = e.as_ptr();
+            // SAFETY: a walk of a NUL-terminated string.
+            unsafe {
+                while *p != 0 && n < 8 {
+                    rips[n] = libc::strtoull(p, core::ptr::null_mut(), 0);
+                    n += 1;
+                    p = libc::strchr(p, i32::from(b','));
+                    if p.is_null() {
+                        break;
+                    }
+                    p = p.add(1);
+                }
+            }
+        }
+        (rips, n)
+    });
+    rips.0[..rips.1].contains(&rip)
+}
+
+/// What the translation cache said of the block being translated.
+#[derive(Clone, Copy)]
+struct TcProbe {
+    hit: *const TcRecHead,
+    mode: i32,
+}
+
+/// The translation cache asked for `rip`: the loaded block, or what the translation is to do with the record.
+///
+/// # Safety
+///
+/// `jit` valid; under the JIT lock.
+unsafe fn xlat_from_cache(jit: *mut Jit, rip: u64, mode32: i32) -> Result<*mut JitBlock, TcProbe> {
+    use crate::tcache::{TC_OFF, TC_ON, TC_ROUNDTRIP, TC_VERIFY};
+    let none = TcProbe {
+        hit: core::ptr::null(),
+        mode: if !G_PLACE.load(Relaxed).is_null() || G_TIER2.load(Relaxed) != 0 {
+            TC_OFF as i32
+        } else {
+            crate::tcache::tcache_mode()
+        },
+    };
+    let tcm = none.mode;
+    for flag in [&G_TC_REC, &G_TC_BAD, &G_TC_LEARNED, &G_TC_NREL, &G_TC_NDLOG, &G_TC_DBAR] {
+        flag.store(0, Relaxed);
+    }
+    G_TC_NBYTES.store(0, Relaxed);
+    G_TC_IMG_LO.store(0, Relaxed);
+    G_TC_IMG_HI.store(0, Relaxed);
+    G_TC_IMG_ID.store(0, Relaxed);
+    let dyldapi = crate::dyldapi::DYLDAPI_HI - crate::dyldapi::DYLDAPI_LO;
+    let trap_block = mode32 != 0 && rip.wrapping_sub(crate::dyldapi::DYLDAPI_LO) < dyldapi;
+    G_TRAP_BLOCK.store(i32::from(trap_block), Relaxed);
+    if tcm != TC_OFF as i32 {
+        tc_log_init();
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        if tcm == TC_ROUNDTRIP as i32 && tc_usable(jit) != 0 {
+            tc_keepable(rip, mode32);
+        }
+        if !((tcm == TC_ON as i32 || tcm == TC_VERIFY as i32)
+            && tc_usable(jit) != 0
+            && tc_keepable(rip, mode32) != 0
+            && !trap_block)
+        {
+            return Err(none);
+        }
+        G_TC_REC.store(1, Relaxed);
+        G_TC_KEY.store(tc_key(rip, mode32), Relaxed);
+        let jk = jit_key(rip, mode32);
+        let mut hit = core::ptr::null();
+        let mut warm = false;
+        let mut prep = core::ptr::null_mut::<TcPrep>();
+        let img = G_TC_IMG_HI.load(Relaxed) != 0;
+        if al_marked(jk) == 0 && al_marked(jk | AL_BLK_TAG) == 0 && cp_marked(jk) == 0 && tc_noload_has(jk) == 0 {
+            hit = crate::tcache::tcache_find(G_TC_KEY.load(Relaxed));
+            warm = !hit.is_null() && crate::tcache::tcache_found_warm() != 0;
+            if warm {
+                prep = crate::tcache::tcache_take_prep().cast();
+            }
+            G_TC_N_IFIND.fetch_add(u64::from(img), Relaxed);
+            G_TC_N_IWARM.fetch_add(u64::from(warm && img), Relaxed);
+            G_TC_N_SFIND.fetch_add(u64::from(!img && crate::mem::LOW_BASE.load(Relaxed) == 0), Relaxed);
+        }
+        if cached!(bool, getenv(c"OCERZ_TCACHE_TRACE").is_some()) && G_TC_LOG.load(Relaxed) > 0 {
+            tc_logf(&format!(
+                "ocerz: TCACHE[{}] {} key={} rip={}\n",
+                std::process::id(),
+                if hit.is_null() { "MISS" } else { "HIT" },
+                Hx(G_TC_KEY.load(Relaxed)),
+                Hx(rip)
+            ));
+        }
+        if !hit.is_null() && tcm == TC_ON as i32 {
+            let timed = crate::jit::JIT_TIME_XLAT.load(Relaxed) != 0;
+            let t0 = if timed {
+                crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW)
+            } else {
+                0
+            };
+            G_TC_FROM_PROFILE.store(i32::from(warm), Relaxed);
+            let prepped = !prep.is_null() && mode32 == 0;
+            let lb = if prepped {
+                tc_load_prepped(jit, hit, prep, rip)
+            } else {
+                tc_load(jit, hit, rip, mode32)
+            };
+            G_TC_FROM_PROFILE.store(0, Relaxed);
+            G_TC_N_PREP.fetch_add(u64::from(prepped), Relaxed);
+            if mode32 != 0 {
+                tc_unprep(prep.cast());
+            }
+            prep = core::ptr::null_mut();
+            if timed {
+                let dt = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) - t0;
+                crate::jit::JIT_XLAT_NS.fetch_add(dt, Relaxed);
+            }
+            if !lb.is_null() {
+                G_TC_REC.store(0, Relaxed);
+                if warm && mode32 == 0 {
+                    tc_installer_start(jit);
+                    tc_load_ahead(jit);
+                }
+                return Ok(lb);
+            }
+        }
+        tc_unprep(prep.cast());
+        Err(TcProbe { hit, mode: tcm })
+    }
+}
+
+/// The block's instructions decoded into `scratch`: straight through conditional branches where superblocks allow, with
+/// direct calls spliced.  Returns how many, and where the decode stopped.
+///
+/// # Safety
+///
+/// `scratch` holds `JIT_MAX_BLOCK_INSNS` instructions; under the JIT lock.
+unsafe fn xlat_decode(scratch: *mut X86Insn, rip: u64, mode32: i32) -> (i32, u64) {
+    use crate::decode::{OP_CALL, OP_JCC, OPK_IMM};
+    const MAX: i32 = JIT_MAX_BLOCK_INSNS as i32;
+    // counted outside the guarded closure: a fault part way keeps what was decoded
+    let vn = AtomicI32::new(0);
+    let vpc = AtomicU64::new(rip);
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe {
+        (&mut *G_IC_KIND.get()).fill(0);
+        (&mut *G_IC_PUSHELIDE.get()).fill(0);
+        (&mut *G_PROMO_REG.get()).fill(0);
+    }
+    G_WB_X16.store(0, Relaxed);
+    // SAFETY: a fault while decoding comes back here; the closure holds nothing to unwind.
+    unsafe {
+        decode_guarded(|| {
+            let mut vext = 0;
+            while vn.load(Relaxed) < MAX {
+                let at = vn.load(Relaxed);
+                let pc = vpc.load(Relaxed);
+                let here = scratch.add(at as usize);
+                if jit_decode(pc, here, mode32) != crate::types::OK {
+                    break;
+                }
+                let op = u32::from((*here).op);
+                let len = u64::from((*here).len);
+                if op == OP_CALL && mode32 == 0 && u32::from((*here).ops[0].kind) == OPK_IMM && at + 48 < MAX {
+                    let mut vni = at + 1;
+                    (&mut *G_IC_KIND.get())[at as usize] = 1;
+                    if splice_callee((*here).ops[0].imm, pc + len, rip, scratch, &raw mut vni, 1) != 0 {
+                        vn.store(vni, Relaxed);
+                        vpc.store(pc + len, Relaxed);
+                        continue;
+                    }
+                    (&mut *G_IC_KIND.get())[at as usize] = 0;
+                }
+                vn.store(at + 1, Relaxed);
+                if is_terminator(op) != 0 {
+                    let taken = (*here).ops[0].imm;
+                    let back = superblock_back_enabled() != 0 && taken != rip && taken < pc;
+                    if op == OP_JCC
+                        && mode32 == 0
+                        && superblock_enabled() != 0
+                        && G_NO_CHAIN.load(Relaxed) == 0
+                        && vext < SIDE_MAX
+                        && at + 1 < MAX - 1
+                        && u32::from((*here).ops[0].kind) == OPK_IMM
+                        && (taken > pc + len || back)
+                    {
+                        vext += 1;
+                        if taken > pc + len && jcc_flip_wanted((*here).rip) != 0 {
+                            G_TC_LEARNED.store(1, Relaxed);
+                            (*here).ops[0].imm = pc + len;
+                            (*here).cc ^= 1;
+                            vpc.store(taken, Relaxed);
+                            continue;
+                        }
+                        vpc.store(pc + len, Relaxed);
+                        continue;
+                    }
+                    break;
+                }
+                vpc.store(pc + len, Relaxed);
+            }
+        });
+    }
+    (vn.load(Relaxed), vpc.load(Relaxed))
+}
+
+/// A new block holding the `n` decoded instructions; null when memory runs out.
+///
+/// # Safety
+///
+/// `scratch` holds `n` instructions.
+unsafe fn xlat_new_block(scratch: *const X86Insn, n: i32, rip: u64, mode32: i32) -> *mut JitBlock {
+    let none = core::ptr::null_mut();
+    // SAFETY: per the contract.
+    unsafe {
+        let blk = libc::calloc(1, size_of::<JitBlock>()).cast::<JitBlock>();
+        if blk.is_null() {
+            return none;
+        }
+        (*blk).insns = libc::malloc(n as usize * size_of::<X86Insn>()).cast();
+        if (*blk).insns.is_null() {
+            libc::free(blk.cast());
+            return none;
+        }
+        core::ptr::copy_nonoverlapping(scratch, (*blk).insns, n as usize);
+        (*blk).n_insns = n;
+        (*blk).key = jit_key(rip, mode32);
+        G_XLAT_KBIT.store((*blk).key & JIT_KEY_PLAIN, Relaxed);
+        (*blk).cont_ctr = cont_promote_n();
+        (*blk).edges = libc::calloc(JIT_MAX_EDGES, size_of::<JitBlockEdges>()).cast();
+        if (*blk).edges.is_null() {
+            libc::free((*blk).insns.cast());
+            libc::free(blk.cast());
+            return none;
+        }
+        blk
+    }
+}
+
+/// Every per-translation global cleared for `blk`.
+///
+/// # Safety
+///
+/// `jit` and `blk` valid; under the JIT lock.
+unsafe fn xlat_reset(jit: *mut Jit, blk: *mut JitBlock, n: i32, rip: u64, mode32: i32) {
+    let ptr_null = core::ptr::null_mut;
+    // SAFETY: per the contract.
+    unsafe {
+        if G_KEEP_CAP.load(Relaxed) < n {
+            libc::free(G_KEEP.load(Relaxed).cast());
+            let keep = libc::malloc(n as usize).cast::<u8>();
+            G_KEEP.store(keep, Relaxed);
+            G_KEEP_CAP.store(if keep.is_null() { 0 } else { n }, Relaxed);
+        }
+        let keep = G_KEEP.load(Relaxed);
+        if !keep.is_null() {
+            core::ptr::write_bytes(keep, 0, n as usize);
+        }
+        G_KEEP_N.store(if keep.is_null() { 0 } else { n }, Relaxed);
+        G_CUR_BLK.store(blk, Relaxed);
+        G_NO_COMPACT.store(0, Relaxed);
+        *G_IND_SLOW_NEW.get() = [ptr_null(); 2];
+
+        (*blk).guest_in_host = [-1; 16];
+        (*blk).n_pinned = 0;
+        xlat_unpin();
+
+        G_DEFER.store(i32::from(G_NO_REGFLAGS.load(Relaxed) == 0), Relaxed);
+        (*blk).n_edges = 0;
+        G_CHAIN_TARGET.store(0, Relaxed);
+        G_CHAIN_KEEPS_JGB.store(0, Relaxed);
+        G_N_RASLIT.store(0, Relaxed);
+        G_TC_ON.store(0, Relaxed);
+        G_TC_ENTRY.store(ptr_null(), Relaxed);
+        A64_RELOC_LO.store(0, Relaxed);
+        A64_RELOC_HI.store(0, Relaxed);
+        G_TC_POOL_OFF.store(u32::MAX, Relaxed);
+        G_CHAIN_EPI.store(ptr_null(), Relaxed);
+        G_N_JCC_EDGES.store(0, Relaxed);
+        G_NZCV_WANT.store(0, Relaxed);
+        G_NZCV_FROM.store(-1, Relaxed);
+        G_NZCV_PROD_OF.store(core::ptr::null_mut(), Relaxed);
+        for e in (*G_JCC_EDGE.get()).iter_mut() {
+            e.cond_site = ptr_null();
+        }
+        for count in [
+            &G_N_OSLOW,
+            &G_N_GARM,
+            &G_N_NANOOL,
+            &G_N_PE_REAL,
+            &G_N_PROMO_REAL,
+            &G_RSP_PEND,
+            &G_N_CALL_EDGES,
+            &G_N_OOLSLOW,
+        ] {
+            count.store(0, Relaxed);
+        }
+        G_RSP_LAG.store(0, Relaxed);
+        G_LAZY_END.store(-1, Relaxed);
+        G_PE_INSNS.store((*blk).insns, Relaxed);
+        x87_reset();
+        G_X87_BTOP.store(G_XLAT_FTOP.load(Relaxed), Relaxed);
+        if G_X87_BTOP.load(Relaxed) >= 0 && mark_has(G_X87SPEC_MARKS.get(), jit_key(rip, mode32)) != 0 {
+            G_X87_BTOP.store(-1, Relaxed);
+            G_TC_LEARNED.store(1, Relaxed);
+        }
+        G_X87_SPEC.store(-1, Relaxed);
+        G_X87_KCARRY.store(0, Relaxed);
+        G_X87_SPEC_CUT.store(0, Relaxed);
+        G_OOLSLOW_PRE.store(0, Relaxed);
+        G_N_STOP_EXTRA.store(0, Relaxed);
+        G_XLAT_JIT.store(jit, Relaxed);
+        G_SELF_RIP.store(rip, Relaxed);
+        G_BODY_ENTRY.store(ptr_null(), Relaxed);
+        G_LOOP_ENTRY.store(ptr_null(), Relaxed);
+        G_L0_FIXED.store(0, Relaxed);
+        G_LANE_USED.store(0, Relaxed);
+        G_L0_NEXT.store(0, Relaxed);
+        G_N_UNDO_LANES.store(0, Relaxed);
+        G_L0_NLANES.store(L0_NLANES as i32, Relaxed);
+        G_ZERO_VREG.store(-1, Relaxed);
+        *G_YC.get() = [-1; 16];
+        G_YC_DIRTY.store(0, Relaxed);
+        *G_L0_FIXED_LANE.get() = [-1; 16];
+
+        xlat_reserve_lanes(blk, n);
+
+        G_STOP_PATCH.store(ptr_null(), Relaxed);
+        G_N_STOP_EXTRA.store(0, Relaxed);
+        G_N_PUSH_FIX.store(0, Relaxed);
+        G_N_OOLSLOW.store(0, Relaxed);
+        xlat_guards(blk, n, rip, mode32);
+        G_BLK_ORDERED_LOADS.store(0, Relaxed);
+        G_PUSH_ENTRY.store(ptr_null(), Relaxed);
+        G_N_SIDE.store(0, Relaxed);
+        G_STOP_TARGET.store(ptr_null(), Relaxed);
+        G_MEM_HOIST_GREG.store(-1, Relaxed);
+        G_N_LLH_BAIL_TB.store(0, Relaxed);
+        G_N_LLH_BAIL_CB.store(0, Relaxed);
+        G_N_LARM.store(0, Relaxed);
+        G_LLH_N.store(0, Relaxed);
+        G_LLH_LIVE.store(0, Relaxed);
+        G_LLH_WIDE.store(0, Relaxed);
+        G_LLH_INDEX.store(-1, Relaxed);
+        G_MEM_HOIST_GREG2.store(-1, Relaxed);
+        G_MEM_HOIST_GREG3.store(-1, Relaxed);
+        G_MEM_HOIST_AUX_INDEX.store(-1, Relaxed);
+        G_MEM_HOIST_AUX_DISP.store(0, Relaxed);
+    }
+}
+
+/// No registers pinned, no stack or low-window forms.
+fn xlat_unpin() {
+    G_PIN.store(core::ptr::null_mut(), Relaxed);
+    G_PIN_HOLD.store(core::ptr::null_mut(), Relaxed);
+    G_N_PINNED.store(0, Relaxed);
+    G_PIN_CLASS.store(0, Relaxed);
+    G_LOWSTACK.store(0, Relaxed);
+    G_LOWPTR.store(0, Relaxed);
+    G_M32LOW.store(0, Relaxed);
+}
+
+/// The vector lanes the block keeps for a zero register and for x87 values.
+///
+/// # Safety
+///
+/// `blk` holds `n` instructions; under the JIT lock.
+unsafe fn xlat_reserve_lanes(blk: *mut JitBlock, n: i32) {
+    use crate::decode::{OP_VZEROUPPER, OPK_MMX, OPK_XMM, VEX_L};
+    let nozero = cached!(bool, getenv(c"OCERZ_NO_ZEROREG").is_some());
+    // SAFETY: per the contract.
+    unsafe {
+        let insns = core::slice::from_raw_parts((*blk).insns, n as usize);
+        let mut nv = 0;
+        G_BLK_YMM_WRITE.store(0, Relaxed);
+        for x in insns {
+            if x.vex == 0 {
+                continue;
+            }
+            let wide = u64::from(x.vex) & VEX_L != 0;
+            if !wide && x.mode32 == 0 && x.nops > 0 && u32::from(x.ops[0].kind) == OPK_XMM {
+                nv += 1;
+            }
+            if wide && u32::from(x.op) != OP_VZEROUPPER {
+                G_BLK_YMM_WRITE.store(1, Relaxed);
+            }
+        }
+        if !nozero && nv >= 2 && G_XLAT_MODE32.load(Relaxed) == 0 {
+            G_ZERO_VREG.store(lane_reserve(), Relaxed);
+        }
+        G_X87_LANES_ON.store(0, Relaxed);
+        G_X87_LV.store(0, Relaxed);
+        *G_X87_LANE.get() = [-1; 8];
+        if !env_set!(c"OCERZ_NO_X87_LANES") {
+            let mut nx = 0;
+            let mut sse = false;
+            for x in insns {
+                if x87_inline_ok(x) != 0 {
+                    nx += 1;
+                }
+                sse |= x
+                    .ops
+                    .iter()
+                    .take(usize::from(x.nops))
+                    .any(|o| u32::from(o.kind) == OPK_XMM || u32::from(o.kind) == OPK_MMX);
+            }
+            if nx >= 2 && !sse {
+                let mut got = 0;
+                for p in 0..8 {
+                    let v = lane_reserve();
+                    if v < 0 {
+                        break;
+                    }
+                    (&mut *G_X87_LANE.get())[p] = v as i8;
+                    got += 1;
+                }
+                G_X87_LANES_ON.store(i32::from(got == 8), Relaxed);
+            }
+        }
+    }
+}
+
+/// Which of the commpage, top-strip, low-window and alignment guards the block's translation needs.
+///
+/// # Safety
+///
+/// `blk` holds `n` instructions; under the JIT lock.
+unsafe fn xlat_guards(blk: *mut JitBlock, n: i32, rip: u64, mode32: i32) {
+    let key = jit_key(rip, mode32);
+    let low_base = crate::mem::LOW_BASE.load(Relaxed) != 0;
+    let commpage = !crate::mem::COMMPAGE.load(Relaxed).is_null();
+    let cp = commpage && (env_set!(c"OCERZ_CP_GUARD_ALL") || cp_marked(key) != 0);
+    G_CP_GUARD.store(i32::from(cp), Relaxed);
+    let low_top = low_base && (env_set!(c"OCERZ_LOW_TOP_GUARD") || cp_marked(key) != 0);
+    G_LOW_TOP.store(i32::from(low_top), Relaxed);
+    let spec_ok = crate::mem::LOW_SPEC_OK.load(Relaxed) != 0 && low_base && mode32 == 0 && !low_top;
+    let lowspec = spec_ok && lowspec_code(rip) != 0 && ls_has(key | LS_BLK) == 0;
+    G_LOWSPEC.store(i32::from(lowspec), Relaxed);
+    if spec_ok && !lowspec {
+        G_TC_LEARNED.store(1, Relaxed);
+    }
+    G_BLK_LOWSPEC.store(0, Relaxed);
+    if cached!(bool, getenv(c"OCERZ_AL_GUARD_ALL").is_some()) {
+        G_AL_ALL.store(1, Relaxed);
+    }
+    let plain = G_PLAIN_MEM.load(Relaxed) != 0;
+    let align_blk = !plain && al_marked(key | AL_BLK_TAG) != 0;
+    G_ALIGN_BLK.store(i32::from(align_blk), Relaxed);
+    let mut align_any = align_blk;
+    if G_AL_N.load(Relaxed) != 0 && !plain {
+        let mut i = 0;
+        while i < n && !align_any {
+            // SAFETY: per the contract.
+            let at = unsafe { (*(*blk).insns.add(i as usize)).rip };
+            align_any = al_marked(jit_key(at, mode32)) != 0;
+            i += 1;
+        }
+    }
+    G_ALIGN_ANY.store(i32::from(align_any), Relaxed);
+    G_ALIGN_GUARD.store(i32::from(align_blk), Relaxed);
+    if cp || align_any {
+        G_TC_LEARNED.store(1, Relaxed);
+    }
+}
+
+/// Which fusion the block's last two instructions allow.
+#[derive(Clone, Copy)]
+struct Fusion {
+    cmp: bool,
+    pair: bool,
+}
+
+/// The operands of `x` naming rsp.
+fn names_rsp(o: &X86Operand) -> bool {
+    use crate::cpu::{REG_NONE, RSP};
+    use crate::decode::{OPK_MEM, OPK_REG};
+    let is_rsp = |r: u8| u32::from(r) != REG_NONE && u32::from(r & 15) == RSP;
+    (u32::from(o.kind) == OPK_REG && u32::from(o.reg & 15) == RSP)
+        || (u32::from(o.kind) == OPK_MEM && (is_rsp(o.base) || is_rsp(o.index)))
+}
+
+/// Whether the block is part of a call region: its terminator and accesses allow the callee-pinned form.
+///
+/// # Safety
+///
+/// `insns` holds the block's instructions.
+unsafe fn xlat_call_region(insns: &[X86Insn], mode32: i32) -> bool {
+    use crate::decode::{OP_CALL, OP_JCC, OP_MOV, OP_RET, OPK_IMM, OPK_REG};
+    let Some((term, body)) = insns.split_last() else {
+        return false;
+    };
+    let top = u32::from(term.op);
+    let regflags = G_NO_REGFLAGS.load(Relaxed) == 0;
+    let mut region =
+        regflags && crate::mem::LOW_BASE.load(Relaxed) == 0 && mode32 == 0 && (top == OP_CALL || top == OP_RET);
+    // SAFETY: the predicates only read the JIT's tables.
+    unsafe {
+        if region && top == OP_CALL {
+            region = u32::from(term.ops[0].kind) == OPK_IMM && decoded_call_region_entry(term.ops[0].imm) != 0;
+        }
+    }
+    if region {
+        region = !body
+            .iter()
+            .any(|x| x.ops.iter().take(usize::from(x.nops)).any(names_rsp));
+    }
+    if !region && regflags && top == OP_JCC && u32::from(term.ops[0].kind) == OPK_IMM {
+        let taken = term.ops[0].imm;
+        let fall = term.rip + u64::from(term.len);
+        // SAFETY: as above.
+        region = unsafe { call_body_successor(taken) != 0 && call_body_successor(fall) != 0 };
+        if region {
+            region = !body.iter().any(|x| {
+                x.ops.iter().take(usize::from(x.nops)).enumerate().any(|(k, o)| {
+                    names_rsp(o) && !(u32::from(x.op) == OP_MOV && k == 1 && u32::from(o.kind) == OPK_REG)
+                })
+            });
+        }
+    }
+    region
+}
+
+/// The guest registers `gpr` pinned in host slots, in order.
+///
+/// # Safety
+///
+/// `blk` valid; under the JIT lock.
+unsafe fn xlat_pin(blk: *mut JitBlock, gpr: &[u32], class: u8) {
+    // SAFETY: per the contract.
+    unsafe {
+        for (i, &g) in gpr.iter().enumerate() {
+            (*blk).host_holds[i] = g as u8;
+            (*blk).guest_in_host[g as usize] = i as i8;
+        }
+        (*blk).n_pinned = gpr.len() as u8;
+        (*blk).pin_class = class;
+        if !gpr.is_empty() {
+            G_PIN.store((*blk).guest_in_host.as_mut_ptr(), Relaxed);
+            G_PIN_HOLD.store((*blk).host_holds.as_mut_ptr(), Relaxed);
+            G_N_PINNED.store(gpr.len() as i32, Relaxed);
+            G_PIN_CLASS.store(i32::from(class), Relaxed);
+        }
+    }
+}
+
+/// The block's pinning class and the registers it keeps in host ones.
+///
+/// # Safety
+///
+/// `blk` holds `n` instructions; under the JIT lock.
+unsafe fn xlat_pins(blk: *mut JitBlock, n: i32, mode32: i32, fuse_self: bool) {
+    use crate::cpu::*;
+    use crate::decode::{OP_JCC, OP_JMP, OPK_IMM, OPK_MEM, OPK_REG};
+    let pin_min = cached!(i32, {
+        getenv(c"OCERZ_PIN_MIN_INSNS").map_or(24, |e| (crate::util::strtol0(e) as i32).max(1))
+    });
+    // SAFETY: per the contract.
+    unsafe {
+        let insns = core::slice::from_raw_parts((*blk).insns, n as usize);
+        let term = &insns[insns.len() - 1];
+        let top = u32::from(term.op);
+        let regflags = G_NO_REGFLAGS.load(Relaxed) == 0;
+        let mut call_region = xlat_call_region(insns, mode32);
+        let imm_term = u32::from(term.ops[0].kind) == OPK_IMM;
+        let indirect_jmp_term = top == OP_JMP && !imm_term && u32::from(term.seg) == SEG_NONE;
+        let mut fixed_region =
+            !call_region && regflags && (top == OP_JCC || (top == OP_JMP && imm_term) || indirect_jmp_term);
+        let full_pin = fullpin_enabled() != 0 && regflags;
+        if full_pin {
+            call_region = false;
+            fixed_region = false;
+            let all: [u32; 16] = core::array::from_fn(|i| i as u32);
+            xlat_pin(blk, &all, 3);
+        } else if call_region {
+            xlat_pin(blk, &[RAX, RBX, RSP, RBP, R14, RDI], 2);
+        } else if fixed_region && !indirect_jmp_term {
+            fixed_region = canonical_body_successor(term.ops[0].imm) != 0;
+            if top == OP_JCC {
+                fixed_region |= canonical_body_successor(term.rip + u64::from(term.len)) != 0;
+            }
+        }
+        if fixed_region {
+            xlat_pin(blk, &[RAX, RCX, RDX, RBX, RSI, RDI, R8, R9], 1);
+        } else if !full_pin && !call_region && regflags && (n >= pin_min || fuse_self) {
+            // the eight registers the block names most
+            let mut cnt = [0i32; 16];
+            for x in insns {
+                for o in x.ops.iter().take(usize::from(x.nops)) {
+                    if u32::from(o.kind) == OPK_REG {
+                        cnt[usize::from(o.reg & 15)] += 1;
+                    } else if u32::from(o.kind) == OPK_MEM {
+                        if u32::from(o.base) != REG_NONE {
+                            cnt[usize::from(o.base & 15)] += 1;
+                        }
+                        if u32::from(o.index) != REG_NONE {
+                            cnt[usize::from(o.index & 15)] += 1;
+                        }
+                    }
+                }
+            }
+            cnt[RSP as usize] = 0;
+            let mut picked = [0u32; 8];
+            let mut np = 0;
+            while np < 8 {
+                let mut best: Option<usize> = None;
+                for g in 0..16 {
+                    if cnt[g] > 0 && best.is_none_or(|b| cnt[g] > cnt[b]) {
+                        best = Some(g);
+                    }
+                }
+                let Some(best) = best else { break };
+                picked[np] = best as u32;
+                cnt[best] = 0;
+                np += 1;
+            }
+            if np > 0 {
+                for (i, &g) in picked[..np].iter().enumerate() {
+                    (*blk).host_holds[i] = g as u8;
+                    (*blk).guest_in_host[g as usize] = i as i8;
+                }
+                (*blk).n_pinned = np as u8;
+                G_PIN.store((*blk).guest_in_host.as_mut_ptr(), Relaxed);
+                G_PIN_HOLD.store((*blk).host_holds.as_mut_ptr(), Relaxed);
+                G_N_PINNED.store(np as i32, Relaxed);
+            }
+        }
+    }
+}
+
+/// The xmm registers the block keeps pinned, and whether its packed arithmetic wants the constants.
+///
+/// # Safety
+///
+/// `blk` holds `n` instructions; under the JIT lock.
+unsafe fn xlat_xmm_pins(blk: *mut JitBlock, n: i32) {
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let insns = unsafe { core::slice::from_raw_parts((*blk).insns, n as usize) };
+    let mut pinned = 0u16;
+    let pin = xmm_pinning_enabled() != 0 && sse_enabled() != 0;
+    if pin && xmm_global_enabled() != 0 && G_NO_REGFLAGS.load(Relaxed) == 0 {
+        pinned = 0xffff;
+    } else if pin {
+        for x in insns {
+            for o in x.ops.iter().take(usize::from(x.nops)) {
+                if u32::from(o.kind) == OPK_XMM && o.reg < 16 {
+                    pinned |= 1 << o.reg;
+                }
+            }
+            if matches!(u32::from(x.op), OP_BLENDVPD | OP_BLENDVPS | OP_PBLENDVB) {
+                pinned |= 1;
+            }
+            if u64::from(x.vex) & VEX_NDS != 0 {
+                pinned |= 1 << (x.vvvv & 15);
+            }
+        }
+    }
+    G_XMM_PINNED.store(pinned, Relaxed);
+    // SAFETY: per the contract.
+    unsafe { (*blk).xmm_pinned = pinned };
+    let packed = |x: &X86Insn| {
+        matches!(
+            u32::from(x.op),
+            OP_ADDPS
+                | OP_ADDPD
+                | OP_SUBPS
+                | OP_SUBPD
+                | OP_MULPS
+                | OP_MULPD
+                | OP_DIVPS
+                | OP_DIVPD
+                | OP_SQRTPS
+                | OP_SQRTPD
+        )
+    };
+    let needed = sse_enabled() != 0 && insns.iter().any(packed);
+    G_PK_CONSTS_NEEDED.store(i32::from(needed), Relaxed);
+}
+
+/// The flags each instruction of the block has to produce, and what is live around it.
+struct FlagPlan {
+    need: [u64; JIT_MAX_BLOCK_INSNS as usize],
+    live: [u64; JIT_MAX_BLOCK_INSNS as usize],
+    jcc_fall_live: [u64; JIT_MAX_BLOCK_INSNS as usize],
+    entry: u64,
+}
+
+/// The flags the block's successors read, from what its last instruction leads to.
+///
+/// # Safety
+///
+/// `jit` valid, `insns` the block's instructions.
+unsafe fn xlat_seam_seed(jit: *mut Jit, insns: &[X86Insn], mode32: i32) -> u64 {
+    use crate::decode::{OP_CALL, OP_JCC, OP_JMP, OP_RET, OPK_IMM};
+    let n = insns.len() as i32;
+    let all = crate::flags_live::FL_ALL;
+    let term = &insns[insns.len() - 1];
+    let top = u32::from(term.op);
+    if G_NO_XLIVE.load(Relaxed) != 0 || is_terminator(top) == 0 {
+        return all;
+    }
+    let mut seed = all;
+    let imm = u32::from(term.ops[0].kind) == OPK_IMM;
+    // SAFETY: per the contract.
+    unsafe {
+        match top {
+            OP_JMP => {
+                let mut slot_to = 0;
+                if imm {
+                    seed = xlive_succ_live(jit, term.ops[0].imm);
+                } else {
+                    let slot_kind = if mode32 == 0 {
+                        slot_flow_target(&term.ops[0], &raw mut slot_to)
+                    } else {
+                        0
+                    };
+                    if slot_kind != 0 {
+                        seed = if slot_kind == 2 {
+                            0
+                        } else {
+                            xlive_succ_live(jit, slot_to)
+                        };
+                    } else if jmp_reg_flags_dead(insns.as_ptr(), n) != 0 {
+                        seed = 0;
+                    }
+                }
+            }
+            OP_JCC => {
+                let taken = xlive_succ_live(jit, term.ops[0].imm);
+                let fall = xlive_succ_live(jit, term.rip + u64::from(term.len));
+                seed = taken | fall;
+            }
+            OP_CALL => {
+                if imm {
+                    seed = xlive_succ_live(jit, term.ops[0].imm);
+                } else if ret_flags_live_at(term.rip) == 0 && mode32 == 0 {
+                    seed = 0;
+                }
+            }
+            OP_RET => {
+                if ret_flags_live_at(term.rip) == 0 && mode32 == 0 {
+                    let dead = cached!(bool, getenv(c"OCERZ_RET_FLAGS_DEAD").is_some());
+                    seed = if dead {
+                        0
+                    } else if env_set!(c"OCERZ_NO_RET_RESOLVE") {
+                        ret_seam_live(insns.as_ptr(), n)
+                    } else {
+                        XLIVE_RETDEP
+                    };
+                }
+            }
+            _ => {}
+        }
+        xlive_resolve(seed, insns.as_ptr(), n - 1)
+    }
+}
+
+/// Backward flag liveness over the block, with what fused consumers take off it.
+///
+/// # Safety
+///
+/// `jit` valid, `insns` the block's instructions, `recipes` its fault recipes; under the JIT lock.
+unsafe fn xlat_flag_plan(
+    jit: *mut Jit,
+    insns: &[X86Insn],
+    mode32: i32,
+    recipes: *mut JitFaultFlagRecipe,
+    n_recipes: *mut i32,
+) -> Box<FlagPlan> {
+    use crate::decode::{OP_ADC, OP_CMOVCC, OP_JCC, OP_SBB, OP_SETCC, OPK_IMM};
+    let all = crate::flags_live::FL_ALL;
+    let n = insns.len() as i32;
+    let p = insns.as_ptr();
+    let mut plan = Box::new(FlagPlan {
+        need: [0; JIT_MAX_BLOCK_INSNS as usize],
+        live: [0; JIT_MAX_BLOCK_INSNS as usize],
+        jcc_fall_live: [0; JIT_MAX_BLOCK_INSNS as usize],
+        entry: 0,
+    });
+    // SAFETY: per the contract.
+    unsafe {
+        let mut live_seam = xlat_seam_seed(jit, insns, mode32);
+        let mut live_all = all;
+        for i in (0..n).rev() {
+            let at = i as usize;
+            let x = &insns[at];
+            let op = u32::from(x.op);
+            if i < n - 1 && op == OP_JCC {
+                let taken = if G_NO_XLIVE.load(Relaxed) != 0 || u32::from(x.ops[0].kind) != OPK_IMM {
+                    all
+                } else {
+                    xlive_resolve(xlive_succ_live(jit, x.ops[0].imm), p, i)
+                };
+                plan.jcc_fall_live[at] = live_seam;
+                live_seam |= taken;
+                live_all |= taken;
+            }
+            let side_fused = i < n - 1
+                && i >= 1
+                && op == OP_JCC
+                && (side_fuse_ok(p, i - 1, n) != 0 || (i >= 2 && side_gap_fuse_ok(p, i - 2, n) != 0));
+            let (mut def, mut uses) = (0, 0);
+            if (*recipes.add(at)).kind != JFF_NONE {
+                crate::flags_live::flags_defuse_nofault(x, &raw mut def, &raw mut uses);
+            } else {
+                crate::flags_live::flags_defuse(x, &raw mut def, &raw mut uses);
+            }
+            if matches!(op, OP_JCC | OP_SETCC | OP_CMOVCC)
+                && ((sse_enabled() != 0 && comis_fuse_producer(p, i) >= 0)
+                    || (sse_enabled() != 0 && ptest_fuse_producer(p, i) >= 0)
+                    || (G_DEFER.load(Relaxed) != 0
+                        && G_NO_REGFLAGS.load(Relaxed) == 0
+                        && value_cond_fuse_producer(p, i) >= 0))
+            {
+                uses = 0;
+            }
+            if matches!(op, OP_SETCC | OP_CMOVCC | OP_ADC | OP_SBB | OP_JCC) {
+                let fk = nzcv_producer_of(p, i);
+                if fk >= 0
+                    && (nzcv_window_has_load(p, fk, i) == 0 || nzcv_regen_recipes(p, fk, i, recipes, n_recipes) != 0)
+                {
+                    uses &= !JIT_ARITH_FLAGS;
+                }
+            }
+            if side_fused {
+                uses = 0;
+            }
+            // A shift or rotate by cl leaves the flags alone when its count is 0, so flags_live has it read every
+            // flag: with any read after it, what was there before is what is read.  With none read after it, it reads
+            // none either, and whatever set flags before it need not: ntdll's RtlAllocateHeap has tzcnt, rol eax, cl
+            // and a lock and, whose flags nobody reads, and the tzcnt was interpreted for a carry flag it had to
+            // leave.  OCERZ_NO_SHIFT_CL_DEAD=1 has it read them all.
+            if live_seam & all == 0 && insn_shift_by_cl(x) != 0 && !env_set!(c"OCERZ_NO_SHIFT_CL_DEAD") {
+                uses = 0;
+            }
+            plan.need[at] = def & live_seam;
+            plan.live[at] = live_seam;
+            live_seam = (live_seam & !def) | uses;
+            live_all = (live_all & !def) | uses;
+
+            if G_NO_LAZYFLAGS.load(Relaxed) != 0 {
+                plan.need[at] = def;
+                plan.live[at] = all;
+            }
+        }
+        let pub_all = cached!(bool, getenv(c"OCERZ_XLIVE_ALL").is_some());
+        plan.entry = if pub_all { live_all } else { live_seam };
+    }
+    plan
+}
+
+/// Whether an instruction of a spliced region keeps rsp's offset predictable: the ops a callee that the splice pairs
+/// with its return may hold.
+fn ic_plain_op(op: u32) -> bool {
+    use crate::decode::*;
+    matches!(
+        op,
+        OP_MOV
+            | OP_LEA
+            | OP_ADD
+            | OP_SUB
+            | OP_XOR
+            | OP_OR
+            | OP_AND
+            | OP_SHR
+            | OP_SHL
+            | OP_SAR
+            | OP_IMUL
+            | OP_INC
+            | OP_DEC
+            | OP_NEG
+            | OP_NOT
+            | OP_MOVZX
+            | OP_MOVSX
+            | OP_MOVSXD
+            | OP_NOP
+            | OP_TEST
+            | OP_CMP
+    )
+}
+
+/// The return of each spliced call whose region balances rsp marked as such (`G_IC_KIND` 3), and the pairs whose push
+/// can be elided.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn xlat_call_frames(insns: &[X86Insn]) {
+    use crate::cpu::RSP;
+    use crate::decode::{OP_CMP, OP_LEA, OP_POP, OP_PUSH, OP_TEST, OPK_MEM, OPK_REG};
+    let n = insns.len();
+    // SAFETY: per the contract.
+    let (kind, elide, pair_rj) = unsafe {
+        (
+            &mut *G_IC_KIND.get(),
+            &mut *G_IC_PUSHELIDE.get(),
+            &mut *G_IC_PAIR_RJ.get(),
+        )
+    };
+    let writes_rsp = |x: &X86Insn| x.nops > 0 && u32::from(x.ops[0].kind) == OPK_REG && u32::from(x.ops[0].reg) == RSP;
+    for ci in 0..n {
+        if kind[ci] != 1 {
+            continue;
+        }
+        let mut delta = 0i64;
+        let (mut safe, mut rj, mut nest) = (true, None, 0);
+        for k in ci + 1..n {
+            let m = &insns[k];
+            let op = u32::from(m.op);
+            if kind[k] == 2 || kind[k] == 3 {
+                if nest == 0 {
+                    rj = Some(k);
+                    break;
+                }
+                nest -= 1;
+                delta += 8;
+                continue;
+            }
+            if kind[k] == 1 {
+                nest += 1;
+                delta -= 8;
+                continue;
+            }
+            if op == OP_PUSH || op == OP_POP {
+                if m.nops > 0 && (u32::from(m.ops[0].kind) == OPK_MEM || m.ops[0].size != 8) {
+                    safe = false;
+                } else {
+                    delta += if op == OP_PUSH { -8 } else { 8 };
+                }
+            } else if ic_plain_op(op) {
+                if (m.nops > 0 && u32::from(m.ops[0].kind) == OPK_MEM && op != OP_TEST && op != OP_CMP) || writes_rsp(m)
+                {
+                    safe = false;
+                }
+            } else {
+                safe = false;
+            }
+            if !safe {
+                break;
+            }
+        }
+        if let Some(rj) = rj {
+            if safe && delta == 0 {
+                kind[rj] = 3;
+            }
+        }
+    }
+
+    for _ in 0..3 {
+        for ci in 0..n {
+            if kind[ci] != 1 || elide[ci] != 0 || insns[ci].mode32 != 0 {
+                continue;
+            }
+            let mut delta = 0i64;
+            let (mut ok, mut rj, mut nest) = (true, None, 0);
+            for k in ci + 1..n {
+                let m = &insns[k];
+                let op = u32::from(m.op);
+                if kind[k] == 3 {
+                    if nest == 0 {
+                        rj = Some(k);
+                        break;
+                    }
+                    nest -= 1;
+                    delta += 8;
+                    continue;
+                }
+                if kind[k] == 2 {
+                    ok = false;
+                    break;
+                }
+                if kind[k] == 1 {
+                    if elide[k] == 0 {
+                        ok = false;
+                        break;
+                    }
+                    nest += 1;
+                    delta -= 8;
+                    continue;
+                }
+                let memop = m
+                    .ops
+                    .iter()
+                    .take(usize::from(m.nops))
+                    .any(|o| u32::from(o.kind) == OPK_MEM);
+                if op == OP_PUSH {
+                    if memop || m.ops[0].size != 8 {
+                        ok = false;
+                    } else {
+                        delta -= 8;
+                    }
+                } else if op == OP_POP {
+                    if memop || delta == 0 || m.ops[0].size != 8 {
+                        ok = false;
+                    } else {
+                        delta += 8;
+                    }
+                } else if ic_plain_op(op) {
+                    if (memop && op != OP_LEA) || writes_rsp(m) {
+                        ok = false;
+                    }
+                } else {
+                    ok = false;
+                }
+                if !ok {
+                    break;
+                }
+            }
+            if let Some(rj) = rj {
+                if ok && delta == 0 {
+                    elide[ci] = 1;
+                    pair_rj[ci] = rj as i32;
+                }
+            }
+        }
+    }
+}
+
+/// The push/pop pairs of spliced regions renamed into free host registers.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn xlat_promotions(insns: &[X86Insn]) {
+    use crate::cpu::RSP;
+    use crate::decode::{OP_POP, OP_PUSH, OPK_REG};
+    let n = insns.len() as i32;
+    let no_promo = cached!(bool, getenv(c"OCERZ_NO_PROMO").is_some());
+    if no_promo || G_PIN_CLASS.load(Relaxed) != 3 || pin_slot(RSP) < 0 || !(stack_identity() != 0 || rsp_is_ptr() != 0)
+    {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let mut freer = [0i32; 3];
+        let mut nfree = 0;
+        for (greg, hreg) in [
+            (G_MEM_HOIST_GREG2.load(Relaxed), JMEMBASE2),
+            (G_MEM_HOIST_GREG.load(Relaxed), JMEMBASE),
+            (G_MEM_HOIST_GREG3.load(Relaxed), JMEMBASE3),
+        ] {
+            if greg < 0 && llh_uses(hreg) == 0 {
+                freer[nfree] = hreg;
+                nfree += 1;
+            }
+        }
+        let kind = &*G_IC_KIND.get();
+        let elide = &*G_IC_PUSHELIDE.get();
+        let pair_rj = &*G_IC_PAIR_RJ.get();
+        let promo = &mut *G_PROMO_REG.get();
+        let mate = &mut *G_PROMO_MATE.get();
+        let push_of = &mut *G_PROMO_PUSH_OF.get();
+        let mut npairs = 0;
+        let mut sp = 0;
+        let mut dead = false;
+        let mut pstk = [0i32; 64];
+        let mut rres = [0i32; 64];
+        let mut nend = 0;
+        let mut endstk = [0i32; 8];
+        for i in 0..n {
+            let at = i as usize;
+            while nend > 0 && i >= endstk[nend - 1] {
+                nend -= 1;
+            }
+            if kind[at] == 1 && elide[at] != 0 {
+                if nend < 8 {
+                    endstk[nend] = pair_rj[at];
+                    nend += 1;
+                }
+                continue;
+            }
+            if nend == 0 {
+                sp = 0;
+                dead = false;
+                continue;
+            }
+            if dead {
+                continue;
+            }
+            let m = &insns[at];
+            let o = &m.ops[0];
+            let plain = m.nops > 0
+                && u32::from(o.kind) == OPK_REG
+                && o.high8 == 0
+                && o.size == 8
+                && u32::from(o.reg) != RSP
+                && pin_slot(u32::from(o.reg)) >= 0
+                && m.mode32 == 0;
+            let op = u32::from(m.op);
+            if op == OP_PUSH {
+                if !plain || sp >= 64 {
+                    dead = true;
+                    continue;
+                }
+                rres[sp] = if nfree > 0 && npairs < PE_MAX {
+                    nfree -= 1;
+                    freer[nfree]
+                } else {
+                    -1
+                };
+                pstk[sp] = i;
+                sp += 1;
+            } else if op == OP_POP {
+                if !plain || sp == 0 {
+                    dead = true;
+                    continue;
+                }
+                sp -= 1;
+                if rres[sp] >= 0 {
+                    let push = pstk[sp] as usize;
+                    promo[push] = rres[sp] as u8;
+                    promo[at] = rres[sp] as u8;
+                    mate[push] = i;
+                    push_of[at] = pstk[sp];
+                    freer[nfree] = rres[sp];
+                    nfree += 1;
+                    npairs += 1;
+                }
+            }
+        }
+    }
+}
+
+/// OCERZ_FLAGLIVE_LOG: how many flag writes the liveness killed.
+///
+/// # Safety
+///
+/// `insns` the block's instructions.
+unsafe fn xlat_log_flaglive(insns: &[X86Insn], need: &[u64], rip: u64) {
+    let (mut wrote, mut killed) = (0, 0);
+    for (i, x) in insns.iter().enumerate() {
+        let (mut def, mut uses) = (0, 0);
+        // SAFETY: per the contract.
+        unsafe { crate::flags_live::flags_defuse(x, &raw mut def, &raw mut uses) };
+        for f in [0, 2, 4, 6, 7, 11] {
+            let bit = 1u64 << f;
+            if def & bit != 0 {
+                wrote += 1;
+                if need[i] & bit == 0 {
+                    killed += 1;
+                }
+            }
+        }
+    }
+    if wrote != 0 {
+        diag!(
+            "ocerz: FLAGLIVE rip={} insns={} flagwrites={wrote} dead={killed} ({:.1}%)\n",
+            Hx(rip),
+            insns.len(),
+            100.0 * f64::from(killed) / f64::from(wrote)
+        );
+    }
+}
+
+/// Room for the sites every block can need: its slow calls' exits and its epilogue branches.
+const XLAT_SITES: usize = 2 * JIT_MAX_BLOCK_INSNS as usize + 64;
+
+/// The translation in progress.
+struct Xlat {
+    jit: *mut Jit,
+    blk: *mut JitBlock,
+    /// The block's instructions.
+    insns: *const X86Insn,
+    n: i32,
+    rip: u64,
+    mode32: i32,
+    b: A64Buf,
+    entry: *mut u32,
+    exit_sites: [*mut u32; XLAT_SITES],
+    epi_sites: [*mut u32; XLAT_SITES],
+    n_exits: i32,
+    n_epi: i32,
+}
+
+impl Xlat {
+    fn buf(&mut self) -> *mut A64Buf {
+        &raw mut self.b
+    }
+
+    /// The instruction `i` of the block.
+    fn insn(&self, i: i32) -> *const X86Insn {
+        // SAFETY: i is inside the block.
+        unsafe { self.insns.add(i as usize) }
+    }
+
+    /// The word offset of `p` in the block's code.
+    fn off(&self, p: *const u32) -> u32 {
+        // SAFETY: both point into the arena.
+        unsafe { p.offset_from(self.entry.cast_const()) as u32 }
+    }
+
+    /// Notes where instruction `i`'s code starts, at `p`.
+    ///
+    /// # Safety
+    ///
+    /// `blk` live.
+    unsafe fn set_insn_off(&self, i: i32, p: *const u32) {
+        // SAFETY: per the contract.
+        unsafe {
+            if !(*self.blk).insn_off.is_null() {
+                *(*self.blk).insn_off.add(i as usize) = self.off(p);
+            }
+        }
+    }
+
+    /// An epilogue branch noted and emitted.
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid.
+    unsafe fn epi_branch(&mut self) {
+        // SAFETY: per the contract.
+        unsafe {
+            let b = self.buf();
+            self.epi_sites[self.n_epi as usize] = a64_label(b);
+            self.n_epi += 1;
+            a64_b(b, 0);
+        }
+    }
+
+    /// Records jcc edge 0 as the block's only edge.
+    ///
+    /// # Safety
+    ///
+    /// Under the JIT lock.
+    unsafe fn one_edge(&self, target: u64, patch_b: *mut u32, edge_class: i32) {
+        // SAFETY: per the contract.
+        unsafe { set_jcc_edge(0, target, patch_b, edge_class) };
+        G_N_JCC_EDGES.store(1, Relaxed);
+    }
+}
+
+/// The room for split (hot and cold) translation: a new window of hot bodies when the current one is full or far.
+/// Returns (whether to try, how far from the entry the whole may reach).
+///
+/// # Safety
+///
+/// `jit` valid; under the JIT lock with the arena writable.
+unsafe fn xlat_split_setup(jit: *mut Jit, mode32: i32) -> (bool, usize) {
+    G_SPLIT.store(0, Relaxed);
+    G_SPLIT_FAIL.store(0, Relaxed);
+    G_SPLIT_PRO.store(core::ptr::null_mut(), Relaxed);
+    G_SPLIT_HOT.store(0, Relaxed);
+    G_N_COLD_EXIT.store(0, Relaxed);
+    G_HOT_STOP.store(core::ptr::null_mut(), Relaxed);
+    let tier2 = G_TIER2.load(Relaxed) != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        // with the second tier on only its translations are split: one set of windows, in the order they were opened
+        let mut split_try = (tier2 || (hot_split_on() != 0 && jit_tier_on() == 0))
+            && G_SPLIT_BAN.load(Relaxed) == 0
+            && G_PLACE.load(Relaxed).is_null()
+            && mode32 == 0
+            && (*jit).stop_requested == 0
+            && (tier2 || !(crate::tcache::tcache_mode() != crate::tcache::TC_OFF as i32 && tc_usable(jit) != 0));
+        let hot_words = if tier2 { TIER_WINDOW } else { HOT_WINDOW } as usize;
+        let hot_reach = if tier2 { TIER_REACH } else { HOT_REACH } as usize;
+        let hot_far = if tier2 { TIER_FAR } else { HOT_FAR } as usize;
+        A64_RANGE_BAD.store(0, Relaxed);
+        *A64_TBZ_ISLAND.get() = Some(split_island);
+        G_SPLIT_PROBE.store(i32::from(env_set!(c"OCERZ_SPLIT_PROBE")), Relaxed);
+        if split_try
+            && ((*jit).hot_cur.is_null()
+                || (*jit).hot_isl.offset_from((*jit).hot_cur) < HOT_ROOM as isize
+                || (*jit).code_cur as usize - (*jit).hot_lo as usize > hot_reach)
+        {
+            if (*jit).code_end.offset_from((*jit).code_cur) as usize > hot_words + 8192 {
+                static SAID: AtomicI32 = AtomicI32::new(0);
+                if SAID.swap(1, Relaxed) == 0 {
+                    let which = if tier2 {
+                        ", those of the functions found hot"
+                    } else if fn_fill_on() != 0 {
+                        ", a function's blocks together"
+                    } else {
+                        ""
+                    };
+                    ocerz_log!(
+                        "jit: block bodies go to hot windows of {} words, the first at {:p}{}\n",
+                        hot_words,
+                        (*jit).code_cur,
+                        which
+                    );
+                }
+                (*jit).hot_lo = (*jit).code_cur;
+                (*jit).hot_cur = (*jit).code_cur;
+                (*jit).hot_end = (*jit).hot_cur.add(hot_words);
+                (*jit).hot_isl = (*jit).hot_end;
+                (*jit).code_cur = (*jit).hot_end;
+            } else {
+                split_try = false;
+            }
+        }
+        (split_try, hot_far)
+    }
+}
+
+/// What the prologue leaves for the rest of the translation.
+struct Prologue {
+    /// The loop head's poll of the interrupt word (OCERZ_LOOP_POLL).
+    loop_poll_exit: *mut u32,
+    /// The body past the reload of the memory base.
+    body_noreload: *mut u32,
+}
+
+impl Xlat {
+    /// The entry frame: host registers saved, the vm and cpu in x19 and x20, the pins loaded and the stack forms set.
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid, `blk` live; under the JIT lock.
+    unsafe fn prologue_frame(&mut self) {
+        use crate::cpu::RSP;
+        let b = self.buf();
+        let guest_base = crate::mem::GUEST_BASE.load(Relaxed);
+        // SAFETY: per the contract.
+        unsafe {
+            a64_stp_pre(b, 29, 30, 31, -16);
+            a64_stp_pre(b, 19, 20, 31, -16);
+            a64_mov_reg(b, 1, 19, 0);
+            a64_mov_reg(b, 1, 20, 1);
+            emit_reload_jgb(b);
+            if wlim_on() != 0 {
+                a64_movz(b, WLIM, (crate::mem::LOW_LIMIT >> 32) as u16, 2);
+            }
+
+            emit_pin_prologue(b);
+
+            if rsp_is_ptr() != 0 && guest_base != 0 {
+                let rs = pin_slot(RSP);
+                assert!(rs >= 0);
+                a64_mov_imm64(b, JT0, guest_base);
+                a64_add_reg(b, 1, pin_hreg(rs), pin_hreg(rs), JT0, 0);
+            }
+            G_LOWSTACK.store(lowstack_delta_ok(), Relaxed);
+            let lowstack = G_LOWSTACK.load(Relaxed) != 0;
+            G_LOWPTR.store(i32::from(lowstack && lowptr_on() != 0), Relaxed);
+            let lowptr = G_LOWPTR.load(Relaxed) != 0;
+            if lowptr {
+                G_LOWPTR_PROCESS.store(1, Relaxed);
+            }
+            G_LOWSTACK_FROM.store(0, Relaxed);
+            G_LOWSTACK_CHECK.store(i32::from(lowstack && env_set!(c"OCERZ_LOWSTACK_CHECK")), Relaxed);
+            if lowstack {
+                emit_stack_delta(b);
+            }
+            if lowptr {
+                let hs = pin_hreg(pin_slot(RSP));
+                a64_str(b, 8, JGB, 20, LOW_DELTA_OFF);
+                a64_add_reg(b, 1, hs, hs, JGB, 0);
+            }
+            let m32low = !lowstack && m32_lowreg_ok() != 0;
+            G_M32LOW.store(i32::from(m32low), Relaxed);
+            if m32low {
+                a64_mov_imm64(b, JGB, crate::mem::LOW_BASE.load(Relaxed));
+            }
+
+            let pin_class = G_PIN_CLASS.load(Relaxed);
+            if pin_class == 2 {
+                a64_add_imm(b, 1, 29, 31, 0);
+            }
+            if pin_class == 3 && host_ras_enabled() != 0 {
+                a64_add_imm(b, 1, JT0, 31, 0);
+                a64_str(b, 8, JT0, 20, JIT_FP_OFF);
+                a64_mov_imm64(b, JT0, RAS_SENTINEL);
+                a64_stp_pre(b, JT0, 31, 31, -16);
+            }
+            if xmm_global_enabled() != 0 {
+                emit_xmm_pin_load_all(b);
+            }
+        }
+    }
+
+    /// Places the body: at the continuation reservation of its caller, or in the hot window of a split translation.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::prologue_frame`].
+    unsafe fn place_body(&mut self, split_try: bool) {
+        let jit = self.jit;
+        // SAFETY: per the contract.
+        unsafe {
+            let place = G_PLACE.load(Relaxed);
+            let b = self.buf();
+            if !place.is_null() && G_PIN_CLASS.load(Relaxed) == 3 && self.b.overflow == 0 {
+                let h = (*place).h;
+                let d = (h as isize - self.b.p as isize) / 4;
+                if d >= -(1 << 25) && d < (1 << 25) {
+                    a64_b(b, d as i32);
+                    if self.b.overflow == 0 {
+                        let words = self.b.p.offset_from(self.entry) as usize;
+                        crate::a64emit::icache_invalidate(self.entry, words * 4);
+                        G_PLACE_PRO.store(self.entry, Relaxed);
+                        G_PLACE_PRO_W.store(words as u32, Relaxed);
+                        (*jit).code_cur = self.b.p;
+                        self.b.start = h;
+                        self.b.p = h.add(1);
+                        self.b.end = h.add((*place).r as usize);
+                        self.move_entry(h);
+                    }
+                }
+            }
+            if split_try
+                && place.is_null()
+                && G_TC_ON.load(Relaxed) == 0
+                && G_PIN_CLASS.load(Relaxed) == 3
+                && xmm_global_enabled() != 0
+                && self.b.overflow == 0
+            {
+                let h = (*jit).hot_cur;
+                a64_b(b, (h as isize - self.b.p as isize) as i32 / 4);
+                if self.b.overflow == 0 {
+                    G_SPLIT_PRO.store(self.entry, Relaxed);
+                    G_SPLIT_PRO_W.store(self.b.p.offset_from(self.entry) as u32, Relaxed);
+                    (*jit).code_cur = self.b.p;
+                    self.b.start = h;
+                    self.b.p = h;
+                    self.b.end = (*jit).hot_isl;
+                    self.move_entry(h);
+                    G_SPLIT.store(1, Relaxed);
+                    G_SPLIT_HOT.store(1, Relaxed);
+                    G_COLD_AT.store((*jit).code_cur, Relaxed);
+                    G_COLD_END.store((*jit).code_end, Relaxed);
+                    G_HOT_BODY.store(h, Relaxed);
+                    G_ISL_FLOOR.store((*jit).hot_isl, Relaxed);
+                    G_ISL_WAS.store((*jit).hot_isl, Relaxed);
+                }
+            }
+        }
+    }
+
+    /// The translation continues at `at`.
+    fn move_entry(&mut self, at: *mut u32) {
+        self.entry = at;
+        G_PUSH_ENTRY.store(at, Relaxed);
+        G_TC_ENTRY.store(at, Relaxed);
+    }
+
+    /// Aligns a self-looping block's body so that its loop head starts a line, by moving what is emitted up.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::prologue_frame`].
+    unsafe fn align_loop(&mut self, body_noreload: &mut *mut u32) {
+        let la = cached!(i32, {
+            getenv(c"OCERZ_LOOP_ALIGN").map_or(32, |e| crate::util::strtol0(e) as i32)
+        });
+        let body = G_BODY_ENTRY.load(Relaxed);
+        if la <= 4 || body.is_null() || !self.loops_on_itself() {
+            return;
+        }
+        let placed = !G_PLACE_PRO.load(Relaxed).is_null();
+        let la = la as usize;
+        // SAFETY: the words from the body to p are inside the buffer, and there is room for the padding.
+        unsafe {
+            let mv = body.add(usize::from(placed));
+            let k = self.b.p.offset_from(mv) as usize;
+            let pad = (la.wrapping_sub(self.b.p as usize & (la - 1)) & (la - 1)) / 4;
+            if pad != 0 && self.b.p.add(pad) < self.b.end {
+                core::ptr::copy(mv, mv.add(pad), k);
+                for q in 0..pad {
+                    *mv.add(q) = A64_NOP;
+                }
+                if !placed {
+                    G_BODY_ENTRY.store(body.add(pad), Relaxed);
+                }
+                if !body_noreload.is_null() {
+                    *body_noreload = body_noreload.add(pad);
+                }
+                self.b.p = self.b.p.add(pad);
+            }
+        }
+    }
+
+    /// Whether the block's last instruction is a jmp or jcc back to its start.
+    fn loops_on_itself(&self) -> bool {
+        use crate::decode::{OP_JCC, OP_JMP, OPK_IMM};
+        // SAFETY: the block's last instruction.
+        let t = unsafe { &*self.insn(self.n - 1) };
+        let op = u32::from(t.op);
+        (op == OP_JCC || op == OP_JMP) && t.nops == 1 && u32::from(t.ops[0].kind) == OPK_IMM && t.ops[0].imm == self.rip
+    }
+
+    /// What runs before the block's first instruction: the body entry, the loop's setup and head.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::prologue_frame`].
+    unsafe fn body_head(&mut self) -> Prologue {
+        use crate::cpu::Cpu;
+        let mut pro = Prologue {
+            loop_poll_exit: core::ptr::null_mut(),
+            body_noreload: core::ptr::null_mut(),
+        };
+        let b = self.buf();
+        let (rip, n, insns) = (self.rip, self.n, self.insns);
+        let guest_base = crate::mem::GUEST_BASE.load(Relaxed);
+        // SAFETY: per the contract.
+        unsafe {
+            let entry_is_body = !G_PLACE_PRO.load(Relaxed).is_null() || G_SPLIT.load(Relaxed) != 0;
+            G_BODY_ENTRY.store(if entry_is_body { self.entry } else { a64_label(b) }, Relaxed);
+            emit_reload_mem_base(b);
+            pro.body_noreload = a64_label(b);
+            if cached!(bool, getenv(c"OCERZ_BTRACE").is_some()) {
+                a64_ldr(b, 8, JTA, 20, core::mem::offset_of!(Cpu, btrace) as u32);
+                a64_ldr(b, 4, JT2, 20, core::mem::offset_of!(Cpu, btrace_n) as u32);
+                a64_ldr(b, 4, JTT, 20, core::mem::offset_of!(Cpu, btrace_mask) as u32);
+                a64_and_reg(b, 0, JTT, JT2, JTT, 0);
+                a64_add_reg(b, 1, JTA, JTA, JTT, 3);
+                a64_mov_imm64(b, JT0, rip);
+                a64_str(b, 8, JT0, JTA, 0);
+                a64_add_imm(b, 0, JT2, JT2, 1);
+                a64_str(b, 4, JT2, 20, core::mem::offset_of!(Cpu, btrace_n) as u32);
+            }
+            if env_set!(c"OCERZ_JGB_CHECK") && jgb_usable() != 0 {
+                a64_mov_imm64(b, JTU, guest_base);
+                a64_subs_reg(b, 1, A64_ZR as i32, 0, JTU, 0);
+                let okl = a64_label(b);
+                a64_bcond(b, A64_EQ as i32, 0);
+                a64_mov_reg(b, 1, 1, 0);
+                a64_mov_imm64(b, 0, rip);
+                let trap = jgb_trap as extern "C" fn(u64, u64) as usize as u64;
+                tc_imm64(b, 16, TCR_SYM, TCS_JGB_TRAP, trap);
+                a64_blr(b, 16);
+                a64_patch_bcond(okl, a64_label(b));
+            }
+            if xmm_global_enabled() == 0 {
+                emit_xmm_pin_load_all(b);
+            }
+            self.align_loop(&mut pro.body_noreload);
+
+            let selfl = self.loops_on_itself();
+            let nofix = cached!(bool, getenv(c"OCERZ_NO_L0FIXED").is_some());
+            let zero = G_ZERO_VREG.load(Relaxed);
+            if zero >= 0 {
+                a64_v_zero(b, zero);
+            }
+            if G_BLK_YMM_WRITE.load(Relaxed) != 0 {
+                a64_str(b, 4, A64_ZR as i32, 20, YMMH_ALL_ZERO);
+            }
+            let fixable = || {
+                !nofix
+                    && selfl
+                    && G_NO_CHAIN.load(Relaxed) == 0
+                    && G_XLAT_MODE32.load(Relaxed) == 0
+                    && l0_enabled() != 0
+                    && sse_enabled() != 0
+                    && xmm_global_enabled() != 0
+                    && G_NO_REGFLAGS.load(Relaxed) == 0
+            };
+            if fixable() {
+                l0_fixed_setup(b, insns, n);
+            }
+            if fixable() {
+                yc_setup(b, insns, n);
+            }
+            if crate::cpu::AFP_CROSSING.load(Relaxed) != 0 && blk_wants_ah(insns, n) != 0 {
+                emit_ah_check(b);
+            }
+            let llh = G_LLH_N.load(Relaxed) != 0;
+            if llh {
+                emit_low_hoist_setup(b, 1);
+            }
+            G_LOOP_ENTRY.store(a64_label(b), Relaxed);
+            if llh {
+                emit_low_hoist_setup(b, 0);
+                emit_low_hoist_index_check(b);
+            }
+            let aux = G_MEM_HOIST_AUX_INDEX.load(Relaxed);
+            if G_MEM_HOIST_GREG.load(Relaxed) >= 0 && aux >= 0 {
+                let scale = G_MEM_HOIST_AUX_SCALE.load(Relaxed);
+                a64_add_reg(b, 1, JMEMAUX, JMEMBASE, pin_hreg(pin_slot(aux as u32)), scale);
+            }
+            if cached!(bool, getenv(c"OCERZ_LOOP_POLL").is_some()) {
+                a64_ldr(b, 4, JT0, 20, INT_OFF);
+                pro.loop_poll_exit = a64_label(b);
+                a64_cbnz(b, 0, JT0, 0);
+            }
+        }
+        pro
+    }
+
+    /// The whole prologue.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::prologue_frame`].
+    unsafe fn prologue(&mut self, split_try: bool) -> Prologue {
+        let mut pro = Prologue {
+            loop_poll_exit: core::ptr::null_mut(),
+            body_noreload: core::ptr::null_mut(),
+        };
+        // SAFETY: per the contract.
+        unsafe {
+            self.prologue_frame();
+            if G_NO_CHAIN.load(Relaxed) == 0 && (*self.jit).stop_requested == 0 {
+                self.place_body(split_try);
+                pro = self.body_head();
+            } else {
+                if xmm_global_enabled() == 0 {
+                    emit_xmm_pin_load_all(self.buf());
+                }
+                G_LLH_N.store(0, Relaxed);
+                G_LLH_INDEX.store(-1, Relaxed);
+            }
+            if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+                let b = self.buf();
+                G_TC_BAD.store(1, Relaxed);
+                a64_mov_imm64(b, JT0, (&raw const (*self.blk).exec_count) as u64);
+                a64_ldr(b, 8, JT1, JT0, 0);
+                a64_add_imm(b, 1, JT1, JT1, 1);
+                a64_str(b, 8, JT1, JT0, 0);
+            }
+        }
+        pro
+    }
+}
+
+/// What the body's loop carries from one instruction to the next.
+struct Body {
+    plan: Box<FlagPlan>,
+    recipes: [JitFaultFlagRecipe; JIT_MAX_BLOCK_INSNS as usize],
+    n_recipes: i32,
+    fpb_of: [i8; JIT_MAX_BLOCK_INSNS as usize],
+    fpb_open: i32,
+    last_flag_def: Option<i32>,
+    ea_stepped: Option<i32>,
+    l0_last_seq: u64,
+    leaf_entry: *const c_void,
+    leaf_entry_writes: i32,
+    leaf_low: LeafLow,
+    leaf_in_low: bool,
+    /// The flags a recomputed NZCV is due after: (after instruction, from instruction, where the code began).
+    regen: Option<(i32, i32, *mut u32)>,
+    fuse: Fusion,
+}
+
+/// Saves the lanes the FP batch `fb` holds, for its replay.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn fpb_note_lanes(fb: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        let f = &mut (&mut *G_FPB.get())[fb as usize];
+        f.l0 = *G_L0.get();
+        f.l0_dbl = *G_L0_DBL.get();
+    }
+}
+
+/// The FP batch `fb` closed with its check.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer; under the JIT lock.
+unsafe fn fpb_close(b: *mut A64Buf, fb: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        fpb_emit_check(b, (&raw mut (*G_FPB.get())[fb as usize]));
+        fpb_note_lanes(fb);
+    }
+    G_FPB_OPEN.store(-1, Relaxed);
+    G_FPB_FAST.store(0, Relaxed);
+}
+
+/// The FP batch `fb` opened: the registers its replay starts from saved.
+///
+/// # Safety
+///
+/// As [`fpb_close`].
+unsafe fn fpb_open(b: *mut A64Buf, fb: i32) {
+    G_FPB_OPEN.store(fb, Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let l0 = *G_L0.get();
+        let l0_dbl = *G_L0_DBL.get();
+        let dirty = G_L0_DIRTY.load(Relaxed);
+        let f = &mut (&mut *G_FPB.get())[fb as usize];
+        let lanes = (0..16)
+            .filter(|&r| l0[r] >= 0 && dirty & f.ckpt & (1 << r) != 0)
+            .fold(0u16, |m, r| m | 1 << r);
+        f.dirty_open = dirty;
+        f.ckpt_emit = f.ckpt;
+        for r in 0..16u32 {
+            if f.ckpt_emit & (1 << r) == 0 {
+                continue;
+            }
+            a64_str_v(b, 16, xmm_vreg(r), 20, FPCKPT_OFF + r * 16);
+            if lanes & (1 << r) != 0 {
+                let size = if l0_dbl[r as usize] != 0 { 8 } else { 4 };
+                a64_str_v(b, size, i32::from(l0[r as usize]), 20, FPCKPT_OFF + r * 16);
+            }
+        }
+    }
+    G_FPB_FAST.store(1, Relaxed);
+}
+
+impl Xlat {
+    /// What every instruction's translation starts with: the per-instruction globals, the address caches, the lanes and
+    /// the FP batch.
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid, `blk` live, `i < n`; under the JIT lock.
+    unsafe fn insn_begin(&mut self, st: &mut Body, i: i32) {
+        use crate::decode::*;
+        let at = i as usize;
+        let b = self.buf();
+        let n = self.n;
+        // SAFETY: per the contract.
+        unsafe {
+            let insn = self.insn(i);
+            let x = &*insn;
+            let op = u32::from(x.op);
+            (&mut *G_DEP_AT.get())[at] = self.b.p;
+            let dep_op = if (&*G_DEP_PLAIN.get())[at] != 0 {
+                (&raw const x.ops[1]).cast_mut()
+            } else {
+                core::ptr::null_mut()
+            };
+            G_DEP_PLAIN_OP.store(dep_op, Relaxed);
+            if let Some((after, k, from)) = st.regen {
+                if i > after {
+                    if self.b.overflow != 0 || a64_words_keep_nzcv(from, self.b.p) == 0 {
+                        nzcv_regen_emit(b, self.insn(k), k);
+                    }
+                    st.regen = None;
+                }
+            }
+            let k = i32::from((&*G_NZCV_REGEN.get())[at]);
+            if k >= 0 {
+                let from = st.regen.map_or(self.b.p, |r| r.2);
+                st.regen = Some((i, k, from));
+            }
+            G_CUR_INSN_IDX.store(i, Relaxed);
+            G_CUR_INSN_START.store(self.b.p, Relaxed);
+            let guard = G_ALIGN_BLK.load(Relaxed) != 0
+                || (G_ALIGN_ANY.load(Relaxed) != 0 && al_marked(jit_key(x.rip, self.mode32)) != 0);
+            G_ALIGN_GUARD.store(i32::from(guard), Relaxed);
+            G_EA_PLAIN.store(0, Relaxed);
+            G_EA_LOWHOISTED.store(0, Relaxed);
+            lanerec_note(self.off(self.b.p));
+            if i == 0 && fps_watch(self.rip) != 0 {
+                G_TC_BAD.store(1, Relaxed);
+                a64_mov_imm64(b, JT0, G_FPS_FRAMES.as_ptr() as u64);
+                a64_ldr(b, 8, JT1, JT0, 0);
+                a64_add_imm(b, 1, JT1, JT1, 1);
+                a64_str(b, 8, JT1, JT0, 0);
+            }
+            if i == 0 && !st.leaf_entry.is_null() {
+                ocerz_log!("jit: the routine at {:#x} is answered in place\n", self.rip);
+                let call = if st.leaf_in_low {
+                    st.leaf_low.call
+                } else {
+                    st.leaf_entry
+                };
+                let low = if st.leaf_in_low {
+                    &raw const st.leaf_low
+                } else {
+                    core::ptr::null()
+                };
+                let declined = emit_leaf_call_ret(
+                    b,
+                    call,
+                    st.leaf_entry_writes,
+                    self.epi_sites.as_mut_ptr(),
+                    &raw mut self.n_epi,
+                    low,
+                );
+                a64_patch_cbz(declined, a64_label(b));
+                ea_cache_reset();
+            }
+            G_EA_IS_CONST.store(0, Relaxed);
+            let lowptr = G_LOWPTR.load(Relaxed) != 0;
+            let check = G_LOWSTACK_CHECK.load(Relaxed) != 0;
+            if G_LOWSTACK.load(Relaxed) != 0 && !lowptr {
+                let from = G_LOWSTACK_FROM.load(Relaxed);
+                let mut moved = false;
+                for k in from..i {
+                    moved |= lowstack_disturbs(self.insn(k)) != 0;
+                }
+                G_LOWSTACK_FROM.store(i, Relaxed);
+                if moved {
+                    emit_stack_delta(b);
+                }
+                if check {
+                    emit_stack_delta_check(b);
+                }
+            } else if lowptr && check {
+                emit_lowptr_check(b);
+            }
+            G_CUR_NEED.store(st.plan.need[at], Relaxed);
+            G_CUR_LIVE_AFTER.store(st.plan.live[at], Relaxed);
+            G_CUR_INSNS.store(self.insns.cast_mut(), Relaxed);
+            G_CUR_INSNS_N.store(n, Relaxed);
+            let mmx = x
+                .ops
+                .iter()
+                .take(usize::from(x.nops))
+                .any(|o| u32::from(o.kind) == OPK_MMX);
+            if (op > OP_X87_FIRST && op < OP_SSE_FIRST && x87_inline_ok(insn) == 0)
+                || matches!(op, OP_FXRSTOR | OP_XRSTOR | OP_EMMS)
+                || mmx
+            {
+                G_X87_BTOP.store(-1, Relaxed);
+                G_X87_LV.store(0, Relaxed);
+                G_X87_KCARRY.store(0, Relaxed);
+            }
+            let fpb_of = i32::from(st.fpb_of[at]);
+            G_CUR_FPB.store(fpb_of, Relaxed);
+            let pend = &*G_SCPEND.get();
+            if pend.valid != 0 && pend.idx < i - 1 {
+                scalar_pend_flush(b);
+            }
+            G_FPB_OPEN.store(st.fpb_open, Relaxed);
+            let fast = st.fpb_open >= 0 && (&*G_FPB_MEMBER.get())[at] != 0;
+            G_FPB_FAST.store(i32::from(fast), Relaxed);
+            // Every instruction since the last step: a fused pair or triple is translated, and stepped past, as one.
+            for k in st.ea_stepped.unwrap_or(0)..i - 1 {
+                ea_cache_step(self.insn(k), core::ptr::null());
+            }
+            let prev = if i > 0 { self.insn(i - 1) } else { core::ptr::null() };
+            ea_cache_step(insn, prev);
+            st.ea_stepped = Some(i);
+            let want = (i + 1..n.min(i + 2 + NZCV_GAP_MAX)).any(|j| nzcv_producer_of(self.insns, j) == i);
+            G_NZCV_WANT.store(i32::from(want), Relaxed);
+            let seq = G_CALLOUT_SEQ.load(Relaxed);
+            if seq != st.l0_last_seq {
+                l0_flush_all(b);
+                l0_reset();
+                st.l0_last_seq = seq;
+            }
+            l0_pre_insn(b, insn);
+            let next_is = |k: i32| u32::from((*self.insn(k)).op);
+            if !(op == OP_JCC && i < n - 1)
+                && !(G_L0_FIXED.load(Relaxed) != 0 && i >= n - 2)
+                && (is_terminator(op) != 0
+                    || (i + 1 < n && (next_is(i + 1) == OP_JMP || (next_is(i + 1) == OP_JCC && i + 1 == n - 1))))
+            {
+                l0_flush_all(b);
+            }
+            if st.fpb_open >= 0 && fpb_of != st.fpb_open {
+                fpb_close(b, st.fpb_open);
+                st.fpb_open = -1;
+            }
+            if fpb_of >= 0 && st.fpb_open < 0 && (&*G_FPB.get())[fpb_of as usize].first == i {
+                st.fpb_open = fpb_of;
+                fpb_open(b, fpb_of);
+            }
+            self.note_flag_producer(st, i);
+        }
+    }
+
+    /// The last flag writer before instruction `i`, and whether its operands are still what it compared.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn note_flag_producer(&mut self, st: &mut Body, i: i32) {
+        use crate::decode::OPK_XMM;
+        // SAFETY: per the contract.
+        unsafe {
+            let producer = st.last_flag_def.map_or(core::ptr::null(), |k| self.insn(k));
+            G_FLAG_PRODUCER.store(producer.cast_mut(), Relaxed);
+            let mut intact = true;
+            if let Some(def) = st.last_flag_def {
+                let p = &*producer;
+                for k in def + 1..i {
+                    let m = &*self.insn(k);
+                    if m.nops > 0 && u32::from(m.ops[0].kind) == OPK_XMM {
+                        let w = m.ops[0].reg;
+                        let reads = |o: &X86Operand| u32::from(o.kind) == OPK_XMM && o.reg == w;
+                        if reads(&p.ops[0]) || reads(&p.ops[1]) {
+                            intact = false;
+                        }
+                    }
+                }
+            }
+            G_FLAG_PRODUCER_OPERANDS_INTACT.store(i32::from(intact), Relaxed);
+            let (mut def, mut uses) = (0, 0);
+            crate::flags_live::flags_defuse(self.insn(i), &raw mut def, &raw mut uses);
+            if def & JIT_ARITH_FLAGS != 0 {
+                st.last_flag_def = Some(i);
+            }
+        }
+    }
+
+    /// A compare at `i` and the jcc `gap + 1` after it as a side exit of the superblock; the index to go on at.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn side_fused(&mut self, st: &Body, i: i32, with_gap: bool) -> Option<i32> {
+        let jcc = i + if with_gap { 2 } else { 1 };
+        let mut jcc_label = core::ptr::null_mut();
+        let mut gap_label = core::ptr::null_mut();
+        // SAFETY: per the contract.
+        unsafe {
+            self.set_insn_off(i, self.b.p);
+            G_JCC_SIDE_MODE.store(1, Relaxed);
+            G_JCC_SIDE_NEED.store(st.plan.need[i as usize], Relaxed);
+            let (mut def, mut uses) = (0, 0);
+            crate::flags_live::flags_defuse(self.insn(i), &raw mut def, &raw mut uses);
+            G_JCC_SIDE_FALL_NEED.store(def & st.plan.jcc_fall_live[jcc as usize], Relaxed);
+            let (gap, gap_out) = if with_gap {
+                (self.insn(i + 1), &raw mut gap_label)
+            } else {
+                (core::ptr::null(), core::ptr::null_mut())
+            };
+            let fused = emit_cmp_test_jcc(
+                &raw mut self.b,
+                self.insn(i),
+                self.insn(jcc),
+                self.epi_sites.as_mut_ptr(),
+                &raw mut self.n_epi,
+                &raw mut jcc_label,
+                self.exit_sites.as_mut_ptr(),
+                &raw mut self.n_exits,
+                gap,
+                gap_out,
+            );
+            G_JCC_SIDE_MODE.store(0, Relaxed);
+            if fused == 0 || (with_gap && (jcc_label.is_null() || gap_label.is_null())) {
+                return None;
+            }
+            if with_gap {
+                self.set_insn_off(i + 1, gap_label);
+            }
+            self.set_insn_off(jcc, jcc_label);
+            (*self.blk).n_inlined += if with_gap { 3 } else { 2 };
+        }
+        Some(jcc + 1)
+    }
+
+    /// A jcc inside a superblock: a branch out to a side stub.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn mid_jcc(&mut self, st: &mut Body, i: i32) {
+        let at = i as usize;
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            let x = &*self.insn(i);
+            if st.fpb_open >= 0 && i32::from(st.fpb_of[at]) != st.fpb_open {
+                l0_flush_all(b);
+                fpb_close(b, st.fpb_open);
+                st.fpb_open = -1;
+                l0_reset();
+            }
+            self.set_insn_off(i, self.b.p);
+            G_CC_WANT_CBZ.store(1, Relaxed);
+            emit_cc_predicate_ex(b, u32::from(x.cc), 1);
+            G_CC_WANT_CBZ.store(0, Relaxed);
+            let direct = G_CC_DIRECT.load(Relaxed);
+            let cond = if direct >= 0 { direct } else { A64_NE as i32 };
+            let k = G_N_SIDE.load(Relaxed);
+            assert!(k < SIDE_MAX, "side exit table full");
+            let chk = (&*G_FPB_SIDECHK.get())[at];
+            let split_noprobe = G_SPLIT.load(Relaxed) != 0 && G_SPLIT_PROBE.load(Relaxed) == 0;
+            let probe = !split_noprobe && probe_wanted(x.rip, x.rip + u64::from(x.len)) != 0;
+            side_exit_add(a64_label(b), x, x.ops[0].imm, probe, None);
+            {
+                let s = &mut (&mut *G_SIDE.get())[k as usize];
+                s.idx = i;
+                s.fpb = if st.fpb_open >= 0 && chk != 0 { st.fpb_open } else { -1 };
+                s.fpb_chk = chk;
+                s.fpb_end = i - 1;
+            }
+            let cbz = G_CC_CBZ_REG.load(Relaxed);
+            if cbz >= 0 {
+                let sf = G_CC_CBZ_SF.load(Relaxed);
+                if G_CC_CBZ_NZ.load(Relaxed) != 0 {
+                    a64_cbnz(b, sf, cbz, 0);
+                } else {
+                    a64_cbz(b, sf, cbz, 0);
+                }
+            } else {
+                a64_bcond(b, cond, 0);
+            }
+            if probe {
+                (&mut *G_SIDE.get())[k as usize].ft_site = a64_label(b);
+                a64_b(b, 0);
+            }
+            (*self.blk).n_inlined += 1;
+        }
+    }
+
+    /// The fusions that start at instruction `i` and take the ones after it; the index to go on at.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn fused(&mut self, st: &mut Body, i: i32) -> Option<i32> {
+        use crate::decode::{OP_CMP, OP_JCC, OP_JMP, OP_TEST};
+        let at = i as usize;
+        let n = self.n;
+        let b = self.buf();
+        let need = st.plan.need;
+        // SAFETY: per the contract.
+        unsafe {
+            let insn = self.insn(i);
+            let op = u32::from((*insn).op);
+            let blk = self.blk;
+            let epi = self.epi_sites.as_mut_ptr();
+            let exits = self.exit_sites.as_mut_ptr();
+            let n_epi = &raw mut self.n_epi;
+            let n_exits = &raw mut self.n_exits;
+            if i == n - 2 {
+                let mut jmp_label = core::ptr::null_mut();
+                if emit_logic_jmp_incdec_jcc(b, insn, self.insn(i + 1), need[at], epi, n_epi, &raw mut jmp_label) != 0 {
+                    self.set_insn_off(i + 1, jmp_label);
+                    (*blk).n_inlined += 2;
+                    return Some(i + 2);
+                }
+            }
+            if i == n - 3 {
+                let mut incdec_label = core::ptr::null_mut();
+                let mut jcc_label = core::ptr::null_mut();
+                let (incdec, jcc) = (self.insn(i + 1), self.insn(i + 2));
+                if emit_arith_incdec_jcc(
+                    b,
+                    insn,
+                    incdec,
+                    jcc,
+                    need[at],
+                    epi,
+                    n_epi,
+                    &raw mut incdec_label,
+                    &raw mut jcc_label,
+                ) != 0
+                {
+                    self.set_insn_off(i + 1, incdec_label);
+                    self.set_insn_off(i + 2, jcc_label);
+                    (*blk).n_inlined += 3;
+                    return Some(i + 3);
+                }
+            }
+            let pair_consumed = (i + 2..n.min(i + 3 + NZCV_GAP_MAX)).any(|j| nzcv_producer_of(self.insns, j) == i + 1);
+            if i + 1 < n && !pair_consumed {
+                let mut logic_label = core::ptr::null_mut();
+                if emit_mov_logic_pair(b, insn, self.insn(i + 1), need[at + 1], &raw mut logic_label) != 0 {
+                    self.set_insn_off(i + 1, logic_label);
+                    (*blk).n_inlined += 2;
+                    st.last_flag_def = Some(i + 1);
+                    return Some(i + 2);
+                }
+            }
+            if i + 1 < n {
+                let mut inc_label = core::ptr::null_mut();
+                if emit_add_inc_pair(b, insn, self.insn(i + 1), need[at], need[at + 1], &raw mut inc_label) != 0 {
+                    self.set_insn_off(i + 1, inc_label);
+                    (*blk).n_inlined += 2;
+                    st.last_flag_def = Some(i + 1);
+                    return Some(i + 2);
+                }
+            }
+            if st.fuse.cmp && i == n - 2 {
+                let mut jcc_label = core::ptr::null_mut();
+                if emit_ifconv_diamond(b, insn, self.insn(i + 1), epi, n_epi, &raw mut jcc_label) != 0 {
+                    self.set_insn_off(i + 1, jcc_label);
+                    (*blk).n_inlined += 2;
+                    return Some(i + 2);
+                }
+            }
+            if n >= 3
+                && i == n - 3
+                && G_NO_JCCFUSE.load(Relaxed) == 0
+                && G_DEFER.load(Relaxed) != 0
+                && (op == OP_CMP || op == OP_TEST)
+                && can_fuse_cmp_test_jcc(insn, self.insn(n - 1), self.rip) != 0
+            {
+                let mut jcc_label = core::ptr::null_mut();
+                let mut gap_label = core::ptr::null_mut();
+                let (jcc, gap) = (self.insn(n - 1), self.insn(n - 2));
+                let fused = emit_cmp_test_jcc(
+                    b,
+                    insn,
+                    jcc,
+                    epi,
+                    n_epi,
+                    &raw mut jcc_label,
+                    exits,
+                    n_exits,
+                    gap,
+                    &raw mut gap_label,
+                );
+                if fused != 0 && !jcc_label.is_null() && !gap_label.is_null() {
+                    self.set_insn_off(i + 1, gap_label);
+                    self.set_insn_off(i + 2, jcc_label);
+                    (*blk).n_inlined += 3;
+                    return Some(i + 3);
+                }
+            }
+            if st.fuse.pair && i == n - 2 {
+                let mut jcc_label = core::ptr::null_mut();
+                let jcc = self.insn(i + 1);
+                let fused = if st.fuse.cmp {
+                    emit_cmp_test_jcc(
+                        b,
+                        insn,
+                        jcc,
+                        epi,
+                        n_epi,
+                        &raw mut jcc_label,
+                        exits,
+                        n_exits,
+                        core::ptr::null(),
+                        core::ptr::null_mut(),
+                    )
+                } else {
+                    emit_incdec_jcc(b, insn, jcc, epi, n_epi, &raw mut jcc_label)
+                };
+                if fused != 0 {
+                    self.set_insn_off(i + 1, jcc_label);
+                    (*blk).n_inlined += 2;
+                    return Some(i + 2);
+                }
+            }
+            if i == n - 1 && op == OP_JCC && emit_jcc(b, insn, epi, n_epi) != 0 {
+                (*blk).n_inlined += 1;
+                return Some(i + 1);
+            }
+            if i == n - 1 && op == OP_JMP {
+                emit_bridge_fastcall(b, self.insns, i, epi, n_epi);
+                emit_bridge_fastcall32(b, self.insns, i, epi, n_epi);
+                if emit_jmp(b, insn, epi, n_epi) != 0 || emit_indirect_jmp(b, insn, exits, n_exits, epi, n_epi) != 0 {
+                    (*blk).n_inlined += 1;
+                    return Some(i + 1);
+                }
+            }
+        }
+        None
+    }
+
+    /// A push or pop renamed into a host register; false when the instruction goes on to its ordinary translation.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`], `G_PROMO_REG[i]` not 0.
+    unsafe fn promoted(&mut self, i: i32) -> bool {
+        use crate::cpu::RSP;
+        use crate::decode::{OP_POP, OP_PUSH};
+        let at = i as usize;
+        let n = self.n;
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            let x = &*self.insn(i);
+            let op = u32::from(x.op);
+            let hsp = pin_hreg(pin_slot(RSP));
+            let pr = i32::from((&*G_PROMO_REG.get())[at]);
+            let gr = pin_hreg(pin_slot(u32::from(x.ops[0].reg)));
+            let seq = G_CALLOUT_SEQ.load(Relaxed);
+            let lag = |b: *mut A64Buf, extra: i32| {
+                a64_add_imm(b, 1, hsp, hsp, (extra + G_RSP_LAG.load(Relaxed) as i32) as u32);
+                G_RSP_LAG.store(0, Relaxed);
+            };
+            if op == OP_POP {
+                let push = (&*G_PROMO_PUSH_OF.get())[at] as usize;
+                if (&*G_PROMO_SEQ.get())[push] != seq {
+                    // the register was lost to a call-out since its push
+                    if G_RSP_LAG.load(Relaxed) != 0 {
+                        lag(b, 0);
+                    }
+                    return false;
+                }
+            }
+            if op == OP_PUSH {
+                (&mut *G_PROMO_SEQ.get())[at] = seq;
+                a64_mov_reg(b, 1, pr, gr);
+                let np = G_N_PROMO_REAL.load(Relaxed);
+                if np < PE_MAX {
+                    let mate = (&*G_PROMO_MATE.get())[at];
+                    (&mut *G_PROMO_REAL.get())[np as usize] = JitPromo {
+                        pi: i,
+                        qi: mate,
+                        hreg: pr as u8,
+                    };
+                    G_N_PROMO_REAL.store(np + 1, Relaxed);
+                }
+                return false;
+            }
+            let f3 = G_PIN_CLASS.load(Relaxed) == 3
+                && pin_slot(RSP) >= 0
+                && stack_plain_access_ok() != 0
+                && ((jgb_usable() != 0 && stack_guard_needed() == 0) || G_LOWPTR.load(Relaxed) != 0);
+            a64_mov_reg(b, 1, gr, pr);
+            if G_LAZY_END.load(Relaxed) >= 0 {
+                G_RSP_PEND.fetch_add(8, Relaxed);
+            } else if rsp_run_member(self.insns, i + 1, n, i32::from(f3)) != 0 {
+                G_RSP_LAG.fetch_add(8, Relaxed);
+            } else {
+                lag(b, 8);
+            }
+            (*self.blk).n_inlined += 1;
+        }
+        true
+    }
+
+    /// The guest qword at guest address rsp + `disp` guarded and rebased into JTA, rsp in JT0.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn splice_stack_ea(&mut self, i: i32, disp: u32) -> *mut u32 {
+        use crate::cpu::RSP;
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            emit_gpr_rd(b, 1, JT0, RSP);
+            if disp != 0 {
+                a64_sub_imm(b, 1, JTA, JT0, disp);
+            } else {
+                a64_mov_reg(b, 1, JTA, JT0);
+            }
+            emit_add_const(b, JTA, ea_fold());
+            let skip = emit_commpage_guard(
+                b,
+                self.insn(i),
+                JTA,
+                self.exit_sites.as_mut_ptr(),
+                &raw mut self.n_exits,
+            );
+            emit_add_const(b, JTA, crate::mem::GUEST_BASE.load(Relaxed).wrapping_sub(ea_fold()));
+            skip
+        }
+    }
+
+    /// A spliced return that did not go where the call came from: back out of the block there.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`], the popped address in JT0.
+    unsafe fn splice_ret_check(&mut self, i: i32, undo_rsp: Option<i32>) {
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            let x = &*self.insn(i);
+            a64_mov_imm64(b, JT1, (&*G_IC_EXPECT.get())[i as usize]);
+            a64_subs_reg(b, 1, 31, JT0, JT1, 0);
+            let ok = a64_label(b);
+            a64_bcond(b, A64_EQ as i32, 0);
+            if let Some(hs) = undo_rsp {
+                a64_sub_imm(b, 1, hs, hs, 8);
+            }
+            emit_set_rip(b, x.rip);
+            a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_OK));
+            self.epi_branch();
+            a64_patch_bcond(ok, a64_label(b));
+        }
+    }
+
+    /// Records an elided push of a spliced call.
+    ///
+    /// # Safety
+    ///
+    /// Under the JIT lock, with room in the table.
+    unsafe fn note_elided_push(&mut self, i: i32, lazy: i32) {
+        // SAFETY: per the contract.
+        unsafe {
+            let x = &*self.insn(i);
+            let np = G_N_PE_REAL.load(Relaxed);
+            (&mut *G_PE_REAL.get())[np as usize] = JitPushElide {
+                ci: i,
+                rj: (&*G_IC_PAIR_RJ.get())[i as usize],
+                ra: x.rip + u64::from(x.len),
+                lazy,
+            };
+            G_N_PE_REAL.store(np + 1, Relaxed);
+        }
+    }
+
+    /// The push of a spliced call or the pop of its return.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`], `G_IC_KIND[i]` not 0.
+    unsafe fn spliced(&mut self, i: i32) {
+        use crate::cpu::RSP;
+        let at = i as usize;
+        let n = self.n;
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            let insn = self.insn(i);
+            let x = &*insn;
+            let ra = x.rip + u64::from(x.len);
+            let kind = (&*G_IC_KIND.get())[at];
+            let elide = (&*G_IC_PUSHELIDE.get())[at] != 0 && G_N_PE_REAL.load(Relaxed) < PE_MAX;
+            let as_is = stack_identity() != 0 || rsp_is_ptr() != 0;
+            // rsp's register is a host pointer in the Wine layout too (g_lowptr): a spliced call's push and ret are its
+            // own.
+            let fast3 = G_PIN_CLASS.load(Relaxed) == 3
+                && pin_slot(RSP) >= 0
+                && stack_plain_access_ok() != 0
+                && ((jgb_usable() != 0 && stack_guard_needed() == 0) || G_LOWPTR.load(Relaxed) != 0);
+            let pop_rsp = |b: *mut A64Buf, hs: i32, run_fast: i32, insns: *const X86Insn| {
+                if rsp_run_member(insns, i + 1, n, run_fast) != 0 {
+                    G_RSP_LAG.fetch_add(8, Relaxed);
+                } else {
+                    a64_add_imm(b, 1, hs, hs, 8 + G_RSP_LAG.load(Relaxed));
+                    G_RSP_LAG.store(0, Relaxed);
+                }
+            };
+            if !fast3 && low_splice_ok(insn) != 0 {
+                let hs = pin_hreg(pin_slot(RSP));
+                if kind == 1 && elide && as_is {
+                    a64_sub_imm(b, 1, hs, hs, 8);
+                    self.note_elided_push(i, 0);
+                } else if kind == 3 {
+                    pop_rsp(b, hs, 1, self.insns);
+                } else if kind == 1 {
+                    let skip = self.splice_stack_ea(i, 8);
+                    a64_mov_imm64(b, JT1, ra);
+                    G_EA_PLAIN.store(stack_plain_now(), Relaxed);
+                    emit_guest_store_ordered(b, 8, JT1, JTA, JTU);
+                    patch_guard_skip(skip, a64_label(b));
+                    a64_sub_imm(b, 1, hs, hs, 8);
+                } else {
+                    let skip = self.splice_stack_ea(i, 0);
+                    emit_guest_load_ordered(b, 8, JT0, JTA, JTU);
+                    patch_guard_skip(skip, a64_label(b));
+                    self.splice_ret_check(i, None);
+                    a64_add_imm(b, 1, hs, hs, 8);
+                }
+                (*self.blk).n_inlined += 1;
+                return;
+            }
+            if !fast3 {
+                emit_slowcall(b, insn, self.exit_sites.as_mut_ptr(), &raw mut self.n_exits);
+                (*self.blk).n_slow += 1;
+                return;
+            }
+            let hs = pin_hreg(pin_slot(RSP));
+            if kind == 1 {
+                if elide && as_is {
+                    let root = lazy_rsp_start_ok(i);
+                    if root != 0 {
+                        G_LAZY_END.store((&*G_IC_PAIR_RJ.get())[at], Relaxed);
+                        G_RSP_PEND.store(0, Relaxed);
+                    }
+                    if G_LAZY_END.load(Relaxed) >= 0 {
+                        G_RSP_PEND.fetch_sub(8, Relaxed);
+                    } else {
+                        a64_sub_imm(b, 1, hs, hs, 8);
+                    }
+                    self.note_elided_push(i, root);
+                } else {
+                    a64_mov_imm64(b, JT1, ra);
+                    emit_push_pinned(b, hs, JT1);
+                }
+            } else if kind == 3 {
+                if G_LAZY_END.load(Relaxed) >= 0 {
+                    G_RSP_PEND.fetch_add(8, Relaxed);
+                    if i == G_LAZY_END.load(Relaxed) {
+                        let pend = G_RSP_PEND.load(Relaxed);
+                        if pend != 0 {
+                            emit_add_simm(b, hs, hs, pend);
+                        }
+                        G_RSP_PEND.store(0, Relaxed);
+                        G_LAZY_END.store(-1, Relaxed);
+                    }
+                } else {
+                    pop_rsp(b, hs, i32::from(fast3), self.insns);
+                }
+            } else {
+                if as_is {
+                    a64_ldr_post64(b, JT0, hs, 8);
+                } else {
+                    a64_ldr_regoff(b, 8, JT0, JGB, hs, 0);
+                    a64_add_imm(b, 1, hs, hs, 8);
+                }
+                self.splice_ret_check(i, Some(hs));
+            }
+            (*self.blk).n_inlined += 1;
+        }
+    }
+
+    /// Instruction `i`'s own translation, when no fusion took it; the index to go on at.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn single(&mut self, st: &mut Body, i: i32) -> i32 {
+        use crate::cpu::RSP;
+        use crate::decode::{OP_CALL, OP_RET};
+        let at = i as usize;
+        let n = self.n;
+        let b = self.buf();
+        let need = st.plan.need[at];
+        // SAFETY: per the contract.
+        unsafe {
+            let insn = self.insn(i);
+            let x = &*insn;
+            let blk = self.blk;
+            if (&*G_PROMO_REG.get())[at] != 0 && self.promoted(i) {
+                return i + 1;
+            }
+            if (&*G_IC_KIND.get())[at] != 0 {
+                self.spliced(i);
+                return i + 1;
+            }
+            let op = u32::from(x.op);
+            let epi = self.epi_sites.as_mut_ptr();
+            let exits = self.exit_sites.as_mut_ptr();
+            let n_epi = &raw mut self.n_epi;
+            let n_exits = &raw mut self.n_exits;
+            if i == n - 1
+                && (op == OP_CALL || op == OP_RET)
+                && (emit_call_ret(b, insn, exits, n_exits, epi, n_epi) != 0
+                    || emit_indirect_call(b, insn, exits, n_exits, epi, n_epi) != 0)
+            {
+                (*blk).n_inlined += 1;
+                return i + 1;
+            }
+            let skip = |k: i32| (&*G_MOV_SKIP.get())[k as usize] != 0;
+            if skip(i) {
+                self.set_insn_off(i, self.b.p);
+                (*blk).n_inlined += 1;
+                return i + 1;
+            }
+            let open = st.fpb_open >= 0 && i32::from(st.fpb_of[at]) == st.fpb_open;
+            if open && (&*G_FPB_STCHK.get())[at] != 0 {
+                fpb_emit_store_check(b, i, st.fpb_open);
+            }
+            if open && (&*G_FPB_UNDO.get())[at] != 0 && (&*G_FPB_UNDO_DONE.get())[at] == 0 {
+                fpb_emit_undo_save(b, insn, i, exits, n_exits);
+            }
+            G_UNDO_WANT_SLOT.store(-1, Relaxed);
+            G_UNDO_SAVED.store(0, Relaxed);
+            if G_LAZY_END.load(Relaxed) >= 0 && lazy_rsp_mov(insn) != 0 {
+                let dr = u32::from(x.ops[0].reg);
+                let ds = pin_slot(dr);
+                let rd = if ds >= 0 { pin_hreg(ds) } else { JT1 };
+                emit_gpr_rd(b, 1, rd, RSP);
+                emit_add_simm(b, rd, rd, G_RSP_PEND.load(Relaxed));
+                if ds < 0 {
+                    emit_gpr_wr(b, JT1, dr);
+                }
+                (*blk).n_inlined += 1;
+                return i + 1;
+            }
+            if i + 1 < n && !skip(i + 1) && emit_mov128_pair(b, insn, self.insn(i + 1), i) != 0 {
+                (*blk).n_inlined += 1;
+                return i + 1;
+            }
+            if i + 1 < n && !skip(i + 1) && need == 0 && emit_add_rsp_pops(b, self.insns, i, n) != 0 {
+                (*blk).n_inlined += 1;
+                return i + 1;
+            }
+            if i + 1 < n && !skip(i + 1) && emit_stack_run(b, self.insns, i, n) != 0 {
+                (*blk).n_inlined += 1;
+                return i + 1;
+            }
+            let ld = (&*G_FPB_UNDO_LD.get())[at];
+            if open && ld != 0 {
+                G_UNDO_WANT_SLOT.store(i32::from(ld) - 1, Relaxed);
+                G_UNDO_WANT_SIZE.store(i32::from((&*G_FPB_UNDO_LDSZ.get())[at]), Relaxed);
+            }
+            if try_inline(b, insn, need, exits, n_exits) == 0 {
+                emit_slowcall(b, insn, exits, n_exits);
+                (*blk).n_slow += 1;
+                (&mut *G_DEP_SLOW.get())[at] = 1;
+            } else {
+                (*blk).n_inlined += 1;
+            }
+            let ldst = (&*G_FPB_UNDO_LDST.get())[at];
+            if G_UNDO_SAVED.load(Relaxed) != 0 && ldst >= 0 {
+                (&mut *G_FPB_UNDO_DONE.get())[ldst as usize] = 1;
+            }
+            G_UNDO_WANT_SLOT.store(-1, Relaxed);
+            G_UNDO_SAVED.store(0, Relaxed);
+        }
+        i + 1
+    }
+
+    /// The block's instructions.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::insn_begin`].
+    unsafe fn body(&mut self, st: &mut Body) {
+        use crate::decode::OP_JCC;
+        let n = self.n;
+        let mut i = 0;
+        // SAFETY: per the contract.
+        unsafe {
+            while i < n {
+                self.insn_begin(st, i);
+                if G_N_SIDE.load(Relaxed) < SIDE_MAX && side_gap_fuse_ok(self.insns, i, n) != 0 {
+                    if let Some(next) = self.side_fused(st, i, true) {
+                        i = next;
+                        continue;
+                    }
+                }
+                if G_N_SIDE.load(Relaxed) < SIDE_MAX && side_fuse_ok(self.insns, i, n) != 0 {
+                    if let Some(next) = self.side_fused(st, i, false) {
+                        i = next;
+                        continue;
+                    }
+                }
+                if i < n - 1 && u32::from((*self.insn(i)).op) == OP_JCC {
+                    self.mid_jcc(st, i);
+                    i += 1;
+                    continue;
+                }
+                self.set_insn_off(i, self.b.p);
+                i = match self.fused(st, i) {
+                    Some(next) => next,
+                    None => self.single(st, i),
+                };
+            }
+        }
+    }
+}
+/// Puts the lanes `l0` marks dirty back into their xmm registers.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer; under the JIT lock.
+unsafe fn emit_dirty_lanes(b: *mut A64Buf, l0: &[i8; 16], l0_dbl: &[u8; 16], dirty: u16) {
+    // SAFETY: per the contract.
+    unsafe { emit_l0_flush_from(b, l0.as_ptr(), l0_dbl.as_ptr(), dirty) };
+}
+
+/// Where the block's chain to a known call target leaves from.
+struct ChainTail {
+    label: *mut u32,
+    patch_b: *mut u32,
+    is_body: bool,
+}
+
+impl Xlat {
+    /// The end of a block whose last instruction is not a terminator: on to the next instruction.
+    ///
+    /// A block that stops at the length cap goes on at the next instruction, as if it ended in a jmp there: a chained
+    /// edge, and the flags left lazy for the next block, which reads them as any block does.  It used to materialize
+    /// them and return to the dispatcher, which in SHA-256's unrolled rounds was a call-out and a hash lookup every 256
+    /// instructions.  Blocks that stop for other reasons keep that exit; so does every block under
+    /// OCERZ_NO_CAP_CHAIN=1.
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid; under the JIT lock.
+    unsafe fn fall_off(&mut self, pc: u64) {
+        let capchain = cached!(bool, getenv(c"OCERZ_NO_CAP_CHAIN").is_none());
+        let next = if self.mode32 != 0 { u64::from(pc as u32) } else { pc };
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            if capchain
+                && G_NO_CHAIN.load(Relaxed) == 0
+                && self.n >= JIT_MAX_BLOCK_INSNS as i32
+                && G_CHAIN_TARGET.load(Relaxed) == 0
+                && G_N_JCC_EDGES.load(Relaxed) == 0
+                && G_N_CALL_EDGES.load(Relaxed) == 0
+            {
+                let edge_class = body_edge_pin_class();
+                let body_edge = i32::from(edge_class >= 0);
+                let pb =
+                    emit_static_chain_tail(b, next, 0, body_edge, self.epi_sites.as_mut_ptr(), &raw mut self.n_epi);
+                self.one_edge(next, pb, edge_class);
+            } else {
+                emit_materialize(b);
+                emit_set_rip(b, next);
+                a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_OK));
+            }
+        }
+    }
+
+    /// The body's end: the branch to the epilogue, unless the body is a split one that cannot run off it.
+    ///
+    /// A body that runs off its end goes to the epilogue, which is now emitted last.  A split block's body that ends in
+    /// a branch nothing in it jumps past needs no such word, and without it the body that follows begins right after
+    /// that branch (`seam_nop`).
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid; under the JIT lock.
+    unsafe fn run_off(&mut self) {
+        let mut run_off = true;
+        let hot = G_HOT_BODY.load(Relaxed).cast_const();
+        // SAFETY: the words from the hot body to p are emitted code.
+        unsafe {
+            if G_SPLIT_HOT.load(Relaxed) != 0 && self.b.overflow == 0 && self.b.p.cast_const() > hot && seam_on() != 0 {
+                let p = self.b.p.cast_const();
+                let last = *p.sub(1);
+                if last & 0xfc00_0000 == 0x1400_0000 || last == 0xd65f_03c0 || last & 0xffff_fc1f == 0xd61f_0000 {
+                    run_off = false;
+                    let mut w = hot;
+                    while w < p && !run_off {
+                        let v = *w;
+                        let off = if v & 0x7c00_0000 == 0x1400_0000 {
+                            Some(((v << 6) as i32) >> 6)
+                        } else if v & 0xff00_0010 == 0x5400_0000 || v & 0x7e00_0000 == 0x3400_0000 {
+                            Some(((((v >> 5) & 0x7ffff) << 13) as i32) >> 13)
+                        } else if v & 0x7e00_0000 == 0x3600_0000 {
+                            Some(((((v >> 5) & 0x3fff) << 18) as i32) >> 18)
+                        } else {
+                            None
+                        };
+                        run_off = off.is_some_and(|o| w.wrapping_offset(o as isize) == p);
+                        w = w.add(1);
+                    }
+                }
+            }
+            if run_off {
+                self.epi_branch();
+            }
+        }
+    }
+
+    /// A split translation's cold exits, after its hot body.
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid; under the JIT lock.
+    unsafe fn cold_exits(&mut self) {
+        let jit = self.jit;
+        // SAFETY: per the contract.
+        unsafe {
+            if (*jit).code_cur != G_SPLIT_PRO.load(Relaxed).add(G_SPLIT_PRO_W.load(Relaxed) as usize) {
+                G_SPLIT_FAIL.store(1, Relaxed);
+            }
+            let b = self.buf();
+            split_go_cold(b);
+            let tag_was = G_TAG_BLK.load(Relaxed);
+            let idx_was = G_TAG_IDX.load(Relaxed);
+            for k in 0..G_N_COLD_EXIT.load(Relaxed) as usize {
+                let c = (&*G_COLD_EXIT.get())[k];
+                let fallback = a64_label(b);
+                if c.link != 0 {
+                    *c.site = bl_insn(c.site, fallback);
+                } else {
+                    a64_patch_b(c.site, fallback);
+                }
+                if !c.intr.is_null() {
+                    a64_patch_cbz(c.intr, fallback);
+                }
+                if c.stop == 1 {
+                    G_STOP_TARGET.store(fallback, Relaxed);
+                } else if c.stop == 2 {
+                    (&mut *G_STOP_EXTRA.get())[c.extra as usize].target = fallback;
+                }
+                G_TAG_BLK.store(c.tag_blk.cast(), Relaxed);
+                G_TAG_IDX.store(c.tag_idx, Relaxed);
+                emit_side_tag(b, 20);
+                emit_set_rip(b, c.rip);
+                let status = if c.tag_blk.is_null() {
+                    crate::interp::STEP_OK
+                } else {
+                    crate::interp::STEP_PROFILE
+                };
+                a64_mov_imm64(b, 0, u64::from(status));
+                self.epi_branch();
+            }
+            G_TAG_BLK.store(tag_was, Relaxed);
+            G_TAG_IDX.store(idx_was, Relaxed);
+            G_N_COLD_EXIT.store(0, Relaxed);
+        }
+    }
+
+    /// A static chain tail to `target` from the current point.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn tail_to(&mut self, target: u64, body_edge: i32) -> *mut u32 {
+        // SAFETY: per the contract.
+        unsafe {
+            emit_static_chain_tail(
+                &raw mut self.b,
+                target,
+                0,
+                body_edge,
+                self.epi_sites.as_mut_ptr(),
+                &raw mut self.n_epi,
+            )
+        }
+    }
+
+    /// The superblock's side exits; whether one is out of a tbz's reach.
+    ///
+    /// # Safety
+    ///
+    /// The buffer valid, `blk` live; under the JIT lock.
+    unsafe fn side_stubs(&mut self) -> bool {
+        let mut out_of_reach = false;
+        let n_side = G_N_SIDE.load(Relaxed) as usize;
+        let b = self.buf();
+        let blk = self.blk;
+        // SAFETY: per the contract.
+        unsafe {
+            let sides = &mut *G_SIDE.get();
+            if (*blk).prof.is_null() && sides[..n_side].iter().any(|s| s.probe != 0) {
+                (*blk).prof = libc::calloc(SIDE_MAX as usize, size_of::<JitProf>()).cast();
+            }
+            for (k, s) in sides.iter_mut().enumerate().take(n_side) {
+                let stub = a64_label(b);
+                let w = *s.site;
+                if w & 0x7e00_0000 == 0x3600_0000 {
+                    if a64_try_patch_tbz(s.site, stub) == 0 {
+                        out_of_reach = true;
+                    }
+                } else if w & 0x7e00_0000 == 0x3400_0000 {
+                    a64_patch_cbz(s.site, stub);
+                } else {
+                    a64_patch_bcond(s.site, stub);
+                }
+                let body_edge = i32::from(body_edge_pin_class() >= 0);
+                s.stub = stub;
+                emit_dirty_lanes(b, &s.l0, &s.l0_dbl, s.l0_dirty);
+                yc_flush_from(b, s.yc_dirty);
+                if s.fpb >= 0 && s.fpb_chk != 0 {
+                    fpb_emit_regs_check(b, s.fpb_chk, s.fpb, s.fpb_end, s.l0.as_ptr(), s.l0_dbl.as_ptr());
+                }
+                if s.rec != 0 {
+                    if s.rec_imm_pending != 0 {
+                        a64_mov_imm64(b, JT1, s.rec_imm);
+                    }
+                    emit_defer_flags(b, s.rec_ccop, s.rec_src, s.rec_dst);
+                }
+                if s.probe != 0 && !(*blk).prof.is_null() {
+                    let pf = (*blk).prof.add(k);
+                    emit_prof_count(b, pf, 0);
+                    (*pf).tk_trip = a64_label(b);
+                    a64_tbnz(b, JT2, PROBE_BIT, 0);
+                    s.patch_b = self.tail_to(s.taken, body_edge);
+                    a64_patch_tbz((*pf).tk_trip, a64_label(b));
+                    G_TAG_BLK.store(blk, Relaxed);
+                    G_TAG_IDX.store(k as i32, Relaxed);
+                    self.tail_to(s.taken, body_edge);
+                    a64_patch_b(s.ft_site, a64_label(b));
+                    emit_prof_count(b, pf, 4);
+                    a64_tbnz(b, JT2, PROBE_BIT, 2);
+                    let back = a64_label(b);
+                    a64_b(b, 0);
+                    a64_patch_b(back, s.ft_site.add(1));
+                    emit_dirty_lanes(b, &s.l0, &s.l0_dbl, s.l0_dirty);
+                    yc_flush_from(b, s.yc_dirty);
+                    self.tail_to(s.ft_rip, body_edge);
+                    G_TAG_BLK.store(core::ptr::null_mut(), Relaxed);
+                    (*pf).ft_site = s.ft_site;
+                } else {
+                    if !s.ft_site.is_null() {
+                        a64_patch_b(s.ft_site, s.ft_site.add(1));
+                    }
+                    s.patch_b = self.tail_to(s.taken, body_edge);
+                }
+            }
+        }
+        out_of_reach
+    }
+
+    /// An FP batch's instructions `first..=end` translated again one by one, exact, from the state its checkpoint
+    /// holds; then the lanes the fast code expects, from `l0`.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn fpb_replay(&mut self, st: &Body, fb: *const FpBatch, end: i32, l0: [i8; 16], l0_dbl: [u8; 16]) {
+        use crate::decode::OP_JCC;
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            let first = (*fb).first;
+            yc_flush_from(b, 0xffff);
+            G_YC_DIRTY.store(0, Relaxed);
+            G_FPB_FAST.store(0, Relaxed);
+            G_FPB_OPEN.store(-1, Relaxed);
+            l0_reset();
+            ea_cache_reset();
+            let exits = self.exit_sites.as_mut_ptr();
+            fpb_emit_undo_restore(b, self.insns, first, end, exits, &raw mut self.n_exits);
+            for m in first..=end {
+                let insn = self.insn(m);
+                if u32::from((*insn).op) == OP_JCC {
+                    continue;
+                }
+                let need = st.plan.need[m as usize];
+                G_CUR_INSN_IDX.store(m, Relaxed);
+                G_CUR_NEED.store(need, Relaxed);
+                G_CUR_FPB.store(-1, Relaxed);
+                let lo = a64_label(b);
+                lanerec_note(self.off(lo));
+                l0_pre_insn(b, insn);
+                if try_inline(b, insn, need, exits, &raw mut self.n_exits) == 0 {
+                    emit_slowcall(b, insn, exits, &raw mut self.n_exits);
+                }
+                fpbmap_note(b, lo, self.entry, m);
+            }
+            l0_flush_all(b);
+            for t in 4..4 + L0_NLANES as i32 {
+                for r in 0..16u32 {
+                    if i32::from(l0[r as usize]) != t {
+                        continue;
+                    }
+                    emit_ins_low(b, l0_dbl[r as usize] != 0, t, xmm_vreg(r));
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The replays the FP batches' checks branch to.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn fpb_replays(&mut self, st: &Body) {
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            for k in 0..G_N_FPB.load(Relaxed) as usize {
+                let fb: *const FpBatch = &raw const (&*G_FPB.get())[k];
+                if (*fb).site.is_null() {
+                    continue;
+                }
+                let lbl = a64_label(b);
+                a64_patch_bcond((*fb).site, lbl);
+                if (*fb).gain != 0 {
+                    a64_patch_b((*fb).site.wrapping_offset((*fb).gain as isize), lbl);
+                }
+                // The replay calls out; x15 is kept for the address caches the code after the check may be using.
+                a64_str_pre64(b, JTA, 31, -16);
+                fpb_replay_prelude(b, fb, (*fb).l0.as_ptr(), (*fb).l0_dbl.as_ptr());
+                self.fpb_replay(st, fb, (*fb).end, (*fb).l0, (*fb).l0_dbl);
+                if (*fb).fcmp_vreg >= 0 {
+                    let v = i32::from((*fb).fcmp_vreg);
+                    a64_fcmp(b, 1, v, v);
+                }
+                a64_ldr_post64(b, JTA, 31, 16);
+                emit_b_to(b, (*fb).back);
+            }
+            for k in 0..G_N_FPB_SITES.load(Relaxed) as usize {
+                let site = (&*G_FPB_SITES.get())[k];
+                let fb: *const FpBatch = &raw const (&*G_FPB.get())[site.batch as usize];
+                a64_patch_bcond(site.site, a64_label(b));
+                a64_str_pre64(b, JTA, 31, -16);
+                if site.keep_jt != 0 {
+                    a64_stp_pre(b, 9, 10, 31, -32);
+                    a64_stp_off(b, 11, 12, 31, 16);
+                }
+                fpb_replay_prelude(b, fb, site.l0.as_ptr(), site.l0_dbl.as_ptr());
+                self.fpb_replay(st, fb, site.end, site.l0, site.l0_dbl);
+                if site.fcmp_a >= 0 {
+                    a64_fcmp(
+                        b,
+                        i32::from(site.fcmp_dbl),
+                        i32::from(site.fcmp_a),
+                        i32::from(site.fcmp_b),
+                    );
+                }
+                if site.keep_jt != 0 {
+                    a64_ldp_off(b, 11, 12, 31, 16);
+                    a64_ldp_post(b, 9, 10, 31, 32);
+                }
+                a64_ldr_post64(b, JTA, 31, 16);
+                emit_b_to(b, site.back);
+            }
+        }
+    }
+
+    /// Everything out of line after the body: the slow calls, the arms, the poll stub and the chain to a call target.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn arms(&mut self, loop_poll_exit: *mut u32) -> ChainTail {
+        let b = self.buf();
+        let rip = self.rip;
+        let mut tail = ChainTail {
+            label: core::ptr::null_mut(),
+            patch_b: core::ptr::null_mut(),
+            is_body: false,
+        };
+        // SAFETY: per the contract.
+        unsafe {
+            let exits = self.exit_sites.as_mut_ptr();
+            let epi = self.epi_sites.as_mut_ptr();
+            emit_oolslow_arms(b, exits, &raw mut self.n_exits);
+            emit_x87_arms(b, exits, &raw mut self.n_exits, epi, &raw mut self.n_epi);
+            emit_low_hoist_bail(b, rip, epi, &raw mut self.n_epi);
+            emit_guard_arms(b, self.entry);
+            emit_ordered_slow_arms(b, self.blk, self.entry);
+            emit_nan_ool_arms(b, self.blk, self.entry);
+            if !loop_poll_exit.is_null() {
+                let poll_stub = a64_label(b);
+                emit_set_rip(b, rip);
+                a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_OK));
+                self.epi_branch();
+                a64_patch_cbz(loop_poll_exit, poll_stub);
+            }
+            let target = G_CHAIN_TARGET.load(Relaxed);
+            if G_NO_CHAIN.load(Relaxed) == 0 && target != 0 {
+                tail.label = a64_label(b);
+                if G_PIN_CLASS.load(Relaxed) == 3 {
+                    if G_CHAIN_KEEPS_JGB.load(Relaxed) == 0 {
+                        emit_reload_jgb(b);
+                    }
+                    tail.patch_b = emit_body_chain_tail(b, target, 0, epi, &raw mut self.n_epi);
+                    tail.is_body = true;
+                } else {
+                    tail.patch_b = emit_chain_tail(b, 0);
+                }
+            }
+        }
+        tail
+    }
+
+    /// The literal pool: the constants the block loads, and the return-address and cache cells it owns.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn literal_pool(&mut self) {
+        let n_lit = G_N_RASLIT.load(Relaxed);
+        if n_lit == 0 || self.b.overflow != 0 {
+            return;
+        }
+        let b = self.buf();
+        // SAFETY: per the contract.
+        unsafe {
+            if self.b.p as usize & 7 != 0 {
+                a64_emit32(b, A64_NOP);
+            }
+            G_TC_POOL_OFF.store(self.off(self.b.p), Relaxed);
+            for lit in &(&*G_RASLIT.get())[..n_lit as usize] {
+                let cell = self.b.p.cast::<*mut c_void>();
+                a64_emit32(b, 0);
+                a64_emit32(b, 0);
+                if self.b.overflow != 0 {
+                    break;
+                }
+                let off = (cell.cast::<u32>() as isize - lit.site as isize) / 4;
+                if off < -(1 << 18) || off > (1 << 18) - 1 {
+                    A64_RANGE_BAD.store(1, Relaxed);
+                }
+                let ldr = |op: u32| op | ((off as u32 & 0x7ffff) << 5) | (lit.rt & 31) as u32;
+                if lit.kind == 2 {
+                    a64_emit32(b, 0);
+                    a64_emit32(b, 0);
+                    if self.b.overflow != 0 {
+                        break;
+                    }
+                    *lit.site = ldr(0x9c00_0000);
+                    cell.cast::<u64>().write(lit.retaddr);
+                    cell.cast::<u64>().add(1).write(lit.hi);
+                    continue;
+                }
+                *lit.site = ldr(0x5800_0000);
+                if lit.kind == 1 {
+                    *cell = lit.retaddr as *mut c_void;
+                    if lit.tcr == TCR_PSC {
+                        tc_note(cell.cast(), TCR_PSC, 1, 0);
+                    } else if lit.tcr == TCR_IMG {
+                        tc_note(
+                            cell.cast(),
+                            TCR_IMG,
+                            1,
+                            lit.retaddr.wrapping_sub(G_TC_IMG_LO.load(Relaxed)),
+                        );
+                    }
+                    continue;
+                }
+                if G_TC_ON.load(Relaxed) != 0 {
+                    *cell = core::ptr::null_mut();
+                    tc_note(cell.cast(), TCR_RASCELL, 1, lit.retaddr);
+                    continue;
+                }
+                ras_cell_register(cell);
+                let mode32 = G_XLAT_MODE32.load(Relaxed);
+                let rb = cache_lookup(G_XLAT_JIT.load(Relaxed), lit.retaddr, mode32);
+                if !rb.is_null() && (*rb).code.is_some() {
+                    *cell = ras_entry_for(rb);
+                } else {
+                    pending_add_ras(jit_key(lit.retaddr, mode32), cell);
+                }
+            }
+        }
+        G_N_RASLIT.store(0, Relaxed);
+    }
+
+    /// The common epilogue, last (`epi_share`); returns where the block's exits branch.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn epilogue(&mut self, tcm: i32) -> *mut u32 {
+        use crate::tcache::{TC_OFF, TC_ON};
+        let b = self.buf();
+        let (jit, blk, mode32) = (self.jit, self.blk, self.mode32);
+        // SAFETY: per the contract.
+        unsafe {
+            let exit_label = a64_label(b);
+            (*blk).epi_off = 0;
+            (*blk).epi_w = 0;
+            (*blk).epi_shared = 0;
+            let placed = !G_PLACE_PRO.load(Relaxed).is_null();
+            let share = epi_share_on() != 0 && !placed && (tcm == TC_ON as i32 || tcm == TC_OFF as i32);
+            emit_xmm_pin_spill_all(b);
+            emit_spill_pinned(b);
+            emit_frame_sp_reset(b);
+            emit_pin_epilogue_restore(b);
+            let kbit = G_XLAT_KBIT.load(Relaxed) != 0;
+            let mut dstub = *jit_dstub_slot(jit, mode32, i32::from(kbit));
+            if term_may_switch_mode(u32::from((*self.insn(self.n - 1)).op)) != 0 {
+                dstub = core::ptr::null_mut();
+            }
+            if !dstub.is_null() {
+                a64_mov_reg(b, 1, 1, 20);
+                a64_mov_reg(b, 1, JTT, 0);
+                a64_mov_reg(b, 1, 0, 19);
+                a64_ldp_post(b, 19, 20, 31, 16);
+                a64_ldp_post(b, 29, 30, 31, 16);
+                let nonzero = a64_label(b);
+                a64_cbnz(b, 1, JTT, 0);
+                let soff = (dstub as isize - self.b.p as isize) / 4;
+                if G_TC_ON.load(Relaxed) != 0 {
+                    let arg = mode32 as u64 | if kbit { 2 } else { 0 };
+                    tc_imm64(b, 16, TCR_DSTUB, arg, dstub as u64);
+                    a64_br(b, 16);
+                } else if !share && soff >= -(1 << 25) && soff <= (1 << 25) - 1 {
+                    a64_b(b, soff as i32);
+                } else {
+                    // position-free, so other blocks can share it
+                    a64_mov_imm64(b, 16, dstub as u64);
+                    a64_br(b, 16);
+                }
+                a64_patch_cbz(nonzero, a64_label(b));
+                a64_mov_reg(b, 1, 0, JTT);
+                a64_ret(b);
+            } else {
+                a64_ldp_post(b, 19, 20, 31, 16);
+                a64_ldp_post(b, 29, 30, 31, 16);
+                a64_ret(b);
+            }
+            let epi_n = self.b.p.offset_from(exit_label) as u32;
+            G_EPI_KEY.store(0, Relaxed);
+            if self.b.overflow == 0 && !placed && epi_n as usize <= EPI_MAX_WORDS {
+                (*blk).epi_off = self.off(exit_label);
+                (*blk).epi_w = epi_n as u16;
+                let mut norm = [0u32; EPI_MAX_WORDS];
+                let mut nrel = 0;
+                let mut orel: [TcReloc; EPI_MAX_REL] = core::mem::zeroed();
+                let tc_on = G_TC_ON.load(Relaxed) != 0;
+                let mut key = 0;
+                if share {
+                    let (rel, count) = if tc_on {
+                        (G_TC_REL.get().cast_const().cast::<TcReloc>(), G_TC_NREL.load(Relaxed))
+                    } else {
+                        (core::ptr::null::<TcReloc>().wrapping_add(1), 0)
+                    };
+                    key = epi_norm(
+                        exit_label,
+                        epi_n,
+                        rel,
+                        count,
+                        (*blk).epi_off,
+                        norm.as_mut_ptr(),
+                        orel.as_mut_ptr(),
+                        &raw mut nrel,
+                    );
+                }
+                let e = if key != 0 {
+                    epi_share_find(jit, key, norm.as_ptr(), epi_n, orel.as_ptr(), nrel, exit_label)
+                } else {
+                    core::ptr::null()
+                };
+                G_EPI_KEY.store(if tc_on { key } else { 0 }, Relaxed);
+                if !e.is_null() {
+                    core::ptr::copy_nonoverlapping(exit_label, G_EPI_SAVE.get().cast::<u32>(), epi_n as usize);
+                    *exit_label = 0x1400_0000 | (((*e).addr as isize - exit_label as isize) / 4) as u32 & 0x03ff_ffff;
+                    self.b.p = exit_label.add(1);
+                    (*blk).epi_shared = 1;
+                } else if key != 0 {
+                    epi_share_add(jit, key, exit_label, norm.as_ptr(), epi_n, orel.as_ptr(), nrel);
+                }
+            }
+            exit_label
+        }
+    }
+
+    /// Every branch left open pointed where it goes, and the block's stop sites and push fixes recorded.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`], the buffer not overflowed.
+    unsafe fn patch_exits(&mut self, exit_label: *mut u32, chain_tail: *mut u32) {
+        let (jit, blk) = (self.jit, self.blk);
+        // SAFETY: per the contract.
+        unsafe {
+            if G_PLACE_PRO.load(Relaxed).is_null() {
+                let new = *G_IND_SLOW_NEW.get();
+                for (k, &slow) in new.iter().enumerate() {
+                    if slow.is_null() {
+                        continue;
+                    }
+                    if (*jit).ind_slow[k].is_null() {
+                        ocerz_log!(
+                            "jit: the slow path of an indirect {} is kept at {:p} for the blocks after it\n",
+                            if k != 0 { "call" } else { "jump" },
+                            slow
+                        );
+                    }
+                    (*jit).ind_slow[k] = slow;
+                }
+            }
+            for &site in &self.exit_sites[..self.n_exits as usize] {
+                a64_patch_cbz(site, exit_label);
+            }
+            for &site in &self.epi_sites[..self.n_epi as usize] {
+                a64_patch_b(site, exit_label);
+            }
+
+            let chain_epi = G_CHAIN_EPI.load(Relaxed);
+            if !chain_tail.is_null() && !chain_epi.is_null() {
+                a64_patch_b(chain_epi, chain_tail);
+            }
+            let stop_patch = G_STOP_PATCH.load(Relaxed);
+            if !stop_patch.is_null() {
+                let target = G_STOP_TARGET.load(Relaxed);
+                assert!(!target.is_null());
+                let running = *stop_patch;
+                (*blk).stop_patch = stop_patch;
+                (*blk).stop_insn = stop_retarget(running, stop_patch, target);
+                (*blk).stop_run = running;
+                *stop_patch = if (*jit).stop_requested != 0 {
+                    (*blk).stop_insn
+                } else {
+                    running
+                };
+            }
+            (*blk).push_fix = core::ptr::null_mut();
+            (*blk).n_push_fix = 0;
+            let n_fix = G_N_PUSH_FIX.load(Relaxed) as usize;
+            if n_fix != 0 {
+                (*blk).push_fix = libc::malloc(n_fix * size_of::<u32>()).cast();
+                if !(*blk).push_fix.is_null() {
+                    core::ptr::copy_nonoverlapping(G_PUSH_FIX.get().cast::<u32>(), (*blk).push_fix, n_fix);
+                    (*blk).n_push_fix = n_fix as u16;
+                }
+            }
+            (*blk).n_stop_extra = 0;
+            for i in 0..G_N_STOP_EXTRA.load(Relaxed) as usize {
+                let extra = (&*G_STOP_EXTRA.get())[i];
+                let site = extra.site;
+                let k = usize::from((*blk).n_stop_extra);
+                (*blk).stop_extra[k].site = site;
+                (*blk).stop_extra[k].run = *site;
+                (*blk).stop_extra[k].insn = stop_retarget(*site, site, extra.target);
+                (*blk).n_stop_extra += 1;
+                if (*jit).stop_requested != 0 {
+                    *site = (*blk).stop_extra[k].insn;
+                }
+            }
+        }
+    }
+
+    /// The block's code, size, body entry and stop list as emitted, its words made visible to instruction fetch.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn publish_code(&mut self, body_noreload: *mut u32) {
+        let (jit, blk) = (self.jit, self.blk);
+        let entry = self.entry;
+        type Code = unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32;
+        // SAFETY: per the contract; the words are in the executable arena.
+        unsafe {
+            let code_at = |p: *mut u32| Some(core::mem::transmute::<*mut u32, Code>(p));
+            let p = self.b.p;
+            if G_SPLIT.load(Relaxed) != 0 {
+                let hot_stop = G_HOT_STOP.load(Relaxed);
+                let (floor, was) = (G_ISL_FLOOR.load(Relaxed), G_ISL_WAS.load(Relaxed));
+                if floor != was {
+                    crate::a64emit::icache_invalidate(floor, was as usize - floor as usize);
+                }
+                (*jit).hot_isl = floor;
+                let pro = G_SPLIT_PRO.load(Relaxed);
+                crate::a64emit::icache_invalidate(entry, hot_stop as usize - entry as usize);
+                crate::a64emit::icache_invalidate(pro, p as usize - pro as usize);
+                (*jit).code_cur = p;
+                (*jit).hot_cur = hot_stop;
+                (*blk).code = code_at(pro);
+                (*blk).hot = entry;
+                (*blk).hot_w = hot_stop.offset_from(entry) as u32;
+                (*blk).cold_w = p.offset_from(pro) as u32;
+            } else {
+                crate::a64emit::icache_invalidate(entry, p as usize - entry as usize);
+                let place_pro = G_PLACE_PRO.load(Relaxed);
+                if !place_pro.is_null() {
+                    (*blk).code = code_at(place_pro);
+                    (*blk).lay = G_PLACE.load(Relaxed);
+                    (*blk).pro_w = G_PLACE_PRO_W.load(Relaxed) as u16;
+                } else {
+                    (*jit).code_cur = p;
+                    (*blk).code = code_at(entry);
+                }
+            }
+            (*blk).body_code = G_BODY_ENTRY.load(Relaxed);
+            (*blk).body_noreload = body_noreload;
+            (*blk).hoist_sig = hoist_signature();
+            (*blk).ordered_loads = G_BLK_ORDERED_LOADS.load(Relaxed) as u8;
+            (*blk).code_words = self.off(p);
+            if !(*blk).stop_patch.is_null() || (*blk).n_stop_extra != 0 {
+                (*blk).stop_next = (*jit).stop_blocks;
+                (*jit).stop_blocks = blk;
+            }
+        }
+    }
+
+    /// The block's edges as its exits left them.
+    ///
+    /// # Safety
+    ///
+    /// As [`Xlat::side_stubs`].
+    unsafe fn record_edges(&mut self, tail: &ChainTail) {
+        let blk = self.blk;
+        let n_jcc = G_N_JCC_EDGES.load(Relaxed) as usize;
+        let n_call = G_N_CALL_EDGES.load(Relaxed) as usize;
+        assert!(
+            tail.patch_b.is_null() || (n_jcc == 0 && n_call == 0),
+            "block cannot mix legacy CALL, canonical CALL, and Jcc edges"
+        );
+        assert!(
+            n_jcc == 0 || n_call == 0,
+            "block cannot have both canonical CALL and Jcc edges"
+        );
+        // SAFETY: per the contract; the block has room for JIT_MAX_EDGES.
+        unsafe {
+            let edges = (*blk).edges.cast::<JitBlockEdges>();
+            let edge = move |i: usize| edges.add(i);
+            if n_call != 0 {
+                for (i, c) in (&*G_CALL_EDGE.get()).iter().enumerate().take(n_call) {
+                    let e = edge(i);
+                    (*e).target_rip = c.target_rip;
+                    (*e).patch_b = c.patch_b;
+                    (*e).cond_site = core::ptr::null_mut();
+                    (*e).kind = c.kind;
+                    (*e).pin_class = c.pin_class;
+                }
+                (*blk).n_edges = n_call as u8;
+            } else if !tail.patch_b.is_null() {
+                let e = edge(0);
+                (*e).target_rip = G_CHAIN_TARGET.load(Relaxed);
+                (*e).patch_b = tail.patch_b;
+                (*e).cond_site = core::ptr::null_mut();
+                (*e).kind = if tail.is_body { EDGE_BODY } else { EDGE_XBLOCK };
+                (*e).pin_class = if tail.is_body { 3 } else { 0 };
+                (*blk).n_edges = 1;
+            } else if n_jcc != 0 {
+                for (i, j) in (&*G_JCC_EDGE.get()).iter().enumerate().take(n_jcc) {
+                    let e = edge(i);
+                    (*e).target_rip = j.target_rip;
+                    (*e).patch_b = j.patch_b;
+                    (*e).cond_site = j.cond_site;
+                    (*e).kind = j.kind;
+                    (*e).pin_class = j.pin_class;
+                }
+                (*blk).n_edges = n_jcc as u8;
+            }
+            for k in 0..G_N_SIDE.load(Relaxed) {
+                if usize::from((*blk).n_edges) >= JIT_MAX_EDGES {
+                    break;
+                }
+                let s = (&*G_SIDE.get())[k as usize];
+                if s.patch_b.is_null() {
+                    continue;
+                }
+                let e = edge(usize::from((*blk).n_edges));
+                (*blk).n_edges += 1;
+                let class = body_edge_pin_class();
+                (*e).target_rip = s.taken;
+                (*e).patch_b = s.patch_b;
+                (*e).cond_site = if side_stub_has_work(k) != 0 {
+                    core::ptr::null_mut()
+                } else {
+                    s.site
+                };
+                (*e).kind = if class >= 0 { EDGE_BODY } else { EDGE_XBLOCK };
+                (*e).pin_class = if class >= 0 { class as u8 } else { 0 };
+                (*e).side = (k + 1) as u8;
+                (*e).jcc_rip = s.jcc_rip;
+                (*e).probing = u8::from(s.probe != 0 && !(*blk).prof.is_null());
+            }
+            for i in 0..usize::from((*blk).n_edges) {
+                let e = edge(i);
+                (*e).fallback_insn = *(*e).patch_b;
+                (*e).cond_orig = if (*e).cond_site.is_null() { 0 } else { *(*e).cond_site };
+            }
+        }
+    }
+}
+
+/// OCERZ_JITDIS: the block's words and instructions written to a file per process.  OCERZ_JITDIS_LO/HI limit it,
+/// OCERZ_JITDIS_BRIEF leaves the words out, and with OCERZ_JITDIS_MAIN=1 LO and HI are addresses in the main executable
+/// as otool prints them, wherever it was loaded, so a position-independent program can be dumped one function at a time.
+///
+/// # Safety
+///
+/// `x`'s block translated, its words at `x.entry`; under the JIT lock.
+unsafe fn xlat_jitdis(x: &Xlat, exit_label: *const u32) {
+    struct Dis {
+        file: *mut libc::FILE,
+        lo: u64,
+        hi: u64,
+        brief: bool,
+        main_image: bool,
+    }
+    static DIS: std::sync::OnceLock<Option<(usize, u64, u64, bool, bool)>> = std::sync::OnceLock::new();
+    let dis = DIS.get_or_init(|| {
+        let path = getenv(c"OCERZ_JITDIS")?;
+        let num = |name, or| {
+            // SAFETY: getenv's string is NUL-terminated.
+            getenv(name).map_or(or, |v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) })
+        };
+        let name = format!("{}.{}", path.to_string_lossy(), std::process::id());
+        let name = std::ffi::CString::new(name).ok()?;
+        // SAFETY: two NUL-terminated strings; the buffer mode is set before any output.
+        let file = unsafe {
+            let f = libc::fopen(name.as_ptr(), c"w".as_ptr());
+            if !f.is_null() {
+                libc::setvbuf(f, core::ptr::null_mut(), libc::_IOFBF, 1 << 20);
+            }
+            f
+        };
+        Some((
+            file as usize,
+            num(c"OCERZ_JITDIS_LO", 0),
+            num(c"OCERZ_JITDIS_HI", u64::MAX),
+            getenv(c"OCERZ_JITDIS_BRIEF").is_some(),
+            getenv(c"OCERZ_JITDIS_MAIN").is_some(),
+        ))
+    });
+    let Some(&(file, lo, hi, brief, main_image)) = dis.as_ref() else {
+        return;
+    };
+    let d = Dis {
+        file: file as *mut libc::FILE,
+        lo,
+        hi,
+        brief,
+        main_image,
+    };
+    let mut at = x.rip;
+    if d.main_image {
+        let mh = crate::dyld::MAIN_MH.load(Relaxed);
+        at = if mh != 0 && x.rip >= mh {
+            x.rip - mh + 0x1_0000_0000
+        } else {
+            0
+        };
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let blk = &*x.blk;
+        if d.file.is_null() || blk.insn_off.is_null() || at < d.lo || at >= d.hi {
+            return;
+        }
+        let put = |line: String| {
+            if let Ok(text) = std::ffi::CString::new(line) {
+                libc::fputs(text.as_ptr(), d.file);
+            }
+        };
+        let words = |from: u32, to: u32| {
+            for w in from..to {
+                if d.brief {
+                    break;
+                }
+                put(format!("    {:08x}\n", *x.entry.add(w as usize)));
+            }
+        };
+        let rel = |p: *const u32| {
+            if p.is_null() {
+                -1
+            } else {
+                (p as isize - x.entry as isize) / 4
+            }
+        };
+        let insn_off = core::slice::from_raw_parts(blk.insn_off, x.n as usize);
+        let epi = x.off(exit_label);
+        put(format!(
+            "BLOCK rip={} host={:p} words={} n_insns={} inlined={} slow={} prologue_words={} epilogue_words={} \
+             pin_class={} n_pinned={} body={}\n",
+            Hx(x.rip),
+            x.entry,
+            blk.code_words,
+            x.n,
+            blk.n_inlined,
+            blk.n_slow,
+            insn_off[0],
+            blk.code_words.wrapping_sub(epi),
+            blk.pin_class,
+            blk.n_pinned,
+            i32::from(!blk.body_code.is_null())
+        ));
+        put(format!(
+            "  LABELS body_entry={} loop_entry={} stop_patch={}\n",
+            rel(G_BODY_ENTRY.load(Relaxed)),
+            rel(G_LOOP_ENTRY.load(Relaxed)),
+            rel(G_STOP_PATCH.load(Relaxed))
+        ));
+        for i in 0..usize::from(blk.n_edges) {
+            let e = &*blk.edges.cast::<JitBlockEdges>().add(i);
+            put(format!(
+                "  EDGE -> {} kind={} pin_class={} side={} pb=+{} cs=+{}\n",
+                Hx(e.target_rip),
+                e.kind,
+                e.pin_class,
+                e.side,
+                rel(e.patch_b),
+                rel(e.cond_site)
+            ));
+        }
+        if x.n > 0 && insn_off[0] > 0 {
+            put(format!("  PRO off=0 words={}\n", insn_off[0]));
+            words(0, insn_off[0]);
+        }
+        for i in 0..x.n {
+            let s = insn_off[i as usize];
+            let e = if i + 1 < x.n { insn_off[i as usize + 1] } else { epi };
+            let mut tb = [0 as c_char; 128];
+            crate::decode::format_insn(x.insn(i), tb.as_mut_ptr(), tb.len());
+            put(format!(
+                "  INSN {i} off={s} words={}  {}\n",
+                if e > s { e - s } else { 0 },
+                core::ffi::CStr::from_ptr(tb.as_ptr()).to_string_lossy()
+            ));
+            words(s, e);
+        }
+        put(format!("  EPI off={epi} words={}\n", blk.code_words.wrapping_sub(epi)));
+        words(epi, blk.code_words);
+        libc::fflush(d.file);
+    }
+}
+
+/// OCERZ_EMITCHECK: reports a branch in the new block that leaves the arena.
+///
+/// # Safety
+///
+/// `blk` installed in `jit`'s index; under the JIT lock.
+unsafe fn xlat_emitcheck(jit: *const Jit, blk: *const JitBlock) {
+    // SAFETY: per the contract.
+    unsafe {
+        let b = &*blk;
+        if !cached!(bool, getenv(c"OCERZ_EMITCHECK").is_some()) || b.code.is_none() || !b.hot.is_null() {
+            return;
+        }
+        let pid = std::process::id();
+        let cw = blk_base(blk);
+        let (base, cur) = ((*jit).code_base.cast_const(), (*jit).code_cur.cast_const());
+        for w in 0..b.code_words {
+            let v = *cw.add(w as usize);
+            if v & 0x7c00_0000 != 0x1400_0000 {
+                continue;
+            }
+            let off = i64::from(((v << 6) as i32) >> 6);
+            let tgt = cw.add(w as usize).wrapping_offset(off as isize);
+            if tgt >= base && tgt <= cur.wrapping_add(4096) {
+                continue;
+            }
+            diag!(
+                "ocerz: EMITCHECK[{pid}] rip={} word={w} insn={} v={v:08x} tgt={tgt:p} arena=[{base:p},{cur:p})\n",
+                Hx(blk_rip(blk)),
+                tc_insn_at(blk, w)
+            );
+            let mut line = format!("ocerz: EMITCHECK[{pid}]   ctx:");
+            for q in w as i64 - 6..=w as i64 + 6 {
+                if q >= 0 && q < i64::from(b.code_words) {
+                    line += &format!(
+                        "{}{:08x}",
+                        if q == i64::from(w) { " |" } else { " " },
+                        *cw.add(q as usize)
+                    );
+                }
+            }
+            line += &format!("\nocerz: EMITCHECK[{pid}]   edges:");
+            for q in 0..usize::from(b.n_edges) {
+                let e = &*b.edges.cast::<JitBlockEdges>().add(q);
+                let rel = |p: *const u32| {
+                    if p.is_null() {
+                        -1
+                    } else {
+                        (p as isize - cw as isize) / 4
+                    }
+                };
+                line += &format!(
+                    " [{q}]tgt={} pb=+{} cs=+{}",
+                    Hx(e.target_rip),
+                    rel(e.patch_b),
+                    rel(e.cond_site)
+                );
+            }
+            diag!(
+                "{line} nool={} nosl={} nstop={}\n",
+                G_N_OOLSLOW.load(Relaxed),
+                G_N_OSLOW.load(Relaxed),
+                b.n_stop_extra
+            );
+        }
+    }
+}
+
+/// A block that only the interpreter will run: its code forgotten and the block cached as it is.
+///
+/// # Safety
+///
+/// `blk` not in the cache; under the JIT lock.
+unsafe fn xlat_interpreted(jit: *mut Jit, blk: *mut JitBlock) -> *mut JitBlock {
+    // SAFETY: per the contract.
+    unsafe {
+        (*blk).n_slow = (*blk).n_insns;
+        (*blk).n_inlined = 0;
+        (*blk).n_pinned = 0;
+        (*blk).pin_class = 0;
+        (*blk).code = None;
+        (*blk).body_code = core::ptr::null_mut();
+        xlat_unpin();
+        cache_insert(jit, blk);
+    }
+    blk
+}
+
+/// What the finished translation puts in the cache of kept translations.
+///
+/// # Safety
+///
+/// `blk` just emitted at `entry`; under the JIT lock with the arena executable.
+unsafe fn xlat_tc_finish(jit: *mut Jit, blk: *mut JitBlock, entry: *mut u32, rip: u64) -> bool {
+    if G_TC_ON.load(Relaxed) == 0 {
+        return false;
+    }
+    let save;
+    // SAFETY: per the contract.
+    unsafe {
+        if crate::tcache::tcache_mode() != crate::tcache::TC_ROUNDTRIP as i32 || tc_roundtrip(jit, blk, entry).is_null()
+        {
+            crate::a64emit::jit_write_protect(false);
+            let rel = G_TC_REL.get().cast_const().cast::<TcReloc>();
+            tc_bind(jit, blk, entry, rel, G_TC_NREL.load(Relaxed), 0, (*blk).code_words);
+            crate::a64emit::jit_write_protect(true);
+        }
+        let mut keep = G_TC_REC.load(Relaxed) != 0 && G_TC_BAD.load(Relaxed) == 0;
+        if keep && G_TC_IMG_HI.load(Relaxed) != 0 {
+            let why = tc_img_why(blk, entry, (*blk).code_words) as usize;
+            if why != 0 {
+                let count = G_TC_N_IBAD[why].fetch_add(1, Relaxed) + 1;
+                keep = false;
+                if G_TC_LOG.load(Relaxed) > 0 && count <= 8 {
+                    const WHY: [&str; 7] = ["", "edge", "insn", "dep", "ras", "elide", "code"];
+                    tc_logf(&format!(
+                        "ocerz: TCACHE[{}] UNKEEPABLE {} rip={} image=[{},{})\n",
+                        std::process::id(),
+                        WHY[why],
+                        Hx(rip),
+                        Hx(G_TC_IMG_LO.load(Relaxed)),
+                        Hx(G_TC_IMG_HI.load(Relaxed))
+                    ));
+                }
+            }
+        }
+        save = keep;
+    }
+    G_TC_ON.store(0, Relaxed);
+    A64_RELOC_LO.store(0, Relaxed);
+    A64_RELOC_HI.store(0, Relaxed);
+    save
+}
+
+/// Counts for OCERZ_JITMEASURE.
+fn xlat_measure(rip: u64, ns: u64) {
+    static N: AtomicU32 = AtomicU32::new(0);
+    static NS: AtomicU64 = AtomicU64::new(0);
+    static SC_N: AtomicU32 = AtomicU32::new(0);
+    static SC_NS: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Relaxed) + 1;
+    let total = NS.fetch_add(ns, Relaxed) + ns;
+    if rip >= 0x7ff8_0000_0000 {
+        SC_N.fetch_add(1, Relaxed);
+        SC_NS.fetch_add(ns, Relaxed);
+    }
+    if n & 0x3fff == 0 {
+        diag!(
+            "ocerz: XLAT[{}] blocks={n} xlat_total={}ms | shared-cache: blocks={} xlat={}ms\n",
+            std::process::id(),
+            total / 1_000_000,
+            SC_N.load(Relaxed),
+            SC_NS.load(Relaxed) / 1_000_000
+        );
+    }
+}
+
+/// A translation that failed before emitting anything, counted for OCERZ_JITSTAT.
+fn xlat_failed(rip: u64, reason: u32, n: i32) {
+    if JITSTAT.load(Relaxed) > 0 {
+        JS_XLAT_FAIL.fetch_add(1, Relaxed);
+        if reason == JSR_DECODE0 {
+            &JS_FAIL_DECODE0
+        } else {
+            &JS_FAIL_ALLOC
+        }
+        .fetch_add(1, Relaxed);
+        js_note_fail(rip, reason, n);
+    }
+}
+
+/// Port of C `translate_one` (src/jit.c:26679): translates the block at `rip` and installs it; returns it, or null when
+/// it is not to be translated.
+///
+/// # Safety
+///
+/// `jit` valid; under the JIT lock.
+pub(super) unsafe fn translate_one(jit: *mut Jit, rip: u64, mode32: i32) -> *mut JitBlock {
+    use crate::util::clock_gettime_nsec_np;
+    let none = core::ptr::null_mut();
+    G_XLAT_MODE32.store(mode32, Relaxed);
+    G_CONT_H.store(core::ptr::null_mut(), Relaxed);
+    G_PLACE_PRO.store(core::ptr::null_mut(), Relaxed);
+    G_PLACE_PRO_W.store(0, Relaxed);
+
+    if xlat_refused(rip) {
+        return none;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let tc = match xlat_from_cache(jit, rip, mode32) {
+            Ok(loaded) => return loaded,
+            Err(tc) => tc,
+        };
+
+        let measure = cached!(bool, getenv(c"OCERZ_JITMEASURE").is_some());
+        let timed = crate::jit::JIT_TIME_XLAT.load(Relaxed) != 0;
+        let now = || clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+        let xlat_t0 = if measure || timed { now() } else { 0 };
+        let mut scratch = [X86Insn::default(); JIT_MAX_BLOCK_INSNS as usize];
+        let (n, pc) = xlat_decode(scratch.as_mut_ptr(), rip, mode32);
+        G_XLAT_N.store(n, Relaxed);
+        if JITSTAT.load(Relaxed) > 0 {
+            JS_DECODED_INSNS.fetch_add(n as u64, Relaxed);
+        }
+        if n == 0 {
+            xlat_failed(rip, JSR_DECODE0, 0);
+            return none;
+        }
+
+        let blk = xlat_new_block(scratch.as_ptr(), n, rip, mode32);
+        if blk.is_null() {
+            xlat_failed(rip, JSR_ALLOC, n);
+            return none;
+        }
+        xlat_reset(jit, blk, n, rip, mode32);
+        let insns = (*blk).insns.cast_const();
+        let fuse_cmp = n >= 2 && can_fuse_cmp_test_jcc(insns.add(n as usize - 2), insns.add(n as usize - 1), rip) != 0;
+        let fuse_incdec = n >= 2 && can_fuse_incdec_jcc(insns.add(n as usize - 2), insns.add(n as usize - 1)) != 0;
+        let fuse = Fusion {
+            cmp: fuse_cmp,
+            pair: fuse_cmp || fuse_incdec,
+        };
+        let fuse_self = fuse_cmp && (*insns.add(n as usize - 1)).ops[0].imm == rip;
+        xlat_pins(blk, n, mode32, fuse_self);
+
+        G_MEM_HOIST_GREG.store(select_mem_base_hoist(insns, n, rip), Relaxed);
+        select_low_hoist(insns, n, rip);
+        G_N_LLH_BAIL_TB.store(0, Relaxed);
+        G_N_LLH_BAIL_CB.store(0, Relaxed);
+
+        xlat_xmm_pins(blk, n);
+        crate::a64emit::jit_write_protect(false);
+        JIT_WX_OPEN.set(1);
+        if !env_set!(c"OCERZ_NO_DISPATCH_STUB")
+            && (*jit_dstub_slot(jit, mode32, i32::from(T_SR_KBIT.get() != 0))).is_null()
+        {
+            emit_dispatch_stub(jit, mode32);
+        }
+        veneer_pool_check(jit);
+        if !tc.hit.is_null()
+            && tc.mode == crate::tcache::TC_VERIFY as i32
+            && (*tc.hit).size as usize >= size_of::<TcRec>()
+        {
+            let pp = (*jit).code_cur.cast::<u8>();
+            let entry_mod = (*tc.hit.cast::<TcRec>()).entry_mod as usize;
+            let pad = entry_mod.wrapping_sub(pp as usize) & 63;
+            if pp as usize + pad < (*jit).code_end as usize {
+                (*jit).code_cur = pp.add(pad).cast();
+            }
+        }
+        let (split_try, hot_far) = xlat_split_setup(jit, mode32);
+        let start = (*jit).code_cur;
+        let mut x = Xlat {
+            jit,
+            blk,
+            insns,
+            n,
+            rip,
+            mode32,
+            b: A64Buf {
+                start,
+                p: start,
+                end: (*jit).code_end,
+                overflow: 0,
+                sink: 0,
+            },
+            entry: start,
+            exit_sites: [core::ptr::null_mut(); XLAT_SITES],
+            epi_sites: [core::ptr::null_mut(); XLAT_SITES],
+            n_exits: 0,
+            n_epi: 0,
+        };
+        G_PUSH_ENTRY.store(start, Relaxed);
+        G_TC_ENTRY.store(start, Relaxed);
+        let tc_on = G_PLACE.load(Relaxed).is_null()
+            && G_TIER2.load(Relaxed) == 0
+            && (G_TC_REC.load(Relaxed) != 0 || crate::tcache::tcache_mode() == crate::tcache::TC_ROUNDTRIP as i32)
+            && tc_usable(jit) != 0;
+        G_TC_ON.store(i32::from(tc_on), Relaxed);
+        if tc_on && G_TC_IMG_HI.load(Relaxed) != 0 {
+            *A64_RELOC_IMM.get() = Some(tc_img_imm);
+            A64_RELOC_LO.store(G_TC_IMG_LO.load(Relaxed), Relaxed);
+            A64_RELOC_HI.store(G_TC_IMG_HI.load(Relaxed), Relaxed);
+        }
+
+        let pro = x.prologue(split_try);
+
+        if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+            G_TC_BAD.store(1, Relaxed);
+        }
+        let mut recipes = [JitFaultFlagRecipe { kind: 0, producer: 0 }; JIT_MAX_BLOCK_INSNS as usize];
+        let mut n_recipes = build_fault_flag_recipes(insns, n, recipes.as_mut_ptr());
+        (*blk).insn_off = libc::malloc(n as usize * size_of::<u32>()).cast();
+
+        let slice = core::slice::from_raw_parts(insns, n as usize);
+        let plan = xlat_flag_plan(jit, slice, mode32, recipes.as_mut_ptr(), &raw mut n_recipes);
+        (*blk).entry_live = plan.entry as u16;
+        xlat_call_frames(slice);
+        xlat_promotions(slice);
+        let wb_x16 = !env_set!(c"OCERZ_NO_WB_X16")
+            && G_MEM_HOIST_GREG2.load(Relaxed) < 0
+            && llh_uses(JMEMBASE2) == 0
+            && !(&*G_PROMO_REG.get())[..n as usize]
+                .iter()
+                .any(|&r| i32::from(r) == JMEMBASE2);
+        G_WB_X16.store(i32::from(wb_x16), Relaxed);
+        if G_FLAGLIVE_LOG.load(Relaxed) != 0 {
+            xlat_log_flaglive(slice, &plan.need, rip);
+        }
+
+        let mut st = Body {
+            plan,
+            recipes,
+            n_recipes,
+            fpb_of: [0; JIT_MAX_BLOCK_INSNS as usize],
+            fpb_open: -1,
+            last_flag_def: None,
+            ea_stepped: None,
+            l0_last_seq: 0,
+            leaf_entry: core::ptr::null(),
+            leaf_entry_writes: 0,
+            leaf_low: LeafLow {
+                ptrs: 0,
+                len: 0,
+                clamp: 0,
+                result: 0,
+                call: core::ptr::null(),
+            },
+            leaf_in_low: false,
+            regen: None,
+            fuse,
+        };
+        fpb_scan(insns, n, st.fpb_of.as_mut_ptr());
+        mov_sink_scan(insns, n, st.plan.need.as_ptr());
+        (*G_SCPEND.get()).valid = 0;
+        G_SCALAR_MERGE_NEXT.store(0, Relaxed);
+        G_FPB_OF.store(st.fpb_of.as_mut_ptr(), Relaxed);
+        G_FPB_OPEN.store(-1, Relaxed);
+        G_FPB_FAST.store(0, Relaxed);
+        G_FCMP_SELF_IDX.store(-1, Relaxed);
+        G_CMPS_MASK_IDX.store(-1, Relaxed);
+        l0_reset();
+        if G_L0_FIXED.load(Relaxed) != 0 {
+            l0_fixed_map();
+        }
+        G_YMMH_ZERO.store(0, Relaxed);
+        st.l0_last_seq = G_CALLOUT_SEQ.load(Relaxed);
+        G_N_FPBMAP.store(0, Relaxed);
+        G_N_LANEREC.store(0, Relaxed);
+        ea_cache_reset();
+
+        if crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32
+            && G_L0_FIXED.load(Relaxed) == 0
+            && (leaf_layout_ok() != 0 || leaf_low_layout_ok() != 0)
+        {
+            st.leaf_entry = crate::dyldapi::dyldapi_leaf_entry(rip, &raw mut st.leaf_entry_writes);
+            if !st.leaf_entry.is_null() {
+                let loops_back = slice.iter().any(|t| {
+                    u32::from(t.op) != crate::decode::OP_CALL
+                        && t.nops == 1
+                        && u32::from(t.ops[0].kind) == crate::decode::OPK_IMM
+                        && t.ops[0].imm == rip
+                });
+                if loops_back {
+                    st.leaf_entry = core::ptr::null();
+                }
+            }
+            if !st.leaf_entry.is_null() && crate::mem::LOW_BASE.load(Relaxed) != 0 {
+                if G_LLH_N.load(Relaxed) != 0
+                    || G_MEM_HOIST_GREG.load(Relaxed) >= 0
+                    || leaf_low_shape(st.leaf_entry, &raw mut st.leaf_low) == 0
+                {
+                    st.leaf_entry = core::ptr::null();
+                } else {
+                    st.leaf_in_low = true;
+                }
+            }
+        }
+        G_WTAB_INSNS.store(core::ptr::null_mut(), Relaxed);
+        if !(*blk).insn_off.is_null() && st.n_recipes != 0 {
+            let size = n as usize * size_of::<JitFaultFlagRecipe>();
+            (*blk).fault_flags = libc::malloc(size).cast();
+            if !(*blk).fault_flags.is_null() {
+                core::ptr::copy_nonoverlapping(st.recipes.as_ptr(), (*blk).fault_flags, n as usize);
+            }
+        }
+        lazy_rsp_scan(insns, n);
+        nzcv_regen_scan(insns, n);
+        dep_plain_mark(insns, n);
+        x.body(&mut st);
+        if x.b.overflow == 0 && env_set!(c"OCERZ_DEP_PLAIN_CHECK") {
+            dep_plain_check(insns, n, x.b.p);
+        }
+
+        G_DEP_PLAIN_OP.store(core::ptr::null_mut(), Relaxed);
+        G_CUR_LIVE_AFTER.store(crate::flags_live::FL_ALL, Relaxed);
+        if st.fpb_open >= 0 {
+            fpb_close(x.buf(), st.fpb_open);
+            st.fpb_open = -1;
+            l0_flush_all(x.buf());
+            l0_reset();
+        }
+        G_PE_INSNS.store(core::ptr::null_mut(), Relaxed);
+        let n_pe = G_N_PE_REAL.load(Relaxed) as usize;
+        if n_pe > 0 {
+            (*blk).pushelide = libc::malloc(n_pe * size_of::<JitPushElide>()).cast();
+            if !(*blk).pushelide.is_null() {
+                let from = G_PE_REAL.get().cast::<JitPushElide>();
+                core::ptr::copy_nonoverlapping(from, (*blk).pushelide.cast(), n_pe);
+                (*blk).n_pushelide = n_pe as u16;
+            }
+        }
+
+        l0_flush_all(x.buf());
+        if is_terminator(u32::from(slice[slice.len() - 1].op)) == 0 {
+            x.fall_off(pc);
+        }
+        x.run_off();
+        if G_SPLIT.load(Relaxed) != 0 {
+            x.cold_exits();
+        }
+        let side_oor = x.side_stubs();
+        x.fpb_replays(&st);
+        let tail = x.arms(pro.loop_poll_exit);
+        if G_FLAGLIVE_LOG.load(Relaxed) != 0 {
+            let words = x.b.p.offset_from(x.entry);
+            diag!(
+                "ocerz: FLAGLIVE rip={} EMITTED words={words} guest={n} per_guest={:.2}\n",
+                Hx(rip),
+                words as f64 / f64::from(n)
+            );
+        }
+        x.literal_pool();
+        let exit_label = x.epilogue(tc.mode);
+        if x.b.overflow == 0 {
+            x.patch_exits(exit_label, tail.label);
+        }
+
+        JIT_WX_OPEN.set(0);
+        crate::a64emit::jit_write_protect(true);
+
+        let overflow = x.b.overflow != 0;
+        // A split block whose body did not fit the window, or whose tail is out of a branch's reach, is translated
+        // again whole.  Its words are left where they are: something may still hold an address among them.
+        if G_SPLIT.load(Relaxed) != 0
+            && (overflow
+                || side_oor
+                || G_SPLIT_FAIL.load(Relaxed) != 0
+                || A64_RANGE_BAD.load(Relaxed) != 0
+                || x.b.p as usize - x.entry as usize > hot_far)
+        {
+            if !overflow {
+                (*jit).code_cur = x.b.p;
+            }
+            if G_TIER2.load(Relaxed) == 0 {
+                (*jit).hot_cur = core::ptr::null_mut();
+            }
+            G_SPLIT.store(0, Relaxed);
+            G_SPLIT_PRO.store(core::ptr::null_mut(), Relaxed);
+            xlat_unpin();
+            G_CUR_BLK.store(core::ptr::null_mut(), Relaxed);
+            G_PE_INSNS.store(core::ptr::null_mut(), Relaxed);
+            block_destroy(blk);
+            G_SPLIT_BAN.store(1, Relaxed);
+            let whole = translate_one(jit, rip, mode32);
+            G_SPLIT_BAN.store(0, Relaxed);
+            return whole;
+        }
+
+        // A copy that overflowed its reservation, or the arena before it got there, is dropped: H stays as it is.
+        let place = G_PLACE.load(Relaxed);
+        let place_pro = G_PLACE_PRO.load(Relaxed);
+        if !place.is_null() && (overflow || (!place_pro.is_null() && side_oor)) {
+            if place_pro.is_null() {
+                (*jit).code_full = 1;
+                G_FLUSH_WANT.store(1, Relaxed);
+            } else if (*jit).code_cur == place_pro.add(G_PLACE_PRO_W.load(Relaxed) as usize) {
+                (*jit).code_cur = place_pro;
+            }
+            G_PLACE_PRO.store(core::ptr::null_mut(), Relaxed);
+            xlat_unpin();
+            G_CUR_BLK.store(core::ptr::null_mut(), Relaxed);
+            G_PE_INSNS.store(core::ptr::null_mut(), Relaxed);
+            if env_set!(c"OCERZ_CONTLOG") {
+                diag!(
+                    "ocerz: CONT over rip={} r={} n={n} pred={}\n",
+                    Hx(rip),
+                    (*place).r,
+                    cont_predecode(rip)
+                );
+            }
+            block_destroy(blk);
+            if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+                PS_CONT_OVER.fetch_add(1, Relaxed);
+            }
+            return none;
+        }
+
+        if side_oor {
+            static WARNED: AtomicI32 = AtomicI32::new(0);
+            if WARNED.swap(1, Relaxed) == 0 {
+                diag!(
+                    "ocerz: note: superblock side exit out of TBZ range at rip={} ({} words); block runs interpreted\n",
+                    Hx(rip),
+                    x.off(x.b.p)
+                );
+            }
+            return xlat_interpreted(jit, blk);
+        }
+
+        if overflow {
+            T_XLAT_OVERFLOW.set(1);
+            static WARNED: AtomicI32 = AtomicI32::new(0);
+            if (*jit).code_full == 0 && WARNED.fetch_add(1, Relaxed) == 0 {
+                diag!(
+                    "ocerz: warning: JIT code arena full ({} MB, {} blocks); it is flushed once every thread can leave \
+                     it\n",
+                    (*jit).code_bytes >> 20,
+                    (*jit).blocks_translated
+                );
+            }
+            (*jit).code_full = 1;
+            if JITSTAT.load(Relaxed) > 0 {
+                JS_FAIL_OVERFLOW.fetch_add(1, Relaxed);
+                js_note_fail(rip, JSR_OVERFLOW, n);
+            }
+            return xlat_interpreted(jit, blk);
+        }
+
+        (*blk).has_ent = 0;
+        let cpu = G_XLAT_CPU.load(Relaxed);
+        if !cpu.is_null() {
+            for r in 0..16 {
+                (*blk).ent[r] = ((&(*cpu).gpr)[r] >> 20).min(0xffff) as u16;
+            }
+            (*blk).has_ent = 1;
+        }
+        (*blk).lowspec = G_BLK_LOWSPEC.load(Relaxed) as u8;
+        let tier2 = G_TIER2.load(Relaxed) != 0;
+        let split = G_SPLIT.load(Relaxed) != 0;
+        (*blk).tier = if tier2 { if split { 2 } else { 1 } } else { 0 };
+        if tier2 && !split {
+            G_TIER_WHOLE.fetch_add(1, Relaxed);
+        }
+        if tier2 && split {
+            G_TIER_WORDS.fetch_add(x.off(G_HOT_STOP.load(Relaxed)).into(), Relaxed);
+            G_TIER_INSNS.fetch_add(n as u64, Relaxed);
+            if G_LLH_N.load(Relaxed) > 0 {
+                G_TIER_HOISTS.fetch_add(1, Relaxed);
+            }
+        }
+        (*blk).ftop = G_X87_BTOP.load(Relaxed) as i8;
+        x.publish_code(pro.body_noreload);
+        x.record_edges(&tail);
+        xlat_jitdis(&x, exit_label);
+
+        let tc_save = xlat_tc_finish(jit, blk, x.entry, rip);
+
+        let h = G_CONT_H.load(Relaxed);
+        if !h.is_null() && (*blk).n_edges > 1 {
+            let e = &*(*blk).edges.cast::<JitBlockEdges>().add(1);
+            if e.patch_b == h && e.target_rip == G_CONT_RIP.load(Relaxed) {
+                (*blk).lay = libc::calloc(1, size_of::<JitLayout>()).cast();
+                let lay = (*blk).lay;
+                if !lay.is_null() {
+                    (*lay).caller = blk;
+                    (*lay).h = h;
+                    (*lay).r = G_CONT_R.load(Relaxed);
+                    (*lay).edge = 1;
+                    (*lay).rip = G_CONT_RIP.load(Relaxed);
+                    G_CONT_NEW.store(lay, Relaxed);
+                    if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+                        PS_CONT_RES.fetch_add(1, Relaxed);
+                        PS_CONT_RES_WORDS.fetch_add(u64::from(G_CONT_R.load(Relaxed)), Relaxed);
+                    }
+                }
+            }
+        }
+        G_CONT_H.store(core::ptr::null_mut(), Relaxed);
+
+        if code_index_append_locked(jit, blk) == 0 {
+            static WARNED: AtomicI32 = AtomicI32::new(0);
+            if WARNED.swap(1, Relaxed) == 0 {
+                diag!(
+                    "ocerz: warning: JIT code index allocation failed; block {} runs interpreted\n",
+                    Hx(rip)
+                );
+            }
+            return xlat_interpreted(jit, blk);
+        }
+
+        xlat_emitcheck(jit, blk);
+        (*blk).lanerec = core::ptr::null_mut();
+        (*blk).n_lanerec = 0;
+        let n_lane = G_N_LANEREC.load(Relaxed);
+        if n_lane > 0 {
+            (*blk).lanerec = libc::malloc(n_lane as usize * size_of::<JitLaneRec>()).cast();
+            if !(*blk).lanerec.is_null() {
+                let from = G_LANEREC.get().cast::<JitLaneRec>();
+                core::ptr::copy_nonoverlapping(from, (*blk).lanerec, n_lane as usize);
+                (*blk).n_lanerec = n_lane;
+            }
+        }
+        G_N_LANEREC.store(0, Relaxed);
+        compact_block(blk);
+        if !G_PLACE_PRO.load(Relaxed).is_null() && (*blk).code.is_some() {
+            cont_publish(blk);
+            let r = (*G_PLACE.load(Relaxed)).r;
+            if env_set!(c"OCERZ_CONTLOG") {
+                diag!(
+                    "ocerz: CONT place rip={} r={r} used={} n={n} pred={}\n",
+                    Hx(rip),
+                    (*blk).code_words,
+                    cont_predecode(rip)
+                );
+            }
+            if crate::jit::PERFSTAT.load(Relaxed) > 0 {
+                PS_CONT_PLACE.fetch_add(1, Relaxed);
+                PS_CONT_WASTE.fetch_add(u64::from(r.wrapping_sub((*blk).code_words)), Relaxed);
+            }
+        }
+        cache_insert(jit, blk);
+
+        if tc_save {
+            if !tc.hit.is_null() && crate::tcache::tcache_mode() == crate::tcache::TC_VERIFY as i32 {
+                tc_verify(jit, blk, tc.hit);
+            } else {
+                tc_put(jit, blk);
+            }
+        }
+        blk_chain_install(jit, blk);
+
+        (*jit).blocks_translated += 1;
+        if JITSTAT.load(Relaxed) > 0 {
+            JS_XLAT_OK.fetch_add(1, Relaxed);
+        }
+        if timed {
+            crate::jit::JIT_XLAT_NS.fetch_add(now() - xlat_t0, Relaxed);
+        }
+        if measure {
+            xlat_measure(rip, now() - xlat_t0);
+        }
+        blk
     }
 }

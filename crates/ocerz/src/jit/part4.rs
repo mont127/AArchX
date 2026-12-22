@@ -5562,7 +5562,7 @@ fn side_fuse_off() -> bool {
 
 /// What a fused compare or test leaves to be recorded as the deferred flags.
 #[derive(Clone, Copy)]
-struct FusedRec {
+pub(super) struct FusedRec {
     cmp: bool,
     ccop: u32,
     src: i32,
@@ -5627,7 +5627,7 @@ impl FusedRec {
 /// # Safety
 ///
 /// Under the JIT lock.
-unsafe fn set_jcc_edge(k: usize, target: u64, patch_b: *mut u32, edge_class: i32) {
+pub(super) unsafe fn set_jcc_edge(k: usize, target: u64, patch_b: *mut u32, edge_class: i32) {
     let body = edge_class >= 0;
     // SAFETY: per the contract.
     let e = unsafe { &mut (&mut *G_JCC_EDGE.get())[k] };
@@ -5724,7 +5724,7 @@ unsafe fn emit_narrow_rd(b: *mut A64Buf, size: i32, greg: u32, into: i32) {
 /// # Safety
 ///
 /// Under the JIT lock, `G_N_SIDE` below `SIDE_MAX`.
-unsafe fn side_exit_add(site: *mut u32, jcc: &X86Insn, taken: u64, probe: bool, rec: Option<FusedRec>) {
+pub(super) unsafe fn side_exit_add(site: *mut u32, jcc: &X86Insn, taken: u64, probe: bool, rec: Option<FusedRec>) {
     let k = G_N_SIDE.load(Relaxed);
     // SAFETY: per the contract.
     unsafe {
@@ -5904,7 +5904,7 @@ unsafe fn set_call_edge(k: usize, target: u64, patch_b: *mut u32) {
 }
 
 /// The `bl` instruction from `at` to `to`.
-fn bl_insn(at: *const u32, to: *const u32) -> u32 {
+pub(super) fn bl_insn(at: *const u32, to: *const u32) -> u32 {
     0x9400_0000 | (((to as isize - at as isize) / 4) as u32 & 0x03ff_ffff)
 }
 
@@ -7023,7 +7023,7 @@ unsafe fn ic_ivau(p: usize) {
 /// # Safety
 ///
 /// Every address `lines` gives is mapped.
-unsafe fn sync_lines<I: Iterator<Item = usize>>(lines: impl Fn() -> I) {
+pub(super) unsafe fn sync_lines<I: Iterator<Item = usize>>(lines: impl Fn() -> I) {
     // SAFETY: per the contract; barriers have no operands.
     unsafe {
         lines().for_each(|a| dc_cvau(a));

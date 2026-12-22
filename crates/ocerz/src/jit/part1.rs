@@ -1551,7 +1551,7 @@ pub(super) unsafe fn tc_imm64(b: *mut A64Buf, rd: i32, kind: i32, arg: u64, valu
 /// # Safety
 ///
 /// `b` a valid emission buffer; called under the JIT lock.
-pub(super) unsafe fn tc_img_imm(b: *mut A64Buf, rd: i32, value: u64) {
+pub(super) unsafe extern "C" fn tc_img_imm(b: *mut A64Buf, rd: i32, value: u64) {
     // SAFETY: per the contract.
     unsafe {
         tc_note(
@@ -2004,7 +2004,7 @@ pub(super) static G_COLD_END: core::sync::atomic::AtomicPtr<u32> =
 /// # Safety
 ///
 /// Called under the JIT lock while a split block is emitted.
-pub(super) unsafe fn split_island(at: *mut u32, target: *mut u32) -> *mut u32 {
+pub(super) unsafe extern "C" fn split_island(at: *mut u32, target: *mut u32) -> *mut u32 {
     let (floor, stop, body) = (
         G_ISL_FLOOR.load(Relaxed),
         G_HOT_STOP.load(Relaxed),
@@ -2176,7 +2176,7 @@ pub(super) static G_N_SIDE: AtomicI32 = AtomicI32::new(0);
 pub(super) const FLIP_N: u64 = 4096u64;
 
 /// C `PROBE_BIT` (src/jit.c:1633).
-pub(super) const PROBE_BIT: u64 = 10u64;
+pub(super) const PROBE_BIT: i32 = 10;
 
 /// C `WATCH_BIT` (src/jit.c:1634).
 pub(super) const WATCH_BIT: u64 = 16u64;

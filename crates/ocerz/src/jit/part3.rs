@@ -9697,7 +9697,7 @@ fn packed_fp_kind(op: u32) -> Option<(i32, i32)> {
 }
 
 /// C `YMMH_ALL_ZERO_OFF` (src/jit.c): the CPU's note that every ymm high half is zero.
-const YMMH_ALL_ZERO: u32 = core::mem::offset_of!(crate::cpu::Cpu, ymmh_all_zero) as u32;
+pub(super) const YMMH_ALL_ZERO: u32 = core::mem::offset_of!(crate::cpu::Cpu, ymmh_all_zero) as u32;
 
 /// vzeroupper: every high half zeroed, skipped at run time when they already are and the block writes none
 /// (OCERZ_NO_YMMH_FLAG=1 always stores).
