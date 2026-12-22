@@ -5,20 +5,20 @@
 //! apple) and returns into the M32_ID_EXIT trap; an LC_UNIXTHREAD program starts at its own start routine with argc
 //! at the stack pointer.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
-use crate::cpu::Cpu;
-use crate::m32_image::M32Image;
+use crate::cpu::{Cpu, RAX, RDX, RSP};
+use crate::m32_bridge::M32_LOG_IMPORTS;
+use crate::m32_callback::M32_STARTED;
+use crate::m32_dyld::{M32_ARGC_VAR, M32_ARGV_VAR, M32_ENVIRON_VAR, M32_PROGNAME_VAR};
+use crate::m32_image::{M32_MAX_IMAGES, M32Image};
 use crate::m32_sig::M32Sig;
+use crate::mem::GUEST_BASE;
+use crate::types::{OK, diag_write};
+use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
+use crate::{diag, ocerz_log};
+use core::ffi::{CStr, c_char, c_int, c_void};
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::ffi::CString;
 
 /// C `M32_LEAF_I32`.
 pub const M32_LEAF_I32: u32 = 0;
@@ -222,137 +222,306 @@ impl Default for M32Export {
     }
 }
 
-/// Port of C `m32_h` (include/ocerz/m32.h).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn m32_h(g: u32) -> *mut c_void {
-    todo!("port m32_h")
+/// C `M32_ID_SENTINEL`: return address of calls into the guest.
+pub const M32_ID_SENTINEL: u64 = 0xfff0;
+/// C `M32_ID_EXIT`: main()'s return address: exit(eax).
+pub const M32_ID_EXIT: u64 = 0xfff4;
+/// C `M32_ID_TLV`: the __tlv_bootstrap thunk.
+pub const M32_ID_TLV: u64 = 0xfff8;
+/// C `M32_ID_DYLD`: the entry of the dyld a self-loading program maps.
+pub const M32_ID_DYLD: u64 = 0xfffc;
+/// C `M32_ID_SIGRETURN`: a fault handler's return address: its context loaded back.
+pub const M32_ID_SIGRETURN: u64 = 0xffec;
+
+/// C `M32_TRAP(id)`: the guest address whose execution traps to `id`.
+pub const fn m32_trap_addr(id: u64) -> u32 {
+    (crate::dyldapi::DYLDAPI_LO + id) as u32
 }
 
-/// Port of C `m32_rd` (include/ocerz/m32.h).
+/// The host address of a 32-bit guest address.
+pub fn m32_h(g: u32) -> *mut c_void {
+    (GUEST_BASE.load(Relaxed) + u64::from(g)) as *mut c_void
+}
+
+/// Reads a guest word.
 pub fn m32_rd(g: u32) -> u32 {
-    todo!("port m32_rd")
+    // SAFETY: the guest address contract, as in C.
+    unsafe { m32_h(g).cast::<u32>().read_unaligned() }
 }
 
-/// Port of C `m32_wr` (include/ocerz/m32.h).
+/// Writes a guest word.
 pub fn m32_wr(g: u32, v: u32) {
-    todo!("port m32_wr")
+    // SAFETY: the guest address contract, as in C.
+    unsafe { m32_h(g).cast::<u32>().write_unaligned(v) }
 }
 
-/// Port of C `m32_in_window` (include/ocerz/m32.h).
+/// Whether a host address lies in the guest window.
+pub fn m32_in_window(h: *const c_void) -> bool {
+    (h as u64).wrapping_sub(GUEST_BASE.load(Relaxed)) < M32_WINDOW
+}
+
+/// The guest address of a host address in the window.
+pub fn m32_g(h: *const c_void) -> u32 {
+    (h as u64).wrapping_sub(GUEST_BASE.load(Relaxed)) as u32
+}
+
+/// Argument `n` of the i386 call `cpu` is in.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn m32_in_window(h: *const c_void) -> i32 {
-    todo!("port m32_in_window")
-}
-
-/// Port of C `m32_g` (include/ocerz/m32.h).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn m32_g(h: *const c_void) -> u32 {
-    todo!("port m32_g")
-}
-
-/// Port of C `m32_arg` (include/ocerz/m32.h).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` at a call's entry.
 pub unsafe fn m32_arg(cpu: *const Cpu, n: i32) -> u32 {
-    todo!("port m32_arg")
+    // SAFETY: per the contract.
+    let esp = unsafe { (*cpu).gpr[RSP as usize] } as u32;
+    m32_rd(esp.wrapping_add((4 + 4 * n) as u32))
 }
 
-/// Port of C `m32_arg64` (include/ocerz/m32.h).
+/// The two argument words from `n` as one value.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`m32_arg`].
 pub unsafe fn m32_arg64(cpu: *const Cpu, n: i32) -> u64 {
-    todo!("port m32_arg64")
+    // SAFETY: per the contract.
+    unsafe { u64::from(m32_arg(cpu, n)) | u64::from(m32_arg(cpu, n + 1)) << 32 }
 }
 
-/// Port of C `m32_ret64` (include/ocerz/m32.h).
+/// Returns from an i386 call with `v` in edx:eax.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`m32_ret`].
 pub unsafe fn m32_ret64(cpu: *mut Cpu, v: u64) {
-    todo!("port m32_ret64")
+    // SAFETY: per the contract.
+    unsafe { m32_ret(cpu, v as u32, (v >> 32) as u32, 0) }
 }
 
-/// Port of C `m32_ret` (src/m32.c:27).
+/// Port of C `m32_ret` (src/m32.c:19): returns from an i386 call, popping `pop_extra` bytes of arguments.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` at a call's entry.
 pub unsafe fn m32_ret(cpu: *mut Cpu, eax: u32, edx: u32, pop_extra: i32) {
-    todo!("port m32_ret")
+    // SAFETY: per the contract.
+    unsafe {
+        let esp = (*cpu).gpr[RSP as usize] as u32;
+        (*cpu).rip = m32_rd(esp).into();
+        (*cpu).gpr[RSP as usize] = esp.wrapping_add(4).wrapping_add(pop_extra as u32).into();
+        (*cpu).gpr[RAX as usize] = eax.into();
+        (*cpu).gpr[RDX as usize] = edx.into();
+    }
 }
 
-/// Port of C `m32_ret_st0` (src/m32.c:36).
+/// Port of C `m32_ret_st0` (src/m32.c:29): returns with `v` pushed on the x87 stack.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`m32_ret`].
 pub unsafe fn m32_ret_st0(cpu: *mut Cpu, v: f64) {
-    todo!("port m32_ret_st0")
+    // SAFETY: per the contract.
+    unsafe {
+        m32_ret(cpu, (*cpu).gpr[RAX as usize] as u32, (*cpu).gpr[RDX as usize] as u32, 0);
+        (*cpu).ftop = (*cpu).ftop.wrapping_sub(1) & 7;
+        (*cpu).fpr[(*cpu).ftop as usize] = v;
+        (*cpu).ftw = 0xff;
+    }
 }
 
-/// Port of C `push_str` (src/m32.c:44).
+/// Copies a string below `*p` in the guest and returns its address.
+fn push_str(p: &mut u32, s: &[u8]) -> u32 {
+    let n = s.len() as u32 + 1;
+    *p = p.wrapping_sub(n);
+    // SAFETY: the stack just mapped holds the strings.
+    unsafe {
+        let at = m32_h(*p).cast::<u8>();
+        core::ptr::copy_nonoverlapping(s.as_ptr(), at, s.len());
+        *at.add(s.len()) = 0;
+    }
+    *p
+}
+
+/// The NULL-terminated vector's strings.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn push_str(p: *mut u32, s: *const c_char) -> u32 {
-    todo!("port push_str")
+/// `v` null or a NULL-terminated vector of C strings.
+unsafe fn strings<'a>(v: *mut *mut c_char, n: Option<usize>) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    // SAFETY: per the contract.
+    unsafe {
+        while !v.is_null() && n.map_or(!(*v.add(out.len())).is_null(), |n| out.len() < n) {
+            out.push(cstr_bytes(*v.add(out.len())));
+        }
+    }
+    out
 }
 
-/// Port of C `build_frame` (src/m32.c:53).
+/// The path with its links resolved, or as given.
+fn resolved(path: &[u8]) -> CString {
+    let given = CString::new(path).unwrap_or_default();
+    let mut real = [0 as c_char; 1024];
+    // SAFETY: the buffer is PATH_MAX bytes.
+    unsafe {
+        if libc::realpath(given.as_ptr(), real.as_mut_ptr()).is_null() {
+            given
+        } else {
+            CStr::from_ptr(real.as_ptr()).to_owned()
+        }
+    }
+}
+
+/* argc, argv[], 0, envp[], 0, apple[], 0 at the returned stack pointer; the strings above them */
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn build_frame(top: u32, path: *const c_char, argc: i32, argv: *mut *mut c_char, envp: *mut *mut c_char) -> u32 {
-    todo!("port build_frame")
+/// `argv` of `argc` strings, `envp` NULL-terminated.
+unsafe fn build_frame(top: u32, path: &[u8], argc: i32, argv: *mut *mut c_char, envp: *mut *mut c_char) -> u32 {
+    // SAFETY: per the contract.
+    let (args, envs) = unsafe { (strings(argv, Some(argc.max(0) as usize)), strings(envp, None)) };
+    let exe = [&b"executable_path="[..], resolved(path).as_bytes()].concat();
+    let mut p = top;
+    let av: Vec<u32> = args.iter().map(|s| push_str(&mut p, s)).collect();
+    let ev: Vec<u32> = envs.iter().map(|s| push_str(&mut p, s)).collect();
+    let apple = push_str(&mut p, &exe[..exe.len().min(1099)]);
+    p &= !15;
+    let words = 1 + av.len() as u32 + 1 + ev.len() as u32 + 1 + 2;
+    let sp = p.wrapping_sub(4 * words) & !15;
+    let mut w = sp;
+    let mut put = |v: u32| {
+        m32_wr(w, v);
+        w = w.wrapping_add(4);
+    };
+    put(argc as u32);
+    av.iter().for_each(|&a| put(a));
+    put(0);
+    ev.iter().for_each(|&e| put(e));
+    put(0);
+    put(apple);
+    put(0);
+    sp
 }
 
-/// Port of C `activate_now` (src/m32.c:87).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn activate_now(unused: *mut c_void) {
-    todo!("port activate_now")
+// OCERZ_M32_ACTIVATE=1 (measurement runs): bring the game's app to the front 5 s after launch, as a Finder launch
+// would.  Launched from a shell it stays behind the active app, and macOS then runs a background app on the
+// efficiency cores (always in Low Power Mode, after a while otherwise), which makes frame rates meaningless.
+// m32_activate_soon does the same at once for a game that asks to be in front (SetFrontProcess).
+unsafe extern "C" fn activate_now(_unused: *mut c_void) {
+    // SAFETY: the runtime's functions, looked up by name.
+    unsafe {
+        let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+        let send = find(c"objc_msgSend");
+        let cls = find(c"objc_getClass");
+        let sel = find(c"sel_registerName");
+        if send.is_null() || cls.is_null() || sel.is_null() {
+            return;
+        }
+        let cls: unsafe extern "C" fn(*const c_char) -> *mut c_void = core::mem::transmute(cls);
+        let sel: unsafe extern "C" fn(*const c_char) -> *mut c_void = core::mem::transmute(sel);
+        let app_class = cls(c"NSApplication".as_ptr());
+        if app_class.is_null() {
+            return;
+        }
+        let get: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = core::mem::transmute(send);
+        let app = get(app_class, sel(c"sharedApplication".as_ptr()));
+        if !app.is_null() {
+            let set: unsafe extern "C" fn(*mut c_void, *mut c_void, c_int) = core::mem::transmute(send);
+            set(app, sel(c"activateIgnoringOtherApps:".as_ptr()), 1);
+        }
+    }
 }
 
-/// Port of C `m32_activate_soon` (src/m32.c:100).
+unsafe extern "C" {
+    static _dispatch_main_q: u8;
+    fn dispatch_async_f(queue: *const u8, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
+    fn dispatch_after_f(when: u64, queue: *const u8, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+}
+
+/// Port of C `m32_activate_soon` (src/m32.c:101).
 pub fn m32_activate_soon() {
-    todo!("port m32_activate_soon")
+    // SAFETY: the main queue and a function that takes no context.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, core::ptr::null_mut(), activate_now) };
 }
 
-/// C `int m32_active`.
+/// Set by [`m32_run`]: the process is an i386 Mach-O program, not Wine's WoW64.
 pub static M32_ACTIVE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `m32_start_program` (src/m32.c:109).
+/// Port of C `m32_start_program` (src/m32.c:110).  Start the program from the kernel's frame at `sp`: its entry state
+/// set on the main cpu, then the initializers of every image, dependencies first.  Returns the exit code when an
+/// initializer ended the process, else -1.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` live, `img` the loaded program, `path` a C string.
 pub unsafe fn m32_start_program(vm: *mut Vm, img: *mut M32Image, sp: u32, path: *const c_char) -> i32 {
-    todo!("port m32_start_program")
+    // SAFETY: per the contract.
+    unsafe {
+        let cpu = &raw mut (*vm).cpu;
+        let img = &*img;
+        let path = cstr_bytes(path);
+        let argc = m32_rd(sp);
+        let argv_g = sp + 4;
+        let envp_g = argv_g + 4 * (argc + 1);
+        let mut apple_g = envp_g;
+        while m32_rd(apple_g) != 0 {
+            apple_g += 4;
+        }
+        apple_g += 4;
+        if img.entry_main != 0 {
+            // dyld's LC_MAIN contract: main(argc, argv, envp, apple), then exit(result)
+            let esp = ((sp - 20) & !15) - 4; // (esp + 4) % 16 == 0 at main's first instruction
+            m32_wr(esp, m32_trap_addr(M32_ID_EXIT));
+            m32_wr(esp + 4, argc);
+            m32_wr(esp + 8, argv_g);
+            m32_wr(esp + 12, envp_g);
+            m32_wr(esp + 16, apple_g);
+            (*cpu).gpr[RSP as usize] = esp.into();
+            (*cpu).rip = img.entry_main.into();
+        } else {
+            (*cpu).gpr[RSP as usize] = sp.into();
+            (*cpu).rip = img.entry_thread.into();
+        }
+        ocerz_log!(
+            "m32: {} entry {:#x} esp {:#x}\n",
+            String::from_utf8_lossy(path),
+            (*cpu).rip as u32,
+            (*cpu).gpr[RSP as usize] as u32
+        );
+        // initializers, dependencies before their dependents (the images are in load order, the main image first)
+        let mut init_args = [argc, argv_g, envp_g, apple_g, 0];
+        // what _NSGetArgc and friends point at
+        let vars = crate::m32_mem::m32_static_alloc(16, 4);
+        M32_ARGC_VAR.store(vars, Relaxed);
+        M32_ARGV_VAR.store(vars + 4, Relaxed);
+        M32_ENVIRON_VAR.store(vars + 8, Relaxed);
+        M32_PROGNAME_VAR.store(vars + 12, Relaxed);
+        m32_wr(vars, argc);
+        m32_wr(vars + 4, argv_g);
+        m32_wr(vars + 8, envp_g);
+        let base = path.rsplit(|&c| c == b'/').next().unwrap_or(path);
+        let base = CString::new(base).unwrap_or_default();
+        m32_wr(vars + 12, crate::m32_handle::m32_cstring(base.as_ptr()));
+        let mut order = vec![core::ptr::null_mut(); M32_MAX_IMAGES as usize];
+        let n = crate::m32_dyld::m32_dep_order(0, order.as_mut_ptr()); // dependencies first
+        for &image in &order[..n as usize] {
+            if (*vm).exited != 0 {
+                break;
+            }
+            crate::m32_dyld::m32_run_initializers(vm, image, init_args.as_mut_ptr());
+        }
+        if (*vm).exited != 0 {
+            return (*vm).exit_code;
+        }
+        M32_STARTED.store(1, Relaxed);
+    }
+    -1
 }
 
-/// Port of C `m32_run` (src/m32.c:153).
+/// Port of C `m32_run` (src/m32.c:155): loads and runs an i386 program.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` live, `path` a C string, `argv` of `argc` strings, `envp` NULL-terminated.
 pub unsafe fn m32_run(
     vm: *mut Vm,
     path: *const c_char,
@@ -360,5 +529,125 @@ pub unsafe fn m32_run(
     argv: *mut *mut c_char,
     envp: *mut *mut c_char,
 ) -> i32 {
-    todo!("port m32_run")
+    // SAFETY: per the contract.
+    unsafe {
+        M32_ACTIVE.store(1, Relaxed);
+        if getenv(c"OCERZ_M32_ACTIVATE").is_some() {
+            const NSEC_PER_SEC: i64 = 1_000_000_000;
+            dispatch_after_f(
+                dispatch_time(0, 5 * NSEC_PER_SEC),
+                &raw const _dispatch_main_q,
+                core::ptr::null_mut(),
+                activate_now,
+            );
+        }
+        let log_imports = getenv(c"OCERZ_M32LOG").is_some_and(|v| v.to_bytes().windows(7).any(|w| w == b"imports"));
+        M32_LOG_IMPORTS.store(log_imports.into(), Relaxed);
+        if crate::mem::mem_init(0, M32_WINDOW) != OK {
+            return 70;
+        }
+        // never handed out: the trap window, the handle cells (readable: a handle's isa word) and the top
+        let (lo, hi) = (crate::dyldapi::DYLDAPI_LO, crate::dyldapi::DYLDAPI_HI);
+        crate::mem::map_fixed(lo, hi - lo, libc::PROT_NONE);
+        crate::mem::map_fixed(
+            M32_HANDLE_LO,
+            M32_HANDLE_HI - M32_HANDLE_LO,
+            libc::PROT_READ | libc::PROT_WRITE,
+        );
+        crate::mem::map_fixed(M32_TOP_LO, M32_WINDOW - M32_TOP_LO, libc::PROT_NONE);
+        let path_bytes = cstr_bytes(path);
+        let leaf = path_bytes.rsplit(|&c| c == b'/').next().unwrap_or(path_bytes);
+        // Wine's preloader reserves the low 2 GB for Windows programs (from 0x110000, the builtin DLLs at
+        // 0x7a000000, its heaps to 0x82000000) before it loads Wine, and a program built for a fixed base needs its
+        // range free.  What m32 maps for itself, its heap, stacks and libraries, goes above that (OCERZ_M32_WINE=1
+        // or 0 decides for a preloader under another name).
+        let wine = match getenv(c"OCERZ_M32_WINE") {
+            Some(w) => crate::util::atoi(w) != 0,
+            None => leaf.ends_with(b"preloader"),
+        };
+        if wine {
+            crate::mem::mem_set_alloc_floor(M32_WINE_FLOOR);
+        }
+        crate::m32_dyld::m32_fontconfig_default();
+        // CoreFoundation's main bundle is the game's
+        crate::dyld::dyld_set_main_path(resolved(path_bytes).as_ptr());
+        crate::bridge::bridge_set_process_args(argc, argv);
+        crate::m32_bridge::m32_hud_start();
+        let img = crate::m32_dyld::m32_load_program(path);
+        if img.is_null() {
+            return 65;
+        }
+        // No dylinker and no libraries: the program loads itself (a UPX-packed executable, m32_selfload.rs).  What
+        // it unpacks goes where an i386 program is linked, from 0x1000 up, below the packed segments (UPX 3) or over
+        // and past them (UPX 5), so the low 256 MB around them are reserved before anything else is put in the
+        // window, for the unpacking to map over.
+        let selfload = (*img).entry_thread != 0
+            && (*img).has_dylinker == 0
+            && (*img).ndeps == 0
+            && getenv(c"OCERZ_M32_NO_SELFLOAD").is_none();
+        if selfload {
+            let flo = (*img).lo & !0x3fff;
+            let fhi = ((*img).hi + 0x3fff) & !0x3fff;
+            let top = 0x1000_0000u32;
+            if flo != 0 {
+                crate::mem::map_fixed(0, flo.into(), libc::PROT_NONE);
+            }
+            if fhi < top {
+                crate::mem::map_fixed(fhi.into(), (top - fhi).into(), libc::PROT_NONE);
+            }
+        }
+        if crate::m32_mem::m32_heap_init() != 0 {
+            return 70;
+        }
+        if !selfload && crate::m32_dyld::m32_fixup_all(0) != 0 {
+            diag!(
+                "ocerz: m32: {}: required imports are unresolved\n",
+                String::from_utf8_lossy(path_bytes)
+            );
+            if getenv(c"OCERZ_M32_KEEP_GOING").is_none() {
+                return 71;
+            }
+        }
+        if (*img).entry_main == 0 && (*img).entry_thread == 0 {
+            diag!(
+                "ocerz: m32: {} has no entry point\n",
+                String::from_utf8_lossy(path_bytes)
+            );
+            return 65;
+        }
+        crate::syscall::ldt_install(M32_CS as u32, 0, 0xfffff, 0xfb, 1, 0, 1);
+        const STACK_SIZE: u32 = 8 << 20;
+        let stack_lo = crate::mem::ocerz_map_anywhere(STACK_SIZE.into(), libc::PROT_READ | libc::PROT_WRITE) as u32;
+        if stack_lo == 0 {
+            return 70;
+        }
+        crate::vm::vm_set_main_stack(stack_lo.into(), u64::from(stack_lo) + u64::from(STACK_SIZE));
+        let sp = build_frame(stack_lo.wrapping_add(STACK_SIZE), path_bytes, argc, argv, envp);
+        let cpu = &raw mut (*vm).cpu;
+        crate::cpu::cpu_reset(cpu);
+        // the main thread's specific data (m32_tsd_set)
+        (*cpu).gs_base = crate::m32_mem::m32_static_alloc(4 * M32_TSD_KEYS as u32, 16).into();
+        (*cpu).mode32 = 1;
+        (*cpu).cs_sel = M32_CS as u16;
+        (*cpu).seg_sel[crate::decode::SREG_CS as usize] = M32_CS as u16;
+        crate::vm::vm_install_handlers(vm);
+        if selfload {
+            // its own start routine, with argc at the stack pointer as the kernel leaves it; the dyld it maps hands
+            // the unpacked program back (m32_dyld_entry)
+            crate::m32_selfload::m32_selfload_begin(path);
+            (*cpu).gpr[RSP as usize] = sp.into();
+            (*cpu).rip = (*img).entry_thread.into();
+            ocerz_log!(
+                "m32: {} loads itself from {:#x}\n",
+                String::from_utf8_lossy(path_bytes),
+                (*cpu).rip as u32
+            );
+            return crate::vm::vm_run(vm);
+        }
+        let rc = m32_start_program(vm, img, sp, path);
+        if rc >= 0 {
+            return rc;
+        }
+        crate::vm::vm_run(vm)
+    }
 }

@@ -9,158 +9,226 @@
 //! i386 import names carry variant suffixes the x86_64 export list does not ($UNIX2003, $INODE64, $DARWIN_EXTSN,
 //! $NOCANCEL): lookups strip everything from the first '$'.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use crate::diag;
+use crate::types::diag_write;
+use crate::util::{cstr_bytes, getenv};
+use core::ffi::{c_char, c_int};
+use std::ffi::{CString, OsStr};
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-/// C `M32_DB_FN`.
+/// A function: host symbol and the two notations.
 pub const M32_DB_FN: u32 = 1;
-
-/// C `M32_DB_DATA`.
+/// A variable.
 pub const M32_DB_DATA: u32 = 2;
-
-/// C `M32_DB_BAD`.
+/// An export that cannot cross, with the reason.
 pub const M32_DB_BAD: u32 = 3;
 
-/// C `M32DbRec` (m32_db.h:9).
+/// C `M32DbRec` (m32_db.h).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32DbRec {
     pub kind: i32,
+    /// Export name without variant suffix.
     pub name: *mut c_char,
     pub host_symbol: *mut c_char,
+    /// Notations (fn32).
     pub guest: *mut c_char,
     pub host: *mut c_char,
     pub guest_size: i32,
     pub host_size: i32,
+    /// ptr, int, blob (data32).
     pub data_kind: *mut c_char,
+    /// bad32.
     pub reason: *mut c_char,
+    /// The looked-up name's suffix, from its first '$', or null.
     pub variant: *const c_char,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(M32DbRec, kind) == 0);
-    assert!(core::mem::offset_of!(M32DbRec, name) == 8);
-    assert!(core::mem::offset_of!(M32DbRec, host_symbol) == 16);
-    assert!(core::mem::offset_of!(M32DbRec, guest) == 24);
-    assert!(core::mem::offset_of!(M32DbRec, host) == 32);
-    assert!(core::mem::offset_of!(M32DbRec, guest_size) == 40);
-    assert!(core::mem::offset_of!(M32DbRec, host_size) == 44);
-    assert!(core::mem::offset_of!(M32DbRec, data_kind) == 48);
-    assert!(core::mem::offset_of!(M32DbRec, reason) == 56);
-    assert!(core::mem::offset_of!(M32DbRec, variant) == 64);
-    assert!(core::mem::size_of::<M32DbRec>() == 72);
-    assert!(core::mem::align_of::<M32DbRec>() == 8);
-};
+// SAFETY: the strings are leaked and never written.
+unsafe impl Send for M32DbRec {}
 
-impl Default for M32DbRec {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
+struct Lib {
+    leaf: Vec<u8>,
+    recs: Vec<M32DbRec>,
 }
 
-/// C `Lib` (m32_db.c:25).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Lib {
-    pub next: *mut Lib,
-    pub leaf: [c_char; 256],
-    pub recs: *mut M32DbRec,
-    pub n: i32,
+static G_LIBS: LazyLock<Mutex<Vec<Lib>>> = LazyLock::new(Default::default);
+
+fn libs() -> MutexGuard<'static, Vec<Lib>> {
+    G_LIBS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(Lib, next) == 0);
-    assert!(core::mem::offset_of!(Lib, leaf) == 8);
-    assert!(core::mem::offset_of!(Lib, recs) == 264);
-    assert!(core::mem::offset_of!(Lib, n) == 272);
-    assert!(core::mem::size_of::<Lib>() == 280);
-    assert!(core::mem::align_of::<Lib>() == 8);
-};
-
-impl Default for Lib {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
+fn name_of(r: &M32DbRec) -> &[u8] {
+    // SAFETY: a record's name is a C string.
+    unsafe { cstr_bytes(r.name) }
 }
 
-/// C `static Lib * g_libs` (src/m32_db.c:32).
-static G_LIBS: core::sync::atomic::AtomicPtr<Lib> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+/// runtime/apis32/macos/<version>.
+static G_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    let var = |name| getenv(name).map(core::ffi::CStr::to_bytes).filter(|v| !v.is_empty());
+    let root = if let Some(dir) = var(c"OCERZ_APIDB32") {
+        PathBuf::from(OsStr::from_bytes(dir))
+    } else if let Some(apidb) = var(c"OCERZ_APIDB") {
+        // .../AArchX/apis -> .../AArchX/apis32
+        PathBuf::from(OsStr::from_bytes(&[apidb, b"32"].concat()))
+    } else {
+        let exe = std::env::current_exe().and_then(std::fs::canonicalize);
+        exe.ok()
+            .and_then(|p| p.parent().map(|d| d.join("runtime/apis32")))
+            .unwrap_or_default()
+    };
+    let macos = root.join("macos");
+    let Ok(entries) = std::fs::read_dir(&macos) else {
+        diag!(
+            "ocerz: m32: no i386 API database at {} (make apis32)\n",
+            macos.display()
+        );
+        return None;
+    };
+    // ponytail: newest by string order; fine while only one SDK is present
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.file_name())
+        .filter(|n| !n.as_bytes().starts_with(b"."))
+        .max_by(|a, b| a.as_bytes().cmp(b.as_bytes()))
+        .map(|best| macos.join(best))
+});
 
-/// C `static char[1024] g_dir` (src/m32_db.c:33).
-static G_DIR: crate::util::RacyCell<[c_char; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static int g_dir_chosen` (src/m32_db.c:34).
-static G_DIR_CHOSEN: AtomicI32 = AtomicI32::new(0);
-
-/// C `static pthread_mutex_t g_lock` (src/m32_db.c:35).
-static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// Port of C `choose_dir` (src/m32_db.c:37).
-fn choose_dir() {
-    todo!("port choose_dir")
-}
-
-/// Port of C `m32_db_dir` (src/m32_db.c:72).
+/// Port of C `m32_db_dir` (src/m32_db.c:67): the database directory, or null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// None beyond the call.
 pub unsafe fn m32_db_dir() -> *const c_char {
-    todo!("port m32_db_dir")
+    static DIR: LazyLock<Option<CString>> =
+        LazyLock::new(|| G_DIR.as_ref().and_then(|d| CString::new(d.as_os_str().as_bytes()).ok()));
+    DIR.as_ref().map_or(core::ptr::null(), |d| d.as_ptr())
 }
 
-/// Port of C `cmp_rec` (src/m32_db.c:80).
+fn keep(s: &[u8]) -> *mut c_char {
+    CString::new(s).unwrap_or_default().into_raw()
+}
+
+fn number(s: &[u8]) -> c_int {
+    CString::new(s).map_or(0, |s| crate::util::atoi(&s))
+}
+
+/// One line of a database file.
+fn record(line: &[u8]) -> Option<M32DbRec> {
+    let w: Vec<&[u8]> = line
+        .split(|&c| matches!(c, b' ' | b'\t' | b'\n'))
+        .filter(|s| !s.is_empty())
+        .take(8)
+        .collect();
+    if w.len() < 3 {
+        return None;
+    }
+    let none = core::ptr::null_mut();
+    let mut r = M32DbRec {
+        kind: 0,
+        name: none,
+        host_symbol: none,
+        guest: none,
+        host: none,
+        guest_size: 0,
+        host_size: 0,
+        data_kind: none,
+        reason: none,
+        variant: core::ptr::null(),
+    };
+    match (w[0], w.len()) {
+        (b"fn32", 5) => {
+            r.kind = M32_DB_FN as i32;
+            r.guest = keep(w[3]);
+            r.host = keep(w[4]);
+        }
+        (b"data32", 6) => {
+            r.kind = M32_DB_DATA as i32;
+            r.guest_size = number(w[3]);
+            r.host_size = number(w[4]);
+            r.data_kind = keep(w[5]);
+        }
+        (b"bad32", 3) => {
+            r.kind = M32_DB_BAD as i32;
+            r.reason = keep(w[2]);
+        }
+        _ => return None,
+    }
+    r.name = keep(w[1]);
+    if r.kind != M32_DB_BAD as i32 {
+        r.host_symbol = keep(w[2]);
+    }
+    Some(r)
+}
+
+/// The record of `name` in the database of the library `leaf`, loading it first if need be.
+fn find(libs: &mut Vec<Lib>, leaf: &[u8], name: &[u8]) -> Option<M32DbRec> {
+    let at = libs.iter().position(|l| l.leaf == leaf).unwrap_or_else(|| {
+        let text = G_DIR
+            .as_ref()
+            .and_then(|d| std::fs::read(d.join(OsStr::from_bytes(&[leaf, b".api"].concat()))).ok())
+            .unwrap_or_default();
+        let mut recs: Vec<M32DbRec> = text.split(|&c| c == b'\n').filter_map(record).collect();
+        recs.sort_by(|a, b| name_of(a).cmp(name_of(b)));
+        libs.push(Lib {
+            leaf: leaf.to_vec(),
+            recs,
+        });
+        libs.len() - 1
+    });
+    let recs = &libs[at].recs;
+    recs.binary_search_by(|r| name_of(r).cmp(name)).ok().map(|i| recs[i])
+}
+
+/// Libraries whose files a flat lookup, or a symbol a library re-exports, falls back to.
+const FALLBACK: [&[u8]; 8] = [
+    b"libSystem.B.dylib",
+    b"CoreFoundation",
+    b"Foundation",
+    b"AppKit",
+    b"libobjc.A.dylib",
+    b"ApplicationServices",
+    b"CoreServices",
+    b"OpenGL",
+];
+
+/// Port of C `m32_db_lookup` (src/m32_db.c:142): 1 with `out` filled when the database knows the symbol.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn cmp_rec(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port cmp_rec")
-}
-
-/// Port of C `load_lib` (src/m32_db.c:85).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn load_lib(leaf: *const c_char) -> *mut Lib {
-    todo!("port load_lib")
-}
-
-/// Port of C `find` (src/m32_db.c:141).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn find(l: *mut Lib, name: *const c_char) -> *const M32DbRec {
-    todo!("port find")
-}
-
-// TODO(port): initializer at src/m32_db.c:148
-/// C `static const char *const[8] g_fallback` (src/m32_db.c:148).
-static G_FALLBACK: crate::util::RacyCell<[*const c_char; 8]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 8]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `m32_db_lookup` (src/m32_db.c:151).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `install_name` null or a C string, `symbol` a C string, `out` writable.
 pub unsafe fn m32_db_lookup(install_name: *const c_char, symbol: *const c_char, out: *mut M32DbRec) -> i32 {
-    todo!("port m32_db_lookup")
+    // SAFETY: per the contract.
+    let full = unsafe { cstr_bytes(symbol) };
+    let dollar = full.iter().position(|&c| c == b'$');
+    let base = &full[..dollar.unwrap_or(full.len()).min(511)];
+    let leaf = if install_name.is_null() {
+        None
+    } else {
+        // SAFETY: per the contract.
+        let name = unsafe { cstr_bytes(install_name) };
+        name.rsplit(|&c| c == b'/').next()
+    };
+    let mut libs = libs();
+    let found = leaf
+        .and_then(|l| find(&mut libs, l, base))
+        .or_else(|| FALLBACK.iter().find_map(|l| find(&mut libs, l, base)))
+        .or_else(|| {
+            // an umbrella re-exports its parts (ApplicationServices: CoreGraphics, CoreText...): every file
+            let entries = std::fs::read_dir(G_DIR.as_ref()?).ok()?;
+            entries.filter_map(Result::ok).find_map(|e| {
+                let file = e.file_name();
+                let lf = file.as_bytes().strip_suffix(b".api").filter(|l| !l.is_empty())?;
+                find(&mut libs, lf, base)
+            })
+        });
+    let Some(mut r) = found else { return 0 };
+    // SAFETY: the suffix lies within the caller's string; `out` per the contract.
+    unsafe {
+        r.variant = dollar.map_or(core::ptr::null(), |d| symbol.add(d));
+        out.write(r);
+    }
+    1
 }
