@@ -858,7 +858,7 @@ pub struct JitFaultInfo {
     pub insn_rip: u64,
     pub host_word: u32,
     pub insn_index: i32,
-    pub host_holds: [u8; 8],
+    pub host_holds: [u8; 16],
     pub n_pinned: u8,
     pub pin_class: u8,
 }
@@ -869,9 +869,9 @@ const _: () = {
     assert!(core::mem::offset_of!(JitFaultInfo, host_word) == 16);
     assert!(core::mem::offset_of!(JitFaultInfo, insn_index) == 20);
     assert!(core::mem::offset_of!(JitFaultInfo, host_holds) == 24);
-    assert!(core::mem::offset_of!(JitFaultInfo, n_pinned) == 32);
-    assert!(core::mem::offset_of!(JitFaultInfo, pin_class) == 33);
-    assert!(core::mem::size_of::<JitFaultInfo>() == 40);
+    assert!(core::mem::offset_of!(JitFaultInfo, n_pinned) == 40);
+    assert!(core::mem::offset_of!(JitFaultInfo, pin_class) == 41);
+    assert!(core::mem::size_of::<JitFaultInfo>() == 48);
     assert!(core::mem::align_of::<JitFaultInfo>() == 8);
 };
 

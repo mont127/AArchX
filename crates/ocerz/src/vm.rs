@@ -5923,9 +5923,11 @@ unsafe fn guest_fault(sig: i32, si_addr: *mut c_void, ctx: *mut c_void, cur: *mu
                         .x(u64::from(ji.pin_class))
                         .s(b" pins=")
                         .x(u64::from(ji.n_pinned));
-                    for i in 0..ji.n_pinned as usize {
-                        j.s(b" x").x(21 + i as u64).s(b"/g").x(u64::from(ji.host_holds[i]));
-                        j.s(b"=").x(m.__ss.__x[21 + i]);
+                    for i in 0..(ji.n_pinned as usize).min(ji.host_holds.len()) {
+                        // the first eight are x21-x28; C numbered the rest the same way and read past the registers
+                        let hr = crate::jit::jit_pin_hreg(i as i32) as usize;
+                        j.s(b" x").x(hr as u64).s(b"/g").x(u64::from(ji.host_holds[i]));
+                        j.s(b"=").x(m.__ss.__x[hr]);
                     }
                     j.s(b"\n").write2();
                 }

@@ -5998,6 +5998,11 @@ pub(super) fn pin_hreg(slot: i32) -> i32 {
     }
 }
 
+/// The host register of a pin slot, for the fault report.
+pub fn jit_pin_hreg(slot: i32) -> i32 {
+    pin_hreg(slot)
+}
+
 /// Port of C `body_edge_pin_class` (src/jit.c:3813).
 pub(super) fn body_edge_pin_class() -> i32 {
     let class = G_PIN_CLASS.load(Relaxed);

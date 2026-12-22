@@ -863,7 +863,7 @@ pub unsafe fn jit_fault_info(vm: *const Vm, host_pc: *const c_void, out: *mut Ji
         info.n_pinned = (*b).n_pinned;
         info.pin_class = (*b).pin_class;
         let holds = (*b).host_holds;
-        info.host_holds.copy_from_slice(&holds[..8]);
+        info.host_holds = holds;
         *out = info;
     }
     1
