@@ -256,18 +256,20 @@
 //! refused at run time is a wrong answer handed to native code that carries on
 //! regardless.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::MaybeUninit;
+use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, AtomicU64};
+use std::ffi::CString;
 
-use crate::cpu::Cpu;
-use crate::vm::GuestCall;
+use crate::abicall::{ocerz_abi_call_native, ocerz_abi_callback_bank, ocerz_abi_callback_bank_end};
+use crate::cpu::{Cpu, R8, R9, RAX, RCX, RDI, RDX, RSI, RSP};
+use crate::interp::{STEP_FATAL, STEP_OK};
+use crate::mem::{g2h, h2g, ld, ocerz_st};
+use crate::types::{EFORMAT, ETOOLONG, EUNDEF, EUNSUP, Hx, OK};
+use crate::util::{cbuf, cstr_bytes, getenv};
+use crate::vm::{GuestCall, Vm};
+use crate::{diag, env_set, ocerz_fatal, ocerz_log};
 
 /// C `OCERZ_ABI_MAX_ARGS`.
 pub const ABI_MAX_ARGS: u64 = 16u64;
@@ -293,7 +295,8 @@ pub const ABI_STRUCT_MEMBERS: u64 = 16u64;
 /// C `OCERZ_ABI_STRUCT_BYTES`.
 pub const ABI_STRUCT_BYTES: u64 = 256u64;
 
-// TODO(port): C macro OCERZ_ABI_ROUND_MASK = 0xc00000ull
+/// C `OCERZ_ABI_ROUND_MASK`: the rounding bits of FPCR.
+pub const ABI_ROUND_MASK: u64 = 0xc00000;
 
 /// C `OCERZ_ABI_ROUND_NEAREST`.
 pub const ABI_ROUND_NEAREST: u64 = 0u64;
@@ -440,753 +443,2045 @@ impl Default for AbiVaList {
     }
 }
 
-/// Port of C `ocerz_abi_round_swap` (include/ocerz/abi.h).
+/// Port of C `ocerz_abi_round_swap` (include/ocerz/abi.h): sets FPCR's rounding bits, writing only when they differ,
+/// and returns the FPCR read.
 pub fn abi_round_swap(mode: u64) -> u64 {
-    todo!("port ocerz_abi_round_swap")
+    let fpcr: u64;
+    // SAFETY: reading FPCR has no effect.
+    unsafe { core::arch::asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack)) };
+    if fpcr & ABI_ROUND_MASK != mode {
+        let new = (fpcr & !ABI_ROUND_MASK) | mode;
+        // SAFETY: only the rounding mode changes, and the caller restores it.
+        unsafe { core::arch::asm!("msr fpcr, {}", in(reg) new, options(nostack)) };
+    }
+    fpcr
 }
 
-/// Port of C `ocerz_abi_round_of_mxcsr` (include/ocerz/abi.h).
+/// Port of C `ocerz_abi_round_of_mxcsr` (include/ocerz/abi.h): the FPCR rounding bits for an MXCSR.
 pub fn abi_round_of_mxcsr(mxcsr: u32) -> u64 {
-    todo!("port ocerz_abi_round_of_mxcsr")
+    const MODE: [u64; 4] = [0, 0x80_0000, 0x40_0000, 0xc0_0000];
+    MODE[(mxcsr >> 13 & 3) as usize]
 }
 
-/// C `ABI_GUEST_INT_REGS` (src/abi.c:280).
-const ABI_GUEST_INT_REGS: u64 = 6u64;
+const ABI_GUEST_INT_REGS: usize = 6;
+const ABI_GUEST_FP_REGS: usize = 8;
+const ABI_HOST_INT_REGS: usize = 8;
+const ABI_HOST_FP_REGS: usize = 8;
+const ABI_HOST_HFA_MAX: u8 = 4;
+const ABI_STRUCT_DEPTH: u32 = 8;
+const ABI_SMALL_STRUCT: u16 = 16;
 
-/// C `ABI_GUEST_FP_REGS` (src/abi.c:281).
-const ABI_GUEST_FP_REGS: u64 = 8u64;
+/// A structure's bytes, with room past its end for whole words.
+type StructBuf = [u8; ABI_STRUCT_BYTES as usize + 16];
 
-/// C `ABI_HOST_INT_REGS` (src/abi.c:282).
-const ABI_HOST_INT_REGS: u64 = 8u64;
+const ABI_GUEST_INT_REG: [u32; ABI_GUEST_INT_REGS] = [RDI, RSI, RDX, RCX, R8, R9];
 
-/// C `ABI_HOST_FP_REGS` (src/abi.c:283).
-const ABI_HOST_FP_REGS: u64 = 8u64;
-
-/// C `ABI_HOST_HFA_MAX` (src/abi.c:284).
-const ABI_HOST_HFA_MAX: u64 = 4u64;
-
-/// C `ABI_STRUCT_DEPTH` (src/abi.c:285).
-const ABI_STRUCT_DEPTH: u64 = 8u64;
-
-/// C `ABI_SMALL_STRUCT` (src/abi.c:286).
-const ABI_SMALL_STRUCT: u64 = 16u64;
-
-// TODO(port): initializer at src/abi.c:288
-/// C `static const uint8_t[6] abi_guest_int_reg` (src/abi.c:288).
-static ABI_GUEST_INT_REG: crate::util::RacyCell<[u8; 6]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 6]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `abi_is_scalar_class` (src/abi.c:292).
-fn abi_is_scalar_class(c: c_char) -> i32 {
-    todo!("port abi_is_scalar_class")
+fn abi_is_scalar_class(c: u8) -> bool {
+    matches!(
+        c,
+        b'b' | b'B' | b'h' | b'H' | b'i' | b'u' | b'l' | b'L' | b'T' | b'p' | b'f' | b'd'
+    )
 }
 
-/// Port of C `abi_is_arg_class` (src/abi.c:303).
-fn abi_is_arg_class(c: c_char) -> i32 {
-    todo!("port abi_is_arg_class")
+fn abi_is_arg_class(c: u8) -> bool {
+    matches!(c, b'c' | b'k' | b'{' | b'D') || abi_is_scalar_class(c)
 }
 
-/// Port of C `abi_is_ret_class` (src/abi.c:308).
-fn abi_is_ret_class(c: c_char) -> i32 {
-    todo!("port abi_is_ret_class")
+fn abi_is_ret_class(c: u8) -> bool {
+    c == b'v' || abi_is_arg_class(c)
 }
 
-/// Port of C `abi_is_fp` (src/abi.c:313).
-fn abi_is_fp(c: c_char) -> i32 {
-    todo!("port abi_is_fp")
+fn abi_is_fp(c: u8) -> bool {
+    matches!(c, b'f' | b'd' | b'D')
 }
 
-/// Port of C `abi_f80_to_double` (src/abi.c:318).
 fn abi_f80_to_double(mant: u64, se: u16) -> f64 {
-    todo!("port abi_f80_to_double")
+    unsafe extern "C" {
+        safe fn ldexp(x: f64, e: i32) -> f64;
+    }
+    let negative = se & 0x8000 != 0;
+    let exp = i32::from(se & 0x7fff);
+    let v = if exp == 0 && mant == 0 {
+        0.0
+    } else if exp == 0x7fff {
+        if mant << 1 == 0 { f64::INFINITY } else { f64::NAN }
+    } else {
+        ldexp(mant as f64 / 9_223_372_036_854_775_808.0, exp - 16383)
+    };
+    if negative { -v } else { v }
 }
 
-/// Port of C `abi_class_size` (src/abi.c:331).
-fn abi_class_size(c: c_char) -> i32 {
-    todo!("port abi_class_size")
+fn abi_class_size(c: u8) -> usize {
+    match c {
+        b'b' | b'B' => 1,
+        b'h' | b'H' => 2,
+        b'i' | b'u' | b'f' => 4,
+        _ => 8,
+    }
 }
 
-/// Port of C `abi_align_up` (src/abi.c:345).
 fn abi_align_up(n: usize, align: usize) -> usize {
-    todo!("port abi_align_up")
+    n.next_multiple_of(align)
 }
 
-/// Port of C `abi_reject` (src/abi.c:350).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_reject(notation: *const c_char, c: c_char) {
-    todo!("port abi_reject")
+/// A notation being parsed.
+struct Parser<'a> {
+    s: &'a [u8],
+    at: usize,
 }
 
-/// Port of C `abi_parse_struct` (src/abi.c:362).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_parse_struct(
-    notation: *const c_char,
-    cursor: *mut *const c_char,
-    depth: i32,
-    st: *mut AbiStruct,
-    size_out: *mut usize,
-    align_out: *mut usize,
-) -> i32 {
-    todo!("port abi_parse_struct")
+impl<'a> Parser<'a> {
+    /// The character at the cursor, NUL at the end.
+    fn peek(&self) -> u8 {
+        self.s.get(self.at).copied().unwrap_or(0)
+    }
+
+    fn name(&self) -> std::borrow::Cow<'a, str> {
+        String::from_utf8_lossy(self.s)
+    }
+
+    fn reject(&self, c: u8) {
+        let n = self.name();
+        match c {
+            b'}' => ocerz_log!("abi: {} closes a structure it never opened\n", n),
+            b'v' => ocerz_log!("abi: {} uses v as an argument class, which is a result class only\n", n),
+            0 => ocerz_log!("abi: {} ends where a class was expected\n", n),
+            _ => ocerz_log!("abi: {} names a class '{}' that does not exist\n", n, c as char),
+        }
+    }
+
+    /// The members of the structure whose brace is at the cursor, into `st`: its size and alignment.
+    fn structure(&mut self, depth: u32, st: &mut AbiStruct) -> Result<(usize, usize), i32> {
+        self.at += 1;
+        let (mut off, mut align, mut count) = (0, 1, 0);
+        if depth > ABI_STRUCT_DEPTH {
+            ocerz_log!(
+                "abi: {} nests structures more than {} deep\n",
+                self.name(),
+                ABI_STRUCT_DEPTH
+            );
+            return Err(EUNSUP);
+        }
+        while self.peek() != b'}' {
+            let c = self.peek();
+            if c == b'{' {
+                let first = usize::from(st.nmember);
+                let (nsize, nalign) = self.structure(depth + 1, st)?;
+                off = abi_align_up(off, nalign);
+                for k in first..usize::from(st.nmember) {
+                    st.offset[k] = st.offset[k].wrapping_add(off as u8);
+                }
+                off += nsize;
+                align = align.max(nalign);
+            } else if abi_is_scalar_class(c) {
+                let size = abi_class_size(c);
+                let n = usize::from(st.nmember);
+                if n >= ABI_STRUCT_MEMBERS as usize {
+                    ocerz_log!(
+                        "abi: {} has a structure with more than the {} members one may have\n",
+                        self.name(),
+                        ABI_STRUCT_MEMBERS
+                    );
+                    return Err(ETOOLONG);
+                }
+                off = abi_align_up(off, size);
+                st.member[n] = c as c_char;
+                st.offset[n] = off as u8;
+                st.nmember += 1;
+                off += size;
+                align = align.max(size);
+                self.at += 1;
+            } else if c == b'v' {
+                ocerz_log!(
+                    "abi: {} puts v inside a structure, where only a result may be void\n",
+                    self.name()
+                );
+                return Err(EUNSUP);
+            } else if c == b'c' {
+                ocerz_log!(
+                    "abi: {} puts a callback inside a structure, which this engine does not carry\n",
+                    self.name()
+                );
+                return Err(EUNSUP);
+            } else if c == b'k' {
+                ocerz_log!(
+                    "abi: {} puts a block inside a structure, which this engine does not carry\n",
+                    self.name()
+                );
+                return Err(EUNSUP);
+            } else if c == 0 {
+                ocerz_log!("abi: {} opens a structure and never closes it\n", self.name());
+                return Err(EFORMAT);
+            } else {
+                ocerz_log!(
+                    "abi: {} has '{}' inside a structure, which is no member class\n",
+                    self.name(),
+                    c as char
+                );
+                return Err(EFORMAT);
+            }
+            count += 1;
+        }
+        if count == 0 {
+            ocerz_log!("abi: {} has a structure with no members\n", self.name());
+            return Err(EFORMAT);
+        }
+        self.at += 1;
+        Ok((abi_align_up(off, align), align))
+    }
+
+    fn layout(&mut self) -> Result<AbiStruct, i32> {
+        let mut st = AbiStruct::default();
+        let (size, align) = self.structure(1, &mut st)?;
+        st.size = size as u16;
+        st.align = align as u8;
+        Ok(st)
+    }
+
+    /// The text in the braces at the cursor, matched by depth.
+    fn braces(&self) -> Option<Option<&'a [u8]>> {
+        if self.peek() != b'{' {
+            return None;
+        }
+        let open = self.at + 1;
+        let mut depth = 0;
+        for (i, &c) in self.s.iter().enumerate().skip(open) {
+            if c == b'{' {
+                depth += 1;
+            } else if c == b'}' {
+                if depth == 0 {
+                    return Some(Some(&self.s[open..i]));
+                }
+                depth -= 1;
+            }
+        }
+        Some(None)
+    }
+
+    fn callback(&mut self, index: i32, out: &mut [c_char; ABI_CB_MAX as usize]) -> Result<(), i32> {
+        let n = self.name();
+        let Some(body) = self.braces() else {
+            ocerz_log!(
+                "abi: {} gives argument {} class c with no signature in braces after it\n",
+                n,
+                index
+            );
+            return Err(EFORMAT);
+        };
+        let Some(nested) = body else {
+            ocerz_log!(
+                "abi: {} opens a callback signature for argument {} and never closes it\n",
+                n,
+                index
+            );
+            return Err(EFORMAT);
+        };
+        if nested.contains(&b'c') {
+            ocerz_log!(
+                "abi: {} gives callback argument {} a signature that takes a callback of its own\n",
+                n,
+                index
+            );
+            return Err(EUNSUP);
+        }
+        if nested.len() >= ABI_CB_MAX as usize {
+            ocerz_log!(
+                "abi: {} gives callback argument {} a signature longer than the {} characters one may have\n",
+                n,
+                index,
+                ABI_CB_MAX - 1
+            );
+            return Err(ETOOLONG);
+        }
+        if let Err(rc) = parse(nested) {
+            ocerz_log!(
+                "abi: {} gives callback argument {} the signature {}, which does not parse\n",
+                n,
+                index,
+                String::from_utf8_lossy(nested)
+            );
+            return Err(rc);
+        }
+        crate::util::cbuf_set(out, nested);
+        self.at += nested.len() + 2;
+        Ok(())
+    }
+
+    fn block(&mut self, index: i32, out: &mut [c_char; ABI_CB_MAX as usize]) -> Result<(), i32> {
+        let n = self.name();
+        let what = if index < 0 {
+            "its result".to_string()
+        } else {
+            format!("argument {index}")
+        };
+        let Some(body) = self.braces() else {
+            ocerz_log!(
+                "abi: {} gives {} class k with no signature in braces after it\n",
+                n,
+                what
+            );
+            return Err(EFORMAT);
+        };
+        let Some(nested) = body else {
+            ocerz_log!("abi: {} opens a block signature for {} and never closes it\n", n, what);
+            return Err(EFORMAT);
+        };
+        if nested.contains(&b'c') {
+            ocerz_log!(
+                "abi: {} gives the block in {} a signature that takes a callback\n",
+                n,
+                what
+            );
+            return Err(EUNSUP);
+        }
+        if nested.len() >= ABI_CB_MAX as usize {
+            ocerz_log!(
+                "abi: {} gives the block in {} a signature longer than the {} characters one may have\n",
+                n,
+                what,
+                ABI_CB_MAX - 1
+            );
+            return Err(ETOOLONG);
+        }
+        if !nested.is_empty() {
+            if let Err(rc) = parse(nested) {
+                ocerz_log!(
+                    "abi: {} gives the block in {} the signature {}, which does not parse\n",
+                    n,
+                    what,
+                    String::from_utf8_lossy(nested)
+                );
+                return Err(rc);
+            }
+        }
+        crate::util::cbuf_set(out, nested);
+        self.at += nested.len() + 2;
+        Ok(())
+    }
 }
 
-/// Port of C `abi_parse_layout` (src/abi.c:436).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_parse_layout(notation: *const c_char, cursor: *mut *const c_char, out: *mut AbiStruct) -> i32 {
-    todo!("port abi_parse_layout")
-}
-
-/// Port of C `abi_parse_callback` (src/abi.c:451).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_parse_callback(notation: *const c_char, index: i32, cursor: *mut *const c_char, out: *mut c_char) -> i32 {
-    todo!("port abi_parse_callback")
-}
-
-/// Port of C `abi_parse_block` (src/abi.c:508).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_parse_block(notation: *const c_char, index: i32, cursor: *mut *const c_char, out: *mut c_char) -> i32 {
-    todo!("port abi_parse_block")
+/// The signature written `notation`.
+fn parse(notation: &[u8]) -> Result<AbiSig, i32> {
+    let mut p = Parser { s: notation, at: 0 };
+    let mut sig = AbiSig::default();
+    let ret = p.peek();
+    if !abi_is_ret_class(ret) {
+        p.reject(ret);
+        return Err(EUNSUP);
+    }
+    sig.ret = ret as c_char;
+    if ret == b'{' {
+        sig.ret_struct = p.layout()?;
+    } else {
+        p.at += 1;
+        if ret == b'k' {
+            p.block(-1, &mut sig.ret_cb)?;
+        } else if ret == b'c' {
+            p.callback(-1, &mut sig.ret_cb)?;
+        }
+    }
+    if p.peek() != b'(' {
+        ocerz_log!("abi: {} has no argument list\n", p.name());
+        return Err(EFORMAT);
+    }
+    p.at += 1;
+    while p.peek() != 0 && p.peek() != b')' {
+        let c = p.peek();
+        if !abi_is_arg_class(c) {
+            p.reject(c);
+            return Err(EUNSUP);
+        }
+        if sig.nargs >= ABI_MAX_ARGS as i32 {
+            ocerz_log!(
+                "abi: {} has more than the {} arguments this engine carries\n",
+                p.name(),
+                ABI_MAX_ARGS
+            );
+            return Err(ETOOLONG);
+        }
+        let i = sig.nargs as usize;
+        if c == b'{' {
+            sig.arg_struct[i] = p.layout()?;
+        } else {
+            p.at += 1;
+            if c == b'c' {
+                p.callback(sig.nargs, &mut sig.cb[i])?;
+            } else if c == b'k' {
+                p.block(sig.nargs, &mut sig.cb[i])?;
+            }
+        }
+        sig.arg[i] = c as c_char;
+        sig.nargs += 1;
+    }
+    if p.peek() != b')' {
+        ocerz_log!("abi: {} has no closing parenthesis\n", p.name());
+        return Err(EFORMAT);
+    }
+    p.at += 1;
+    if p.peek() != 0 {
+        ocerz_log!(
+            "abi: {} has {} after its argument list\n",
+            p.name(),
+            String::from_utf8_lossy(&p.s[p.at..])
+        );
+        return Err(EFORMAT);
+    }
+    Ok(sig)
 }
 
 /// Port of C `ocerz_abi_parse` (src/abi.c:570).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `notation` null or a C string, `out` null or writable.
 pub unsafe fn abi_parse(notation: *const c_char, out: *mut AbiSig) -> i32 {
-    todo!("port ocerz_abi_parse")
+    if notation.is_null() || out.is_null() {
+        return EUNDEF;
+    }
+    // SAFETY: per the contract.
+    match parse(unsafe { cstr_bytes(notation) }) {
+        Ok(sig) => {
+            // SAFETY: per the contract.
+            unsafe { out.write(sig) };
+            OK
+        }
+        Err(rc) => rc,
+    }
 }
 
-/// Port of C `abi_struct_valid` (src/abi.c:654).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_struct_valid(st: *const AbiStruct) -> i32 {
-    todo!("port abi_struct_valid")
+/// The member classes and offsets of a structure.
+fn members(st: &AbiStruct) -> impl Iterator<Item = (u8, usize)> + '_ {
+    st.member
+        .iter()
+        .zip(&st.offset)
+        .take(usize::from(st.nmember))
+        .map(|(&c, &o)| (c as u8, usize::from(o)))
 }
 
-/// Port of C `abi_hfa` (src/abi.c:685).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_hfa(st: *const AbiStruct) -> c_char {
-    todo!("port abi_hfa")
+/// Whether the layout is one some notation describes.
+fn abi_struct_valid(st: &AbiStruct) -> bool {
+    if st.nmember < 1 || u64::from(st.nmember) > ABI_STRUCT_MEMBERS {
+        return false;
+    }
+    if st.size == 0 || u64::from(st.size) > ABI_STRUCT_BYTES {
+        return false;
+    }
+    let (mut align, mut end, mut starts) = (1, 0, 0u64);
+    for (c, at) in members(st) {
+        if !abi_is_scalar_class(c) {
+            return false;
+        }
+        let size = abi_class_size(c);
+        if at % size != 0 || at < end {
+            return false;
+        }
+        end = at + size;
+        align = align.max(size);
+        starts |= 1 << (at / 8);
+    }
+    let size = usize::from(st.size);
+    if end > size || usize::from(st.align) != align || size % align != 0 {
+        return false;
+    }
+    !(st.size <= ABI_SMALL_STRUCT && starts != if st.size > 8 { 3 } else { 1 })
 }
 
-/// Port of C `abi_host_indirect` (src/abi.c:697).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_host_indirect(st: *const AbiStruct) -> i32 {
-    todo!("port abi_host_indirect")
+/// The class of a homogeneous floating-point aggregate, or 0.
+fn abi_hfa(st: &AbiStruct) -> u8 {
+    let c = st.member[0] as u8;
+    if st.nmember > ABI_HOST_HFA_MAX || !abi_is_fp(c) || members(st).any(|(m, _)| m != c) {
+        return 0;
+    }
+    c
 }
 
-/// Port of C `abi_sysv_classify` (src/abi.c:702).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_sysv_classify(st: *const AbiStruct, cls: *mut c_char, nint: *mut i32, nsse: *mut i32) -> i32 {
-    todo!("port abi_sysv_classify")
+fn abi_host_indirect(st: &AbiStruct) -> bool {
+    st.size > ABI_SMALL_STRUCT && abi_hfa(st) == 0
 }
 
-/// Port of C `abi_struct_words` (src/abi.c:724).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_struct_words(st: *const AbiStruct) -> usize {
-    todo!("port abi_struct_words")
+/// The System V classes of a structure's eightbytes and how many there are, 0 for one passed in memory.
+fn abi_sysv_classify(st: &AbiStruct) -> ([u8; 2], usize, usize, usize) {
+    let mut cls = [b'S'; 2];
+    if st.size > ABI_SMALL_STRUCT {
+        return (cls, 0, 0, 0);
+    }
+    let n = usize::from(st.size).div_ceil(8);
+    for (c, at) in members(st) {
+        if !abi_is_fp(c) {
+            cls[(at / 8).min(1)] = b'I';
+        }
+    }
+    let nint = cls[..n].iter().filter(|&&c| c == b'I').count();
+    (cls, n, nint, n - nint)
 }
 
-/// Port of C `abi_word` (src/abi.c:729).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_word(buf: *const u8, at: usize, len: usize) -> u64 {
-    todo!("port abi_word")
+fn abi_struct_words(st: &AbiStruct) -> usize {
+    usize::from(st.size).div_ceil(8)
 }
 
-/// Port of C `abi_put_word` (src/abi.c:736).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_put_word(buf: *mut u8, at: usize, w: u64, len: usize) {
-    todo!("port abi_put_word")
+fn abi_word(buf: &[u8], at: usize, len: usize) -> u64 {
+    let mut w = [0; 8];
+    w[..len].copy_from_slice(&buf[at..at + len]);
+    u64::from_le_bytes(w)
 }
 
-/// Port of C `abi_zero_tail` (src/abi.c:741).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_zero_tail(st: *const AbiStruct, buf: *mut u8) {
-    todo!("port abi_zero_tail")
+fn abi_put_word(buf: &mut [u8], at: usize, w: u64, len: usize) {
+    buf[at..at + len].copy_from_slice(&w.to_le_bytes()[..len]);
 }
 
-/// Port of C `abi_struct_pointers` (src/abi.c:746).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_struct_pointers(st: *const AbiStruct, buf: *mut u8, to_host: i32) {
-    todo!("port abi_struct_pointers")
+fn abi_zero_tail(st: &AbiStruct, buf: &mut [u8]) {
+    buf[usize::from(st.size)..abi_struct_words(st) * 8].fill(0);
 }
 
-/// Port of C `abi_guest_read` (src/abi.c:758).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_guest_read(gaddr: u64, buf: *mut u8, len: usize) {
-    todo!("port abi_guest_read")
+/// The host address of guest pointer `p`, null kept null.
+fn to_host(p: u64) -> u64 {
+    if p != 0 { g2h(p) as u64 } else { 0 }
 }
 
-/// Port of C `abi_guest_write` (src/abi.c:767).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_guest_write(gaddr: u64, buf: *const u8, len: usize) {
-    todo!("port abi_guest_write")
+/// The guest address of host pointer `p`, null kept null.
+fn to_guest(p: u64) -> u64 {
+    // SAFETY: the address is only converted.
+    if p != 0 { unsafe { h2g(p as *const c_void) } } else { 0 }
 }
 
-/// Port of C `abi_narrow` (src/abi.c:776).
-fn abi_narrow(c: c_char, raw: u64) -> u64 {
-    todo!("port abi_narrow")
+/// Converts the structure's p members between the guest and host views.
+fn abi_struct_pointers(st: &AbiStruct, buf: &mut [u8], host: bool) {
+    for (c, at) in members(st) {
+        if c != b'p' {
+            continue;
+        }
+        let w = abi_word(buf, at, 8);
+        abi_put_word(buf, at, if host { to_host(w) } else { to_guest(w) }, 8);
+    }
 }
 
-/// C `ABI_DTIME_MONOTONIC` (src/abi.c:790).
-const ABI_DTIME_MONOTONIC: u64 = 1u64 << 63u64;
-
-/// C `ABI_DTIME_WALL` (src/abi.c:791).
-const ABI_DTIME_WALL: u64 = 1u64 << 62u64;
-
-/// C `static mach_timebase_info_data_t g_abi_timebase` (src/abi.c:793).
-static G_ABI_TIMEBASE: crate::util::RacyCell<crate::sys_raw::MachTimebaseInfo> =
-    // SAFETY: all-zero bytes are a valid `crate::sys_raw::MachTimebaseInfo`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static pthread_once_t g_abi_timebase_once` (src/abi.c:794).
-static G_ABI_TIMEBASE_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
-
-/// Port of C `abi_timebase_init` (src/abi.c:796).
-fn abi_timebase_init() {
-    todo!("port abi_timebase_init")
+fn abi_guest_read(gaddr: u64, buf: &mut [u8]) {
+    let mut chunks = buf.chunks_exact_mut(8);
+    let mut at = 0;
+    for c in &mut chunks {
+        c.copy_from_slice(&ld(gaddr + at, 8).to_le_bytes());
+        at += 8;
+    }
+    for b in chunks.into_remainder() {
+        *b = ld(gaddr + at, 1) as u8;
+        at += 1;
+    }
 }
 
-/// Port of C `abi_dtime` (src/abi.c:803).
-fn abi_dtime(t: u64, to_host: i32) -> u64 {
-    todo!("port abi_dtime")
+fn abi_guest_write(gaddr: u64, buf: &[u8]) {
+    let chunks = buf.chunks_exact(8);
+    let rest = chunks.remainder();
+    let mut at = 0;
+    for c in chunks {
+        ocerz_st(gaddr + at, 8, abi_word(c, 0, 8));
+        at += 8;
+    }
+    for &b in rest {
+        ocerz_st(gaddr + at, 1, b.into());
+        at += 1;
+    }
 }
 
-/// Port of C `ocerz_abi_dtime_to_host` (src/abi.c:817).
+fn abi_narrow(c: u8, raw: u64) -> u64 {
+    match c {
+        b'b' => raw as i8 as u64,
+        b'B' => u64::from(raw as u8),
+        b'h' => raw as i16 as u64,
+        b'H' => u64::from(raw as u16),
+        b'i' => raw as i32 as u64,
+        b'u' | b'f' => u64::from(raw as u32),
+        _ => raw,
+    }
+}
+
+const ABI_DTIME_MONOTONIC: u64 = 1 << 63;
+const ABI_DTIME_WALL: u64 = 1 << 62;
+
+/// The host's mach timebase, (numer, denom).
+fn abi_timebase() -> (u32, u32) {
+    unsafe extern "C" {
+        fn mach_timebase_info(info: *mut crate::sys_raw::MachTimebaseInfo) -> i32;
+    }
+    static TB: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    *TB.get_or_init(|| {
+        let mut t = crate::sys_raw::MachTimebaseInfo::default();
+        // SAFETY: a local structure.
+        unsafe { mach_timebase_info(&raw mut t) };
+        if t.numer == 0 || t.denom == 0 {
+            (1, 1)
+        } else {
+            (t.numer, t.denom)
+        }
+    })
+}
+
+/// A dispatch_time_t converted between the guest's units and the host's.
+fn abi_dtime(t: u64, host: bool) -> u64 {
+    if t == 0 || t & (ABI_DTIME_MONOTONIC | ABI_DTIME_WALL) == (ABI_DTIME_MONOTONIC | ABI_DTIME_WALL) {
+        return t;
+    }
+    let (clock, v) = (t & ABI_DTIME_MONOTONIC, t & !ABI_DTIME_MONOTONIC);
+    if v >= ABI_DTIME_WALL {
+        return t;
+    }
+    let (numer, denom) = abi_timebase();
+    let (mul, div) = if host { (denom, numer) } else { (numer, denom) };
+    let s = u128::from(v) * u128::from(mul) / u128::from(div);
+    let s = if s >= u128::from(ABI_DTIME_WALL) {
+        ABI_DTIME_WALL - 1
+    } else {
+        s as u64
+    };
+    s | clock
+}
+
+/// Port of C `ocerz_abi_dtime_to_host` (src/abi.c:841).
 pub fn abi_dtime_to_host(t: u64) -> u64 {
-    todo!("port ocerz_abi_dtime_to_host")
+    abi_dtime(t, true)
 }
 
-/// Port of C `ocerz_abi_dtime_to_guest` (src/abi.c:822).
+/// Port of C `ocerz_abi_dtime_to_guest` (src/abi.c:846).
 pub fn abi_dtime_to_guest(t: u64) -> u64 {
-    todo!("port ocerz_abi_dtime_to_guest")
+    abi_dtime(t, false)
 }
 
-/// Port of C `abi_host_stack_at` (src/abi.c:827).
-fn abi_host_stack_at(off: usize, size: i32) -> usize {
-    todo!("port abi_host_stack_at")
+/// The bytes of a call's host stack block.
+fn call_stack(call: &mut AbiCall) -> &mut [u8] {
+    let len = size_of_val(&call.stack);
+    // SAFETY: the words as bytes.
+    unsafe { core::slice::from_raw_parts_mut(call.stack.as_mut_ptr().cast(), len) }
 }
 
-/// Port of C `abi_push_host_bytes` (src/abi.c:832).
+/// Appends `bytes` to the host stack block at Apple's packed offset.
+fn abi_push_host_bytes(call: &mut AbiCall, off: &mut usize, bytes: &[u8], align: usize) -> Result<(), i32> {
+    let at = abi_align_up(*off, align);
+    let stack = call_stack(call);
+    let dst = stack.get_mut(at..at + bytes.len()).ok_or(ETOOLONG)?;
+    dst.copy_from_slice(bytes);
+    *off = at + bytes.len();
+    Ok(())
+}
+
+fn abi_push_host_stack(call: &mut AbiCall, off: &mut usize, val: u64, size: usize) -> Result<(), i32> {
+    abi_push_host_bytes(call, off, &val.to_le_bytes()[..size], size)
+}
+
+/// Takes `bytes` from a native caller's packed stack.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_push_host_bytes(call: *mut AbiCall, off: *mut usize, bytes: *const u8, len: usize, align: usize) -> i32 {
-    todo!("port abi_push_host_bytes")
+/// The caller stacked them there.
+unsafe fn abi_pull_host_bytes(stack: *const u8, off: &mut usize, bytes: &mut [u8], align: usize) {
+    let at = abi_align_up(*off, align);
+    // SAFETY: per the contract.
+    unsafe { core::ptr::copy_nonoverlapping(stack.add(at), bytes.as_mut_ptr(), bytes.len()) };
+    *off = at + bytes.len();
 }
 
-/// Port of C `abi_push_host_stack` (src/abi.c:845).
+/// # Safety
+///
+/// As [`abi_pull_host_bytes`].
+unsafe fn abi_pull_host_stack(stack: *const u8, off: &mut usize, size: usize) -> u64 {
+    let mut w = [0; 8];
+    // SAFETY: per the contract.
+    unsafe { abi_pull_host_bytes(stack, off, &mut w[..size], size) };
+    u64::from_le_bytes(w)
+}
+
+/// The guest's stack slot `slot` above the return address.
+fn guest_slot(cpu: &Cpu, slot: i32) -> u64 {
+    cpu.gpr[RSP as usize] + 8 + 8 * slot as u64
+}
+
+fn abi_guest_struct_in(st: &AbiStruct, cpu: &Cpu, va: &mut AbiVaList, buf: &mut [u8]) {
+    let (cls, n, nint, nsse) = abi_sysv_classify(st);
+    if n != 0 && va.gi as usize + nint <= ABI_GUEST_INT_REGS && va.gf as usize + nsse <= ABI_GUEST_FP_REGS {
+        for (k, &c) in cls[..n].iter().enumerate() {
+            let w = if c == b'I' {
+                va.gi += 1;
+                cpu.gpr[ABI_GUEST_INT_REG[va.gi as usize - 1] as usize]
+            } else {
+                va.gf += 1;
+                cpu.xmm.0[va.gf as usize - 1].lo
+            };
+            abi_put_word(buf, 8 * k, w, 8);
+        }
+    } else {
+        for k in 0..abi_struct_words(st) {
+            abi_put_word(buf, 8 * k, ld(guest_slot(cpu, va.gslot), 8), 8);
+            va.gslot += 1;
+        }
+    }
+    abi_zero_tail(st, buf);
+}
+
+fn abi_guest_next(cpu: &Cpu, fp: bool, va: &mut AbiVaList) -> u64 {
+    if fp && (va.gf as usize) < ABI_GUEST_FP_REGS {
+        va.gf += 1;
+        return cpu.xmm.0[va.gf as usize - 1].lo;
+    }
+    if !fp && (va.gi as usize) < ABI_GUEST_INT_REGS {
+        va.gi += 1;
+        return cpu.gpr[ABI_GUEST_INT_REG[va.gi as usize - 1] as usize];
+    }
+    va.gslot += 1;
+    ld(guest_slot(cpu, va.gslot - 1), 8)
+}
+
+/// A long double from the next even stack slot, as a double's bits.
+fn abi_guest_long_double(cpu: &Cpu, va: &mut AbiVaList) -> u64 {
+    va.gslot += va.gslot & 1;
+    let at = guest_slot(cpu, va.gslot);
+    let d = abi_f80_to_double(ld(at, 8), ld(at + 8, 2) as u16);
+    va.gslot += 2;
+    d.to_bits()
+}
+
+/// Puts a structure argument where Apple's arm64 passes it.
+fn abi_host_struct_out(st: &AbiStruct, buf: &[u8], call: &mut AbiCall, off: &mut usize) -> Result<(), i32> {
+    let hfa = abi_hfa(st);
+    let words = abi_struct_words(st);
+    let size = usize::from(st.size);
+    if hfa != 0 {
+        let step = abi_class_size(hfa);
+        if call.nv as usize + usize::from(st.nmember) <= ABI_HOST_FP_REGS {
+            for k in 0..usize::from(st.nmember) {
+                call.v[call.nv as usize] = abi_word(buf, k * step, step);
+                call.nv += 1;
+            }
+            return Ok(());
+        }
+        call.nv = ABI_HOST_FP_REGS as i32;
+        return abi_push_host_bytes(call, off, &buf[..size], step);
+    }
+    if st.size > ABI_SMALL_STRUCT {
+        let first = call.nmem as usize;
+        call.nmem += words as i32;
+        for k in 0..words {
+            call.mem[first + k] = abi_word(buf, 8 * k, (size - 8 * k).min(8));
+        }
+        let ptr = (&raw mut call.mem[first]) as u64;
+        if (call.nx as usize) < ABI_HOST_INT_REGS {
+            call.x[call.nx as usize] = ptr;
+            call.nx += 1;
+            return Ok(());
+        }
+        return abi_push_host_stack(call, off, ptr, 8);
+    }
+    if call.nx as usize + words <= ABI_HOST_INT_REGS {
+        for k in 0..words {
+            call.x[call.nx as usize] = abi_word(buf, 8 * k, 8);
+            call.nx += 1;
+        }
+        return Ok(());
+    }
+    call.nx = ABI_HOST_INT_REGS as i32;
+    abi_push_host_bytes(call, off, &buf[..words * 8], 8)
+}
+
+/// The call to make for the guest's arguments.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_push_host_stack(call: *mut AbiCall, off: *mut usize, val: u64, size: i32) -> i32 {
-    todo!("port abi_push_host_stack")
+/// The guest's arguments readable.
+unsafe fn read_guest(sig: &AbiSig, cpu: &Cpu, call: &mut AbiCall) -> Result<(), i32> {
+    if sig.nargs < 0 || sig.nargs > ABI_MAX_ARGS as i32 {
+        return Err(ETOOLONG);
+    }
+    let ret = sig.ret as u8;
+    if !abi_is_ret_class(ret) {
+        ocerz_log!("abi: result has class '{}', which no signature can name\n", ret as char);
+        return Err(EUNSUP);
+    }
+    if ret == b'{' && !abi_struct_valid(&sig.ret_struct) {
+        ocerz_log!("abi: the result structure has a layout no notation describes\n");
+        return Err(EUNSUP);
+    }
+    // SAFETY: the words before the result buffer are integers and a pointer.
+    unsafe {
+        core::ptr::write_bytes(
+            core::ptr::from_mut(call).cast::<u8>(),
+            0,
+            core::mem::offset_of!(AbiCall, ret),
+        )
+    };
+    let mut va = AbiVaList::default();
+    let mut host_off = 0;
+    if ret == b'{' {
+        if sig.ret_struct.size > ABI_SMALL_STRUCT {
+            call.guest_ret = abi_guest_next(cpu, false, &mut va);
+        }
+        if abi_host_indirect(&sig.ret_struct) {
+            call.x8 = call.ret.as_mut_ptr().cast();
+        }
+    }
+    let window = size_of_val(&call.stack);
+    for i in 0..sig.nargs as usize {
+        let c = sig.arg[i] as u8;
+        let fp = abi_is_fp(c);
+        if !abi_is_arg_class(c) {
+            ocerz_log!(
+                "abi: argument {} has class '{}', which no signature can name\n",
+                i,
+                c as char
+            );
+            return Err(EUNSUP);
+        }
+        if c == b'{' {
+            let st = &sig.arg_struct[i];
+            let mut buf: StructBuf = [0; ABI_STRUCT_BYTES as usize + 16];
+            if !abi_struct_valid(st) {
+                ocerz_log!(
+                    "abi: argument {} is a structure with a layout no notation describes\n",
+                    i
+                );
+                return Err(EUNSUP);
+            }
+            abi_guest_struct_in(st, cpu, &mut va, &mut buf);
+            abi_struct_pointers(st, &mut buf, true);
+            if abi_host_struct_out(st, &buf, call, &mut host_off).is_err() {
+                ocerz_log!(
+                    "abi: argument {} spills past the {}-byte host argument window\n",
+                    i,
+                    window
+                );
+                return Err(ETOOLONG);
+            }
+            continue;
+        }
+        let raw = if c == b'D' {
+            abi_guest_long_double(cpu, &mut va)
+        } else {
+            abi_guest_next(cpu, fp, &mut va)
+        };
+        let val = match c {
+            b'p' => to_host(raw),
+            b'c' => {
+                let mut func = 0;
+                // SAFETY: the signature's callback notation is a C string.
+                if unsafe { abi_callback_convert(raw, sig.cb[i].as_ptr(), &raw mut func) } != OK {
+                    diag!(
+                        "ocerz: abi: argument {i} is guest function {}, which could not be bound to a callback \
+                         trampoline, so the call is refused\n",
+                        Hx(raw)
+                    );
+                    return Err(EUNSUP);
+                }
+                to_host(func)
+            }
+            b'k' => {
+                let (mut val, mut owned) = (0, 0);
+                // SAFETY: the signature's block notation is a C string.
+                let rc =
+                    unsafe { crate::blocks::block_to_native(raw, sig.cb[i].as_ptr(), &raw mut val, &raw mut owned) };
+                if rc != OK {
+                    diag!(
+                        "ocerz: abi: argument {i} is block {}, which could not be made a block native code can call, \
+                         so the call is refused\n",
+                        Hx(raw)
+                    );
+                    return Err(EUNSUP);
+                }
+                if owned != 0 {
+                    call.owned[call.nowned as usize] = owned;
+                    call.nowned += 1;
+                }
+                val
+            }
+            b'T' => abi_dtime(raw, true),
+            _ => abi_narrow(c, raw),
+        };
+        if fp && (call.nv as usize) < ABI_HOST_FP_REGS {
+            call.v[call.nv as usize] = val;
+            call.nv += 1;
+        } else if !fp && (call.nx as usize) < ABI_HOST_INT_REGS {
+            call.x[call.nx as usize] = val;
+            call.nx += 1;
+        } else if abi_push_host_stack(call, &mut host_off, val, abi_class_size(c)).is_err() {
+            ocerz_log!(
+                "abi: argument {} spills past the {}-byte host argument window\n",
+                i,
+                window
+            );
+            return Err(ETOOLONG);
+        }
+    }
+    call.nstack = host_off.div_ceil(8) as i32;
+    Ok(())
 }
 
-/// Port of C `abi_pull_host_stack` (src/abi.c:853).
+/// Port of C `ocerz_abi_read_guest` (src/abi.c:1096).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_pull_host_stack(stack: *const u8, off: *mut usize, size: i32) -> u64 {
-    todo!("port abi_pull_host_stack")
-}
-
-/// Port of C `abi_pull_host_bytes` (src/abi.c:864).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_pull_host_bytes(stack: *const u8, off: *mut usize, bytes: *mut u8, len: usize, align: usize) {
-    todo!("port abi_pull_host_bytes")
-}
-
-/// Port of C `abi_guest_struct_in` (src/abi.c:873).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_guest_struct_in(
-    st: *const AbiStruct,
-    cpu: *const Cpu,
-    gi: *mut i32,
-    gf: *mut i32,
-    gslot: *mut i32,
-    buf: *mut u8,
-) {
-    todo!("port abi_guest_struct_in")
-}
-
-/// Port of C `abi_guest_next` (src/abi.c:895).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_guest_next(cpu: *const Cpu, fp: i32, gi: *mut i32, gf: *mut i32, gslot: *mut i32) -> u64 {
-    todo!("port abi_guest_next")
-}
-
-/// Port of C `abi_host_struct_out` (src/abi.c:904).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_host_struct_out(st: *const AbiStruct, buf: *const u8, call: *mut AbiCall, off: *mut usize) -> i32 {
-    todo!("port abi_host_struct_out")
-}
-
-/// Port of C `abi_read_guest` (src/abi.c:943).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_read_guest_local(sig: *const AbiSig, cpu: *const Cpu, call: *mut AbiCall) -> i32 {
-    todo!("port abi_read_guest")
-}
-
-/// Port of C `ocerz_abi_read_guest` (src/abi.c:1050).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// Each null or valid; the guest's arguments readable.
 pub unsafe fn abi_read_guest(sig: *const AbiSig, cpu: *const Cpu, call: *mut AbiCall) -> i32 {
-    todo!("port ocerz_abi_read_guest")
+    // SAFETY: per the contract.
+    unsafe {
+        if sig.is_null() || cpu.is_null() || call.is_null() {
+            return EUNDEF;
+        }
+        (*call).nowned = 0;
+        match read_guest(&*sig, &*cpu, &mut *call) {
+            Ok(()) => OK,
+            Err(rc) => {
+                abi_release_owned(call);
+                rc
+            }
+        }
+    }
 }
 
-/// Port of C `ocerz_abi_release_owned` (src/abi.c:1061).
+/// Port of C `ocerz_abi_release_owned` (src/abi.c:1108).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `call` null or a call record.
 pub unsafe fn abi_release_owned(call: *mut AbiCall) {
-    todo!("port ocerz_abi_release_owned")
+    // SAFETY: per the contract.
+    let Some(call) = (unsafe { call.as_mut() }) else { return };
+    for &b in call.owned[..call.nowned as usize].iter().rev() {
+        crate::blocks::block_release(b);
+    }
+    call.nowned = 0;
 }
 
-/// Port of C `ocerz_abi_va_start` (src/abi.c:1070).
+/// Port of C `ocerz_abi_va_start` (src/abi.c:1117).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Each null or valid.
 pub unsafe fn abi_va_start(named: *const AbiSig, cpu: *const Cpu, va: *mut AbiVaList) -> i32 {
-    todo!("port ocerz_abi_va_start")
+    // SAFETY: per the contract.
+    let (Some(named), Some(cpu), Some(va)) = (unsafe { named.as_ref() }, unsafe { cpu.as_ref() }, unsafe {
+        va.as_mut()
+    }) else {
+        return EUNDEF;
+    };
+    if named.nargs < 0 || named.nargs > ABI_MAX_ARGS as i32 {
+        return ETOOLONG;
+    }
+    *va = AbiVaList::default();
+    if named.ret as u8 == b'{' {
+        if !abi_struct_valid(&named.ret_struct) {
+            return EUNSUP;
+        }
+        if named.ret_struct.size > ABI_SMALL_STRUCT {
+            va.gi += 1;
+        }
+    }
+    for i in 0..named.nargs as usize {
+        let c = named.arg[i] as u8;
+        if c == b'{' {
+            let mut buf: StructBuf = [0; ABI_STRUCT_BYTES as usize + 16];
+            if !abi_struct_valid(&named.arg_struct[i]) {
+                return EUNSUP;
+            }
+            abi_guest_struct_in(&named.arg_struct[i], cpu, va, &mut buf);
+        } else if abi_is_arg_class(c) {
+            abi_guest_next(cpu, abi_is_fp(c), va);
+        } else {
+            return EUNSUP;
+        }
+    }
+    OK
 }
 
-/// Port of C `ocerz_abi_va_arg` (src/abi.c:1101).
+/// Port of C `ocerz_abi_va_arg` (src/abi.c:1149).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Each null or valid.
 pub unsafe fn abi_va_arg(va: *mut AbiVaList, cpu: *const Cpu, cls: c_char, out: *mut u64) -> i32 {
-    todo!("port ocerz_abi_va_arg")
+    // SAFETY: per the contract.
+    let (Some(va), Some(cpu), Some(out)) = (unsafe { va.as_mut() }, unsafe { cpu.as_ref() }, unsafe { out.as_mut() })
+    else {
+        return EUNDEF;
+    };
+    *out = 0;
+    let cls = cls as u8;
+    if !matches!(cls, b'i' | b'u' | b'l' | b'L' | b'p' | b'd' | b'D') {
+        return EUNSUP;
+    }
+    // a long double is never in a register: the next even stack slot holds its 80 bits, and the host's long double is
+    // a double, which is what comes out (as for a named D argument)
+    if cls == b'D' {
+        *out = abi_guest_long_double(cpu, va);
+        return OK;
+    }
+    let raw = abi_guest_next(cpu, cls == b'd', va);
+    *out = if cls == b'p' {
+        to_host(raw)
+    } else {
+        abi_narrow(cls, raw)
+    };
+    OK
 }
 
-/// Port of C `abi_guest_struct_result` (src/abi.c:1127).
+fn abi_guest_struct_result(st: &AbiStruct, cpu: &mut Cpu, call: &AbiCall) {
+    const REG: [u32; 2] = [RAX, RDX];
+    let mut buf: StructBuf = [0; ABI_STRUCT_BYTES as usize + 16];
+    let hfa = abi_hfa(st);
+    let size = usize::from(st.size);
+    let words = |src: &[u64], buf: &mut [u8]| {
+        for (k, &w) in src.iter().enumerate().take(size.div_ceil(8)) {
+            abi_put_word(buf, 8 * k, w, (size - 8 * k).min(8));
+        }
+    };
+    if hfa != 0 {
+        let step = abi_class_size(hfa);
+        for k in 0..usize::from(st.nmember) {
+            abi_put_word(&mut buf, k * step, call.rv[k], step);
+        }
+    } else if st.size > ABI_SMALL_STRUCT {
+        words(&call.ret, &mut buf);
+    } else {
+        words(&call.rx, &mut buf);
+    }
+    abi_struct_pointers(st, &mut buf, false);
+    let (cls, n, _, _) = abi_sysv_classify(st);
+    if n == 0 {
+        abi_guest_write(call.guest_ret, &buf[..size]);
+        cpu.gpr[RAX as usize] = call.guest_ret;
+        return;
+    }
+    let (mut ri, mut si) = (0, 0);
+    for (k, &c) in cls[..n].iter().enumerate() {
+        let w = abi_word(&buf, 8 * k, 8);
+        if c == b'I' {
+            cpu.gpr[REG[ri] as usize] = w;
+            ri += 1;
+        } else {
+            cpu.xmm.0[si].lo = w;
+            cpu.xmm.0[si].hi = 0;
+            si += 1;
+        }
+    }
+}
+
+/// Returns to the guest's caller.
+fn guest_return(cpu: &mut Cpu) {
+    let rsp = cpu.gpr[RSP as usize];
+    cpu.rip = ld(rsp, 8);
+    cpu.gpr[RSP as usize] = rsp + 8;
+}
+
+fn abi_set_xmm0(cpu: &mut Cpu, v: u64) {
+    cpu.xmm.0[0].lo = v;
+    cpu.xmm.0[0].hi = 0;
+}
+
+fn abi_write_scalar_result(ret: u8, cpu: &mut Cpu, rx0: u64, rv0: u64) {
+    match ret {
+        b'v' => cpu.gpr[RAX as usize] = 0,
+        b'p' => cpu.gpr[RAX as usize] = to_guest(rx0),
+        b'T' => cpu.gpr[RAX as usize] = abi_dtime(rx0, false),
+        b'f' => abi_set_xmm0(cpu, u64::from(rv0 as u32)),
+        b'd' => abi_set_xmm0(cpu, rv0),
+        _ => cpu.gpr[RAX as usize] = abi_narrow(ret, rx0),
+    }
+    guest_return(cpu);
+}
+
+/// A function a native call answers: the guest's own when it is one of ocerz's callbacks onto guest code, guest code
+/// itself, or else a thunk the guest can call, made once per native function.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_guest_struct_result(st: *const AbiStruct, cpu: *mut Cpu, call: *const AbiCall) {
-    todo!("port abi_guest_struct_result")
-}
-
-/// Port of C `abi_write_scalar_result` (src/abi.c:1167).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_write_scalar_result(ret: c_char, cpu: *mut Cpu, rx0: u64, rv0: u64) {
-    todo!("port abi_write_scalar_result")
-}
-
-/// Port of C `abi_function_to_guest` (src/abi.c:1200).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `notation` a C string.
 unsafe fn abi_function_to_guest(native: u64, notation: *const c_char) -> u64 {
-    todo!("port abi_function_to_guest")
+    if native == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let mut guest = 0;
+        if !abi_callback_sig(native as *const c_void, &raw mut guest).is_null() && guest != 0 {
+            return guest;
+        }
+        let as_guest = to_guest(native);
+        if abi_is_guest_code(as_guest) != 0 {
+            return as_guest;
+        }
+        let thunk =
+            crate::bridge::bridge_native_thunk(native as *const c_void, c"(returned function)".as_ptr(), notation);
+        if thunk == 0 {
+            diag!(
+                "ocerz: abi: native code returned function {} ({}), and no thunk could be made for the guest to call \
+                 it, so the guest is handed null\n",
+                Hx(native),
+                crate::util::cs(notation)
+            );
+        }
+        thunk
+    }
 }
 
-/// Port of C `ocerz_abi_write_result` (src/abi.c:1217).
+/// Port of C `ocerz_abi_write_result` (src/abi.c:1223).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Each null or valid; a structure result's guest pointer writable.
 pub unsafe fn abi_write_result(sig: *const AbiSig, cpu: *mut Cpu, call: *const AbiCall) {
-    todo!("port ocerz_abi_write_result")
+    // SAFETY: per the contract.
+    unsafe {
+        let (Some(sig), Some(cpu), Some(call)) = (sig.as_ref(), cpu.as_mut(), call.as_ref()) else {
+            return;
+        };
+        match sig.ret as u8 {
+            b'D' => {
+                crate::x87::x87_push(cpu, f64::from_bits(call.rv[0]));
+                guest_return(cpu);
+            }
+            b'c' => {
+                cpu.gpr[RAX as usize] = abi_function_to_guest(call.rx[0], sig.ret_cb.as_ptr());
+                guest_return(cpu);
+            }
+            b'k' => {
+                let mut g = 0;
+                let rc =
+                    crate::blocks::block_result_to_guest(call.rx[0], sig.ret_cb.as_ptr(), call.borrowed, &raw mut g);
+                if rc != OK {
+                    diag!(
+                        "ocerz: abi: native code returned block {}, which could not be made a block guest code can \
+                         call, so the guest is handed null\n",
+                        Hx(call.rx[0])
+                    );
+                }
+                cpu.gpr[RAX as usize] = g;
+                guest_return(cpu);
+            }
+            b'{' => {
+                abi_guest_struct_result(&sig.ret_struct, cpu, call);
+                guest_return(cpu);
+            }
+            ret => abi_write_scalar_result(ret, cpu, call.rx[0], call.rv[0]),
+        }
+    }
 }
 
-/// Port of C `ocerz_abi_register_only` (src/abi.c:1263).
+fn register_only(sig: &AbiSig) -> bool {
+    if sig.nargs < 0 || sig.nargs > ABI_MAX_ARGS as i32 {
+        return false;
+    }
+    let ret = sig.ret as u8;
+    if ret != b'v' && !abi_is_scalar_class(ret) {
+        return false;
+    }
+    let (mut ni, mut nf) = (0, 0);
+    sig.arg[..sig.nargs as usize].iter().all(|&c| {
+        let c = c as u8;
+        if !abi_is_scalar_class(c) {
+            return false;
+        }
+        if abi_is_fp(c) {
+            nf += 1;
+        } else {
+            ni += 1;
+        }
+        nf <= ABI_GUEST_FP_REGS && ni <= ABI_GUEST_INT_REGS
+    })
+}
+
+/// Port of C `ocerz_abi_register_only` (src/abi.c:1281).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sig` null or valid.
 pub unsafe fn abi_register_only(sig: *const AbiSig) -> i32 {
-    todo!("port ocerz_abi_register_only")
+    // SAFETY: per the contract.
+    i32::from(unsafe { sig.as_ref() }.is_some_and(register_only))
 }
 
-/// Port of C `ocerz_abi_xmm_contract` (src/abi.c:1280).
+/// Port of C `ocerz_abi_xmm_contract` (src/abi.c:1299): the xmm registers the arguments are read from and the result
+/// is written to.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sig` null or valid, `in_` and `out` writable.
 pub unsafe fn abi_xmm_contract(sig: *const AbiSig, in_: *mut u16, out: *mut u16) {
-    todo!("port ocerz_abi_xmm_contract")
-}
-
-/// Port of C `ocerz_abi_perform_registers` (src/abi.c:1301).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn abi_perform_registers(sig: *const AbiSig, fn_: *const c_void, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_abi_perform_registers")
-}
-
-/// Port of C `abi_perform_general` (src/abi.c:1328).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_perform_general(sig: *const AbiSig, fn_: *const c_void, cpu: *mut Cpu, borrowed: i32) -> i32 {
-    todo!("port abi_perform_general")
-}
-
-/// Port of C `ocerz_abi_perform` (src/abi.c:1346).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn abi_perform(sig: *const AbiSig, fn_: *const c_void, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_abi_perform")
-}
-
-/// Port of C `ocerz_abi_perform_borrowed` (src/abi.c:1357).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn abi_perform_borrowed(sig: *const AbiSig, fn_: *const c_void, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_abi_perform_borrowed")
-}
-
-/// C `AbiShape` (abi.c:1368).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct AbiShape {
-    pub next: *mut AbiShape,
-    pub sig: AbiSig,
-    pub notation: [c_char; 0],
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(AbiShape, next) == 0);
-    assert!(core::mem::offset_of!(AbiShape, sig) == 8);
-    assert!(core::mem::offset_of!(AbiShape, notation) == 1460);
-    assert!(core::mem::size_of::<AbiShape>() == 1464);
-    assert!(core::mem::align_of::<AbiShape>() == 8);
-};
-
-impl Default for AbiShape {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    let (mut read, mut written) = (0u16, 0);
+    let mut nf = 0;
+    // SAFETY: per the contract.
+    if let Some(sig) = unsafe { sig.as_ref() } {
+        for &c in sig.arg.iter().take(sig.nargs.max(0) as usize) {
+            let c = c as u8;
+            if c == b'{' {
+                read = (1 << ABI_GUEST_FP_REGS) - 1;
+                nf = ABI_GUEST_FP_REGS;
+            } else if abi_is_fp(c) && nf < ABI_GUEST_FP_REGS {
+                read |= 1 << nf;
+                nf += 1;
+            }
+        }
+        written = match sig.ret as u8 {
+            b'f' | b'd' => 1,
+            b'{' => 3,
+            _ => 0,
+        };
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        *in_ = read;
+        *out = written;
     }
 }
 
-/// C `AbiCallback` (abi.c:1374).
-#[repr(C)]
-#[derive(Debug)]
-pub struct AbiCallback {
-    pub guest_fn: u64,
-    pub shape: *const AbiShape,
-    pub next: u32,
-    pub used: AtomicI32,
+/// Port of C `ocerz_abi_perform_registers` (src/abi.c:1321).
+///
+/// # Safety
+///
+/// `sig` one [`abi_register_only`] accepts, `func` a native function of it, `cpu` valid.
+pub unsafe fn abi_perform_registers(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let (sig, cpu) = (&*sig, &mut *cpu);
+        let mut x = [0u64; ABI_HOST_INT_REGS];
+        let mut v = [0u64; ABI_HOST_FP_REGS];
+        let (mut rx, mut rv) = ([0u64; 2], [0u64; 4]);
+        let (mut gi, mut gf) = (0, 0);
+        for &c in &sig.arg[..sig.nargs as usize] {
+            let c = c as u8;
+            if abi_is_fp(c) {
+                v[gf] = abi_narrow(c, cpu.xmm.0[gf].lo);
+                gf += 1;
+            } else {
+                let raw = cpu.gpr[ABI_GUEST_INT_REG[gi] as usize];
+                x[gi] = match c {
+                    b'p' => to_host(raw),
+                    b'T' => abi_dtime(raw, true),
+                    _ => abi_narrow(c, raw),
+                };
+                gi += 1;
+            }
+        }
+        let fpcr = abi_round_swap(ABI_ROUND_NEAREST);
+        ocerz_abi_call_native(
+            func,
+            x.as_ptr(),
+            v.as_ptr(),
+            core::ptr::null(),
+            0,
+            core::ptr::null_mut(),
+            rx.as_mut_ptr(),
+            rv.as_mut_ptr(),
+        );
+        abi_round_swap(fpcr & ABI_ROUND_MASK);
+        abi_write_scalar_result(sig.ret as u8, cpu, rx[0], rv[0]);
+    }
+    STEP_OK as i32
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(AbiCallback, guest_fn) == 0);
-    assert!(core::mem::offset_of!(AbiCallback, shape) == 8);
-    assert!(core::mem::offset_of!(AbiCallback, next) == 16);
-    assert!(core::mem::offset_of!(AbiCallback, used) == 20);
-    assert!(core::mem::size_of::<AbiCallback>() == 24);
-    assert!(core::mem::align_of::<AbiCallback>() == 8);
-};
+/// # Safety
+///
+/// As [`abi_perform`].
+#[inline(never)]
+unsafe fn abi_perform_general(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu, borrowed: i32) -> i32 {
+    let mut call = MaybeUninit::<AbiCall>::zeroed();
+    // SAFETY: an all-zero call record is valid; per the contract.
+    unsafe {
+        let call = call.assume_init_mut();
+        if abi_read_guest(sig, cpu, call) != OK {
+            return STEP_FATAL as i32;
+        }
+        call.borrowed = borrowed;
+        let fpcr = abi_round_swap(ABI_ROUND_NEAREST);
+        ocerz_abi_call_native(
+            func,
+            call.x.as_ptr(),
+            call.v.as_ptr(),
+            call.stack.as_ptr(),
+            call.nstack as u64 * 8,
+            call.x8,
+            call.rx.as_mut_ptr(),
+            call.rv.as_mut_ptr(),
+        );
+        abi_round_swap(fpcr & ABI_ROUND_MASK);
+        abi_write_result(sig, cpu, call);
+        abi_release_owned(call);
+    }
+    STEP_OK as i32
+}
 
-impl Default for AbiCallback {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+/// # Safety
+///
+/// As [`abi_perform`].
+unsafe fn perform(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu, borrowed: i32) -> i32 {
+    if sig.is_null() || func.is_null() || cpu.is_null() {
+        ocerz_fatal!("abi: a crossing with no signature, no address or no cpu\n");
+        return STEP_FATAL as i32;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        if register_only(&*sig) {
+            abi_perform_registers(sig, func, cpu)
+        } else {
+            abi_perform_general(sig, func, cpu, borrowed)
+        }
     }
 }
 
-/// C `ABI_SHAPE_BUCKETS` (src/abi.c:1381).
-const ABI_SHAPE_BUCKETS: u64 = 1024u64;
+/// Port of C `ocerz_abi_perform` (src/abi.c:1370): the guest's call made into the native `func`.
+///
+/// # Safety
+///
+/// `sig` a parsed signature of `func`, `cpu` at the guest's call.
+pub unsafe fn abi_perform(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe { perform(sig, func, cpu, 0) }
+}
 
-/// C `ABI_CB_BUCKETS` (src/abi.c:1382).
-const ABI_CB_BUCKETS: u64 = 16384u64;
+/// Port of C `ocerz_abi_perform_borrowed` (src/abi.c:1381): [`abi_perform`] for a call whose block result the caller
+/// borrows.
+///
+/// # Safety
+///
+/// As [`abi_perform`].
+pub unsafe fn abi_perform_borrowed(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe { perform(sig, func, cpu, 1) }
+}
 
-/// C `static AbiCallback[65536] g_abi_cb` (src/abi.c:1384).
-static G_ABI_CB: crate::util::RacyCell<[AbiCallback; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[AbiCallback; 65536]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+/// One notation parsed once.  Never freed or changed once published.
+struct AbiShape {
+    next: *const AbiShape,
+    sig: AbiSig,
+    notation: CString,
+}
 
-/// C `static unsigned int g_abi_cb_n` (src/abi.c:1385).
+/// One slot of the callback bank.  `used` is 0, 1 for a guest function, 2 for a foreign dispatcher.
+struct AbiCallback {
+    guest_fn: AtomicU64,
+    shape: AtomicPtr<AbiShape>,
+    /// 1 + the next slot of the hash chain.
+    next: AtomicU32,
+    used: AtomicI32,
+}
+
+const ABI_SHAPE_BUCKETS: usize = 1024;
+const ABI_CB_BUCKETS: usize = 16384;
+
+static G_ABI_CB: [AbiCallback; ABI_CALLBACK_SLOTS as usize] = [const {
+    AbiCallback {
+        guest_fn: AtomicU64::new(0),
+        shape: AtomicPtr::new(core::ptr::null_mut()),
+        next: AtomicU32::new(0),
+        used: AtomicI32::new(0),
+    }
+}; ABI_CALLBACK_SLOTS as usize];
 static G_ABI_CB_N: AtomicU32 = AtomicU32::new(0);
-
-/// C `static AbiShape *[1024] g_abi_shapes` (src/abi.c:1386).
-static G_ABI_SHAPES: crate::util::RacyCell<[*mut AbiShape; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[*mut AbiShape; 1024]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static uint32_t[16384] g_abi_cb_bucket` (src/abi.c:1387).
-static G_ABI_CB_BUCKET: crate::util::RacyCell<[u32; 16384]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 16384]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static pthread_mutex_t g_abi_cb_lock` (src/abi.c:1388).
+static G_ABI_SHAPES: [AtomicPtr<AbiShape>; ABI_SHAPE_BUCKETS] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; ABI_SHAPE_BUCKETS];
+static G_ABI_CB_BUCKET: [AtomicU32; ABI_CB_BUCKETS] = [const { AtomicU32::new(0) }; ABI_CB_BUCKETS];
 static G_ABI_CB_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ocerz_abi_postfork_child` (src/abi.c:1390).
+/// Runs `f` under the interning lock.
+fn abi_locked<T>(f: impl FnOnce() -> T) -> T {
+    // SAFETY: a static initialised mutex, unlocked by the same thread.
+    unsafe {
+        libc::pthread_mutex_lock(G_ABI_CB_LOCK.get());
+        let r = f();
+        libc::pthread_mutex_unlock(G_ABI_CB_LOCK.get());
+        r
+    }
+}
+
+/// Port of C `ocerz_abi_postfork_child` (src/abi.c:1421).
 pub fn abi_postfork_child() {
-    // SAFETY: the forking thread is the only one in the child.
+    // SAFETY: the child has one thread.
     unsafe { *G_ABI_CB_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
 }
 
-/// Port of C `abi_callback_capacity` (src/abi.c:1396).
+fn bank_start() -> usize {
+    ocerz_abi_callback_bank.as_ptr() as usize
+}
+
 fn abi_callback_capacity() -> u32 {
-    todo!("port abi_callback_capacity")
+    let n = (ocerz_abi_callback_bank_end.as_ptr() as usize - bank_start()) / ABI_CALLBACK_STRIDE as usize;
+    n.min(ABI_CALLBACK_SLOTS as usize) as u32
 }
 
-/// Port of C `abi_callback_address` (src/abi.c:1403).
+fn abi_callback_address(slot: u32) -> *mut c_void {
+    (bank_start() + slot as usize * ABI_CALLBACK_STRIDE as usize) as *mut c_void
+}
+
+fn abi_notation_hash(s: &[u8]) -> u32 {
+    s.iter()
+        .fold(2_166_136_261u32, |h, &c| (h ^ u32::from(c)).wrapping_mul(16_777_619))
+}
+
+fn abi_callback_hash(guest_fn: u64, shape: *const AbiShape) -> usize {
+    let k = guest_fn.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (shape as u64 >> 4).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    (k ^ (k >> 31)) as usize & (ABI_CB_BUCKETS - 1)
+}
+
+/// The shape of `notation`, parsed the first time.  With the lock.
+fn abi_shape_locked(guest_fn: u64, notation: &[u8]) -> Option<*const AbiShape> {
+    let head = &G_ABI_SHAPES[abi_notation_hash(notation) as usize & (ABI_SHAPE_BUCKETS - 1)];
+    let mut s = head.load(Relaxed).cast_const();
+    // SAFETY: published shapes live for ever.
+    while let Some(shape) = unsafe { s.as_ref() } {
+        if shape.notation.as_bytes() == notation {
+            return Some(s);
+        }
+        s = shape.next;
+    }
+    let shown = String::from_utf8_lossy(notation);
+    let Ok(sig) = parse(notation) else {
+        ocerz_log!(
+            "abi: callback {} is declared {}, which does not parse\n",
+            Hx(guest_fn),
+            shown
+        );
+        return None;
+    };
+    if sig.arg[..sig.nargs as usize].contains(&(b'c' as c_char)) {
+        ocerz_log!(
+            "abi: callback {} is declared {}, which takes a callback of its own\n",
+            Hx(guest_fn),
+            shown
+        );
+        return None;
+    }
+    let made = Box::into_raw(Box::new(AbiShape {
+        next: head.load(Relaxed),
+        sig,
+        notation: CString::new(notation).ok()?,
+    }));
+    head.store(made, Release);
+    Some(made)
+}
+
+/// Port of C `ocerz_abi_callback_intern` (src/abi.c:1488): the bank slot bound to guest function `guest_fn` under
+/// `notation`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_callback_address(slot: u32) -> *mut c_void {
-    todo!("port abi_callback_address")
-}
-
-/// Port of C `abi_notation_hash` (src/abi.c:1408).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_notation_hash(s: *const c_char) -> u32 {
-    todo!("port abi_notation_hash")
-}
-
-/// Port of C `abi_callback_hash` (src/abi.c:1416).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_callback_hash(guest_fn: u64, shape: *const AbiShape) -> u32 {
-    todo!("port abi_callback_hash")
-}
-
-/// Port of C `abi_shape_locked` (src/abi.c:1422).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_shape_locked(guest_fn: u64, notation: *const c_char, len: usize) -> *const AbiShape {
-    todo!("port abi_shape_locked")
-}
-
-/// Port of C `ocerz_abi_callback_intern` (src/abi.c:1455).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `notation` null or a C string.
 pub unsafe fn abi_callback_intern(guest_fn: u64, notation: *const c_char) -> *mut c_void {
-    todo!("port ocerz_abi_callback_intern")
+    let none = core::ptr::null_mut();
+    if guest_fn == 0 || notation.is_null() {
+        ocerz_log!("abi: a callback with no guest function or no signature cannot be interned\n");
+        return none;
+    }
+    // SAFETY: per the contract.
+    let notation = unsafe { cstr_bytes(notation) };
+    if notation.len() >= ABI_CALLBACK_NOTATION_MAX as usize {
+        ocerz_log!(
+            "abi: callback {} has a signature longer than the {} characters one may have\n",
+            Hx(guest_fn),
+            ABI_CALLBACK_NOTATION_MAX - 1
+        );
+        return none;
+    }
+    abi_locked(|| {
+        let Some(shape) = abi_shape_locked(guest_fn, notation) else {
+            return none;
+        };
+        let bucket = &G_ABI_CB_BUCKET[abi_callback_hash(guest_fn, shape)];
+        let mut k = bucket.load(Relaxed);
+        while k != 0 {
+            let e = &G_ABI_CB[k as usize - 1];
+            if e.guest_fn.load(Relaxed) == guest_fn && e.shape.load(Relaxed).cast_const() == shape {
+                return abi_callback_address(k - 1);
+            }
+            k = e.next.load(Relaxed);
+        }
+        let cap = abi_callback_capacity();
+        let slot = G_ABI_CB_N.load(Relaxed);
+        if slot >= cap {
+            diag!(
+                "ocerz: abi: the callback bank is exhausted: all {cap} slots are bound, so guest function {} declared \
+                 {} gets none\n",
+                Hx(guest_fn),
+                String::from_utf8_lossy(notation)
+            );
+            return none;
+        }
+        let e = &G_ABI_CB[slot as usize];
+        e.guest_fn.store(guest_fn, Relaxed);
+        e.shape.store(shape.cast_mut(), Relaxed);
+        e.next.store(bucket.load(Relaxed), Relaxed);
+        e.used.store(1, Release);
+        bucket.store(slot + 1, Relaxed);
+        G_ABI_CB_N.store(slot + 1, Relaxed);
+        abi_callback_address(slot)
+    })
 }
 
-/// Port of C `ocerz_abi_callback_sig` (src/abi.c:1508).
+/// Port of C `ocerz_abi_callback_sig` (src/abi.c:1542): the signature and guest function a slot address is bound to.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `guest_fn` null or writable.
 pub unsafe fn abi_callback_sig(slot_address: *const c_void, guest_fn: *mut u64) -> *const AbiSig {
-    todo!("port ocerz_abi_callback_sig")
+    let none = core::ptr::null();
+    let (a, lo) = (slot_address as usize, bank_start());
+    // SAFETY: per the contract.
+    let mut guest_fn = unsafe { guest_fn.as_mut() };
+    if let Some(g) = guest_fn.as_deref_mut() {
+        *g = 0;
+    }
+    if a < lo || (a - lo) % ABI_CALLBACK_STRIDE as usize != 0 {
+        return none;
+    }
+    let slot = (a - lo) / ABI_CALLBACK_STRIDE as usize;
+    if slot >= abi_callback_capacity() as usize || G_ABI_CB[slot].used.load(Acquire) != 1 {
+        return none;
+    }
+    let e = &G_ABI_CB[slot];
+    if let Some(g) = guest_fn {
+        *g = e.guest_fn.load(Relaxed);
+    }
+    // SAFETY: a used slot's shape lives for ever.
+    unsafe { &raw const (*e.shape.load(Relaxed)).sig }
 }
 
 thread_local! {
-    /// C `static __thread uint64_t t_bounce_target` (src/abi.c:1534).
     static T_BOUNCE_TARGET: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
-/// Port of C `ocerz_abi_bounce` (src/abi.c:1536).
-pub fn abi_bounce(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
-    todo!("port ocerz_abi_bounce")
+/// The guest cpu of this thread, attaching one if it has none.
+fn current_or_attached_cpu() -> *mut Cpu {
+    let cpu = crate::vm::vm_current_cpu();
+    if !cpu.is_null() {
+        return cpu;
+    }
+    // SAFETY: the process VM.
+    unsafe { crate::vm::thread_attach(crate::vm::vm_process()) }
 }
 
-/// Port of C `ocerz_abi_bounce_from_fault` (src/abi.c:1562).
+/// Runs guest function `func` on `cpu` below its stack, as native code's callee.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` this thread's, `call` a filled record.
+unsafe fn run_callback(vm: *mut Vm, cpu: *mut Cpu, func: u64, call: &mut GuestCall, stack_top: u64) -> i32 {
+    let mut saved = MaybeUninit::<crate::bridge::BridgeFrame>::zeroed();
+    // SAFETY: per the contract; the frame is saved and restored around the guest call.
+    unsafe {
+        crate::bridge::bridge_guest_enter(saved.as_mut_ptr());
+        let fpcr = abi_round_swap(abi_round_of_mxcsr((*cpu).mxcsr));
+        let rc = crate::vm::vm_call_abi(vm, func, call, stack_top);
+        abi_round_swap(fpcr & ABI_ROUND_MASK);
+        crate::bridge::bridge_guest_leave(saved.as_ptr());
+        rc
+    }
+}
+
+/// Port of C `ocerz_abi_bounce` (src/abi.c:1578): where a native call into guest code is resumed.
+pub extern "C" fn abi_bounce(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+    let target = T_BOUNCE_TARGET.get();
+    let cpu = current_or_attached_cpu();
+    // SAFETY: this thread's cpu.
+    unsafe {
+        if cpu.is_null() || (*cpu).vm.is_null() || (*(*cpu).vm).exited != 0 || target == 0 {
+            return 0;
+        }
+        let mut call: GuestCall = MaybeUninit::zeroed().assume_init();
+        call.gpr = [a0, a1, a2, a3, a4, a5];
+        let stack_top = ((*cpu).gpr[RSP as usize] - 128) & !0xf;
+        run_callback((*cpu).vm, cpu, target, &mut call, stack_top);
+        call.rax
+    }
+}
+
+/// Port of C `ocerz_abi_bounce_from_fault` (src/abi.c:1609).
+///
+/// Native code that calls a guest function directly.  A crossing converts every guest function a signature says it
+/// passes, but a program can also store an x86 function pointer where native code reads one: HandBrake points
+/// stderr->_write at its own function to collect its log, and in native mode stderr is the host's FILE, so libc's
+/// _swrite jumped into x86 code.  The fault that jump takes resumes the thread in ocerz_abi_bounce with the native
+/// call's registers as they were, so the guest function runs as a callback with x0 to x5 as rdi to r9, and its rax goes
+/// back to the native caller as x0.  That is right for a function taking only integers and pointers, which is every
+/// libc hook of this kind; one taking floating point or a structure by value cannot be told apart and gets garbage
+/// there.  Each such function is named once on stderr.  OCERZ_NO_NATIVE_BOUNCE=1 lets the fault stop the process.
+///
+/// # Safety
+///
+/// `pc_out` writable; called from the fault handler.
 pub unsafe fn abi_bounce_from_fault(guest_fn: u64, pc_out: *mut u64) -> i32 {
-    todo!("port ocerz_abi_bounce_from_fault")
+    if env_set!(c"OCERZ_NO_NATIVE_BOUNCE") || abi_is_guest_code(guest_fn) == 0 {
+        return 0;
+    }
+    static NAMED: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+    static NNAMED: AtomicU32 = AtomicU32::new(0);
+    let n = (NNAMED.load(Relaxed) as usize).min(64);
+    if !NAMED[..n].iter().any(|a| a.load(Relaxed) == guest_fn) {
+        if n < 64 {
+            NAMED[n].store(guest_fn, Relaxed);
+            NNAMED.store(n as u32 + 1, Relaxed);
+        }
+        diag!(
+            "ocerz: native: native code called guest function {} directly; it runs with its integer arguments\n",
+            Hx(guest_fn)
+        );
+    }
+    T_BOUNCE_TARGET.set(guest_fn);
+    let bounce: extern "C" fn(u64, u64, u64, u64, u64, u64) -> u64 = abi_bounce;
+    // SAFETY: per the contract.
+    unsafe { *pc_out = bounce as usize as u64 };
+    1
 }
 
-/// Port of C `ocerz_abi_is_guest_code` (src/abi.c:1588).
+/// Port of C `ocerz_abi_is_guest_code` (src/abi.c:1634).
 pub fn abi_is_guest_code(gptr: u64) -> i32 {
-    todo!("port ocerz_abi_is_guest_code")
+    unsafe extern "C" {
+        fn _dyld_get_shared_cache_range(length: *mut usize) -> *const c_void;
+    }
+    if gptr < 0x10000 {
+        return 0;
+    }
+    let host = g2h(gptr).cast::<c_void>().cast_const();
+    // SAFETY: the address is only compared and looked up.
+    unsafe {
+        if crate::mem::host_in_guest_reservation(host) != 0 {
+            return 1;
+        }
+        // Native mode maps everything the guest runs inside the arena, synthesized system libraries included.
+        // Anonymous memory outside it is native code dyld never registered (libobjc's imp_implementationWithBlock
+        // trampolines, a host's own JIT), and taking that for x86 ran arm64 bytes as guest code.
+        if crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32 {
+            return 0;
+        }
+        let mut cache_len = 0;
+        let cache = _dyld_get_shared_cache_range(&raw mut cache_len);
+        if !cache.is_null() && (host as usize).wrapping_sub(cache as usize) < cache_len {
+            return 0;
+        }
+        let mut info: libc::Dl_info = core::mem::zeroed();
+        i32::from(libc::dladdr(host, &raw mut info) == 0)
+    }
 }
 
-/// Port of C `ocerz_abi_callback_convert` (src/abi.c:1612).
+/// Port of C `ocerz_abi_callback_convert` (src/abi.c:1658): what native code is to be handed for guest function `gptr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `notation` a C string, `out` null or writable.
 pub unsafe fn abi_callback_convert(gptr: u64, notation: *const c_char, out: *mut u64) -> i32 {
-    todo!("port ocerz_abi_callback_convert")
+    // SAFETY: per the contract.
+    unsafe {
+        let Some(out) = out.as_mut() else { return EUNDEF };
+        *out = 0;
+        if gptr == 0 {
+            return OK;
+        }
+        if abi_is_guest_code(gptr) == 0 {
+            *out = gptr;
+            return OK;
+        }
+        let tramp = abi_callback_intern(gptr, notation);
+        if tramp.is_null() {
+            return EUNSUP;
+        }
+        *out = h2g(tramp);
+        OK
+    }
 }
 
-/// Port of C `abi_host_struct_in` (src/abi.c:1631).
+/// Gathers a structure argument of a native caller.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `x`, `v` eight words, `stack` null or the caller's.
 unsafe fn abi_host_struct_in(
-    st: *const AbiStruct,
-    x: *const u64,
-    v: *const u64,
+    st: &AbiStruct,
+    x: &[u64; 8],
+    v: &[u64; 8],
     stack: *const u8,
-    nx: *mut i32,
-    nv: *mut i32,
-    off: *mut usize,
-    buf: *mut u8,
-) -> i32 {
-    todo!("port abi_host_struct_in")
+    nx: &mut usize,
+    nv: &mut usize,
+    off: &mut usize,
+    buf: &mut [u8],
+) -> Result<(), i32> {
+    let hfa = abi_hfa(st);
+    let words = abi_struct_words(st);
+    let size = usize::from(st.size);
+    buf[..words * 8].fill(0);
+    // SAFETY: per the contract.
+    unsafe {
+        if hfa != 0 {
+            let step = abi_class_size(hfa);
+            if *nv + usize::from(st.nmember) <= ABI_HOST_FP_REGS {
+                for k in 0..usize::from(st.nmember) {
+                    abi_put_word(buf, k * step, v[*nv], step);
+                    *nv += 1;
+                }
+                return Ok(());
+            }
+            *nv = ABI_HOST_FP_REGS;
+            if stack.is_null() {
+                return Err(EUNDEF);
+            }
+            abi_pull_host_bytes(stack, off, &mut buf[..size], step);
+            return Ok(());
+        }
+        if st.size > ABI_SMALL_STRUCT {
+            let ptr = if *nx < ABI_HOST_INT_REGS {
+                *nx += 1;
+                x[*nx - 1]
+            } else if !stack.is_null() {
+                abi_pull_host_stack(stack, off, 8)
+            } else {
+                return Err(EUNDEF);
+            };
+            if ptr == 0 {
+                return Err(EFORMAT);
+            }
+            core::ptr::copy_nonoverlapping(ptr as *const u8, buf.as_mut_ptr(), size);
+            return Ok(());
+        }
+        if *nx + words <= ABI_HOST_INT_REGS {
+            for k in 0..words {
+                abi_put_word(buf, 8 * k, x[*nx], 8);
+                *nx += 1;
+            }
+        } else {
+            *nx = ABI_HOST_INT_REGS;
+            if stack.is_null() {
+                return Err(EUNDEF);
+            }
+            abi_pull_host_bytes(stack, off, &mut buf[..words * 8], 8);
+        }
+    }
+    abi_zero_tail(st, buf);
+    Ok(())
 }
 
-/// Port of C `abi_guest_struct_out` (src/abi.c:1680).
+/// Puts a structure argument where System V passes it; false when the guest's stack block is full.
+fn abi_guest_struct_out(st: &AbiStruct, buf: &[u8], call: &mut GuestCall, gi: &mut usize, gf: &mut usize) -> bool {
+    let (cls, n, nint, nsse) = abi_sysv_classify(st);
+    if n != 0 && *gi + nint <= ABI_GUEST_INT_REGS && *gf + nsse <= ABI_GUEST_FP_REGS {
+        for (k, &c) in cls[..n].iter().enumerate() {
+            let w = abi_word(buf, 8 * k, 8);
+            if c == b'I' {
+                call.gpr[*gi] = w;
+                *gi += 1;
+            } else {
+                call.xmm[*gf] = w;
+                *gf += 1;
+            }
+        }
+        return true;
+    }
+    let words = abi_struct_words(st);
+    if call.nstack as usize + words > call.stack.len() {
+        return false;
+    }
+    for k in 0..words {
+        call.stack[call.nstack as usize] = abi_word(buf, 8 * k, 8);
+        call.nstack += 1;
+    }
+    true
+}
+
+/// Writes a guest callee's structure result where the native caller expects it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_guest_struct_out(
-    st: *const AbiStruct,
-    buf: *const u8,
-    call: *mut GuestCall,
-    gi: *mut i32,
-    gf: *mut i32,
-) -> i32 {
-    todo!("port abi_guest_struct_out")
-}
-
-/// Port of C `abi_host_struct_result` (src/abi.c:1707).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `x8` writable for a large structure.
 unsafe fn abi_host_struct_result(
-    st: *const AbiStruct,
-    call: *const GuestCall,
+    st: &AbiStruct,
+    call: &GuestCall,
     guest_ret: u64,
     x8: *mut c_void,
-    out_x: *mut u64,
-    out_v: *mut u64,
+    out_x: &mut [u64; 2],
+    out_v: &mut [u64; 4],
 ) {
-    todo!("port abi_host_struct_result")
+    let mut buf: StructBuf = [0; ABI_STRUCT_BYTES as usize + 16];
+    let size = usize::from(st.size);
+    let (cls, n, _, _) = abi_sysv_classify(st);
+    if n == 0 {
+        abi_guest_read(guest_ret, &mut buf[..size]);
+    } else {
+        let ireg = [call.rax, call.rdx];
+        let sreg = [call.xmm0, call.xmm1];
+        let (mut ri, mut si) = (0, 0);
+        for (k, &c) in cls[..n].iter().enumerate() {
+            let w = if c == b'I' {
+                ri += 1;
+                ireg[ri - 1]
+            } else {
+                si += 1;
+                sreg[si - 1]
+            };
+            abi_put_word(&mut buf, 8 * k, w, 8);
+        }
+        abi_zero_tail(st, &mut buf);
+    }
+    abi_struct_pointers(st, &mut buf, true);
+    let hfa = abi_hfa(st);
+    if hfa != 0 {
+        let step = abi_class_size(hfa);
+        for k in 0..usize::from(st.nmember) {
+            out_v[k] = abi_word(&buf, k * step, step);
+        }
+    } else if st.size > ABI_SMALL_STRUCT {
+        // SAFETY: per the contract.
+        unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr(), x8.cast::<u8>(), size) };
+    } else {
+        out_x[0] = abi_word(&buf, 0, 8);
+        out_x[1] = abi_word(&buf, 8, 8);
+    }
 }
 
-/// Port of C `abi_callback_dispatch` (src/abi.c:1741).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn abi_callback_dispatch_local(
-    slot: u32,
-    x: *const u64,
-    v: *const u64,
+/// The arguments and results of a native call into the bank.
+struct NativeCall<'a> {
+    x: &'a [u64; 8],
+    v: &'a [u64; 8],
     stack: *const u8,
     x8: *mut c_void,
-    out_x: *mut u64,
-    out_v: *mut u64,
-    entered_errno: i32,
-    gs_out: *mut u64,
-) {
-    todo!("port abi_callback_dispatch")
+    out_x: &'a mut [u64; 2],
+    out_v: &'a mut [u64; 4],
 }
 
-/// C `static OcerzAbiForeignDispatch g_abi_foreign` (src/abi.c:1953).
-static G_ABI_FOREIGN: crate::util::RacyCell<AbiForeignDispatch> =
-    // SAFETY: all-zero bytes are a valid `AbiForeignDispatch`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `ocerz_abi_callback_reserve` (src/abi.c:1955).
+/// Port of C `abi_callback_dispatch` (src/abi.c:1777).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The native caller's registers and stack.
+unsafe fn dispatch_callback(slot: u32, n: NativeCall<'_>, entered_errno: i32, gs_out: &mut u64) {
+    let used = G_ABI_CB.get(slot as usize).map_or(0, |e| e.used.load(Acquire));
+    if used == 0 {
+        diag!(
+            "ocerz: abi: native code called callback slot {slot}, {}\n",
+            if u64::from(slot) >= ABI_CALLBACK_SLOTS {
+                "which lies outside the bank"
+            } else {
+                "to which no guest function was ever bound"
+            }
+        );
+        return;
+    }
+    let e = &G_ABI_CB[slot as usize];
+    let func = e.guest_fn.load(Relaxed);
+    // SAFETY: a used slot's shape lives for ever.
+    let shape = unsafe { &*e.shape.load(Relaxed) };
+    let sig = &shape.sig;
+    let notation = shape.notation.to_string_lossy();
+    let what = || format!("guest function {} (callback slot {slot}, {notation})", Hx(func));
+
+    if shape.notation.as_bytes().contains(&b'D') {
+        diag!(
+            "ocerz: abi: native code called {}, and a long double does not cross in that direction\n",
+            what()
+        );
+        return;
+    }
+    let ret = sig.ret as u8;
+    if ret == b'{' && abi_host_indirect(&sig.ret_struct) && n.x8.is_null() {
+        diag!(
+            "ocerz: abi: {} returns a structure through x8, and its native caller passed no buffer there\n",
+            what()
+        );
+        return;
+    }
+    let cpu = current_or_attached_cpu();
+    if cpu.is_null() {
+        diag!(
+            "ocerz: abi: native code called {} on a thread with no guest cpu, and no guest personality could be \
+             attached to it\n",
+            what()
+        );
+        return;
+    }
+    // SAFETY: this thread's cpu.
+    let (vm, gs_base, rsp) = unsafe { ((*cpu).vm, (*cpu).gs_base, (*cpu).gpr[RSP as usize]) };
+    // SAFETY: the cpu's VM.
+    if vm.is_null() || unsafe { (*vm).exited } != 0 {
+        return;
+    }
+    if gs_base != 0 {
+        *gs_out = gs_base;
+        ocerz_st(gs_base + crate::dyld::ERRNO_SLOT, 4, u64::from(entered_errno as u32));
+    }
+
+    // SAFETY: all-zero is a valid call record.
+    let mut call: GuestCall = unsafe { MaybeUninit::zeroed().assume_init() };
+    let mut owned = Vec::new();
+    let (mut nx, mut nv, mut gi, mut gf) = (0, 0, 0, 0);
+    let mut off = 0;
+    let mut stack_top = (rsp - 128) & !0xf;
+    let mut guest_ret = 0;
+    if ret == b'{' && sig.ret_struct.size > ABI_SMALL_STRUCT {
+        stack_top = (stack_top - u64::from(sig.ret_struct.size)) & !0xf;
+        guest_ret = stack_top;
+        call.gpr[gi] = guest_ret;
+        gi += 1;
+    }
+    let slots = call.stack.len();
+    let release = |owned: &[u64]| {
+        for &b in owned.iter().rev() {
+            crate::blocks::block_release(b);
+        }
+    };
+
+    for i in 0..sig.nargs as usize {
+        let c = sig.arg[i] as u8;
+        let fp = abi_is_fp(c);
+        if c == b'{' {
+            let st = &sig.arg_struct[i];
+            let mut buf: StructBuf = [0; ABI_STRUCT_BYTES as usize + 16];
+            // SAFETY: per the contract.
+            let got = unsafe { abi_host_struct_in(st, n.x, n.v, n.stack, &mut nx, &mut nv, &mut off, &mut buf) };
+            if let Err(rc) = got {
+                diag!(
+                    "ocerz: abi: {} takes structure argument {i} {}\n",
+                    what(),
+                    if rc == EFORMAT {
+                        "through a copy, and the native caller passed a null address"
+                    } else {
+                        "from the native caller's stack, and no stack was passed"
+                    }
+                );
+                return release(&owned);
+            }
+            abi_struct_pointers(st, &mut buf, false);
+            if !abi_guest_struct_out(st, &buf, &mut call, &mut gi, &mut gf) {
+                diag!(
+                    "ocerz: abi: {} stacks more than the {slots} eightbytes a guest call carries\n",
+                    what()
+                );
+                return release(&owned);
+            }
+            continue;
+        }
+        let raw = if fp && nv < ABI_HOST_FP_REGS {
+            nv += 1;
+            n.v[nv - 1]
+        } else if !fp && nx < ABI_HOST_INT_REGS {
+            nx += 1;
+            n.x[nx - 1]
+        } else if !n.stack.is_null() {
+            // SAFETY: the caller stacked it.
+            unsafe { abi_pull_host_stack(n.stack, &mut off, abi_class_size(c)) }
+        } else {
+            diag!(
+                "ocerz: abi: {} takes argument {i} from the native caller's stack, and no stack was passed\n",
+                what()
+            );
+            return release(&owned);
+        };
+        let val = match c {
+            b'p' => to_guest(raw),
+            b'k' => {
+                let (mut val, mut made) = (0, 0);
+                // SAFETY: the signature's block notation is a C string.
+                let rc = unsafe { crate::blocks::block_to_guest(raw, sig.cb[i].as_ptr(), &raw mut val, &raw mut made) };
+                if rc != OK {
+                    diag!(
+                        "ocerz: abi: {} is handed native block {} as argument {i}, which could not be made a block \
+                         guest code can call\n",
+                        what(),
+                        Hx(raw)
+                    );
+                    return release(&owned);
+                }
+                if made != 0 {
+                    owned.push(made);
+                }
+                val
+            }
+            b'T' => abi_dtime(raw, false),
+            _ => abi_narrow(c, raw),
+        };
+        if fp && gf < ABI_GUEST_FP_REGS {
+            call.xmm[gf] = val;
+            gf += 1;
+        } else if !fp && gi < ABI_GUEST_INT_REGS {
+            call.gpr[gi] = val;
+            gi += 1;
+        } else if (call.nstack as usize) < slots {
+            call.stack[call.nstack as usize] = val;
+            call.nstack += 1;
+        } else {
+            diag!(
+                "ocerz: abi: {} stacks more than the {slots} eightbytes a guest call carries\n",
+                what()
+            );
+            return release(&owned);
+        }
+    }
+
+    // SAFETY: this thread's cpu and a filled record.
+    let rc = unsafe { run_callback(vm, cpu, func, &mut call, stack_top) };
+    // SAFETY: the cpu's VM.
+    if rc != OK || unsafe { (*vm).exited } != 0 {
+        return release(&owned);
+    }
+    // SAFETY: the signature's notations are C strings, x8 is the caller's buffer.
+    unsafe {
+        match ret {
+            b'v' => {}
+            b'c' => {
+                let mut native = call.rax;
+                if native != 0
+                    && abi_is_guest_code(native) != 0
+                    && abi_callback_convert(native, sig.ret_cb.as_ptr(), &raw mut native) != OK
+                {
+                    diag!(
+                        "ocerz: abi: {} returned function {}, which could not be bound for native code, so native \
+                         code is handed null\n",
+                        what(),
+                        Hx(call.rax)
+                    );
+                    native = 0;
+                }
+                n.out_x[0] = to_host(native);
+            }
+            b'k' => {
+                if crate::blocks::block_result_to_native(call.rax, sig.ret_cb.as_ptr(), &raw mut n.out_x[0]) != OK {
+                    diag!(
+                        "ocerz: abi: {} returned block {}, which could not be made a block native code can call, so \
+                         native code is handed null\n",
+                        what(),
+                        Hx(call.rax)
+                    );
+                }
+            }
+            b'{' => abi_host_struct_result(&sig.ret_struct, &call, guest_ret, n.x8, n.out_x, n.out_v),
+            b'p' => n.out_x[0] = to_host(call.rax),
+            b'f' => n.out_v[0] = u64::from(call.xmm0 as u32),
+            b'd' => n.out_v[0] = call.xmm0,
+            b'T' => n.out_x[0] = abi_dtime(call.rax, true),
+            _ => n.out_x[0] = abi_narrow(ret, call.rax),
+        }
+    }
+    release(&owned);
+}
+
+/// The dispatcher of the reserved slots.
+static G_ABI_FOREIGN: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Port of C `ocerz_abi_callback_reserve` (src/abi.c:1945): a slot whose calls go to `dispatch`.
+///
+/// # Safety
+///
+/// `slot_out` writable.
 pub unsafe fn abi_callback_reserve(dispatch: AbiForeignDispatch, slot_out: *mut u32) -> *mut c_void {
-    todo!("port ocerz_abi_callback_reserve")
+    abi_locked(|| {
+        let cap = abi_callback_capacity();
+        let slot = G_ABI_CB_N.load(Relaxed);
+        if slot >= cap {
+            diag!("ocerz: abi: the callback bank is exhausted ({cap} slots)\n");
+            return core::ptr::null_mut();
+        }
+        G_ABI_CB_N.store(slot + 1, Relaxed);
+        G_ABI_FOREIGN.store(dispatch.map_or(core::ptr::null_mut(), |f| f as *mut ()), Release);
+        G_ABI_CB[slot as usize].used.store(2, Release);
+        // SAFETY: per the contract.
+        unsafe { *slot_out = slot };
+        abi_callback_address(slot)
+    })
 }
 
-/// Port of C `ocerz_abi_callback_dispatch` (src/abi.c:1974).
+/// Port of C `ocerz_abi_callback_dispatch` (src/abi.c:1964): where the bank's trampolines arrive.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Called only from abicall.s with the native caller's registers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ocerz_abi_callback_dispatch(
     slot: u32,
@@ -1197,5 +2492,37 @@ pub unsafe extern "C" fn ocerz_abi_callback_dispatch(
     out_x: *mut u64,
     out_v: *mut u64,
 ) {
-    todo!("port ocerz_abi_callback_dispatch")
+    // SAFETY: per the contract.
+    unsafe {
+        if G_ABI_CB.get(slot as usize).is_some_and(|e| e.used.load(Acquire) == 2) {
+            let f = G_ABI_FOREIGN.load(Acquire);
+            if let Some(f) = core::mem::transmute::<*mut (), AbiForeignDispatch>(f) {
+                f(slot, x, v, stack, x8, out_x, out_v);
+            }
+            return;
+        }
+        let entered = *libc::__error();
+        let mut gs = 0;
+        if x.is_null() || v.is_null() || out_x.is_null() || out_v.is_null() {
+            diag!("ocerz: abi: callback slot {slot} was dispatched without its argument or result words\n");
+        } else {
+            let (out_x, out_v) = (&mut *out_x.cast::<[u64; 2]>(), &mut *out_v.cast::<[u64; 4]>());
+            *out_x = [0; 2];
+            *out_v = [0; 4];
+            let call = NativeCall {
+                x: &*x.cast(),
+                v: &*v.cast(),
+                stack,
+                x8,
+                out_x,
+                out_v,
+            };
+            dispatch_callback(slot, call, entered, &mut gs);
+        }
+        *libc::__error() = if gs != 0 {
+            ld(gs + crate::dyld::ERRNO_SLOT, 4) as i32
+        } else {
+            entered
+        };
+    }
 }
