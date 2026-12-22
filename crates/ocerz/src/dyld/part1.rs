@@ -17,7 +17,7 @@ use core::sync::atomic::{
 use crate::apidb::ApiEntry;
 use crate::cache::Cache;
 use crate::cpu::Cpu;
-use crate::macho::{LC_DYSYMTAB, LC_SYMTAB, LC_UUID, MH_EXECUTE, MH_PIE, MachHeader64};
+use crate::macho::{LC_DYSYMTAB, LC_SYMTAB, LC_UUID, MH_EXECUTE, MH_PIE, MachHeader64, SegmentCommand64};
 use crate::types::{EFORMAT, ENOMEM, EUNSUP, OK};
 use crate::util::{cbuf, cbuf_set, cstr_bytes};
 use crate::vm::Vm;
@@ -4163,45 +4163,117 @@ pub(super) unsafe fn build_frame(
     OK
 }
 
-/// Port of C `find_dylib_init` (src/dyld.c:3247).
+/// Port of C `find_dylib_init` (src/dyld.c:3283): the first initializer of the cache image whose path contains
+/// `substr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid, `substr` a C string.
 pub(super) unsafe fn find_dylib_init(cache: *mut Cache, substr: *const c_char) -> u64 {
-    todo!("port find_dylib_init")
+    // SAFETY: per the contract; the cache is mapped.
+    unsafe {
+        let want = cstr_bytes(substr);
+        for i in 0..(*cache).images_cnt {
+            let mut path = core::ptr::null();
+            let mh = crate::cache::cache_image_addr(cache, i, &raw mut path);
+            if path.is_null() || !cstr_bytes(path).windows(want.len()).any(|w| w == want) {
+                continue;
+            }
+            let Some(h) = guest_header(mh) else { continue };
+            for (cmd, lc) in load_commands(h) {
+                if cmd != LC_SEGMENT_64 {
+                    continue;
+                }
+                for s in 0..rd32(lc.add(64)) as usize {
+                    let sec = lc.add(72 + s * 80);
+                    let ty = rd32(sec.add(64)) & 0xff;
+                    let (sa, ssz) = (rd64(sec.add(32)), rd64(sec.add(40)));
+                    let data = crate::mem::g2h(sa).cast::<u8>().cast_const();
+                    if ty == 0x16 && ssz >= 4 {
+                        return mh + u64::from(rd32(data));
+                    }
+                    if ty == 0x09 && ssz >= 8 {
+                        return rd64(data);
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+    0
 }
 
-/// Port of C `depmap_hash` (src/dyld.c:3279).
+/// Port of C `depmap_hash` (src/dyld.c:3316).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `s` a C string.
 pub(super) unsafe fn depmap_hash(s: *const c_char) -> u32 {
-    todo!("port depmap_hash")
+    // SAFETY: per the contract.
+    unsafe { symidx_hash(s) }
 }
 
-/// Port of C `dep_find` (src/dyld.c:3286).
+/// Port of C `dep_find` (src/dyld.c:3323): a cache image by its path, through cache.rs's index of them (the first image
+/// of a path, as dyld takes), else an alias.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` null or valid, `path` a C string.
 pub(super) unsafe fn dep_find(cache: *mut Cache, path: *const c_char) -> u64 {
-    todo!("port dep_find")
+    if cache.is_null() {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let mh = crate::cache::cache_image_of_path(cache, path, core::ptr::null_mut());
+        if mh != 0 {
+            mh
+        } else {
+            crate::cache::cache_find_alias(cache, path)
+        }
+    }
 }
 
-/// Port of C `dep_mh` (src/dyld.c:3294).
+/// Port of C `dep_mh` (src/dyld.c:3331): the header of the image a load command's `path` names.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`dep_find`].
 pub(super) unsafe fn dep_mh(cache: *mut Cache, path: *const c_char) -> u64 {
-    todo!("port dep_mh")
+    // SAFETY: per the contract.
+    unsafe {
+        let mh = dep_find(cache, path);
+        if mh != 0 {
+            return mh;
+        }
+        let mut d = dimg_find_by_install_name(path);
+        if d.is_null() {
+            d = dimg_find_by_path(path);
+        }
+        if d.is_null() { 0 } else { (*d).load_base }
+    }
 }
 
-/// Port of C `image_slide_d` (src/dyld.c:3308).
+/// Port of C `image_slide_d` (src/dyld.c:3346).
+///
+/// The slide of an image from its header: the segment that starts the file, or failing one, __TEXT.  An image of the
+/// shared cache has no segment at file offset 0, since its __TEXT's offset is where it lies in the cache's file, and in
+/// native mode such an image is mapped slid (cacheguest.rs).
 pub(super) fn image_slide_d(mh: u64) -> i64 {
-    todo!("port image_slide_d")
+    let mut text_slide = 0;
+    // SAFETY: callers pass the header of a mapped image.
+    unsafe {
+        for (_, s) in segments(crate::mem::g2h(mh).cast()) {
+            let slide = (mh as i64).wrapping_sub(s.vmaddr as i64);
+            if s.fileoff == 0 && s.filesize != 0 {
+                return slide;
+            }
+            if s.segname.starts_with(b"__TEXT\0") {
+                text_slide = slide;
+            }
+        }
+    }
+    text_slide
 }
 
 /// C `seg_ent` (dyld.c:3328).
@@ -4247,36 +4319,73 @@ pub(super) static G_SEGS_CACHE: core::sync::atomic::AtomicPtr<Cache> =
 /// C `static int g_segs_built` (src/dyld.c:3333).
 pub(super) static G_SEGS_BUILT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `seg_cmp` (src/dyld.c:3334).
+/// Port of C `seg_cmp` (src/dyld.c:3369).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to a `SegEnt`.
 pub(super) unsafe fn seg_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port seg_cmp")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { ((*a.cast::<SegEnt>()).lo, (*b.cast::<SegEnt>()).lo) };
+    x.cmp(&y) as i32
 }
 
-/// Port of C `build_segs` (src/dyld.c:3339).
+/// Port of C `build_segs` (src/dyld.c:3374): every segment of every cache image, sorted.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid; on the loading thread.
 pub(super) unsafe fn build_segs(cache: *mut Cache) {
-    todo!("port build_segs")
+    let mut n = 0;
+    // SAFETY: per the contract; the table is the loading thread's.
+    unsafe {
+        let table = &mut *G_SEGS.get();
+        for i in 0..(*cache).images_cnt {
+            let mut p = core::ptr::null();
+            let mh = crate::cache::cache_image_addr(cache, i, &raw mut p);
+            if mh == 0 {
+                continue;
+            }
+            let Some(h) = guest_header(mh) else { continue };
+            let slide = image_slide_d(mh) as u64;
+            for (_, s) in segments(h) {
+                if s.vmsize != 0 && n < table.len() {
+                    let lo = s.vmaddr.wrapping_add(slide);
+                    table[n] = SegEnt {
+                        lo,
+                        hi: lo + s.vmsize,
+                        mh,
+                    };
+                    n += 1;
+                }
+            }
+        }
+        table[..n].sort_by_key(|e| e.lo);
+    }
+    G_SEGS_N.store(n as i32, Relaxed);
 }
 
-/// Port of C `seg_search` (src/dyld.c:3366).
+/// Port of C `seg_search` (src/dyld.c:3399): the segment of the sorted `segs` holding `addr`, or -1.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `segs` holds `n` entries sorted by start.
 pub(super) unsafe fn seg_search(segs: *const SegEnt, n: i32, addr: u64) -> i32 {
-    todo!("port seg_search")
+    if n <= 0 {
+        return -1;
+    }
+    // SAFETY: per the contract.
+    let segs = unsafe { core::slice::from_raw_parts(segs, n as usize) };
+    match segs.partition_point(|e| e.lo <= addr).checked_sub(1) {
+        Some(best) if addr < segs[best].hi => best as i32,
+        _ => -1,
+    }
 }
 
-/// Port of C `seg_index` (src/dyld.c:3376).
+/// Port of C `seg_index` (src/dyld.c:3409).
 pub(super) fn seg_index(addr: u64) -> i32 {
-    todo!("port seg_index")
+    // SAFETY: the table holds G_SEGS_N sorted entries.
+    unsafe { seg_search(G_SEGS.get().cast(), G_SEGS_N.load(Relaxed), addr) }
 }
 
 /// C `EAGER_MAX` (src/dyld.c:3382).
@@ -4301,19 +4410,43 @@ pub(super) static G_EAGER_SET: crate::util::RacyCell<[u64; 8192]> =
 /// C `static int g_eager_set_n` (src/dyld.c:3387).
 pub(super) static G_EAGER_SET_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `eager_slot` (src/dyld.c:3389).
+/// Port of C `eager_slot` (src/dyld.c:3420).
 pub(super) fn eager_slot(mh: u64) -> u32 {
-    todo!("port eager_slot")
+    // SAFETY: the sets are the loading thread's.
+    unsafe { set_slot(&*G_EAGER_SET.get(), mh) }
 }
 
-/// Port of C `eager_has` (src/dyld.c:3397).
+/// Port of C `eager_has` (src/dyld.c:3428).
 pub(super) fn eager_has(mh: u64) -> i32 {
-    todo!("port eager_has")
+    let n = G_EAGER_N.load(Relaxed);
+    // SAFETY: the sets are the loading thread's.
+    unsafe {
+        if G_EAGER_SET_N.load(Relaxed) != n {
+            let set = &mut *G_EAGER_SET.get();
+            set.fill(0);
+            for &m in &(&*G_EAGER.get())[..n as usize] {
+                let at = set_slot(set, m) as usize;
+                set[at] = m;
+            }
+            G_EAGER_SET_N.store(n, Relaxed);
+        }
+        i32::from((&*G_EAGER_SET.get())[eager_slot(mh) as usize] == mh)
+    }
 }
 
-/// Port of C `eager_add` (src/dyld.c:3407).
+/// Port of C `eager_add` (src/dyld.c:3438).
 pub(super) fn eager_add(mh: u64) {
-    todo!("port eager_add")
+    let n = G_EAGER_N.load(Relaxed);
+    if mh != 0 && eager_has(mh) == 0 && (n as u64) < EAGER_MAX {
+        // SAFETY: the sets are the loading thread's.
+        unsafe {
+            (*G_EAGER.get())[n as usize] = mh;
+            let at = eager_slot(mh) as usize;
+            (*G_EAGER_SET.get())[at] = mh;
+        }
+        G_EAGER_N.store(n + 1, Relaxed);
+        G_EAGER_SET_N.store(n + 1, Relaxed);
+    }
 }
 
 /// C `static uint64_t[8192] g_delayed_set` (src/dyld.c:3420).
@@ -4321,9 +4454,13 @@ pub(super) static G_DELAYED_SET: crate::util::RacyCell<[u64; 8192]> =
     // SAFETY: all-zero bytes are a valid `[u64; 8192]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `delayed_slot` (src/dyld.c:3422).
+/// Port of C `delayed_slot` (src/dyld.c:3453).
+///
+/// Images a delayed-init link reaches from the eager set.  A pointer into one of them - a prebound GOT slot, say - does
+/// not make it eager: dyld would not have initialized it either, and the client dlopens it before using it.
 pub(super) fn delayed_slot(mh: u64) -> u32 {
-    todo!("port delayed_slot")
+    // SAFETY: the sets are the loading thread's.
+    unsafe { set_slot(&*G_DELAYED_SET.get(), mh) }
 }
 
 /// C `static struct seg_ent[32768] g_esegs` (src/dyld.c:3436).
@@ -4337,14 +4474,86 @@ pub(super) static G_ESEGS_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_esegs_of` (src/dyld.c:3437).
 pub(super) static G_ESEGS_OF: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `eseg_index` (src/dyld.c:3439).
+/// Port of C `eseg_index` (src/dyld.c:3470).
+///
+/// The segments of the eager images alone, which is where nearly every pointer scan_uses reads leads; it searches them
+/// first, and g_segs - every segment of all 3,900 cache images, whose headers it takes 4 ms to read - only for a pointer
+/// that leads elsewhere.  Rebuilt when the set has grown since.
 pub(super) fn eseg_index(addr: u64) -> i32 {
-    todo!("port eseg_index")
+    let eager_n = G_EAGER_N.load(Relaxed);
+    // SAFETY: the tables are the loading thread's, the eager images mapped.
+    unsafe {
+        if G_ESEGS_OF.load(Relaxed) != eager_n {
+            let table = &mut *G_ESEGS.get();
+            let mut n = 0;
+            for &mh in &(&*G_EAGER.get())[..eager_n as usize] {
+                let Some(h) = guest_header(mh) else { continue };
+                let slide = image_slide_d(mh) as u64;
+                for (_, s) in segments(h) {
+                    if s.vmsize == 0 || n >= table.len() || s.segname.starts_with(b"__LINKEDIT\0") {
+                        continue;
+                    }
+                    let lo = s.vmaddr.wrapping_add(slide);
+                    table[n] = SegEnt {
+                        lo,
+                        hi: lo + s.vmsize,
+                        mh,
+                    };
+                    n += 1;
+                }
+            }
+            table[..n].sort_by_key(|e| e.lo);
+            G_ESEGS_N.store(n as i32, Relaxed);
+            G_ESEGS_OF.store(eager_n, Relaxed);
+        }
+        seg_search(G_ESEGS.get().cast(), G_ESEGS_N.load(Relaxed), addr)
+    }
 }
 
-/// Port of C `scan_uses` (src/dyld.c:3467).
+/// Port of C `scan_uses` (src/dyld.c:3494): adds to the eager set the images that `mh`'s pointers lead into.
 pub(super) fn scan_uses(mh: u64) {
-    todo!("port scan_uses")
+    let slide = image_slide_d(mh) as u64;
+    // SAFETY: `mh` is a mapped image; the segment tables are the loading thread's.
+    unsafe {
+        for (lc, s) in segments(crate::mem::g2h(mh).cast()) {
+            for j in 0..s.nsects as usize {
+                let sc = lc.add(72 + j * 80);
+                if !pointer_section(rd32(sc.add(64)), core::slice::from_raw_parts(sc, 16)) {
+                    continue;
+                }
+                let a = rd64(sc.add(32)).wrapping_add(slide);
+                let e = a + rd64(sc.add(40));
+                let (mut last_lo, mut last_hi) = (1u64, 0u64);
+                let mut pp = a;
+                while pp + 8 <= e {
+                    let v = rd64(crate::mem::g2h(pp).cast());
+                    pp += 8;
+                    if v >= last_lo && v < last_hi {
+                        continue;
+                    }
+                    let ea = eseg_index(v);
+                    if ea >= 0 {
+                        let seg = (&*G_ESEGS.get())[ea as usize];
+                        (last_lo, last_hi) = (seg.lo, seg.hi);
+                        continue;
+                    }
+                    if G_SEGS_BUILT.load(Relaxed) == 0 {
+                        build_segs(G_SEGS_CACHE.load(Relaxed));
+                        G_SEGS_BUILT.store(1, Relaxed);
+                    }
+                    let at = seg_index(v);
+                    if at < 0 {
+                        continue;
+                    }
+                    let seg = (&*G_SEGS.get())[at as usize];
+                    (last_lo, last_hi) = (seg.lo, seg.hi);
+                    if seg.mh != mh && (&*G_DELAYED_SET.get())[delayed_slot(seg.mh) as usize] != seg.mh {
+                        eager_add(seg.mh);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// C `UNRES_MAX` (src/dyld.c:3533).
@@ -4358,58 +4567,180 @@ pub(super) static G_UNRES: crate::util::RacyCell<[u64; 256]> =
 /// C `static int g_unres_n` (src/dyld.c:3535).
 pub(super) static G_UNRES_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `dylib_lc_is_weak` (src/dyld.c:3537).
+/// Port of C `dylib_lc_is_weak` (src/dyld.c:3555).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `lc` a whole dylib load command.
 pub(super) unsafe fn dylib_lc_is_weak(lc: *const u8) -> i32 {
-    todo!("port dylib_lc_is_weak")
+    // SAFETY: per the contract.
+    unsafe {
+        if rd32(lc) == DYLIB_WEAK {
+            return 1;
+        }
+        // DYLIB_USE_WEAK_LINK
+        i32::from(rd32(lc) == DYLIB_LOAD && dylib_use_flags(lc).is_some_and(|f| f & 0x1 != 0))
+    }
 }
 
-/// Port of C `scan_needed` (src/dyld.c:3546).
+/// Port of C `scan_needed` (src/dyld.c:3563).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid; on the loading thread.
 pub(super) unsafe fn scan_needed(cache: *mut Cache, mh: u64) -> i32 {
-    todo!("port scan_needed")
+    // SAFETY: per the contract.
+    if cached!(bool, getenv(c"OCERZ_SCAN_ALL_USES").is_some())
+        || unsafe { crate::cache::cache_has_image(cache, mh) } == 0
+    {
+        return 1;
+    }
+    // SAFETY: the list is the loading thread's.
+    let unres = unsafe { &(&*G_UNRES.get())[..G_UNRES_N.load(Relaxed) as usize] };
+    i32::from(unres.contains(&mh))
 }
 
-/// Port of C `eager_add_direct_deps` (src/dyld.c:3559).
+/// Port of C `eager_add_direct_deps` (src/dyld.c:3575).
+///
+/// Cache images with a link this could not resolve are noted.  The pointer scan is for links the walk did not follow: a
+/// cache image whose links all resolved was bound by the cache builder to those images and no others, so its pointers
+/// lead nowhere the walk has not been (but into delayed-init images, which stay out).  Scanning every cache image read
+/// 830,000 pointers for a program that links only CoreFoundation, 22 ms of each launch, and in CoreFoundation,
+/// Foundation, AppKit and Swift programs found nothing.  Weak links to images the system does not have (libobjc-env,
+/// for one) do not count.  OCERZ_SCAN_ALL_USES=1 scans every image again.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid, `mh` a mapped image; on the loading thread.
 pub(super) unsafe fn eager_add_direct_deps(cache: *mut Cache, mh: u64) {
-    todo!("port eager_add_direct_deps")
+    // SAFETY: per the contract.
+    unsafe {
+        let Some(h) = guest_header(mh) else { return };
+        for (cmd, lc) in load_commands(h) {
+            if !links_image(cmd) {
+                continue;
+            }
+            let Some(path) = dylib_path(lc) else { continue };
+            let dmh = dep_mh(cache, path);
+            let delayed = crate::dyldapi::dylib_dep_delayed(lc) != 0;
+            let n = G_UNRES_N.load(Relaxed) as usize;
+            let unres = &mut *G_UNRES.get();
+            if dmh == 0 && dylib_lc_is_weak(lc) == 0 && !delayed && n < unres.len() && (n == 0 || unres[n - 1] != mh) {
+                unres[n] = mh;
+                G_UNRES_N.store(n as i32 + 1, Relaxed);
+            }
+            if !delayed {
+                eager_add(dmh);
+            } else if dmh != 0 {
+                let at = delayed_slot(dmh) as usize;
+                (*G_DELAYED_SET.get())[at] = dmh;
+            }
+        }
+    }
 }
 
-/// Port of C `is_libsystem_path` (src/dyld.c:3586).
+/// Port of C `is_libsystem_path` (src/dyld.c:3600).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` a C string.
 pub(super) unsafe fn is_libsystem_path(p: *const c_char) -> i32 {
-    todo!("port is_libsystem_path")
+    // SAFETY: per the contract.
+    let p = unsafe { cstr_bytes(p) };
+    i32::from(p.windows(16).any(|w| w == b"/usr/lib/system/") || p == b"/usr/lib/libSystem.B.dylib")
 }
 
-/// Port of C `closure_links_cf` (src/dyld.c:3592).
+/// Port of C `closure_links_cf` (src/dyld.c:3606).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` null or valid; on the loading thread.
 pub(super) unsafe fn closure_links_cf(cache: *mut Cache, main_mh: u64) -> i32 {
-    todo!("port closure_links_cf")
+    const FRAMEWORKS: [&[u8]; 3] = [
+        b"/CoreFoundation.framework/",
+        b"/Foundation.framework/",
+        b"/AppKit.framework/",
+    ];
+    let mut seen = Vec::new();
+    if main_mh != 0 {
+        seen.push(main_mh);
+    }
+    let mut i = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        while i < seen.len() {
+            let h = guest_header(seen[i]);
+            i += 1;
+            let Some(h) = h else { continue };
+            for (cmd, lc) in load_commands(h) {
+                if !links_image(cmd) {
+                    continue;
+                }
+                let Some(dp) = dylib_path(lc) else { continue };
+                let path = cstr_bytes(dp);
+                if FRAMEWORKS.iter().any(|f| path.windows(f.len()).any(|w| w == *f)) {
+                    return 1;
+                }
+                if is_libsystem_path(dp) != 0 {
+                    continue;
+                }
+                let dmh = dep_mh(cache, dp);
+                if dmh != 0 && (seen.len() as u64) < EAGER_MAX && !seen.contains(&dmh) {
+                    seen.push(dmh);
+                }
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `compute_eager_set` (src/dyld.c:3633).
+/// Port of C `compute_eager_set` (src/dyld.c:3648): the images to initialize before main.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid, `main_mh` a mapped image or 0; on the loading thread.
 pub(super) unsafe fn compute_eager_set(cache: *mut Cache, main_mh: u64) {
-    todo!("port compute_eager_set")
+    G_SEGS_CACHE.store(cache, Relaxed);
+    G_SEGS_BUILT.store(0, Relaxed);
+    G_ESEGS_OF.store(-1, Relaxed);
+    G_UNRES_N.store(0, Relaxed);
+    G_EAGER_N.store(0, Relaxed);
+    eager_add(main_mh);
+    let at = |i: usize| {
+        // SAFETY: entries below the count are set.
+        unsafe { (&*G_EAGER.get())[i] }
+    };
+    // SAFETY: per the contract.
+    unsafe {
+        eager_add_direct_deps(cache, main_mh);
+        for i in 0..(*cache).images_cnt {
+            let mut p = core::ptr::null();
+            let mh = crate::cache::cache_image_addr(cache, i, &raw mut p);
+            if mh != 0 && !p.is_null() && is_libsystem_path(p) != 0 {
+                eager_add(mh);
+            }
+        }
+        let root_n = G_EAGER_N.load(Relaxed);
+        (*G_DELAYED_SET.get()).fill(0);
+        // every image's links before any pointer scan, so the delayed set is known when it runs
+        let (mut i, mut s) = (0, 0);
+        while s < G_EAGER_N.load(Relaxed) as usize {
+            while i < G_EAGER_N.load(Relaxed) as usize {
+                eager_add_direct_deps(cache, at(i));
+                i += 1;
+            }
+            if scan_needed(cache, at(s)) != 0 {
+                scan_uses(at(s));
+            }
+            s += 1;
+        }
+        if getenv(c"OCERZ_INITLOG").is_some() {
+            diag!(
+                "dynamic: eager init set: root={root_n} eager={} (of closure)\n",
+                G_EAGER_N.load(Relaxed)
+            );
+        }
+    }
 }
 
 /// C `TLV_REG_MAX` (src/dyld.c:3662).
@@ -4423,9 +4754,11 @@ pub(super) static G_TLV_REGISTERED: crate::util::RacyCell<[u64; 4096]> =
 /// C `static int g_tlv_registered_n` (src/dyld.c:3664).
 pub(super) static G_TLV_REGISTERED_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tlv_is_registered` (src/dyld.c:3666).
+/// Port of C `tlv_is_registered` (src/dyld.c:3681).
 pub(super) fn tlv_is_registered(mh: u64) -> i32 {
-    todo!("port tlv_is_registered")
+    // SAFETY: the list is the loading thread's.
+    let list = unsafe { &(&*G_TLV_REGISTERED.get())[..G_TLV_REGISTERED_N.load(Relaxed) as usize] };
+    i32::from(list.contains(&mh))
 }
 
 /// C `TlvSections` (dyld.c:3674).
@@ -4457,31 +4790,147 @@ impl Default for TlvSections {
     }
 }
 
-/// Port of C `tlv_find_sections` (src/dyld.c:3682).
+/// Port of C `tlv_find_sections` (src/dyld.c:3697): the thread-local descriptors and initial image of `mh`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` a mapped image, `ts` writable.
 pub(super) unsafe fn tlv_find_sections(mh: u64, ts: *mut TlvSections) -> i32 {
-    todo!("port tlv_find_sections")
+    let (mut vars_addr, mut vars_size) = (0u64, 0u64);
+    let (mut tmpl_lo, mut tmpl_hi, mut data_lo) = (u64::MAX, 0u64, u64::MAX);
+    // SAFETY: per the contract.
+    unsafe {
+        let Some(h) = guest_header(mh) else { return 0 };
+        let slide = image_slide_d(mh) as u64;
+        for (lc, s) in segments(h) {
+            for k in 0..s.nsects as usize {
+                let sec = lc.add(72 + k * 80);
+                let ty = rd32(sec.add(64)) & 0xff;
+                let (sa, ssz) = (rd64(sec.add(32)), rd64(sec.add(40)));
+                if ty == 0x13 {
+                    (vars_addr, vars_size) = (sa, ssz);
+                } else if ty == 0x11 || ty == 0x12 {
+                    tmpl_lo = tmpl_lo.min(sa);
+                    tmpl_hi = tmpl_hi.max(sa + ssz);
+                    if ty == 0x11 {
+                        data_lo = data_lo.min(sa);
+                    }
+                }
+            }
+        }
+        ts.write(TlvSections {
+            descs: vars_addr.wrapping_add(slide),
+            descs_size: if vars_addr != 0 { vars_size } else { 0 },
+            tmpl: tmpl_lo.wrapping_add(slide),
+            block_size: if tmpl_hi > tmpl_lo { tmpl_hi - tmpl_lo } else { 0 },
+            has_data: i32::from(data_lo != u64::MAX),
+        });
+    }
+    1
 }
 
-/// Port of C `tlv_pack_descriptors` (src/dyld.c:3723).
+/// Port of C `tlv_pack_descriptors` (src/dyld.c:3739): rewrites each descriptor to (thunk, key, offset, template
+/// delta, block size).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `ts` describes the writable descriptors of a mapped image.
 pub(super) unsafe fn tlv_pack_descriptors(ts: *const TlvSections, thunk: u64, key: u32) {
-    todo!("port tlv_pack_descriptors")
+    use crate::mem::{ld, ocerz_st};
+    // SAFETY: per the contract.
+    let ts = unsafe { &*ts };
+    let mut off = 0;
+    while off + 24 <= ts.descs_size {
+        let desc = ts.descs + off;
+        off += 24;
+        let packed_off = ld(desc + 0xc, 4) as u32;
+        let var_off = if packed_off != 0 {
+            packed_off
+        } else {
+            ld(desc + 0x10, 8) as u32
+        };
+        let self_rel = if ts.has_data != 0 {
+            ts.tmpl.wrapping_sub(desc + 0x10) as u32
+        } else {
+            0
+        };
+        if thunk != 0 {
+            ocerz_st(desc, 8, thunk);
+        }
+        ocerz_st(desc + 8, 4, key.into());
+        ocerz_st(desc + 0xc, 4, var_off.into());
+        ocerz_st(desc + 0x10, 4, self_rel.into());
+        ocerz_st(desc + 0x14, 4, ts.block_size);
+    }
 }
 
-/// Port of C `ocerz_tlv_register_image` (src/dyld.c:3742).
+/// Port of C `ocerz_tlv_register_image` (src/dyld.c:3757): sets up an image's thread locals in cache mode, with a
+/// pthread key of the guest's libpthread.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid, `cache` valid, `mh` 0 or a mapped image; on the main guest thread before main.
 pub(super) unsafe fn tlv_register_image(vm: *mut Vm, cache: *mut Cache, mh: u64, stack_top: u64) {
-    todo!("port ocerz_tlv_register_image")
+    // SAFETY: per the contract.
+    unsafe {
+        if mh == 0 || tlv_is_registered(mh) != 0 {
+            return;
+        }
+        let mut ts = TlvSections {
+            descs: 0,
+            descs_size: 0,
+            tmpl: 0,
+            block_size: 0,
+            has_data: 0,
+        };
+        if tlv_find_sections(mh, &raw mut ts) == 0 {
+            return;
+        }
+        tlv_note_registered(mh);
+        if ts.descs_size < 24 {
+            return;
+        }
+        let boot = crate::cache::cache_resolve(cache, c"__tlv_bootstrap".as_ptr());
+        if boot == 0 {
+            ocerz_log!("dynamic: TLV: __tlv_bootstrap unresolved, skipping mh={}\n", Hx(mh));
+            return;
+        }
+        let tlv_get_addr = boot + 8;
+        let keycreate = crate::cache::cache_resolve(cache, c"_pthread_key_create".as_ptr());
+        if keycreate == 0 {
+            ocerz_log!("dynamic: TLV: _pthread_key_create unresolved, skipping mh={}\n", Hx(mh));
+            return;
+        }
+        let scratch = crate::mem::ocerz_map_anywhere(16, libc::PROT_READ | libc::PROT_WRITE);
+        if scratch == 0 {
+            return;
+        }
+        crate::mem::ocerz_st(scratch, 8, 0);
+        let ka = [scratch, 0];
+        let krc = crate::vm::vm_call(vm, keycreate, ka.as_ptr(), 2, stack_top);
+        if (*vm).exited != 0 {
+            return;
+        }
+        let key = crate::mem::ld(scratch, 4) as u32;
+        if krc != 0 || !(0xa..=0x2ff).contains(&key) {
+            ocerz_log!(
+                "dynamic: TLV: pthread_key_create failed (rc={} key={}) mh={}\n",
+                krc,
+                key,
+                Hx(mh)
+            );
+            return;
+        }
+        tlv_pack_descriptors(&raw const ts, tlv_get_addr, key);
+        ocerz_log!(
+            "dynamic: TLV: registered mh={} key={} block={} descs@{} size={}\n",
+            Hx(mh),
+            key,
+            ts.block_size,
+            Hx(ts.descs),
+            ts.descs_size
+        );
+    }
 }
 
 /// C `NATIVE_TLV_KEYS` (src/dyld.c:3790).
@@ -4495,56 +4944,198 @@ pub(super) static G_NATIVE_TLV_SIZE: crate::util::RacyCell<[u32; 2050]> =
     // SAFETY: all-zero bytes are a valid `[u32; 2050]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static _Atomic(uint32_t) g_native_tlv_keys` (src/dyld.c:3794).
-pub(super) static G_NATIVE_TLV_KEYS: crate::util::RacyCell<AtomicU32> =
-    // SAFETY: all-zero bytes are a valid `AtomicU32`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+/// C `g_native_tlv_keys`: the last key given to a native thread-local block.
+pub(super) static G_NATIVE_TLV_KEYS: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `native_tlv_register_image` (src/dyld.c:3796).
+/// Port of C `native_tlv_register_image` (src/dyld.c:3814).
 pub(super) fn native_tlv_register_image(mh: u64) {
-    todo!("port native_tlv_register_image")
+    if mh == 0 || tlv_is_registered(mh) != 0 {
+        return;
+    }
+    let mut ts = TlvSections {
+        descs: 0,
+        descs_size: 0,
+        tmpl: 0,
+        block_size: 0,
+        has_data: 0,
+    };
+    // SAFETY: the loaded images are mapped.
+    if unsafe { tlv_find_sections(mh, &raw mut ts) } == 0 {
+        return;
+    }
+    tlv_note_registered(mh);
+    if ts.descs_size < 24 {
+        return;
+    }
+    let key = G_NATIVE_TLV_KEYS.load(SeqCst) + 1;
+    if u64::from(key) > NATIVE_TLV_KEYS {
+        ocerz_log!("dynamic: TLV: no native key left for mh={}\n", Hx(mh));
+        return;
+    }
+    // SAFETY: the table has a slot per key.
+    unsafe { (*G_NATIVE_TLV_SIZE.get())[key as usize] = ts.block_size as u32 };
+    G_NATIVE_TLV_KEYS.store(key, SeqCst);
+    // SAFETY: the image's descriptors are writable while it is loaded.
+    unsafe { tlv_pack_descriptors(&raw const ts, 0, key) };
+    ocerz_log!(
+        "dynamic: TLV: native mh={} key={} block={} descs@{} size={}\n",
+        Hx(mh),
+        key,
+        ts.block_size,
+        Hx(ts.descs),
+        ts.descs_size
+    );
 }
 
-/// Port of C `native_tlv_register_loaded` (src/dyld.c:3820).
+/// Port of C `native_tlv_register_loaded` (src/dyld.c:3839).
 pub(super) fn native_tlv_register_loaded(main_mh: u64) {
-    todo!("port native_tlv_register_loaded")
+    native_tlv_register_image(main_mh);
+    // SAFETY: the list is the loading thread's.
+    for d in unsafe { dimg_ptrs() } {
+        // SAFETY: a live image.
+        native_tlv_register_image(unsafe { (*d).load_base });
+    }
 }
 
-/// Port of C `native_tlv_first_touch` (src/dyld.c:3827).
+/// Port of C `native_tlv_first_touch` (src/dyld.c:3846): the calling thread's block of a key, made and filled.
 pub(super) fn native_tlv_first_touch(gs_base: u64, desc: u64, key: u32, off: u32, size: u32) -> u64 {
-    todo!("port native_tlv_first_touch")
+    use crate::mem::{g2h, ld, ocerz_map_anywhere, ocerz_st};
+    let rw = libc::PROT_READ | libc::PROT_WRITE;
+    // SAFETY: the table has a slot per key.
+    if key > G_NATIVE_TLV_KEYS.load(SeqCst) || size != unsafe { (&*G_NATIVE_TLV_SIZE.get())[key as usize] } {
+        ocerz_log!(
+            "dynamic: TLV: descriptor {} names key {} with a {}-byte block, which no registered image has\n",
+            Hx(desc),
+            key,
+            size
+        );
+        return 0;
+    }
+    let slot = gs_base + crate::dyld::TLV_TABLE_SLOT;
+    let mut table = ld(slot, 8);
+    if table == 0 {
+        table = ocerz_map_anywhere(NATIVE_TLV_TABLE_BYTES, rw);
+        if table == 0 {
+            ocerz_log!(
+                "dynamic: TLV: no guest memory for the thread table of gs={}\n",
+                Hx(gs_base)
+            );
+            return 0;
+        }
+        ocerz_st(slot, 8, table);
+    }
+    let block = ocerz_map_anywhere(size.into(), rw);
+    if block == 0 {
+        ocerz_log!(
+            "dynamic: TLV: no guest memory for a {}-byte block of key {}\n",
+            size,
+            key
+        );
+        return 0;
+    }
+    // SAFETY: the descriptor's template is in its mapped image, the block just mapped.
+    unsafe {
+        let delta = rd32(g2h(desc + 0x10).cast()) as i32;
+        if delta != 0 {
+            let from = g2h((desc + 0x10).wrapping_add(i64::from(delta) as u64));
+            core::ptr::copy_nonoverlapping(from.cast::<u8>(), g2h(block).cast::<u8>(), size as usize);
+        }
+    }
+    ocerz_st(table + u64::from(key) * 8, 8, block);
+    block + u64::from(off)
 }
 
-/// Port of C `ocerz_tlv_address` (src/dyld.c:3858).
+/// Port of C `ocerz_tlv_address` (src/dyld.c:3880): the calling thread's address of a native-mode thread local.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` the calling thread's; `desc` a packed descriptor.
 pub unsafe fn tlv_address(cpu: *mut Cpu, desc: u64) -> u64 {
-    todo!("port ocerz_tlv_address")
+    // SAFETY: per the contract.
+    let (key, off, size, gs_base) = unsafe {
+        let d = crate::mem::g2h(desc).cast::<u8>();
+        (rd32(d.add(8)), rd32(d.add(0xc)), rd32(d.add(0x14)), (*cpu).gs_base)
+    };
+    if key == 0 || u64::from(key) > NATIVE_TLV_KEYS || size == 0 || off > size || gs_base == 0 {
+        return 0;
+    }
+    let table = crate::mem::ld(gs_base + crate::dyld::TLV_TABLE_SLOT, 8);
+    let block = if table != 0 {
+        crate::mem::ld(table + u64::from(key) * 8, 8)
+    } else {
+        0
+    };
+    if block != 0 {
+        return block + u64::from(off);
+    }
+    native_tlv_first_touch(gs_base, desc, key, off, size)
 }
 
-/// Port of C `ocerz_tlv_release_thread` (src/dyld.c:3874).
+/// Port of C `ocerz_tlv_release_thread` (src/dyld.c:3897).
 pub fn tlv_release_thread(gs_base: u64) {
-    todo!("port ocerz_tlv_release_thread")
+    use crate::mem::{ld, ocerz_st, unmap};
+    if crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32 || gs_base == 0 {
+        return;
+    }
+    let slot = gs_base + crate::dyld::TLV_TABLE_SLOT;
+    let table = ld(slot, 8);
+    if table == 0 {
+        return;
+    }
+    ocerz_st(slot, 8, 0);
+    let keys = u64::from(G_NATIVE_TLV_KEYS.load(SeqCst)).min(NATIVE_TLV_KEYS);
+    for key in 1..=keys {
+        let block = ld(table + key * 8, 8);
+        // SAFETY: the table has a slot per key.
+        let size = unsafe { (&*G_NATIVE_TLV_SIZE.get())[key as usize] };
+        if block != 0 && size != 0 {
+            unmap(block, size.into());
+        }
+    }
+    unmap(table, NATIVE_TLV_TABLE_BYTES);
 }
 
-/// Port of C `ocerz_tlv_register_closure` (src/dyld.c:3892).
+/// Port of C `ocerz_tlv_register_closure` (src/dyld.c:3915).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`tlv_register_image`].
 pub(super) unsafe fn tlv_register_closure(vm: *mut Vm, cache: *mut Cache, main_mh: u64, stack_top: u64) {
-    todo!("port ocerz_tlv_register_closure")
+    // SAFETY: per the contract.
+    unsafe {
+        tlv_register_image(vm, cache, main_mh, stack_top);
+        let mut i = 0;
+        while i < G_EAGER_N.load(Relaxed) as usize && (*vm).exited == 0 {
+            tlv_register_image(vm, cache, (&*G_EAGER.get())[i], stack_top);
+            i += 1;
+        }
+        for d in dimg_ptrs() {
+            if (*vm).exited != 0 {
+                break;
+            }
+            if (*d).load_base != 0 {
+                tlv_register_image(vm, cache, (*d).load_base, stack_top);
+            }
+        }
+    }
 }
 
-/// Port of C `image_id_name` (src/dyld.c:3903).
+/// Port of C `image_id_name` (src/dyld.c:3924): the LC_ID_DYLIB name of the image at `mh`, or null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` a mapped image.
 pub(super) unsafe fn image_id_name(mh: u64) -> *const c_char {
-    todo!("port image_id_name")
+    // SAFETY: per the contract.
+    unsafe {
+        let Some(h) = guest_header(mh) else {
+            return core::ptr::null();
+        };
+        load_commands(h)
+            .filter(|c| c.0 == LC_ID_DYLIB)
+            .find_map(|(_, lc)| dylib_path(lc))
+            .unwrap_or(core::ptr::null())
+    }
 }
 
 /// C `static int g_init_dlopen_restricted` (src/dyld.c:3921).
@@ -4553,23 +5144,83 @@ pub(super) static G_INIT_DLOPEN_RESTRICTED: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_foundation_inited` (src/dyld.c:3922).
 pub(super) static G_FOUNDATION_INITED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `image_is_objc_core` (src/dyld.c:3923).
+/// Port of C `image_is_objc_core` (src/dyld.c:3943).
 pub(super) fn image_is_objc_core(mh: u64) -> i32 {
-    todo!("port image_is_objc_core")
+    image_id_has(
+        mh,
+        &[
+            b"/Foundation.framework/",
+            b"/CoreFoundation.framework/",
+            b"/libobjc.A.dylib",
+        ],
+    )
 }
 
-/// Port of C `image_is_foundation` (src/dyld.c:3930).
+/// Port of C `image_is_foundation` (src/dyld.c:3950).
 pub(super) fn image_is_foundation(mh: u64) -> i32 {
-    todo!("port image_is_foundation")
+    image_id_has(mh, &[b"/Foundation.framework/"])
 }
 
-/// Port of C `run_image_inits` (src/dyld.c:3936).
+/// Port of C `run_image_inits` (src/dyld.c:3956): runs one image's initializers.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid, `mh` a mapped image, `ia` the five initializer arguments; on a guest thread.
 pub(super) unsafe fn run_image_inits(vm: *mut Vm, mh: u64, ia: *const u64, stack_top: u64) {
-    todo!("port run_image_inits")
+    // SAFETY: per the contract.
+    unsafe {
+        let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+        let slide = image_slide_d(mh) as u64;
+        if let Some(e) = getenv(c"OCERZ_INITSCAN") {
+            if e.to_bytes().first() == Some(&b'*') || libc::strtoull(e.as_ptr(), core::ptr::null_mut(), 0) == mh {
+                init_scan_dump(h, mh);
+            }
+        }
+        let initlog = getenv(c"OCERZ_INITLOG").is_some();
+        // Runs `func`; false once the guest has exited.
+        let run = |func: u64| {
+            if initlog {
+                diag!("INIT mh={} fn={}\n", Hx(mh), Hx(func));
+            }
+            crate::vm::vm_call(vm, func, ia, 5, stack_top);
+            (*vm).exited == 0
+        };
+        for (lc, seg) in segments(h) {
+            for s in 0..seg.nsects as usize {
+                let sec = lc.add(72 + s * 80);
+                let ty = rd32(sec.add(64)) & 0xff;
+                let sa = rd64(sec.add(32)).wrapping_add(slide);
+                let ssz = rd64(sec.add(40));
+                if ty == 0x16 {
+                    let mut o = 0;
+                    while o + 4 <= ssz {
+                        if !run(mh + u64::from(rd32(crate::mem::g2h(sa + o).cast()))) {
+                            return;
+                        }
+                        o += 4;
+                    }
+                } else if ty == 0x09 {
+                    let mut o = 0;
+                    while o + 8 <= ssz {
+                        let func = rd64(crate::mem::g2h(sa + o).cast());
+                        if func != 0 {
+                            run(func);
+                        }
+                        if (*vm).exited != 0 {
+                            return;
+                        }
+                        o += 8;
+                    }
+                }
+            }
+        }
+        if image_is_foundation(mh) != 0 {
+            if G_FOUNDATION_INITED.load(Relaxed) == 0 && getenv(c"OCERZ_INITTRACE").is_some() {
+                diag!("ocerz: FOUNDATION-INITED mh={}\n", Hx(mh));
+            }
+            G_FOUNDATION_INITED.store(1, Relaxed);
+        }
+    }
 }
 
 /// C `INIT_VISITED_MAX` (src/dyld.c:4006).
@@ -4615,81 +5266,249 @@ pub(super) static G_INIT_COLLECT_DEPTH: AtomicI32 = AtomicI32::new(0);
 /// C `static uint64_t g_libsys_mh` (src/dyld.c:4016).
 pub(super) static G_LIBSYS_MH: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `init_mark` (src/dyld.c:4018).
+/// Port of C `init_mark` (src/dyld.c:4034): the index of `mh` in the visited table, adding it; -1 when full.
 pub(super) fn init_mark(mh: u64) -> i32 {
-    todo!("port init_mark")
+    let n = G_INIT_VISITED_N.load(Relaxed) as usize;
+    // SAFETY: the tables are the initializing thread's.
+    unsafe {
+        let visited = &mut *G_INIT_VISITED.get();
+        if let Some(i) = visited[..n].iter().position(|&m| m == mh) {
+            return i as i32;
+        }
+        if n >= visited.len() {
+            return -1;
+        }
+        visited[n] = mh;
+        (*G_INIT_GEN.get())[n] = 0;
+        (*G_INIT_DONE.get())[n] = 0;
+        (*G_INIT_BEING.get())[n] = 0;
+    }
+    G_INIT_VISITED_N.store(n as i32 + 1, Relaxed);
+    n as i32
 }
 
-/// Port of C `init_is_done` (src/dyld.c:4033).
+/// Port of C `init_is_done` (src/dyld.c:4050).
 pub(super) fn init_is_done(mh: u64) -> i32 {
-    todo!("port init_is_done")
+    let n = G_INIT_VISITED_N.load(Relaxed) as usize;
+    // SAFETY: the tables are the initializing thread's.
+    unsafe {
+        (&*G_INIT_VISITED.get())[..n]
+            .iter()
+            .position(|&m| m == mh)
+            .map_or(0, |i| i32::from((&*G_INIT_DONE.get())[i]))
+    }
 }
 
-/// Port of C `is_umbrella_path` (src/dyld.c:4041).
+/// Port of C `is_umbrella_path` (src/dyld.c:4058).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` null or a C string.
 pub(super) unsafe fn is_umbrella_path(p: *const c_char) -> i32 {
-    todo!("port is_umbrella_path")
+    // SAFETY: per the contract.
+    i32::from(unsafe { cstr_bytes(p) }.starts_with(b"/usr/lib/system/"))
 }
 
-/// Port of C `init_mark_done_closure` (src/dyld.c:4046).
+/// Port of C `init_mark_done_closure` (src/dyld.c:4063): marks `mh` and the libsystem images it links as initialized.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid, `mh` 0 or a mapped image.
 pub(super) unsafe fn init_mark_done_closure(cache: *mut Cache, mh: u64) {
-    todo!("port init_mark_done_closure")
+    if mh == 0 {
+        return;
+    }
+    let idx = init_mark(mh);
+    if idx < 0 {
+        return;
+    }
+    let idx = idx as usize;
+    // SAFETY: per the contract.
+    unsafe {
+        if (&*G_INIT_DONE.get())[idx] != 0 || (&*G_INIT_BEING.get())[idx] != 0 {
+            return;
+        }
+        (*G_INIT_BEING.get())[idx] = 1;
+        if let Some(h) = guest_header(mh) {
+            for (cmd, lc) in load_commands(h) {
+                if !matches!(cmd, DYLIB_LOAD | DYLIB_WEAK | DYLIB_REEXPORT) {
+                    continue;
+                }
+                let Some(dpath) = dylib_path(lc) else { continue };
+                if is_umbrella_path(dpath) != 0 {
+                    init_mark_done_closure(cache, dep_mh(cache, dpath));
+                }
+            }
+        }
+        (*G_INIT_BEING.get())[idx] = 0;
+        (*G_INIT_DONE.get())[idx] = 1;
+    }
 }
 
-/// Port of C `upward_init_enabled` (src/dyld.c:4074).
+/// Port of C `upward_init_enabled` (src/dyld.c:4090).
 pub(super) fn upward_init_enabled() -> i32 {
-    todo!("port upward_init_enabled")
+    cached!(i32, i32::from(getenv(c"OCERZ_NO_UPWARD_INIT").is_none()))
 }
 
-/// Port of C `dlopen_upward_enabled` (src/dyld.c:4081).
+/// Port of C `dlopen_upward_enabled` (src/dyld.c:4097).
 pub(super) fn dlopen_upward_enabled() -> i32 {
-    todo!("port dlopen_upward_enabled")
+    cached!(
+        i32,
+        i32::from(upward_init_enabled() != 0 && getenv(c"OCERZ_NO_DLOPEN_UPWARD").is_none())
+    )
 }
 
-/// Port of C `dylib_lc_is_init_dep` (src/dyld.c:4088).
+/// Port of C `dylib_lc_is_init_dep` (src/dyld.c:4104): whether initialization follows this load command.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `lc` a whole load command.
 pub(super) unsafe fn dylib_lc_is_init_dep(lc: *const u8) -> i32 {
-    todo!("port dylib_lc_is_init_dep")
+    // SAFETY: per the contract.
+    unsafe {
+        let cmd = rd32(lc);
+        if !matches!(cmd, DYLIB_LOAD | DYLIB_WEAK | DYLIB_REEXPORT) || crate::dyldapi::dylib_dep_delayed(lc) != 0 {
+            return 0;
+        }
+        match dylib_use_flags(lc) {
+            Some(f) if cmd != DYLIB_REEXPORT => i32::from(f & DYLIB_USE_UPWARD == 0),
+            _ => 1,
+        }
+    }
 }
 
-/// Port of C `dylib_lc_is_upward_dep` (src/dyld.c:4101).
+/// Port of C `dylib_lc_is_upward_dep` (src/dyld.c:4117).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `lc` a whole load command.
 pub(super) unsafe fn dylib_lc_is_upward_dep(lc: *const u8) -> i32 {
-    todo!("port dylib_lc_is_upward_dep")
+    // SAFETY: per the contract.
+    unsafe {
+        let cmd = rd32(lc);
+        if cmd == DYLIB_UPWARD {
+            return 1;
+        }
+        if crate::dyldapi::dylib_dep_delayed(lc) != 0 {
+            return 0;
+        }
+        i32::from(
+            (cmd == DYLIB_LOAD || cmd == DYLIB_WEAK) && dylib_use_flags(lc).is_some_and(|f| f & DYLIB_USE_UPWARD != 0),
+        )
+    }
 }
 
-/// Port of C `init_collect` (src/dyld.c:4115).
+/// Port of C `init_collect` (src/dyld.c:4131): appends `mh`'s uninitialized closure to `list`, dependencies first.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid; `list` holds `cap` entries with `n` used.
 pub(super) unsafe fn init_collect(cache: *mut Cache, mh: u64, list: *mut u64, n: *mut i32, cap: i32) {
-    todo!("port init_collect")
+    if mh == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let Some(h) = guest_header(mh) else { return };
+        let idx = init_mark(mh);
+        if idx < 0 || (&*G_INIT_DONE.get())[idx as usize] != 0 || (&*G_INIT_BEING.get())[idx as usize] != 0 {
+            return;
+        }
+        (*G_INIT_BEING.get())[idx as usize] = 1;
+        for (_, lc) in load_commands(h) {
+            if dylib_lc_is_init_dep(lc) != 0 {
+                if let Some(path) = dylib_path(lc) {
+                    init_collect(cache, dep_mh(cache, path), list, n, cap);
+                }
+            }
+        }
+        if *n < cap {
+            *list.add(*n as usize) = mh;
+            *n += 1;
+        }
+        if dlopen_upward_enabled() == 0 {
+            return;
+        }
+        for (_, lc) in load_commands(h) {
+            if dylib_lc_is_upward_dep(lc) != 0 {
+                let umh = dylib_path(lc).map_or(0, |p| dep_mh(cache, p));
+                if umh != 0 && image_is_objc_core(umh) != 0 {
+                    init_collect(cache, umh, list, n, cap);
+                }
+            }
+        }
+    }
 }
 
 /// C `INIT_CLOSURE_CAP` (src/dyld.c:4152).
 pub(super) const INIT_CLOSURE_CAP: u64 = 4096u64;
 
-/// Port of C `init_closure` (src/dyld.c:4154).
+/// Port of C `init_closure` (src/dyld.c:4169): initializes `mh` and everything it needs that is not yet initialized.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cache` valid, `ia` the five initializer arguments; on a guest thread.
 pub(super) unsafe fn init_closure(vm: *mut Vm, cache: *mut Cache, mh: u64, ia: *const u64, stack_top: u64) {
-    todo!("port init_closure")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*vm).exited != 0 || mh == 0 {
+            return;
+        }
+        let mut list = vec![0u64; INIT_CLOSURE_CAP as usize];
+        G_INIT_COLLECT_DEPTH.fetch_add(1, Relaxed);
+        let mut n = 0;
+        init_collect(cache, mh, list.as_mut_ptr(), &raw mut n, INIT_CLOSURE_CAP as i32);
+        list.truncate(n as usize);
+        for &m in &list {
+            let idx = init_mark(m);
+            if idx >= 0 {
+                (*G_INIT_BEING.get())[idx as usize] = 0;
+            }
+        }
+        for &m in &list {
+            if (*vm).exited != 0 {
+                break;
+            }
+            let idx = init_mark(m);
+            if idx < 0 || (&*G_INIT_DONE.get())[idx as usize] != 0 {
+                continue;
+            }
+            let idx = idx as usize;
+            if G_INIT_DLOPEN_RESTRICTED.load(Relaxed) != 0 && image_is_objc_core(m) == 0 {
+                if getenv(c"OCERZ_INITTRACE").is_some() {
+                    diag!("INITCLOSURE skip-restricted mh={}\n", Hx(m));
+                }
+                continue;
+            }
+            if getenv(c"OCERZ_INITTRACE").is_some() {
+                let id = image_id_name(m);
+                diag!(
+                    "INITCLOSURE[{}] run mh={} {}\n",
+                    std::process::id(),
+                    Hx(m),
+                    if id.is_null() {
+                        "?".into()
+                    } else {
+                        String::from_utf8_lossy(cstr_bytes(id))
+                    }
+                );
+            }
+            let prev_tol = crate::vm::INIT_TOLERANT.load(Relaxed);
+            crate::vm::INIT_TOLERANT.store(1, Relaxed);
+            if (&*G_LOAD_DONE.get())[idx] == 0 && getenv(c"OCERZ_NO_CLOSURE_LOADS").is_none() {
+                crate::dyldapi::dyldapi_run_image_loads(vm, m, stack_top);
+                (*G_LOAD_DONE.get())[idx] = 1;
+                if (*vm).exited != 0 {
+                    crate::vm::INIT_TOLERANT.store(prev_tol, Relaxed);
+                    break;
+                }
+            }
+            run_image_inits(vm, m, ia, stack_top);
+            crate::vm::INIT_TOLERANT.store(prev_tol, Relaxed);
+            (*G_INIT_DONE.get())[idx] = 1;
+        }
+        G_INIT_COLLECT_DEPTH.fetch_sub(1, Relaxed);
+    }
 }
 
 /// C `InitUpward` (dyld.c:4206).
@@ -4717,20 +5536,41 @@ impl Default for InitUpward {
     }
 }
 
-/// Port of C `init_upward_add` (src/dyld.c:4211).
+/// Port of C `init_upward_add` (src/dyld.c:4231).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `up` null or valid.
 pub(super) unsafe fn init_upward_add(up: *mut InitUpward, mh: u64) {
-    todo!("port init_upward_add")
+    if up.is_null() || mh == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let u = &mut *up;
+        if (0..u.n as usize).any(|i| *u.mh.add(i) == mh) {
+            return;
+        }
+        if u.n == u.cap {
+            let cap = if u.cap != 0 { u.cap * 2 } else { 64 };
+            let p = libc::realloc(u.mh.cast(), size_of::<u64>() * cap as usize).cast::<u64>();
+            if p.is_null() {
+                return;
+            }
+            u.mh = p;
+            u.cap = cap;
+        }
+        *u.mh.add(u.n as usize) = mh;
+        u.n += 1;
+    }
 }
 
-/// Port of C `run_init_phase` (src/dyld.c:4229).
+/// Port of C `run_init_phase` (src/dyld.c:4247): initializes `mh`'s dependencies, then `mh` when it is eager; upward
+/// links are collected in `up` for afterwards.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`init_closure`]; `up` null or valid.
 pub(super) unsafe fn run_init_phase(
     vm: *mut Vm,
     cache: *mut Cache,
@@ -4740,14 +5580,97 @@ pub(super) unsafe fn run_init_phase(
     skip_mh: u64,
     up: *mut InitUpward,
 ) {
-    todo!("port run_init_phase")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*vm).exited != 0 || mh == 0 {
+            return;
+        }
+        let Some(h) = guest_header(mh) else { return };
+        let idx = init_mark(mh);
+        let trace = getenv(c"OCERZ_INITTRACE").is_some();
+        let edge = getenv(c"OCERZ_INITEDGE").is_some();
+        let cur = G_INIT_CUR_GEN.load(Relaxed);
+        if idx >= 0 {
+            let at = idx as usize;
+            let (done, seen_gen) = ((&*G_INIT_DONE.get())[at], (&*G_INIT_GEN.get())[at]);
+            if done != 0 || seen_gen == cur {
+                if trace {
+                    diag!("INITTRACE skip mh={} done={done} gen={seen_gen} cur={cur}\n", Hx(mh));
+                }
+                return;
+            }
+            (*G_INIT_GEN.get())[at] = cur;
+        }
+        if trace {
+            diag!("INITTRACE enter mh={} force={}\n", Hx(mh), G_INIT_FORCE.load(Relaxed));
+        }
+        if let Some(cf) = getenv(c"OCERZ_CFDUMP") {
+            if mh == libc::strtoull(cf.as_ptr(), core::ptr::null_mut(), 0) {
+                init_cf_dump(h, mh);
+            }
+        }
+        let text = |p: *const c_char| String::from_utf8_lossy(cstr_bytes(p));
+        for (_, lc) in load_commands(h) {
+            if dylib_lc_is_init_dep(lc) == 0 {
+                continue;
+            }
+            let Some(path) = dylib_path(lc) else { continue };
+            let dmh = dep_mh(cache, path);
+            if edge {
+                diag!("INITEDGE {} -> {} \"{}\"\n", Hx(mh), Hx(dmh), text(path));
+            }
+            if dmh == 0 && trace {
+                diag!("INITTRACE dep-unresolved mh={} dep=\"{}\"\n", Hx(mh), text(path));
+            }
+            run_init_phase(vm, cache, dmh, ia, stack_top, skip_mh, up);
+        }
+        if (*vm).exited != 0 {
+            return;
+        }
+        if mh != skip_mh && (G_INIT_FORCE.load(Relaxed) != 0 || G_EAGER_N.load(Relaxed) == 0 || eager_has(mh) != 0) {
+            if idx < 0 || (&*G_LOAD_DONE.get())[idx as usize] == 0 {
+                crate::dyldapi::dyldapi_run_image_loads(vm, mh, stack_top);
+                if idx >= 0 {
+                    (*G_LOAD_DONE.get())[idx as usize] = 1;
+                }
+                if (*vm).exited != 0 {
+                    return;
+                }
+            }
+            run_image_inits(vm, mh, ia, stack_top);
+            if idx >= 0 {
+                (*G_INIT_DONE.get())[idx as usize] = 1;
+            }
+        } else if getenv(c"OCERZ_INITLOG").is_some() {
+            diag!(
+                "INITSKIP mh={} eager={} is_libsystem={}\n",
+                Hx(mh),
+                eager_has(mh),
+                i32::from(mh == skip_mh)
+            );
+        }
+        if upward_init_enabled() == 0 || (*vm).exited != 0 {
+            return;
+        }
+        for (_, lc) in load_commands(h) {
+            if dylib_lc_is_upward_dep(lc) == 0 {
+                continue;
+            }
+            let Some(path) = dylib_path(lc) else { continue };
+            let umh = dep_mh(cache, path);
+            if edge {
+                diag!("INITEDGE-UPWARD {} -> {} \"{}\"\n", Hx(mh), Hx(umh), text(path));
+            }
+            init_upward_add(up, umh);
+        }
+    }
 }
 
-/// Port of C `run_init_root` (src/dyld.c:4319).
+/// Port of C `run_init_root` (src/dyld.c:4320).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`init_closure`].
 pub(super) unsafe fn run_init_root(
     vm: *mut Vm,
     cache: *mut Cache,
@@ -4756,7 +5679,22 @@ pub(super) unsafe fn run_init_root(
     stack_top: u64,
     skip_mh: u64,
 ) {
-    todo!("port run_init_root")
+    let mut up = InitUpward {
+        mh: core::ptr::null_mut(),
+        n: 0,
+        cap: 0,
+    };
+    let upp = &raw mut up;
+    // SAFETY: per the contract.
+    unsafe {
+        run_init_phase(vm, cache, mh, ia, stack_top, skip_mh, upp);
+        let mut i = 0;
+        while i < (*upp).n && (*vm).exited == 0 {
+            run_init_phase(vm, cache, *(*upp).mh.add(i as usize), ia, stack_top, skip_mh, upp);
+            i += 1;
+        }
+        libc::free((*upp).mh.cast());
+    }
 }
 
 /// `MAP_RESILIENT_CODESIGN` (<sys/mman.h>).
@@ -5015,4 +5953,180 @@ fn mach_thread_self() -> u32 {
         safe fn mach_thread_self() -> u32;
     }
     mach_thread_self()
+}
+
+/// `LC_LOAD_DYLIB` (mach-o/loader.h).
+const DYLIB_LOAD: u32 = 0xc;
+
+/// `LC_LOAD_WEAK_DYLIB`.
+const DYLIB_WEAK: u32 = 0x8000_0018;
+
+/// `LC_REEXPORT_DYLIB`.
+const DYLIB_REEXPORT: u32 = 0x8000_001f;
+
+/// `LC_LOAD_UPWARD_DYLIB`.
+const DYLIB_UPWARD: u32 = 0x8000_0023;
+
+/// Whether `cmd` links another image.
+fn links_image(cmd: u32) -> bool {
+    matches!(cmd, DYLIB_LOAD | DYLIB_WEAK | DYLIB_REEXPORT | DYLIB_UPWARD)
+}
+
+/// The header of the cache or disk image at guest address `mh`, when it is a 64-bit Mach-O.
+///
+/// # Safety
+///
+/// `mh` a mapped guest address.
+unsafe fn guest_header(mh: u64) -> Option<*const u8> {
+    let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+    // SAFETY: per the contract.
+    (unsafe { rd32(h) } == crate::macho::MH_MAGIC_64).then_some(h)
+}
+
+/// The path a dylib load command names, when its offset is inside the command.
+///
+/// # Safety
+///
+/// `lc` a whole dylib load command.
+unsafe fn dylib_path(lc: *const u8) -> Option<*const c_char> {
+    // SAFETY: per the contract.
+    unsafe {
+        let noff = rd32(lc.add(8));
+        (noff < rd32(lc.add(4))).then(|| lc.add(noff as usize).cast())
+    }
+}
+
+/// The 64-bit segments of the image whose header is at `h`: (command pointer, segment).
+///
+/// # Safety
+///
+/// As [`load_commands`].
+unsafe fn segments(h: *const u8) -> impl Iterator<Item = (*const u8, SegmentCommand64)> {
+    // SAFETY: per the contract.
+    unsafe {
+        load_commands(h)
+            .filter(|c| c.0 == LC_SEGMENT_64)
+            .map(|(_, lc)| (lc, lc.cast::<SegmentCommand64>().read_unaligned()))
+    }
+}
+
+/// The slot of `mh`, or of the gap it would go in, of an open-addressed set of image headers.
+fn set_slot(set: &[u64], mh: u64) -> u32 {
+    let mask = set.len() - 1;
+    let mut at = (mh.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as usize & mask;
+    while set[at] != 0 && set[at] != mh {
+        at = (at + 1) & mask;
+    }
+    at as u32
+}
+
+/// Whether a section of this type and name holds pointers scan_uses follows.
+fn pointer_section(flags: u32, sectname: &[u8]) -> bool {
+    const NAMES: [&[u8]; 10] = [
+        b"__got",
+        b"__la_symbol_ptr",
+        b"__auth_got",
+        b"__objc_classrefs",
+        b"__objc_superrefs",
+        b"__objc_protorefs",
+        b"__objc_nlclslist",
+        b"__objc_catlist",
+        b"__cfstring",
+        b"__objc_classlist",
+    ];
+    let name = &sectname[..sectname.iter().position(|&c| c == 0).unwrap_or(sectname.len())];
+    matches!(flags & 0xff, 6 | 7) || NAMES.contains(&name)
+}
+
+/// `sizeof(struct dylib_use_command)`.
+const DYLIB_USE_SIZE: u32 = 28;
+
+/// `DYLIB_USE_MARKER`.
+const DYLIB_USE_MARKER: u32 = 0x1a74_1800;
+
+/// The flags of a load command written as a `dylib_use_command`.
+///
+/// # Safety
+///
+/// `lc` a whole dylib load command.
+unsafe fn dylib_use_flags(lc: *const u8) -> Option<u32> {
+    // SAFETY: per the contract; the fields are read only when the command is long enough.
+    unsafe {
+        (rd32(lc.add(4)) >= DYLIB_USE_SIZE && rd32(lc.add(8)) == DYLIB_USE_SIZE && rd32(lc.add(12)) == DYLIB_USE_MARKER)
+            .then(|| rd32(lc.add(24)))
+    }
+}
+
+/// Records `mh` as having its thread locals set up.
+fn tlv_note_registered(mh: u64) {
+    let n = G_TLV_REGISTERED_N.load(Relaxed);
+    if (n as u64) < TLV_REG_MAX {
+        // SAFETY: the list is the loading thread's.
+        unsafe { (*G_TLV_REGISTERED.get())[n as usize] = mh };
+        G_TLV_REGISTERED_N.store(n + 1, Relaxed);
+    }
+}
+
+/// Whether the image's id contains one of `parts`.
+fn image_id_has(mh: u64, parts: &[&[u8]]) -> i32 {
+    // SAFETY: callers pass mapped images; the name is in the image's header.
+    let id = unsafe { cstr_bytes(image_id_name(mh)) };
+    i32::from(parts.iter().any(|p| id.windows(p.len()).any(|w| w == *p)))
+}
+
+/// OCERZ_INITSCAN: the image's load commands and sections.
+///
+/// # Safety
+///
+/// `h` the header of a mapped image at `mh`.
+unsafe fn init_scan_dump(h: *const u8, mh: u64) {
+    // SAFETY: per the contract.
+    unsafe {
+        let text = |p: *const u8| {
+            let b = core::slice::from_raw_parts(p, 16);
+            String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(16)]).into_owned()
+        };
+        for (cmd, lc) in load_commands(h) {
+            if cmd != LC_SEGMENT_64 {
+                diag!("INITSCAN mh={} LC cmd={}\n", Hx(mh), Hx(cmd.into()));
+                continue;
+            }
+            for s in 0..rd32(lc.add(64)) as usize {
+                let sec = lc.add(72 + s * 80);
+                diag!(
+                    "INITSCAN mh={} seg={} sect={} type={} addr={} sz={}\n",
+                    Hx(mh),
+                    text(sec.add(16)),
+                    text(sec),
+                    Hx((rd32(sec.add(64)) & 0xff).into()),
+                    Hx(rd64(sec.add(32))),
+                    Hx(rd64(sec.add(40)))
+                );
+            }
+        }
+    }
+}
+
+/// `DYLIB_USE_UPWARD`.
+const DYLIB_USE_UPWARD: u32 = 0x4;
+
+/// OCERZ_CFDUMP: the dylib commands of the image at `mh`.
+///
+/// # Safety
+///
+/// `h` the header of a mapped image.
+unsafe fn init_cf_dump(h: *const u8, mh: u64) {
+    // SAFETY: per the contract.
+    unsafe {
+        diag!("CFDUMP mh={} ncmds={} (h={h:p})\n", Hx(mh), rd32(h.add(16)));
+        for (j, (c, p)) in load_commands(h).enumerate() {
+            if matches!(c, 0xc | 0x8000_001f | 0x8000_0018 | 0x8000_0022) {
+                diag!(
+                    "  CFDUMP [{j}] cmd={c:#x} sz={} name={}\n",
+                    rd32(p.add(4)),
+                    String::from_utf8_lossy(cstr_bytes(p.add(rd32(p.add(8)) as usize).cast()))
+                );
+            }
+        }
+    }
 }
