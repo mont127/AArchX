@@ -3098,7 +3098,7 @@ pub(super) const JMEMBASE2: i32 = 16;
 pub(super) const JMEMBASE3: i32 = 30;
 
 /// C `LLH_MAX` (src/jit.c:2232).
-pub(super) const LLH_MAX: u64 = 3u64;
+pub(super) const LLH_MAX: usize = 3;
 
 /// C `LLH_REACH` (src/jit.c:2233).
 pub(super) const LLH_REACH: u64 = 1u64 << 31u64;

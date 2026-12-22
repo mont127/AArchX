@@ -5688,7 +5688,7 @@ unsafe fn emit_stop_target(b: *mut A64Buf) {
 /// # Safety
 ///
 /// `b` a valid emission buffer.
-unsafe fn emit_set_rip(b: *mut A64Buf, value: u64) {
+pub(super) unsafe fn emit_set_rip(b: *mut A64Buf, value: u64) {
     // SAFETY: per the contract.
     unsafe {
         a64_mov_imm64(b, JT0, value);

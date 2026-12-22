@@ -14,32 +14,161 @@ use core::sync::atomic::{
     AtomicUsize,
 };
 
-use crate::a64emit::A64Buf;
+use crate::a64emit::*;
 use crate::decode::X86Insn;
 use crate::decode::X86Operand;
 use crate::tcache::TcRecHead;
 
-/// Port of C `veneer_make` (src/jit.c:22063).
+/// Port of C `veneer_make` (src/jit.c:22063): an absolute jump to `dst` in the pool nearest `site`, or null when none
+/// is in reach.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `site` in its arena; under the JIT lock.
 pub(super) unsafe fn veneer_make(jit: *mut Jit, site: *const u32, dst: *const c_void, batching: i32) -> *mut u32 {
-    todo!("port veneer_make")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut best = None;
+        let mut best_d = VENEER_REACH;
+        for i in 0..(*jit).veneer_n as usize {
+            if ((*jit).veneer_used[i] as usize + 1) * VENEER_BYTES > VENEER_POOL_BYTES {
+                continue;
+            }
+            let d = ((*jit).veneer_pool[i] as isize - site as isize).abs();
+            if d < best_d {
+                best_d = d;
+                best = Some(i);
+            }
+        }
+        let Some(best) = best else { return core::ptr::null_mut() };
+        let v = (*jit).veneer_pool[best]
+            .cast::<u8>()
+            .add((*jit).veneer_used[best] as usize * VENEER_BYTES);
+        let v = v.cast::<u32>();
+        if batching == 0 {
+            jit_wx(0);
+        }
+        // ldr x15, .+8; br x15; the target
+        *v = 0x5800_0040 | JTA as u32;
+        *v.add(1) = 0xd61f_0000 | ((JTA as u32) << 5);
+        v.add(2).cast::<u64>().write_unaligned(dst as u64);
+        if batching == 0 {
+            jit_wx(1);
+        }
+        crate::a64emit::icache_invalidate(v, VENEER_BYTES);
+        (*jit).veneer_used[best] += 1;
+        v
+    }
 }
 
 /// Port of C `seam_on` (src/jit.c:22098).
+///
+/// A branch chained to the word after it is a nop (`seam_nop`): the bodies of a function's blocks follow each other in
+/// a window, and the one a call returns to, or a jump goes to, is very often the next.  The return then lands on a word
+/// that does nothing instead of one that branches, which is what the first tier's placed continuation has over a split
+/// block and was 4% of fib.  The word stays the edge's: retiring the body after it puts the fallback branch back, as
+/// for any chain (`branch_word_target` reads a nop as a branch to the next word).  OCERZ_NO_SEAM=1 keeps the branch and
+/// the run-off word.
 pub(super) fn seam_on() -> i32 {
-    todo!("port seam_on")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_SEAM").is_none()))
 }
 
-/// Port of C `chain_activate` (src/jit.c:22104).
+/// Port of C `chain_activate` (src/jit.c:22104): the branch at `patch_b` pointed at `dst`, through a veneer when it
+/// is out of reach.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn chain_activate(patch_b: *mut u32, dst: *mut c_void) {
-    todo!("port chain_activate")
+/// `patch_b` null or a branch word of the arena, `dst` null or a code address; under the JIT lock.
+pub(super) unsafe fn chain_activate(patch_b: *mut u32, mut dst: *mut c_void) {
+    if patch_b.is_null() || dst.is_null() {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        chaincheck(c"chain_activate".as_ptr(), dst);
+        let jit = G_XLAT_JIT.load(Relaxed);
+        if !jit.is_null() && (*jit).stop_requested != 0 {
+            return;
+        }
+        if G_FLUSH_REQ.load(core::sync::atomic::Ordering::SeqCst) != 0 {
+            return;
+        }
+        let batching = G_CHAIN_BATCHING.load(Relaxed) != 0;
+        let perfstat = crate::jit::PERFSTAT.load(Relaxed) > 0;
+        let next = patch_b.add(1);
+        let now = *patch_b;
+        if now == A64_NOP || (dst.cast::<u32>() == next && now & 0xfc00_0000 == 0x1400_0000 && seam_on() != 0) {
+            // a nop is a branch to the next word: to anywhere else it is a branch again, patched below
+            let nw = if dst.cast::<u32>() == next && seam_on() != 0 {
+                A64_NOP
+            } else {
+                0x1400_0000
+            };
+            if batching {
+                *patch_b = nw;
+            } else {
+                jit_wx(0);
+                *patch_b = nw;
+                jit_wx(1);
+            }
+            if nw == A64_NOP {
+                if batching {
+                    chain_note_patched(patch_b);
+                } else {
+                    crate::a64emit::icache_invalidate(patch_b, 4);
+                }
+                if perfstat {
+                    PS_CHAIN_OK.fetch_add(1, Relaxed);
+                }
+                return;
+            }
+        }
+        let mut ok;
+        let mut veneered = false;
+        // OCERZ_FORCE_VENEER=1 chains everything through a veneer, as only far targets are: for tests.
+        let force_v = cached!(bool, getenv(c"OCERZ_FORCE_VENEER").is_some());
+        if force_v && !jit.is_null() {
+            let v = veneer_make(jit, patch_b, dst, i32::from(batching));
+            if !v.is_null() {
+                dst = v.cast();
+            }
+        }
+        if batching {
+            ok = a64_try_patch_b(patch_b, dst.cast()) != 0;
+            if !ok && !jit.is_null() {
+                let v = veneer_make(jit, patch_b, dst, 1);
+                if !v.is_null() {
+                    ok = a64_try_patch_b(patch_b, v) != 0;
+                    veneered = ok;
+                }
+            }
+            chain_note_patched(patch_b);
+        } else {
+            jit_wx(0);
+            ok = a64_try_patch_b(patch_b, dst.cast()) != 0;
+            jit_wx(1);
+            if !ok && !jit.is_null() {
+                let v = veneer_make(jit, patch_b, dst, 0);
+                if !v.is_null() {
+                    jit_wx(0);
+                    ok = a64_try_patch_b(patch_b, v) != 0;
+                    jit_wx(1);
+                    veneered = ok;
+                }
+            }
+            crate::a64emit::icache_invalidate(patch_b, 4);
+        }
+        if perfstat {
+            let counter = if veneered {
+                &PS_CHAIN_VENEER
+            } else if ok {
+                &PS_CHAIN_OK
+            } else {
+                &PS_CHAIN_FAR
+            };
+            counter.fetch_add(1, Relaxed);
+        }
+    }
 }
 
 /// C `PendingChain` (jit.c:22178).
@@ -82,13 +211,13 @@ impl Default for PendingChain {
 }
 
 /// C `PEND_BITS` (src/jit.c:22190).
-pub(super) const PEND_BITS: u64 = 15u64;
+pub(super) const PEND_BITS: u32 = 15;
 
 /// C `PEND_SIZE` (src/jit.c:22191).
-pub(super) const PEND_SIZE: u64 = 1u64 << PEND_BITS;
+pub(super) const PEND_SIZE: usize = 1 << PEND_BITS;
 
 /// C `PEND_MASK` (src/jit.c:22192).
-pub(super) const PEND_MASK: u64 = PEND_SIZE - 1u64;
+pub(super) const PEND_MASK: usize = PEND_SIZE - 1;
 
 /// C `static PendingChain *[32768] g_pending` (src/jit.c:22193).
 pub(super) static G_PENDING: crate::util::RacyCell<[*mut PendingChain; 32768]> =
@@ -96,7 +225,7 @@ pub(super) static G_PENDING: crate::util::RacyCell<[*mut PendingChain; 32768]> =
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 /// C `POOL_REFILL` (src/jit.c:22202).
-pub(super) const POOL_REFILL: u64 = 256u64;
+pub(super) const POOL_REFILL: usize = 256;
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:22203:48)` (jit.c:22203).
 #[repr(C)]
@@ -154,54 +283,136 @@ pub(super) static G_PQ_FREE: core::sync::atomic::AtomicPtr<PredQuad> =
 
 /// Port of C `pend_new` (src/jit.c:22207).
 ///
+/// A warm launch adds and drains pending entries by the tens of thousands (tclsh: 33k), and gives most of its blocks a
+/// first array of predecessors, so both come from free lists the JIT lock guards, refilled 256 at a time, rather than
+/// from malloc and free: an entry goes back to its list when it is drained or dropped, an array of four when it grows
+/// or its block goes.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn pend_new() -> *mut PendingChain {
-    todo!("port pend_new")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut head = G_PEND_FREE.load(Relaxed);
+        if head.is_null() {
+            head = pool_refill::<PendingChain>(|e| &raw mut (*e).next);
+            if head.is_null() {
+                return head;
+            }
+        }
+        G_PEND_FREE.store((*head).next, Relaxed);
+        head
+    }
 }
 
 /// Port of C `pend_del` (src/jit.c:22223).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `e` from [`pend_new`]; under the JIT lock.
 pub(super) unsafe fn pend_del(e: *mut PendingChain) {
-    todo!("port pend_del")
+    // SAFETY: per the contract.
+    unsafe { (*e).next = G_PEND_FREE.load(Relaxed) };
+    G_PEND_FREE.store(e, Relaxed);
 }
 
-/// Port of C `pq_new` (src/jit.c:22229).
+/// Port of C `pq_new` (src/jit.c:22229): an array of four predecessors from its free list.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn pq_new() -> *mut c_void {
-    todo!("port pq_new")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut head = G_PQ_FREE.load(Relaxed);
+        if head.is_null() {
+            head = pool_refill::<PredQuad>(|q| (&raw mut (*q).next).cast());
+            if head.is_null() {
+                return core::ptr::null_mut();
+            }
+        }
+        G_PQ_FREE.store((*head).next, Relaxed);
+        head.cast()
+    }
 }
 
-/// Port of C `preds_free` (src/jit.c:22246).
+/// Port of C `preds_free` (src/jit.c:22246): a block's predecessor array back to its list or to free, by its capacity.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a live block; under the JIT lock.
 pub(super) unsafe fn preds_free(b: *mut JitBlock) {
-    todo!("port preds_free")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*b).cap_preds == 4 {
+            let q = (*b).preds.cast::<PredQuad>();
+            (*q).next = G_PQ_FREE.load(Relaxed);
+            G_PQ_FREE.store(q, Relaxed);
+        } else {
+            libc::free((*b).preds.cast());
+        }
+    }
 }
 
-/// Port of C `pred_add` (src/jit.c:22257).
+/// Port of C `pred_add` (src/jit.c:22257): notes that edge `e` of `src` is chained to `target`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both blocks null or live; under the JIT lock.
 pub(super) unsafe fn pred_add(target: *mut JitBlock, src: *mut JitBlock, e: i32) {
-    todo!("port pred_add")
+    const _: () = assert!(
+        size_of::<PredQuad>() == 4 * size_of::<JitBlockPreds>(),
+        "a quad holds four predecessors"
+    );
+    if target.is_null() || src.is_null() || core::ptr::eq(target, src) {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let n = (*target).n_preds as usize;
+        if n != 0 {
+            let last = &*(*target).preds.add(n - 1);
+            if last.pb == src && i32::from(last.e) == e {
+                return;
+            }
+        }
+        if (*target).n_preds == (*target).cap_preds {
+            let cap = if (*target).cap_preds != 0 {
+                (*target).cap_preds * 2
+            } else {
+                4
+            };
+            let np = if cap == 4 {
+                pq_new()
+            } else {
+                libc::malloc(cap as usize * size_of::<JitBlockPreds>())
+            };
+            let np = np.cast::<JitBlockPreds>();
+            if np.is_null() {
+                return;
+            }
+            if n != 0 {
+                core::ptr::copy_nonoverlapping((*target).preds, np, n);
+            }
+            if (*target).cap_preds != 0 {
+                preds_free(target);
+            }
+            (*target).preds = np;
+            (*target).cap_preds = cap;
+        }
+        let slot = (*target).preds.add(n);
+        (*slot).pb = src;
+        (*slot).e = e as u8;
+        (*target).n_preds += 1;
+    }
 }
 
-/// Port of C `pending_add` (src/jit.c:22279).
+/// Port of C `pending_add` (src/jit.c:22279): a branch to chain when the block for `target_key` is translated.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn pending_add(
     target_key: u64,
     patch_b: *mut u32,
@@ -212,11 +423,30 @@ pub(super) unsafe fn pending_add(
     src: *mut JitBlock,
     edge: i32,
 ) {
-    todo!("port pending_add")
+    // SAFETY: per the contract.
+    unsafe {
+        let e = pend_new();
+        if e.is_null() {
+            return;
+        }
+        e.write(PendingChain {
+            target_key,
+            patch_b,
+            cond_site,
+            ras_slot: core::ptr::null_mut(),
+            src_sig,
+            src,
+            edge: edge as u8,
+            kind,
+            pin_class,
+            next: core::ptr::null_mut(),
+        });
+        pending_push(e);
+    }
 }
 
 /// C `RAS_SLOT_CAP` (src/jit.c:22300).
-pub(super) const RAS_SLOT_CAP: u64 = 1u64 << 18u64;
+pub(super) const RAS_SLOT_CAP: usize = 1 << 18;
 
 /// C `static void ** g_ras_slots` (src/jit.c:22301).
 pub(super) static G_RAS_SLOTS: core::sync::atomic::AtomicPtr<*mut c_void> =
@@ -225,47 +455,141 @@ pub(super) static G_RAS_SLOTS: core::sync::atomic::AtomicPtr<*mut c_void> =
 /// C `static unsigned int g_ras_slot_n` (src/jit.c:22302).
 pub(super) static G_RAS_SLOT_N: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `ras_slot_alloc` (src/jit.c:22304).
+/// Port of C `ras_slot_alloc` (src/jit.c:22304): a word of the return-address slots, or null when they are all used.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn ras_slot_alloc() -> *mut *mut c_void {
-    todo!("port ras_slot_alloc")
+    let mut slots = G_RAS_SLOTS.load(Relaxed);
+    if slots.is_null() {
+        // SAFETY: a fresh anonymous mapping.
+        let p = unsafe {
+            libc::mmap(
+                core::ptr::null_mut(),
+                RAS_SLOT_CAP * size_of::<*mut c_void>(),
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_ANON | libc::MAP_PRIVATE,
+                -1,
+                0,
+            )
+        };
+        if p == libc::MAP_FAILED {
+            return core::ptr::null_mut();
+        }
+        slots = p.cast();
+        G_RAS_SLOTS.store(slots, Relaxed);
+    }
+    let n = G_RAS_SLOT_N.load(Relaxed);
+    if n as usize >= RAS_SLOT_CAP {
+        PS_RAS_NOSLOT.fetch_add(1, Relaxed);
+        jit_table_full("return-address slots");
+        return core::ptr::null_mut();
+    }
+    G_RAS_SLOT_N.store(n + 1, Relaxed);
+    // SAFETY: inside the mapping.
+    unsafe {
+        let s = slots.add(n as usize);
+        *s = core::ptr::null_mut();
+        s
+    }
 }
 
-/// Port of C `pending_add_ras` (src/jit.c:22323).
+/// Port of C `pending_add_ras` (src/jit.c:22323): a return-address slot to fill when the block for `target_key` is
+/// translated.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Under the JIT lock.
 pub(super) unsafe fn pending_add_ras(target_key: u64, ras_slot: *mut *mut c_void) {
-    todo!("port pending_add_ras")
+    // SAFETY: per the contract.
+    unsafe {
+        let e = pend_new();
+        if e.is_null() {
+            return;
+        }
+        e.write(PendingChain {
+            target_key,
+            patch_b: core::ptr::null_mut(),
+            cond_site: core::ptr::null_mut(),
+            ras_slot,
+            src_sig: 0,
+            src: core::ptr::null_mut(),
+            edge: 0,
+            kind: EDGE_XBLOCK,
+            pin_class: 0,
+            next: core::ptr::null_mut(),
+        });
+        pending_push(e);
+    }
 }
 
-/// Port of C `body_entry_for` (src/jit.c:22341).
+/// Port of C `body_entry_for` (src/jit.c:22341): the entry a chained edge takes into `t`: past the reloads when both
+/// blocks hoisted the same.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `t` a live block.
 pub(super) unsafe fn body_entry_for(t: *const JitBlock, src_sig: u64) -> *mut c_void {
-    todo!("port body_entry_for")
+    let dis = cached!(bool, getenv(c"OCERZ_NO_HOIST_HANDOFF").is_some());
+    // SAFETY: per the contract.
+    let t = unsafe { &*t };
+    if !dis && src_sig != 0 && t.hoist_sig == src_sig && !t.body_noreload.is_null() && (src_sig >> 24) & 0xff == 0 {
+        return t.body_noreload.cast();
+    }
+    t.body_code.cast()
 }
 
-/// Port of C `pending_drain` (src/jit.c:22348).
+/// Port of C `pending_drain` (src/jit.c:22348): chains what was waiting for `key` to `target`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `target` the live block for `key`; under the JIT lock.
 pub(super) unsafe fn pending_drain(key: u64, target: *mut JitBlock) {
-    todo!("port pending_drain")
+    let h = hash_key(key) as usize & PEND_MASK;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut pp: *mut *mut PendingChain = &raw mut (&mut *G_PENDING.get())[h];
+        while !(*pp).is_null() {
+            let e = *pp;
+            if (*e).target_key != key {
+                pp = &raw mut (*e).next;
+                continue;
+            }
+            if !(*e).ras_slot.is_null() {
+                let entry = ras_entry_for(target);
+                chaincheck(c"ras_slot".as_ptr(), entry);
+                core::sync::atomic::AtomicPtr::from_ptr((*e).ras_slot)
+                    .store(entry, core::sync::atomic::Ordering::Release);
+            } else if (*e).kind == EDGE_BODY {
+                let compatible = if (*e).pin_class != 0 {
+                    (*target).pin_class == (*e).pin_class
+                } else {
+                    (*target).pin_class == 0 && (*target).n_pinned == 0
+                };
+                if compatible && !(*target).body_code.is_null() {
+                    let dst = body_entry_for(target, (*e).src_sig);
+                    chain_activate((*e).patch_b, dst);
+                    chain_cond_short((*e).cond_site, dst);
+                    pred_add(target, (*e).src, i32::from((*e).edge));
+                }
+            } else {
+                let code = (*target).code.map_or(core::ptr::null_mut(), |f| f as *mut c_void);
+                chain_activate((*e).patch_b, code);
+                pred_add(target, (*e).src, i32::from((*e).edge));
+            }
+            *pp = (*e).next;
+            pend_del(e);
+        }
+    }
 }
 
-/// Port of C `emit_body_chain_tail` (src/jit.c:22381).
+/// Port of C `emit_body_chain_tail` (src/jit.c:22381): a static edge to another block's body, chained by patching the
+/// branch it returns; until then it leaves through the epilogue with the target in RIP.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer in the block being translated, `epilogue_sites` the block's; under the JIT lock.
 pub(super) unsafe fn emit_body_chain_tail(
     b: *mut A64Buf,
     target_rip: u64,
@@ -273,23 +597,127 @@ pub(super) unsafe fn emit_body_chain_tail(
     epilogue_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) -> *mut u32 {
-    todo!("port emit_body_chain_tail")
+    let poll = poll != 0;
+    let patch_stop = poll && G_STOP_PATCH.load(Relaxed).is_null();
+    let extra_stop = poll && !patch_stop && G_N_STOP_EXTRA.load(Relaxed) < 6;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut intr = core::ptr::null_mut();
+        if xmm_global_enabled() == 0 {
+            emit_xmm_pin_spill_all(b);
+        }
+        if poll && !patch_stop && !extra_stop {
+            a64_ldr(b, 4, JT1, 20, INT_OFF);
+            intr = a64_label(b);
+            a64_cbnz(b, 0, JT1, 0);
+        }
+        let patch_b = a64_label(b);
+        a64_b(b, 0);
+        let gap = G_TAIL_GAP.swap(0, Relaxed);
+        for _ in 1..gap {
+            a64_emit32(b, 0xd420_0000);
+        }
+        let n_cold = G_N_COLD_EXIT.load(Relaxed);
+        if G_SPLIT_HOT.load(Relaxed) != 0 && G_PIN_CLASS.load(Relaxed) == 3 && n_cold < COLD_EXIT_MAX {
+            let c = &mut (&mut *G_COLD_EXIT.get())[n_cold as usize];
+            *c = core::mem::zeroed();
+            G_N_COLD_EXIT.store(n_cold + 1, Relaxed);
+            c.site = patch_b;
+            c.intr = intr;
+            c.rip = target_rip;
+            c.tag_blk = G_TAG_BLK.load(Relaxed).cast();
+            c.tag_idx = G_TAG_IDX.load(Relaxed);
+            c.stop = if patch_stop {
+                1
+            } else if extra_stop {
+                2
+            } else {
+                0
+            };
+            if patch_stop {
+                G_STOP_PATCH.store(patch_b, Relaxed);
+            } else if extra_stop {
+                c.extra = G_N_STOP_EXTRA.load(Relaxed);
+                stop_extra_add(patch_b, core::ptr::null_mut());
+            }
+            return patch_b;
+        }
+        let fallback = a64_label(b);
+        a64_patch_b(patch_b, fallback);
+        if !intr.is_null() {
+            a64_patch_cbz(intr, fallback);
+        }
+        if patch_stop {
+            G_STOP_PATCH.store(patch_b, Relaxed);
+            G_STOP_TARGET.store(fallback, Relaxed);
+        } else if extra_stop {
+            stop_extra_add(patch_b, fallback);
+        }
+
+        if G_PIN_CLASS.load(Relaxed) == 2 {
+            a64_add_imm(b, 1, 31, 29, 0);
+        }
+
+        emit_side_tag(b, 20);
+        a64_mov_imm64(b, JT0, target_rip);
+        a64_str(b, 8, JT0, 20, RIP_OFF);
+        let status = if G_TAG_BLK.load(Relaxed).is_null() {
+            crate::interp::STEP_OK
+        } else {
+            crate::interp::STEP_PROFILE
+        };
+        a64_mov_imm64(b, 0, u64::from(status));
+        *epilogue_sites.add(*n_epi as usize) = a64_label(b);
+        a64_b(b, 0);
+        *n_epi += 1;
+        patch_b
+    }
 }
 
-/// Port of C `emit_chain_tail` (src/jit.c:22435).
+/// Port of C `emit_chain_tail` (src/jit.c:22435): a static edge to another block's entry, out of this one's frame.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn emit_chain_tail(b: *mut A64Buf, poll: i32) -> *mut u32 {
-    todo!("port emit_chain_tail")
+    let poll = poll != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut intr = core::ptr::null_mut();
+        if poll {
+            a64_ldr(b, 4, JT1, 20, INT_OFF);
+        }
+        emit_xmm_pin_spill_all(b);
+        emit_spill_pinned(b);
+        a64_mov_reg(b, 1, 0, 19);
+        a64_mov_reg(b, 1, 1, 20);
+        emit_frame_sp_reset(b);
+        emit_pin_epilogue_restore(b);
+        a64_ldp_post(b, 19, 20, 31, 16);
+        a64_ldp_post(b, 29, 30, 31, 16);
+        if poll {
+            intr = a64_label(b);
+            a64_cbnz(b, 0, JT1, 0);
+        }
+        let patch_b = a64_label(b);
+        a64_b(b, 0);
+        let fallback = a64_label(b);
+        a64_patch_b(patch_b, fallback);
+        if poll {
+            a64_patch_cbz(intr, fallback);
+        }
+        emit_side_tag(b, 1);
+        a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_OK));
+        a64_ret(b);
+        patch_b
+    }
 }
 
 /// Port of C `emit_static_chain_tail` (src/jit.c:22465).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_body_chain_tail`].
 pub(super) unsafe fn emit_static_chain_tail(
     b: *mut A64Buf,
     target_rip: u64,
@@ -298,20 +726,49 @@ pub(super) unsafe fn emit_static_chain_tail(
     epilogue_sites: *mut *mut u32,
     n_epi: *mut i32,
 ) -> *mut u32 {
-    todo!("port emit_static_chain_tail")
+    // SAFETY: per the contract.
+    unsafe {
+        if body_edge != 0 {
+            return emit_body_chain_tail(b, target_rip, poll, epilogue_sites, n_epi);
+        }
+        emit_set_rip(b, target_rip);
+        emit_chain_tail(b, poll)
+    }
 }
 
-/// Port of C `insn_may_write_gpr` (src/jit.c:22477).
+/// Port of C `insn_may_write_gpr` (src/jit.c:22477): whether an instruction may write guest register `reg`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn insn_may_write_gpr(in_: *const X86Insn, reg: u32) -> i32 {
-    todo!("port insn_may_write_gpr")
+    use crate::cpu::{RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    let reg = reg & 15;
+    let operands = &x.ops[..usize::from(x.nops).min(x.ops.len())];
+    let is = |o: &X86Operand| u32::from(o.kind) == OPK_REG && u32::from(o.reg & 15) == reg;
+    let among = |regs: &[u32]| regs.contains(&reg);
+    let implicit = match u32::from(x.op) {
+        OP_CMP | OP_TEST | OP_BT | OP_JMP | OP_JCC | OP_JRCXZ | OP_NOP | OP_PREFETCH | OP_CLFLUSH | OP_UCOMISS
+        | OP_UCOMISD | OP_COMISS | OP_COMISD | OP_PTEST => return 0,
+        OP_PUSH | OP_POP | OP_CALL | OP_RET | OP_PUSHF | OP_POPF | OP_LEAVE => among(&[RSP, RBP]),
+        OP_DIV | OP_IDIV | OP_MUL | OP_CBW | OP_CWD => among(&[RAX, RDX]),
+        OP_IMUL => x.nops == 1 && among(&[RAX, RDX]),
+        OP_CPUID => among(&[RAX, RBX, RCX, RDX]),
+        OP_RDTSC | OP_RDTSCP | OP_XGETBV => among(&[RAX, RDX, RCX]),
+        OP_MOVS | OP_STOS | OP_LODS | OP_SCAS | OP_CMPS => among(&[RSI, RDI, RCX, RAX]),
+        OP_SYSCALL | OP_SYSENTER | OP_INT | OP_INT3 => return 1,
+        OP_XCHG | OP_XADD => return i32::from(operands.iter().any(is)),
+        OP_CMPXCHG | OP_CMPXCHGXB => among(&[RAX, RDX, RBX, RCX]),
+        _ => false,
+    };
+    i32::from(implicit || operands.first().is_some_and(is))
 }
 
 /// C `LOWHOIST_N` (src/jit.c:22540).
-pub(super) const LOWHOIST_N: u64 = 4096u64;
+pub(super) const LOWHOIST_N: usize = 4096;
 
 /// C `MarkSet` (jit.c:22542).
 #[repr(C)]
@@ -336,22 +793,47 @@ impl Default for MarkSet {
     }
 }
 
-/// Port of C `mark_has` (src/jit.c:22543).
+/// Port of C `mark_has` (src/jit.c:22543): whether `key` is marked to translate without an assumption that failed it
+/// (every key once the set is full).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `m` valid.
 pub(super) unsafe fn mark_has(m: *mut MarkSet, key: u64) -> i32 {
-    todo!("port mark_has")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*m).full != 0 {
+            return 1;
+        }
+        for slot in mark_probe(m, key) {
+            let v = slot.load(Relaxed);
+            if v == key {
+                return 1;
+            }
+            if v == 0 {
+                return 0;
+            }
+        }
+    }
+    0
 }
 
 /// Port of C `mark_add` (src/jit.c:22554).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `m` valid.
 pub(super) unsafe fn mark_add(m: *mut MarkSet, key: u64) {
-    todo!("port mark_add")
+    // SAFETY: per the contract.
+    unsafe {
+        for slot in mark_probe(m, key) {
+            let v = slot.load(Relaxed);
+            if v == key || (v == 0 && slot.compare_exchange(0, key, Relaxed, Relaxed).is_ok()) {
+                return;
+            }
+        }
+        (*m).full = 1;
+    }
 }
 
 /// C `static MarkSet g_lowhoist_marks` (src/jit.c:22565).
@@ -371,28 +853,61 @@ pub(super) static G_X87SPEC_MARKS: crate::util::RacyCell<MarkSet> =
 
 /// Port of C `lowhoist_marked` (src/jit.c:22566).
 pub(super) fn lowhoist_marked(key: u64) -> i32 {
-    todo!("port lowhoist_marked")
+    // SAFETY: the set is only accessed atomically.
+    unsafe { mark_has(G_LOWHOIST_MARKS.get(), key) }
 }
 
 /// Port of C `lowhoist_mark` (src/jit.c:22567).
 pub(super) fn lowhoist_mark(key: u64) {
-    todo!("port lowhoist_mark")
+    // SAFETY: the set is only accessed atomically.
+    unsafe { mark_add(G_LOWHOIST_MARKS.get(), key) };
 }
 
-/// Port of C `llh_step` (src/jit.c:22569).
+/// Port of C `llh_step` (src/jit.c:22569): add, sub, inc or dec of the 64-bit register r by a constant: how far it
+/// steps.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` and `by` valid.
 pub(super) unsafe fn llh_step(in_: *const X86Insn, r: u32, by: *mut i64) -> i32 {
-    todo!("port llh_step")
+    use crate::decode::{OP_ADD, OP_DEC, OP_INC, OP_SUB, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*in_;
+        let d = &x.ops[0];
+        if x.nops < 1 || u32::from(d.kind) != OPK_REG || u32::from(d.reg) != r || d.size != 8 || d.high8 != 0 {
+            return 0;
+        }
+        match u32::from(x.op) {
+            OP_INC => {
+                *by = 1;
+                i32::from(x.nops == 1)
+            }
+            OP_DEC => {
+                *by = -1;
+                i32::from(x.nops == 1)
+            }
+            op @ (OP_ADD | OP_SUB) => {
+                if x.nops != 2 || u32::from(x.ops[1].kind) != OPK_IMM {
+                    return 0;
+                }
+                let imm = x.ops[1].imm as i64;
+                *by = if op == OP_ADD { imm } else { imm.wrapping_neg() };
+                i32::from(*by > -(1 << 20) && *by < (1 << 20))
+            }
+            _ => 0,
+        }
+    }
 }
 
-/// Port of C `llh_roles` (src/jit.c:22590).
+/// Port of C `llh_roles` (src/jit.c:22590): the registers a memory operand the hoist may cover is based on (*rb) and
+/// indexed by (*rx, or -1), swapped when the scale is 1 and only the index is left alone.  An operand reads a
+/// register's value from before its own instruction, so one on a base that instruction writes still counts when the
+/// instruction is a plain load: mov rax, \[rax+8\].
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `n` instructions, `m` an operand of the `i`th, `firstw` and `stepend` sixteen entries.
 pub(super) unsafe fn llh_roles(
     insns: *const X86Insn,
     n: i32,
@@ -404,88 +919,594 @@ pub(super) unsafe fn llh_roles(
     rx: *mut i32,
     steady: *mut i32,
 ) -> i32 {
-    todo!("port llh_roles")
+    use crate::cpu::{REG_NONE, RSP, SEG_NONE};
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x_in = &*insns.add(i as usize);
+        let mem = &*m;
+        let op = u32::from(x_in.op);
+        let (base, index) = (u32::from(mem.base), u32::from(mem.index));
+        if u32::from(mem.kind) != OPK_MEM
+            || mem.riprel != 0
+            || base > 15
+            || (index > 15 && index != REG_NONE)
+            || u32::from(x_in.seg) != SEG_NONE
+            || x_in.addrsize != 8
+            || mem.size > 64
+            || mem.disp < -4095
+            || mem.disp > 4095
+            || matches!(op, OP_LEA | OP_NOP | OP_PREFETCH | OP_CLFLUSH)
+        {
+            return 0;
+        }
+        let firstw = |r: i32| *firstw.add(r as usize);
+        let mut b = base as i32;
+        let mut x = if index == REG_NONE { -1 } else { index as i32 };
+        if x >= 0 && mem.scale & 3 == 0 && firstw(b) != n && firstw(x) == n {
+            core::mem::swap(&mut b, &mut x);
+        }
+        let load = matches!(op, OP_MOV | OP_MOVZX | OP_MOVSX | OP_MOVSXD) && core::ptr::eq(mem, &x_in.ops[1]);
+        let not_load = i32::from(!load);
+        if b as u32 == RSP || pin_slot(b as u32) < 0 || i > firstw(b) - not_load {
+            return 0;
+        }
+        if x >= 0 && (x as u32 == RSP || pin_slot(x as u32) < 0) {
+            return 0;
+        }
+        *rb = b;
+        *rx = x;
+        // the index has only been stepped by constants so far
+        *steady = i32::from(x >= 0 && i <= *stepend.add(x as usize) - not_load);
+    }
+    1
 }
 
-/// Port of C `select_low_hoist` (src/jit.c:22610).
+/// Port of C `select_low_hoist` (src/jit.c:22610): the block's hoist: its bases, index and covered operands; `G_LLH_N`
+/// stays 0 when nothing pays.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds the block's `n` instructions; under the JIT lock.
 pub(super) unsafe fn select_low_hoist(insns: *const X86Insn, n: i32, rip: u64) {
-    todo!("port select_low_hoist")
+    use crate::decode::{OP_JCC, OP_JMP, OPK_IMM};
+    G_LLH_N.store(0, Relaxed);
+    G_LLH_LIVE.store(0, Relaxed);
+    G_LLH_WIDE.store(0, Relaxed);
+    G_LLH_INDEX.store(-1, Relaxed);
+    if crate::mem::LOW_BASE.load(Relaxed) == 0
+        || crate::mem::GUEST_BASE.load(Relaxed) != 0
+        || G_XLAT_MODE32.load(Relaxed) != 0
+        || G_PIN_CLASS.load(Relaxed) != 3
+        || G_NO_CHAIN.load(Relaxed) != 0
+        || low_guard_fast_ok() == 0
+        || G_MEM_HOIST_GREG.load(Relaxed) >= 0
+        || n < 2
+        || n as u64 > JIT_MAX_BLOCK_INSNS
+        || env_set!(c"OCERZ_NO_LOW_HOIST")
+    {
+        return;
+    }
+    // A routine answered in place keeps rdi and rsi in the hoist's registers meanwhile.
+    if leaf_low_entry(rip) != 0 {
+        return;
+    }
+    // A block that gave the hoist up translates without it: a learned variant, as the alignment marks make.
+    let key = jit_key(rip, 0);
+    if lowhoist_marked(key) != 0 {
+        G_TC_LEARNED.store(1, Relaxed);
+        return;
+    }
+    // SAFETY: the set is only accessed atomically.
+    let mut wide = unsafe { mark_has(G_LLHWIDE_MARKS.get(), key) } != 0 || env_set!(c"OCERZ_LOW_HOIST_WIDE");
+    // SAFETY: per the contract.
+    unsafe {
+        let t = &*insns.add(n as usize - 1);
+        let top = u32::from(t.op);
+        let loops = (top == OP_JCC || top == OP_JMP)
+            && t.nops == 1
+            && u32::from(t.ops[0].kind) == OPK_IMM
+            && t.ops[0].imm == rip;
+        // With x29 holding 12 GB (wlim_on) the wide form has nowhere to keep its index reach, so leaves indexed
+        // operands to the guard.
+        let mut no_ix = env_set!(c"OCERZ_NO_LOW_HOIST_INDEX") || (wide && wlim_on() != 0);
+        let no_loose = env_set!(c"OCERZ_NO_LOW_HOIST_LOOSE");
+        let cpu = G_XLAT_CPU.load(Relaxed);
+        let low_limit = crate::mem::LOW_LIMIT >> 32;
+        let greg = &mut *G_LLH_GREG.get();
+        let llh_lo = &mut *G_LLH_LO.get();
+        let llh_hi = &mut *G_LLH_HI.get();
+        let llh_ix = &mut *G_LLH_IX.get();
+        let pre = &mut *G_LLH_PRE.get();
+        let quick_of = &mut *G_LLH_QUICK.get();
+        let (spans, slot_of) = loop {
+            // firstw: the first instruction to write a register; stepend: the first to write it other than by a
+            // constant step
+            let mut firstw = [n; 16];
+            let mut stepend = [n; 16];
+            for r in 0..16u32 {
+                for i in (0..n).rev() {
+                    let mut by = 0;
+                    if insn_may_write_gpr(insns.add(i as usize), r) == 0 {
+                        continue;
+                    }
+                    firstw[r as usize] = i;
+                    if llh_step(insns.add(i as usize), r, &raw mut by) == 0 {
+                        stepend[r as usize] = i;
+                    }
+                }
+            }
+            let (spans, bx, bs) = low_hoist_spans(insns, n, &firstw, &stepend, no_ix, no_loose);
+            // What a base must carry to pay.  Settled before a loop, a base costs the loop nothing, so one operand
+            // will do if the block has two, or if the base is one the short check takes.  Settled each time round,
+            // that check is the price of one operand and the long one of two.  The wide form's costs twice that again.
+            let total: i32 = spans.cnt.iter().sum();
+            let quick: [bool; 16] = core::array::from_fn(|r| !cpu.is_null() && (&(*cpu).gpr)[r] >> 33 == 0);
+            let mut slot_of = [-1i32; 16];
+            let mut n_llh = 0;
+            let mut index = -1;
+            while n_llh < LLH_MAX {
+                let mut best: Option<usize> = None;
+                for r in 0..16 {
+                    let settled = loops && firstw[r] == n;
+                    let least = if wide {
+                        if settled { 2 } else { 6 }
+                    } else if settled {
+                        if total >= 2 || quick[r] { 1 } else { 2 }
+                    } else if quick[r] {
+                        2
+                    } else {
+                        3
+                    };
+                    if slot_of[r] < 0 && spans.cnt[r] >= least && best.is_none_or(|b| spans.cnt[r] > spans.cnt[b]) {
+                        best = Some(r);
+                    }
+                }
+                let Some(best) = best else { break };
+                slot_of[best] = n_llh as i32;
+                greg[n_llh] = best as i32;
+                llh_lo[n_llh] = spans.lo[best];
+                llh_hi[n_llh] = if spans.hi[best] > 0 { spans.hi[best] } else { 1 };
+                llh_ix[n_llh] = spans.ix[best];
+                pre[n_llh] = u8::from(loops && firstw[best] == n);
+                quick_of[n_llh] = u8::from(quick[best]);
+                if spans.ix[best] & 1 != 0 {
+                    index = bx;
+                    G_LLH_SCALE.store(bs, Relaxed);
+                }
+                n_llh += 1;
+            }
+            G_LLH_N.store(n_llh as i32, Relaxed);
+            G_LLH_INDEX.store(index, Relaxed);
+            // The registers hold what the block is about to be entered with.  If the narrow form's checks would fail
+            // on that, start in the wide one instead of translating twice to find out.
+            let mut fits = true;
+            if !wide && !cpu.is_null() {
+                for k in 0..n_llh {
+                    let v = (&(*cpu).gpr)[greg[k] as usize];
+                    let reach = if llh_ix[k] != 0 { LLH_REACH } else { 0 };
+                    let end = v.wrapping_add(llh_hi[k] as u64).wrapping_add(reach);
+                    if (v.wrapping_add(llh_lo[k] as u64) as i64) < 0 || (v | end) >> 32 >= low_limit {
+                        fits = false;
+                    }
+                    if llh_ix[k] & 1 != 0 && (&(*cpu).gpr)[index as usize] >> (31 - G_LLH_SCALE.load(Relaxed)) != 0 {
+                        fits = false;
+                    }
+                }
+            }
+            if fits {
+                break (spans, slot_of);
+            }
+            // again with the wide form's thresholds (and without indexes where x29 is taken)
+            wide = true;
+            if wlim_on() != 0 {
+                no_ix = true;
+            }
+        };
+        G_LLH_WIDE.store(i32::from(wide), Relaxed);
+        let n_llh = G_LLH_N.load(Relaxed) as usize;
+        if n_llh == 0 {
+            return;
+        }
+        // The wide form's reach below the bases is one value for them all, so they are settled together.
+        if wide && pre[..n_llh].contains(&0) {
+            pre.fill(0);
+        }
+        G_LLH_INSNS.store(insns.cast_mut(), Relaxed);
+        G_LLH_NINSN.store(n, Relaxed);
+        let cov = &mut *G_LLH_COV.get();
+        let loose = &mut *G_LLH_LOOSE.get();
+        for i in 0..n as usize {
+            cov[i] = 0;
+            loose[i] = spans.lse[i];
+            for k in 0..usize::from((*insns.add(i)).nops).min(3) {
+                let role = spans.role[i][k];
+                if role != 0 && slot_of[usize::from(role) - 1] >= 0 {
+                    cov[i] |= ((slot_of[usize::from(role) - 1] + 1) << (2 * k)) as u8;
+                }
+            }
+        }
+        if wide {
+            G_TC_LEARNED.store(1, Relaxed);
+        }
+        if env_set!(c"OCERZ_LOW_HOIST_LOG") {
+            diag!(
+                "ocerz: LOWHOIST take {} bases={n_llh} index={}{}{}\n",
+                Hx(rip),
+                G_LLH_INDEX.load(Relaxed),
+                if loops { " loop" } else { "" },
+                if wide { " wide" } else { "" }
+            );
+        }
+    }
 }
 
-/// Port of C `emit_llh_base` (src/jit.c:22773).
+/// Port of C `emit_llh_base` (src/jit.c:22773): JMEMBASEn from its base, without touching the flags: the base with
+/// `low_base` set, or in the wide form plus `low_base` when its span starts below 12 GB.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `k < G_LLH_N`; under the JIT lock.
 pub(super) unsafe fn emit_llh_base(b: *mut A64Buf, k: i32) {
-    todo!("port emit_llh_base")
+    let k = k as usize;
+    let low_base = crate::mem::LOW_BASE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let hb = pin_hreg(pin_slot((&*G_LLH_GREG.get())[k] as u32));
+        let hr = LLH_HREG[k];
+        if G_LLH_WIDE.load(Relaxed) == 0 {
+            a64_try_orr_imm(b, 1, hr, hb, low_base);
+            return;
+        }
+        let lo = (&*G_LLH_LO.get())[k];
+        if lo < 0 {
+            a64_mov_imm64(b, hr, lo.wrapping_neg() as u64);
+            a64_sub_reg(b, 1, hr, hb, hr, 0);
+            a64_lsr_imm(b, 1, hr, hr, 32);
+        } else {
+            a64_lsr_imm(b, 1, hr, hb, 32);
+        }
+        a64_sub_imm(b, 1, hr, hr, (crate::mem::LOW_LIMIT >> 32) as u32);
+        a64_asr_imm(b, 1, hr, hr, 63);
+        a64_try_and_imm(b, 1, hr, hr, low_base);
+        a64_add_reg(b, 1, hr, hr, hb, 0);
+    }
 }
 
-/// Port of C `emit_low_hoist_setup` (src/jit.c:22806).
+/// Port of C `emit_low_hoist_setup` (src/jit.c:22799).
+///
+/// The checks for the bases settled before the loop (pre) or each time round.  Per base B with span \[lo, hi), all
+/// without touching the flags, which a block may be entered with live in NZCV: B + lo must not go below zero, and the
+/// span's end, 2 GB further on when the index reaches there, must be below 12 GB.  (B | end) >> 32 below 3 says both,
+/// and catches the end wrapping.  A base that was below 8 GB when the block was translated is only asked to be there
+/// again, which puts every span the hoist takes below 12 GB.  The wide form asks instead that the end be on the same
+/// side of 12 GB as the start, and below the top strip in a block marked for it, and leaves in JMEMAUX the least
+/// distance from a span's start down to its side's floor, 1 GB at most: the index may reach that far below.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn emit_low_hoist_setup(b: *mut A64Buf, pre: i32) {
-    todo!("port emit_low_hoist_setup")
+    let n = G_LLH_N.load(Relaxed) as usize;
+    let wide = G_LLH_WIDE.load(Relaxed) != 0;
+    let low_base = crate::mem::LOW_BASE.load(Relaxed);
+    let limit32 = (crate::mem::LOW_LIMIT >> 32) as u32;
+    // SAFETY: per the contract.
+    unsafe {
+        let greg = *G_LLH_GREG.get();
+        let los = *G_LLH_LO.get();
+        let his = *G_LLH_HI.get();
+        let ixs = *G_LLH_IX.get();
+        let pres = *G_LLH_PRE.get();
+        let quick = *G_LLH_QUICK.get();
+        let mut zero = wide && ixs[..n].iter().any(|&ix| ix != 0);
+        for k in 0..n {
+            if i32::from(pres[k]) != pre {
+                continue;
+            }
+            let hb = pin_hreg(pin_slot(greg[k] as u32));
+            let hr = LLH_HREG[k];
+            let mut t = hb;
+            let reach = if ixs[k] != 0 { LLH_REACH } else { 0 };
+            if zero {
+                a64_movz(b, JMEMAUX, 0x4000, 1);
+                zero = false;
+            }
+            if los[k] < 0 {
+                t = JTT;
+                a64_mov_imm64(b, JTT, los[k].wrapping_neg() as u64);
+                a64_sub_reg(b, 1, JTT, hb, JTT, 0);
+                llh_note_tb(a64_label(b));
+                a64_tbnz(b, JTT, 63, 0);
+            }
+            if !wide && quick[k] != 0 {
+                a64_lsr_imm(b, 1, JTU, hb, 33);
+                llh_note_cb(a64_label(b));
+                a64_cbnz(b, 1, JTU, 0);
+                emit_llh_base(b, k as i32);
+                continue;
+            }
+            if !wide {
+                if reach != 0 || his[k] > 4095 {
+                    a64_mov_imm64(b, JTU, (his[k] as u64).wrapping_add(reach));
+                    a64_add_reg(b, 1, JTU, hb, JTU, 0);
+                } else {
+                    a64_add_imm(b, 1, JTU, hb, his[k] as u32);
+                }
+                a64_orr_reg(b, 1, JTU, JTU, hb, 0);
+                a64_lsr_imm(b, 1, JTU, JTU, 32);
+                a64_sub_imm(b, 1, JTU, JTU, limit32);
+                llh_note_tb(a64_label(b));
+                a64_tbz(b, JTU, 63, 0);
+                emit_llh_base(b, k as i32);
+                continue;
+            }
+            a64_lsr_imm(b, 1, JTU, t, 32);
+            a64_sub_imm(b, 1, JTU, JTU, limit32);
+            a64_asr_imm(b, 1, hr, JTU, 63);
+            a64_try_and_imm(b, 1, hr, hr, low_base);
+            a64_add_reg(b, 1, hr, hr, hb, 0);
+            a64_mov_imm64(b, JTA, ((his[k] - los[k] - 1) as u64).wrapping_add(reach));
+            a64_add_reg(b, 1, JTA, t, JTA, 0);
+            a64_lsr_imm(b, 1, JT0, JTA, 32);
+            a64_sub_imm(b, 1, JT0, JT0, limit32);
+            a64_eor_reg(b, 1, JT0, JT0, JTU, 0);
+            llh_note_tb(a64_label(b));
+            a64_tbnz(b, JT0, 63, 0);
+            // The top strip is told apart only in blocks marked for it, as emit_commpage_guard has it.
+            if G_LOW_TOP.load(Relaxed) != 0 {
+                a64_lsr_imm(b, 1, JT0, JTA, 25);
+                a64_add_imm(b, 1, JT0, JT0, 1);
+                a64_lsr_imm(b, 1, JT0, JT0, 22);
+                llh_note_cb(a64_label(b));
+                a64_cbnz(b, 1, JT0, 0);
+            }
+            if ixs[k] == 0 {
+                continue;
+            }
+            a64_mov_imm64(b, JTA, crate::mem::LOW_LIMIT);
+            a64_asr_imm(b, 1, JT0, JTU, 63);
+            a64_bic_reg(b, 1, JTA, JTA, JT0, 0);
+            a64_sub_reg(b, 1, JTA, t, JTA, 0);
+            a64_sub_reg(b, 1, JTA, JTA, JMEMAUX, 0);
+            a64_asr_imm(b, 1, JT0, JTA, 63);
+            a64_and_reg(b, 1, JTA, JTA, JT0, 0);
+            a64_add_reg(b, 1, JMEMAUX, JMEMAUX, JTA, 0);
+        }
+    }
+    if pre != 0 {
+        G_LLH_LIVE.store(1, Relaxed);
+    }
 }
 
-/// Port of C `emit_low_hoist_index_check` (src/jit.c:22877).
+/// Port of C `emit_low_hoist_index_check` (src/jit.c:22868): each time round: the index, scaled, is below 2 GB, or in
+/// the wide form within \[-JMEMAUX, 2 GB - JMEMAUX).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn emit_low_hoist_index_check(b: *mut A64Buf) {
-    todo!("port emit_low_hoist_index_check")
+    let index = G_LLH_INDEX.load(Relaxed);
+    if index < 0 {
+        return;
+    }
+    let hx = pin_hreg(pin_slot(index as u32));
+    let scale = G_LLH_SCALE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        if G_LLH_WIDE.load(Relaxed) != 0 {
+            a64_add_reg(b, 1, JTT, JMEMAUX, hx, scale);
+            a64_lsr_imm(b, 1, JTT, JTT, 31);
+        } else {
+            a64_lsr_imm(b, 1, JTT, hx, 31 - scale);
+        }
+        llh_note_cb(a64_label(b));
+        a64_cbnz(b, 1, JTT, 0);
+    }
 }
 
-/// Port of C `emit_low_hoist_bail` (src/jit.c:22896).
+/// Port of C `emit_low_hoist_bail` (src/jit.c:22883): out of line: leave before the block's first instruction, with
+/// `side_idx` -2 asking C to retire it, or -4 from the hoist's narrow form, which asks for the wide one.  It returns
+/// `OCERZ_STEP_PROFILE`, as a probe's side exit does: `STEP_OK` goes to the in-arena dispatcher, which would enter the
+/// same block again without C ever seeing `side_blk`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, the epilogue sites the block's; under the JIT lock.
 pub(super) unsafe fn emit_low_hoist_bail(b: *mut A64Buf, rip: u64, epi_sites: *mut *mut u32, n_epi: *mut i32) {
-    todo!("port emit_low_hoist_bail")
+    let n_tb = G_N_LLH_BAIL_TB.swap(0, Relaxed) as usize;
+    let n_cb = G_N_LLH_BAIL_CB.swap(0, Relaxed) as usize;
+    if n_tb == 0 && n_cb == 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for &site in &(&*G_LLH_BAIL_TB.get())[..n_tb] {
+            a64_patch_tbz(site, a64_label(b));
+        }
+        for &site in &(&*G_LLH_BAIL_CB.get())[..n_cb] {
+            a64_patch_cbz(site, a64_label(b));
+        }
+        tc_imm64(b, JT0, TCR_BLK, 0, G_CUR_BLK.load(Relaxed) as u64);
+        a64_str(b, 8, JT0, 20, SIDE_BLK_OFF);
+        a64_movn(b, JT0, if G_LLH_WIDE.load(Relaxed) != 0 { 1 } else { 3 }, 0);
+        a64_str(b, 4, JT0, 20, SIDE_IDX_OFF);
+        emit_set_rip(b, rip);
+        a64_mov_imm64(b, 0, u64::from(crate::interp::STEP_PROFILE));
+        *epi_sites.add(*n_epi as usize) = a64_label(b);
+        *n_epi += 1;
+        a64_b(b, 0);
+    }
 }
 
-/// Port of C `select_mem_base_hoist` (src/jit.c:22913).
+/// Port of C `select_mem_base_hoist` (src/jit.c:22913): the up to three registers a looping block uses most as memory
+/// bases without writing them, to be rebased once.  Returns the first, -1 for none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds the block's `n` instructions; under the JIT lock.
 pub(super) unsafe fn select_mem_base_hoist(insns: *const X86Insn, n: i32, rip: u64) -> i32 {
-    todo!("port select_mem_base_hoist")
+    use crate::decode::{OP_JCC, OP_JMP, OPK_IMM};
+    G_MEM_HOIST_AUX_DISP.store(0, Relaxed);
+    G_MEM_HOIST_AUX_INDEX.store(-1, Relaxed);
+    if cached!(bool, getenv(c"OCERZ_NO_HOIST").is_some()) {
+        return -1;
+    }
+    if G_NO_CHAIN.load(Relaxed) != 0 || mem_guard_needed() != 0 || mem_native_store_ok() == 0 || n < 2 {
+        return -1;
+    }
+    let guest_base = crate::mem::GUEST_BASE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let term = &*insns.add(n as usize - 1);
+        let top = u32::from(term.op);
+        let self_loop =
+            (top == OP_JCC || top == OP_JMP) && u32::from(term.ops[0].kind) == OPK_IMM && term.ops[0].imm == rip;
+        let hoist_all = cached!(bool, getenv(c"OCERZ_NO_HOIST_ALL").is_none());
+        if !self_loop && (!hoist_all || guest_base == 0) {
+            return -1;
+        }
+        let mc = cached!(i32, getenv(c"OCERZ_HOIST_MIN").map_or(2, crate::util::atoi));
+        let min_count = if self_loop { 1 } else { mc };
+
+        let (count, aux) = hoist_counts(insns, n);
+        let (mut best, mut bestn) = (-1i32, 0);
+        let (mut second, mut secondn) = (-1i32, 0);
+        let (mut third, mut thirdn) = (-1i32, 0);
+        for r in 0..16u32 {
+            let c = count[r as usize];
+            if c <= 0 || c <= thirdn {
+                continue;
+            }
+            if rsp_is_ptr() != 0 && r == crate::cpu::RSP {
+                continue;
+            }
+            if (0..n).any(|i| insn_may_write_gpr(insns.add(i as usize), r) != 0) {
+                continue;
+            }
+            let r = r as i32;
+            if c > bestn {
+                (third, thirdn) = (second, secondn);
+                (second, secondn) = (best, bestn);
+                (best, bestn) = (r, c);
+            } else if c > secondn {
+                (third, thirdn) = (second, secondn);
+                (second, secondn) = (r, c);
+            } else {
+                (third, thirdn) = (r, c);
+            }
+        }
+        if env_set!(c"OCERZ_HOISTLOG") && best < 0 {
+            diag!(
+                "HOIST rip={} no candidate (self_loop={} n={n})\n",
+                Hx(rip),
+                i32::from(self_loop)
+            );
+        }
+        if best < 0 || bestn < min_count {
+            return -1;
+        }
+        if secondn < min_count {
+            second = -1;
+        }
+        if thirdn < min_count {
+            third = -1;
+        }
+        if cached!(bool, getenv(c"OCERZ_NO_HOIST2").is_some()) {
+            (second, third) = (-1, -1);
+        }
+        if cached!(bool, getenv(c"OCERZ_NO_HOIST3").is_some()) || G_PIN_CLASS.load(Relaxed) != 3 {
+            third = -1;
+        }
+        G_MEM_HOIST_AUX_DISP.store(aux[best as usize], Relaxed);
+        G_MEM_HOIST_GREG2.store(second, Relaxed);
+        G_MEM_HOIST_GREG3.store(third, Relaxed);
+        G_MEM_HOIST_AUX_INDEX.store(-1, Relaxed);
+        if let Some((bi, bs)) = hoist_aux_index(insns, n, best) {
+            G_MEM_HOIST_AUX_INDEX.store(bi, Relaxed);
+            G_MEM_HOIST_AUX_SCALE.store(bs, Relaxed);
+            G_MEM_HOIST_AUX_DISP.store(0, Relaxed);
+        }
+        if env_set!(c"OCERZ_HOISTLOG") {
+            diag!(
+                "HOIST rip={} base={best}(n={bestn}) aux={} second={second}(n={secondn}) third={third}(n={thirdn})\n",
+                Hx(rip),
+                aux[best as usize]
+            );
+        }
+        best
+    }
 }
 
 /// Port of C `fault_recipe_native_mov` (src/jit.c:23010).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn fault_recipe_native_mov(insn: *const X86Insn) -> i32 {
-    todo!("port fault_recipe_native_mov")
+    use crate::decode::{OP_MOV, OPK_MEM, OPK_REG};
+    // SAFETY: per the contract.
+    let x = unsafe { &*insn };
+    if G_DEFER.load(Relaxed) == 0
+        || mem_guard_needed() != 0
+        || u32::from(x.op) != OP_MOV
+        || x.nops != 2
+        || u32::from(x.seg) != crate::cpu::SEG_NONE
+        || x.addrsize == 4
+    {
+        return 0;
+    }
+    let (d, s) = (&x.ops[0], &x.ops[1]);
+    if u32::from(d.kind) == OPK_MEM && u32::from(s.kind) == OPK_REG {
+        return i32::from(s.high8 == 0 && (s.size == 4 || s.size == 8) && mem_native_store_ok() != 0);
+    }
+    if u32::from(d.kind) == OPK_REG && u32::from(s.kind) == OPK_MEM {
+        return i32::from(d.high8 == 0 && (d.size == 4 || d.size == 8));
+    }
+    0
 }
 
 /// Port of C `fault_recipe_add_shape` (src/jit.c:23026).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn fault_recipe_add_shape(insn: *const X86Insn) -> i32 {
-    todo!("port fault_recipe_add_shape")
+    use crate::decode::{OP_ADD, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    let x = unsafe { &*insn };
+    if u32::from(x.op) != OP_ADD || x.lock != 0 || x.nops != 2 {
+        return 0;
+    }
+    let (d, s) = (&x.ops[0], &x.ops[1]);
+    if u32::from(d.kind) != OPK_REG || d.high8 != 0 || (d.size != 4 && d.size != 8) || s.size != d.size {
+        return 0;
+    }
+    if u32::from(s.kind) == OPK_IMM {
+        return 1;
+    }
+    i32::from(u32::from(s.kind) == OPK_REG && s.high8 == 0 && s.reg != d.reg)
 }
 
 /// Port of C `fault_recipe_matching_inc` (src/jit.c:23040).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `add` and `inc` valid.
 pub(super) unsafe fn fault_recipe_matching_inc(add: *const X86Insn, inc: *const X86Insn) -> i32 {
-    todo!("port fault_recipe_matching_inc")
+    // SAFETY: per the contract.
+    let (a, i) = unsafe { (&*add, &*inc) };
+    let d = &a.ops[0];
+    let o = &i.ops[0];
+    i32::from(
+        u32::from(i.op) == crate::decode::OP_INC
+            && i.lock == 0
+            && i.nops == 1
+            && u32::from(o.kind) == crate::decode::OPK_REG
+            && o.high8 == 0
+            && o.reg == d.reg
+            && o.size == d.size,
+    )
 }
 
 /// C `static uint8_t[256] g_ff_exact` (src/jit.c:23070).
@@ -2406,4 +3427,318 @@ pub(super) unsafe fn translate(jit: *mut Jit, rip: u64, mode32: i32) -> *mut Jit
 /// Pointer arguments follow the C function's contract.
 pub(super) unsafe fn translate_one(jit: *mut Jit, rip: u64, mode32: i32) -> *mut JitBlock {
     todo!("port translate_one")
+}
+
+/// C `VENEER_REACH`: how far a veneer pool may be from the branch that uses it.
+const VENEER_REACH: isize = 120 << 20;
+
+/// Notes a patched word for the chain batch's one flush, or flushes it now.
+///
+/// # Safety
+///
+/// `site` in the code arena; under the JIT lock.
+unsafe fn chain_note_patched(site: *mut u32) {
+    let n = G_CHAIN_NPATCHED.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        if (n as usize) < CHAIN_BATCH_MAX {
+            (&mut *G_CHAIN_PATCHED.get())[n as usize] = site;
+            G_CHAIN_NPATCHED.store(n + 1, Relaxed);
+        } else {
+            crate::a64emit::icache_invalidate(site, 4);
+        }
+    }
+}
+
+/// `POOL_REFILL` new items chained into a free list, or null.
+///
+/// # Safety
+///
+/// `next` gives a valid pointer to an item's link.
+unsafe fn pool_refill<T>(next: impl Fn(*mut T) -> *mut *mut T) -> *mut T {
+    // SAFETY: per the contract; the items are never freed, only recycled.
+    unsafe {
+        let v = libc::malloc(POOL_REFILL * size_of::<T>()).cast::<T>();
+        if v.is_null() {
+            return v;
+        }
+        for i in 0..POOL_REFILL - 1 {
+            *next(v.add(i)) = v.add(i + 1);
+        }
+        *next(v.add(POOL_REFILL - 1)) = core::ptr::null_mut();
+        v
+    }
+}
+
+/// Puts `e` in the pending bucket of its key.
+///
+/// # Safety
+///
+/// `e` from [`pend_new`] with `target_key` set; under the JIT lock.
+unsafe fn pending_push(e: *mut PendingChain) {
+    // SAFETY: per the contract.
+    unsafe {
+        let h = hash_key((*e).target_key) as usize & PEND_MASK;
+        let bucket = &mut (&mut *G_PENDING.get())[h];
+        (*e).next = *bucket;
+        *bucket = e;
+    }
+}
+
+/// The slots of a [`MarkSet`] `key` may be in.
+///
+/// # Safety
+///
+/// `m` valid for as long as the iterator.
+unsafe fn mark_probe(m: *mut MarkSet, key: u64) -> impl Iterator<Item = &'static AtomicU64> {
+    let first = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize & (LOWHOIST_N - 1);
+    (0..LOWHOIST_N).map(move |k| {
+        // SAFETY: per the contract; the table is only ever accessed atomically.
+        unsafe { AtomicU64::from_ptr((&raw mut (*m).off).cast::<u64>().add((first + k) & (LOWHOIST_N - 1))) }
+    })
+}
+
+/// Where the block's operands lie relative to each base the hoist may take.
+struct LowSpans {
+    cnt: [i32; 16],
+    lo: [i64; 16],
+    hi: [i64; 16],
+    /// Bit 0: covered through the shared index; bit 1: by an index the operand checks itself.
+    ix: [u8; 16],
+    /// Per instruction and operand, the base register + 1.
+    role: [[u8; 3]; JIT_MAX_BLOCK_INSNS as usize],
+    /// Per instruction, the operands whose index is theirs to check.
+    lse: [u8; JIT_MAX_BLOCK_INSNS as usize],
+}
+
+/// The hoist's two passes: the index and scale most operands share, which the block checks itself when three do; then
+/// the spans, with that index's steps so far added in.  Every other indexed operand is left to check its own.
+/// Returns (the spans, the shared index, its scale).
+///
+/// # Safety
+///
+/// `insns` holds `n <= JIT_MAX_BLOCK_INSNS` instructions.
+unsafe fn low_hoist_spans(
+    insns: *const X86Insn,
+    n: i32,
+    firstw: &[i32; 16],
+    stepend: &[i32; 16],
+    no_ix: bool,
+    no_loose: bool,
+) -> (Box<LowSpans>, i32, i32) {
+    let mut s = Box::new(LowSpans {
+        cnt: [0; 16],
+        lo: [0; 16],
+        hi: [0; 16],
+        ix: [0; 16],
+        role: [[0; 3]; JIT_MAX_BLOCK_INSNS as usize],
+        lse: [0; JIT_MAX_BLOCK_INSNS as usize],
+    });
+    let mut ixn = [[0i32; 4]; 16];
+    let mut bx = -1i32;
+    let mut bs = 0i32;
+    for pass in [false, true] {
+        let mut stepped = 0i64;
+        for i in 0..n {
+            // SAFETY: per the contract.
+            let x = unsafe { &*insns.add(i as usize) };
+            for k in 0..usize::from(x.nops).min(3) {
+                let m = &x.ops[k];
+                let (mut rb, mut rx, mut steady) = (0, 0, 0);
+                // SAFETY: per the contract.
+                let covered = unsafe {
+                    llh_roles(
+                        insns,
+                        n,
+                        i,
+                        m,
+                        firstw.as_ptr(),
+                        stepend.as_ptr(),
+                        &raw mut rb,
+                        &raw mut rx,
+                        &raw mut steady,
+                    )
+                } != 0;
+                if !covered || (rx >= 0 && no_ix) {
+                    continue;
+                }
+                let scale = i32::from(m.scale & 3);
+                if !pass {
+                    if rx >= 0 && steady != 0 {
+                        ixn[rx as usize][scale as usize] += 1;
+                    }
+                    continue;
+                }
+                let tight = rx >= 0 && steady != 0 && rx == bx && scale == bs;
+                if rx >= 0 && !tight && no_loose {
+                    continue;
+                }
+                let at = m.disp + if tight { stepped * (1 << bs) } else { 0 };
+                let sz = if m.size != 0 { i64::from(m.size) } else { 64 };
+                if at < -(1i64 << 30) || at > (1i64 << 30) {
+                    continue;
+                }
+                let r = rb as usize;
+                s.cnt[r] += 1;
+                if rx >= 0 {
+                    s.ix[r] |= if tight { 1 } else { 2 };
+                }
+                s.lo[r] = s.lo[r].min(at);
+                s.hi[r] = s.hi[r].max(at + sz);
+                s.role[i as usize][k] = rb as u8 + 1;
+                if rx >= 0 && !tight {
+                    s.lse[i as usize] |= 1 << k;
+                }
+            }
+            let mut by = 0;
+            // SAFETY: per the contract.
+            if pass && bx >= 0 && unsafe { llh_step(x, bx as u32, &raw mut by) } != 0 {
+                stepped += by;
+            }
+        }
+        if !pass {
+            // Two operands on the index already pay for its check each time round: two instructions, against two each
+            // where they check it themselves.  7-Zip's LZ copy loop (mov [r14+rdx], bl; movzx ebx, [rdi+rdx];
+            // inc rdx; jne) runs rdx up from below zero, so those per-operand checks failed on every access and each
+            // one formed its address out of line; checked by the block, the first failure translates it in the wide
+            // form, which takes an index of either sign.  OCERZ_LOW_HOIST_SHARE=<n> asks n operands (3 before).
+            let share = cached!(i32, {
+                getenv(c"OCERZ_LOW_HOIST_SHARE").map_or(2, |e| crate::util::atoi(e).max(1))
+            });
+            for x in 0..16 {
+                for sc in 0..4 {
+                    let best = if bx < 0 { 0 } else { ixn[bx as usize][bs as usize] };
+                    if ixn[x][sc] > best {
+                        bx = x as i32;
+                        bs = sc as i32;
+                    }
+                }
+            }
+            if bx >= 0 && ixn[bx as usize][bs as usize] < share {
+                bx = -1;
+            }
+        }
+    }
+    (s, bx, bs)
+}
+
+/// A bail branch that is a tbz or tbnz, noted for [`emit_low_hoist_bail`].
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn llh_note_tb(site: *mut u32) {
+    let n = G_N_LLH_BAIL_TB.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe { (&mut *G_LLH_BAIL_TB.get())[n as usize] = site };
+    G_N_LLH_BAIL_TB.store(n + 1, Relaxed);
+}
+
+/// A bail branch that is a cbz or cbnz, noted for [`emit_low_hoist_bail`].
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn llh_note_cb(site: *mut u32) {
+    let n = G_N_LLH_BAIL_CB.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe { (&mut *G_LLH_BAIL_CB.get())[n as usize] = site };
+    G_N_LLH_BAIL_CB.store(n + 1, Relaxed);
+}
+
+/// How often each register is a memory operand's base (or, unscaled, its index), and a displacement each base is used
+/// with.
+///
+/// # Safety
+///
+/// `insns` holds `n` instructions.
+unsafe fn hoist_counts(insns: *const X86Insn, n: i32) -> ([i32; 16], [i32; 16]) {
+    use crate::cpu::{REG_NONE, RSP, SEG_NONE};
+    let mut count = [0i32; 16];
+    let mut aux = [0i32; 16];
+    for i in 0..n {
+        // SAFETY: per the contract.
+        let x = unsafe { &*insns.add(i as usize) };
+        if u32::from(x.seg) != SEG_NONE || x.addrsize != 8 {
+            continue;
+        }
+        for mem in x.ops.iter().take(usize::from(x.nops)) {
+            let (base, index) = (u32::from(mem.base), u32::from(mem.index));
+            if u32::from(mem.kind) != crate::decode::OPK_MEM || mem.riprel != 0 || base == REG_NONE {
+                continue;
+            }
+            if pin_slot(base) < 0 {
+                continue;
+            }
+            let bb = (base & 15) as usize;
+            count[bb] += 1;
+            if index != REG_NONE
+                && mem.scale & 3 == 0
+                && pin_slot(index) >= 0
+                && !(rsp_is_ptr() != 0 && (index == RSP || base == RSP))
+            {
+                count[(index & 15) as usize] += 1;
+            }
+            if G_PIN_CLASS.load(Relaxed) != 2
+                && index != REG_NONE
+                && mem.disp != 0
+                && (-4095..=4095).contains(&mem.disp)
+                && aux[bb] == 0
+            {
+                aux[bb] = mem.disp as i32;
+            }
+        }
+    }
+    (count, aux)
+}
+
+/// The index and scale the block uses most with base `best`, when two operands share it and it is not written before
+/// its last use.
+///
+/// # Safety
+///
+/// `insns` holds `n` instructions.
+unsafe fn hoist_aux_index(insns: *const X86Insn, n: i32, best: i32) -> Option<(i32, i32)> {
+    use crate::cpu::{REG_NONE, RSP, SEG_NONE};
+    let mut icnt = [[0i32; 4]; 16];
+    let mut ilast = [[0i32; 4]; 16];
+    for i in 0..n {
+        // SAFETY: per the contract.
+        let x = unsafe { &*insns.add(i as usize) };
+        if u32::from(x.seg) != SEG_NONE || x.addrsize != 8 {
+            continue;
+        }
+        for mem in x.ops.iter().take(usize::from(x.nops)) {
+            let index = u32::from(mem.index);
+            if u32::from(mem.kind) != crate::decode::OPK_MEM || mem.riprel != 0 || i32::from(mem.base) != best {
+                continue;
+            }
+            if index == REG_NONE || pin_slot(index) < 0 {
+                continue;
+            }
+            if rsp_is_ptr() != 0 && index == RSP {
+                continue;
+            }
+            let (r, sc) = ((index & 15) as usize, usize::from(mem.scale & 3));
+            icnt[r][sc] += 1;
+            ilast[r][sc] = i;
+        }
+    }
+    let (mut bi, mut bs, mut bc) = (-1, 0, 0);
+    for r in 0..16 {
+        for sc in 0..4 {
+            if icnt[r][sc] > bc {
+                bc = icnt[r][sc];
+                bi = r as i32;
+                bs = sc as i32;
+            }
+        }
+    }
+    if bi < 0 || bc < 2 || bi == best {
+        return None;
+    }
+    let last = ilast[bi as usize][bs as usize];
+    // SAFETY: per the contract.
+    let written = (0..last).any(|i| unsafe { insn_may_write_gpr(insns.add(i as usize), bi as u32) } != 0);
+    (!written).then_some((bi, bs))
 }
