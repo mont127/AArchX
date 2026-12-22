@@ -241,831 +241,1215 @@
 //! unmasked does not trap.  _FE_DFL_ENV and _FE_DFL_DISABLE_SSE_DENORMS_ENV are
 //! var records holding the x86 defaults (src/vdylib.c).
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::cell::Cell;
+use core::ffi::{CStr, c_char, c_int, c_long, c_void};
+use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use core::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Mutex, PoisonError};
 
-use crate::cpu::Cpu;
+use crate::bridge::{BRIDGE_LIBSYSTEM, BridgeFrame, bridge_lower, bridge_raise};
+use crate::cpu::{Cpu, R8, R9, R12, R13, R14, R15, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
+use crate::interp::{STEP_EXIT, STEP_OK};
+use crate::mem::{GUEST_PAGE_SIZE, g2h, ld, ocerz_st};
+use crate::types::{Hx, OK};
+use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
+use crate::{diag, env_set};
 
-/// C `OCERZ_JB_MASK`.
-pub const JB_MASK: u64 = 80u64;
-
+/// C `OCERZ_JB_MASK`: the offset of the signal mask in the guest's jmp_buf.
+pub const JB_MASK: u64 = 80;
 /// C `OCERZ_JB_SAVEMASK`.
-pub const JB_SAVEMASK: u64 = 84u64;
-
+pub const JB_SAVEMASK: u64 = 84;
 /// C `OCERZ_JB_ONSSTACK`.
-pub const JB_ONSSTACK: u64 = 88u64;
-
+pub const JB_ONSSTACK: u64 = 88;
 /// C `OCERZ_JB_OCERZ_MAGIC`.
-pub const JB_OCERZ_MAGIC: u64 = 96u64;
-
+pub const JB_OCERZ_MAGIC: u64 = 96;
 /// C `OCERZ_JB_OCERZ_LEVEL`.
-pub const JB_OCERZ_LEVEL: u64 = 104u64;
-
+pub const JB_OCERZ_LEVEL: u64 = 104;
 /// C `OCERZ_JB_MAGIC`.
-pub const JB_MAGIC: u64 = 0x4a4d50427a65636fu64;
+pub const JB_MAGIC: u64 = 0x4a4d_5042_7a65_636f;
 
-/// C `OcerzCancelScope` (sysbridge.h:117).
+const SB_LIB: &CStr = BRIDGE_LIBSYSTEM;
+const SB_ARGV_MAX: usize = 256;
+const SB_ENV_MAX: usize = 512;
+const SB_PATH_DEF: &[u8] = b"/usr/bin:/bin";
+const SB_BSHELL: &CStr = c"/bin/sh";
+
+/// A record of a thread's cleanup stack, as Darwin's `pthread_cleanup_push` lays it out.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PthreadHandlerRec {
+    pub routine: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub arg: *mut c_void,
+    pub next: *mut PthreadHandlerRec,
+}
+
+/// The cleanup record that stands while the host's cancel state is enabled for one call.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CancelScope {
-    pub rec: crate::sysbridge::PthreadHandlerRec,
+    pub rec: PthreadHandlerRec,
     pub vm: *mut Vm,
     pub cpu: *mut Cpu,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(CancelScope, rec) == 0);
-    assert!(core::mem::offset_of!(CancelScope, vm) == 24);
-    assert!(core::mem::offset_of!(CancelScope, cpu) == 32);
-    assert!(core::mem::size_of::<CancelScope>() == 40);
-    assert!(core::mem::align_of::<CancelScope>() == 8);
-};
+unsafe extern "C" {
+    static environ: *const *mut c_char;
+    #[link_name = "open$NOCANCEL"]
+    fn open_nocancel(path: *const c_char, flags: c_int, ...) -> c_int;
+    #[link_name = "openat$NOCANCEL"]
+    fn openat_nocancel(fd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    #[link_name = "fcntl$NOCANCEL"]
+    fn fcntl_nocancel(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn open_dprotected_np(path: *const c_char, flags: c_int, class: c_int, dpflags: c_int, ...) -> c_int;
+    fn openat_dprotected_np(fd: c_int, path: *const c_char, flags: c_int, class: c_int, dpflags: c_int, ...) -> c_int;
+    fn guarded_open_np(path: *const c_char, guard: *const u64, guardflags: u32, flags: c_int, ...) -> c_int;
+    fn guarded_open_dprotected_np(
+        path: *const c_char,
+        guard: *const u64,
+        guardflags: u32,
+        flags: c_int,
+        dpclass: c_int,
+        dpflags: c_int,
+        ...
+    ) -> c_int;
+    fn semctl(semid: c_int, semnum: c_int, cmd: c_int, ...) -> c_int;
+    fn ulimit(cmd: c_int, ...) -> c_long;
+    fn glob(pattern: *const c_char, flags: c_int, errfunc: *const c_void, pglob: *mut c_void) -> c_int;
+    fn globfree(pglob: *mut c_void);
+    fn sandbox_check(pid: libc::pid_t, operation: *const c_char, kind: c_int, ...) -> c_int;
+    fn pthread_cancel(thread: libc::pthread_t) -> c_int;
+    fn pthread_setcancelstate(state: c_int, old: *mut c_int) -> c_int;
+    fn pthread_testcancel();
+    fn pthread_exit(value: *mut c_void) -> !;
+    fn pthread_attr_getstackaddr(attr: *const libc::pthread_attr_t, addr: *mut *mut c_void) -> c_int;
+    fn fwide(stream: *mut libc::FILE, mode: c_int) -> c_int;
+    fn mach_vm_region(
+        task: u32,
+        address: *mut u64,
+        size: *mut u64,
+        flavor: c_int,
+        info: *mut c_int,
+        count: *mut u32,
+        object: *mut u32,
+    ) -> c_int;
+    fn mach_vm_map(
+        task: u32,
+        address: *mut u64,
+        size: u64,
+        mask: u64,
+        flags: c_int,
+        object: u32,
+        offset: u64,
+        copy: c_int,
+        cur: c_int,
+        max: c_int,
+        inherit: u32,
+    ) -> c_int;
+    fn mach_vm_remap(
+        target: u32,
+        address: *mut u64,
+        size: u64,
+        mask: u64,
+        flags: c_int,
+        source_task: u32,
+        source: u64,
+        copy: c_int,
+        cur: *mut c_int,
+        max: *mut c_int,
+        inherit: u32,
+    ) -> c_int;
+    static mach_task_self_: u32;
+}
 
-impl Default for CancelScope {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+const PTHREAD_CANCEL_ENABLE: c_int = 1;
+const PTHREAD_CANCEL_DISABLE: c_int = 0;
+const PTHREAD_CANCEL_DEFERRED: c_int = 2;
+const PTHREAD_CANCEL_ASYNCHRONOUS: c_int = 0;
+
+/// Argument `i` of the guest's call: six registers, then the stack.
+///
+/// # Safety
+///
+/// `cpu` at the call.
+unsafe fn sb_arg(cpu: *const Cpu, i: usize) -> u64 {
+    const REGS: [u32; 6] = [RDI, RSI, RDX, RCX, R8, R9];
+    // SAFETY: per the contract.
+    unsafe {
+        match REGS.get(i) {
+            Some(&r) => (*cpu).gpr[r as usize],
+            None => ld((*cpu).gpr[RSP as usize] + 8 * (i as u64 - 5), 8),
+        }
     }
 }
 
-/// C `SB_LIB` (src/sysbridge.c:299).
-const SB_LIB: &core::ffi::CStr = crate::bridge::BRIDGE_LIBSYSTEM;
-
-/// C `SB_ARGV_MAX` (src/sysbridge.c:300).
-const SB_ARGV_MAX: u64 = 256u64;
-
-/// C `SB_ENV_MAX` (src/sysbridge.c:301).
-const SB_ENV_MAX: u64 = 512u64;
-
-/// C `JB_RBX` (src/sysbridge.c:303).
-const JB_RBX: u64 = 0u64;
-
-/// C `JB_RBP` (src/sysbridge.c:304).
-const JB_RBP: u64 = 8u64;
-
-/// C `JB_RSP` (src/sysbridge.c:305).
-const JB_RSP: u64 = 16u64;
-
-/// C `JB_R12` (src/sysbridge.c:306).
-const JB_R12: u64 = 24u64;
-
-/// C `JB_R13` (src/sysbridge.c:307).
-const JB_R13: u64 = 32u64;
-
-/// C `JB_R14` (src/sysbridge.c:308).
-const JB_R14: u64 = 40u64;
-
-/// C `JB_R15` (src/sysbridge.c:309).
-const JB_R15: u64 = 48u64;
-
-/// C `JB_RIP` (src/sysbridge.c:310).
-const JB_RIP: u64 = 56u64;
-
-/// C `JB_MXCSR` (src/sysbridge.c:311).
-const JB_MXCSR: u64 = 72u64;
-
-/// C `JB_FPCW` (src/sysbridge.c:312).
-const JB_FPCW: u64 = 76u64;
-
-/// C `JB_TSD_PTR_MUNGE` (src/sysbridge.c:313).
-const JB_TSD_PTR_MUNGE: u64 = 0x38u64;
-
-/// Port of C `sb_arg` (src/sysbridge.c:315).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_arg(cpu: *const Cpu, i: i32) -> u64 {
-    todo!("port sb_arg")
+/// The host pointer of guest pointer `g`, null kept null.
+fn sb_ptr<T>(g: u64) -> *mut T {
+    if g != 0 { g2h(g).cast() } else { core::ptr::null_mut() }
 }
 
-/// Port of C `sb_ptr` (src/sysbridge.c:323).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_ptr(g: u64) -> *mut c_void {
-    todo!("port sb_ptr")
+/// The guest address of host pointer `p`.
+fn sb_gaddr(p: *const c_void) -> u64 {
+    // SAFETY: the address is only converted.
+    if p.is_null() { 0 } else { unsafe { crate::mem::h2g(p) } }
 }
 
-/// Port of C `sb_ret` (src/sysbridge.c:328).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 unsafe fn sb_ret(vm: *mut Vm, cpu: *mut Cpu, r: i64) -> i32 {
-    todo!("port sb_ret")
-}
-
-/// Port of C `sb_posix` (src/sysbridge.c:334).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_posix(vm: *mut Vm, cpu: *mut Cpu, err: i32) -> i32 {
-    todo!("port sb_posix")
-}
-
-/// Port of C `sb_refuse` (src/sysbridge.c:343).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_refuse(sym: *const c_char, why: *const c_char) {
-    todo!("port sb_refuse")
-}
-
-/// Port of C `sb_vector` (src/sysbridge.c:349).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_vector(gv: u64, out: *mut *mut c_char, cap: i32) -> i32 {
-    todo!("port sb_vector")
-}
-
-/// Port of C `sb_open_mode` (src/sysbridge.c:359).
-fn sb_open_mode(flags: i32, raw: u64) -> i32 {
-    todo!("port sb_open_mode")
-}
-
-/// Port of C `ocerz_sys_open` (src/sysbridge.c:368).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_open(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_open")
-}
-
-/// Port of C `ocerz_sys_open_nocancel` (src/sysbridge.c:380).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_open_nocancel(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_open_nocancel")
-}
-
-/// Port of C `ocerz_sys_openat` (src/sysbridge.c:393).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_openat(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_openat")
-}
-
-/// Port of C `ocerz_sys_openat_nocancel` (src/sysbridge.c:406).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_openat_nocancel(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_openat_nocancel")
-}
-
-/// Port of C `ocerz_sys_open_dprotected_np` (src/sysbridge.c:420).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_open_dprotected_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_open_dprotected_np")
-}
-
-/// Port of C `ocerz_sys_openat_dprotected_np` (src/sysbridge.c:435).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_openat_dprotected_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_openat_dprotected_np")
-}
-
-/// Port of C `ocerz_sys_guarded_open_np` (src/sysbridge.c:451).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_guarded_open_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_guarded_open_np")
-}
-
-/// Port of C `ocerz_sys_guarded_open_dprotected_np` (src/sysbridge.c:465).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_guarded_open_dprotected_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_guarded_open_dprotected_np")
-}
-
-/// Port of C `sb_arg128` (src/sysbridge.c:485).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_arg128(cpu: *const Cpu, first: i32) -> u128 {
-    todo!("port sb_arg128")
-}
-
-/// Port of C `sb_ret128` (src/sysbridge.c:490).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_ret128(vm: *mut Vm, cpu: *mut Cpu, v: u128) -> i32 {
-    todo!("port sb_ret128")
-}
-
-/// Port of C `sb_div128_zero` (src/sysbridge.c:496).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_div128_zero(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sb_div128_zero")
-}
-
-/// Port of C `ocerz_sys_udivti3` (src/sysbridge.c:510).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_udivti3(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_udivti3")
-}
-
-/// Port of C `ocerz_sys_umodti3` (src/sysbridge.c:516).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_umodti3(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_umodti3")
-}
-
-/// Port of C `ocerz_sys_udivmodti4` (src/sysbridge.c:522).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_udivmodti4(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_udivmodti4")
-}
-
-/// Port of C `sb_i128_min` (src/sysbridge.c:536).
-fn sb_i128_min() -> i128 {
-    todo!("port sb_i128_min")
-}
-
-/// Port of C `ocerz_sys_divti3` (src/sysbridge.c:541).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_divti3(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_divti3")
-}
-
-/// Port of C `ocerz_sys_modti3` (src/sysbridge.c:549).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_modti3(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_modti3")
-}
-
-/// Port of C `ocerz_sys_clzti2` (src/sysbridge.c:557).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_clzti2(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_clzti2")
-}
-
-/// Port of C `sb_xmm0` (src/sysbridge.c:565).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_xmm0(cpu: *const Cpu, single: i32) -> f64 {
-    todo!("port sb_xmm0")
-}
-
-/// Port of C `sb_fix_signed` (src/sysbridge.c:579).
-fn sb_fix_signed(d: f64) -> u128 {
-    todo!("port sb_fix_signed")
-}
-
-/// Port of C `sb_fix_unsigned` (src/sysbridge.c:590).
-fn sb_fix_unsigned(d: f64) -> u128 {
-    todo!("port sb_fix_unsigned")
-}
-
-/// Port of C `ocerz_sys_fixdfti` (src/sysbridge.c:601).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fixdfti(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fixdfti")
-}
-
-/// Port of C `ocerz_sys_fixsfti` (src/sysbridge.c:606).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fixsfti(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fixsfti")
-}
-
-/// Port of C `ocerz_sys_fixunsdfti` (src/sysbridge.c:611).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fixunsdfti(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fixunsdfti")
-}
-
-/// Port of C `ocerz_sys_fixunssfti` (src/sysbridge.c:616).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fixunssfti(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fixunssfti")
-}
-
-/// C `SB_FE_ALL` (src/sysbridge.c:621).
-const SB_FE_ALL: u64 = 0x3fu64;
-
-/// C `SB_FE_INVALID` (src/sysbridge.c:622).
-const SB_FE_INVALID: u64 = 0x01u64;
-
-/// C `SB_FE_OVERFLOW` (src/sysbridge.c:623).
-const SB_FE_OVERFLOW: u64 = 0x08u64;
-
-/// C `SB_FE_UNDERFLOW` (src/sysbridge.c:624).
-const SB_FE_UNDERFLOW: u64 = 0x10u64;
-
-/// C `SB_FE_INEXACT` (src/sysbridge.c:625).
-const SB_FE_INEXACT: u64 = 0x20u64;
-
-// TODO(port): C macro SB_FE_ROUND = 0xc00u (src/sysbridge.c:626)
-
-/// C `SB_FE_MASKS` (src/sysbridge.c:627).
-const SB_FE_MASKS: u64 = 0x1f80u64;
-
-/// C `struct (unnamed at /Users/maitr/AArchX/src/sysbridge.c:629:14)` (sysbridge.c:629).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct GSbFeFlagsT {
-    pub x86: u32,
-    pub fpsr: u64,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(GSbFeFlagsT, x86) == 0);
-    assert!(core::mem::offset_of!(GSbFeFlagsT, fpsr) == 8);
-    assert!(core::mem::size_of::<GSbFeFlagsT>() == 16);
-    assert!(core::mem::align_of::<GSbFeFlagsT>() == 8);
-};
-
-impl Default for GSbFeFlagsT {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    // SAFETY: per the contract.
+    unsafe {
+        crate::bridge::bridge_return(cpu, r as u64);
+        crate::bridge::bridge_settle(vm, cpu)
     }
 }
 
-// TODO(port): initializer at src/sysbridge.c:632
-/// C `static const struct (unnamed struct at /Users/maitr/AArchX/src/sysbridge.c:629:14)[6] g_sb_fe_flags` (src/sysbridge.c:632).
-static G_SB_FE_FLAGS: crate::util::RacyCell<[GSbFeFlagsT; 6]> =
-    // SAFETY: all-zero bytes are a valid `[GSbFeFlagsT; 6]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+fn set_errno(e: i32) {
+    // SAFETY: the thread's errno.
+    unsafe { *libc::__error() = e };
+}
 
-/// Port of C `sb_fe_raised` (src/sysbridge.c:637).
+fn errno() -> i32 {
+    // SAFETY: the thread's errno.
+    unsafe { *libc::__error() }
+}
+
+/// # Safety
+///
+/// As [`sb_ret`].
+unsafe fn sb_posix(vm: *mut Vm, cpu: *mut Cpu, err: i32) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        if err != 0 {
+            set_errno(err);
+            return sb_ret(vm, cpu, -1);
+        }
+        sb_ret(vm, cpu, 0)
+    }
+}
+
+/// Returns the result of a call that sets errno.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`sb_ret`].
+unsafe fn sb_result(vm: *mut Vm, cpu: *mut Cpu, r: Result<i64, i32>) -> i32 {
+    if let Err(e) = r {
+        set_errno(e);
+    }
+    // SAFETY: per the contract.
+    unsafe { sb_ret(vm, cpu, r.unwrap_or(-1)) }
+}
+
+fn sb_refuse(sym: &str, why: &str) -> ! {
+    diag!("ocerz: bridge: {} {sym} {why}\n", SB_LIB.to_string_lossy());
+    // SAFETY: the process stops.
+    unsafe { libc::exit(crate::vdylib::BRIDGE_UNIMPL_EXIT as i32) }
+}
+
+/// A host call bracketed by the frame that names it.
+fn sb_raised<T>(lib: &CStr, sym: &CStr, sig: &CStr, host: *const c_void, f: impl FnOnce() -> T) -> T {
+    let mut outer = core::mem::MaybeUninit::<BridgeFrame>::zeroed();
+    // SAFETY: static strings; the frame is saved and restored around the call.
+    unsafe {
+        bridge_raise(outer.as_mut_ptr(), lib.as_ptr(), sym.as_ptr(), sig.as_ptr(), host);
+        let r = f();
+        bridge_lower(outer.as_ptr());
+        r
+    }
+}
+
+/// The guest's NULL-terminated vector at `gv`, its strings as host pointers, at most `cap - 1` of them, ending in null.
+fn sb_vector(gv: u64, cap: usize) -> Vec<*mut c_char> {
+    let mut out = Vec::new();
+    let mut at = gv;
+    while gv != 0 && out.len() < cap - 1 {
+        let p = ld(at, 8);
+        if p == 0 {
+            break;
+        }
+        out.push(g2h(p).cast());
+        at += 8;
+    }
+    out.push(core::ptr::null_mut());
+    out
+}
+
+/// The vector's pointer, null when the guest passed none.
+fn sb_vector_ptr(gv: u64, v: &[*mut c_char]) -> *const *mut c_char {
+    if gv != 0 { v.as_ptr() } else { core::ptr::null() }
+}
+
+// ---- open and friends ----
+
+fn sb_open_mode(flags: c_int, raw: u64) -> u32 {
+    if flags & libc::O_CREAT != 0 { raw as u32 } else { 0 }
+}
+
+/// A handler that makes one host call with its arguments read by `$body` and returns its result.
+macro_rules! sys_call {
+    ($($name:ident($cpu:ident) $body:block)+) => {$(
+        /// # Safety
+        ///
+        /// `vm`, `cpu` at the call.
+        pub unsafe fn $name(vm: *mut Vm, $cpu: *mut Cpu) -> i32 {
+            // SAFETY: per the contract; the guest's arguments go to the host call they stand for.
+            unsafe {
+                let r: i64 = $body;
+                sb_ret(vm, $cpu, r)
+            }
+        }
+    )+};
+}
+
+sys_call! {
+    sys_open(cpu) {
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let flags = sb_arg(cpu, 1) as c_int;
+        let mode = sb_open_mode(flags, sb_arg(cpu, 2));
+        sb_raised(SB_LIB, c"_open", c"i(pii)", libc::open as *const c_void, || libc::open(path, flags, mode)).into()
+    }
+    sys_open_nocancel(cpu) {
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let flags = sb_arg(cpu, 1) as c_int;
+        let mode = sb_open_mode(flags, sb_arg(cpu, 2));
+        let f = open_nocancel as *const c_void;
+        sb_raised(SB_LIB, c"_open$NOCANCEL", c"i(pii)", f, || open_nocancel(path, flags, mode)).into()
+    }
+    sys_openat(cpu) {
+        let fd = sb_arg(cpu, 0) as c_int;
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 1));
+        let flags = sb_arg(cpu, 2) as c_int;
+        let mode = sb_open_mode(flags, sb_arg(cpu, 3));
+        let f = libc::openat as *const c_void;
+        sb_raised(SB_LIB, c"_openat", c"i(ipii)", f, || libc::openat(fd, path, flags, mode)).into()
+    }
+    sys_openat_nocancel(cpu) {
+        let fd = sb_arg(cpu, 0) as c_int;
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 1));
+        let flags = sb_arg(cpu, 2) as c_int;
+        let mode = sb_open_mode(flags, sb_arg(cpu, 3));
+        let f = openat_nocancel as *const c_void;
+        sb_raised(SB_LIB, c"_openat$NOCANCEL", c"i(ipii)", f, || openat_nocancel(fd, path, flags, mode)).into()
+    }
+    sys_open_dprotected_np(cpu) {
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let flags = sb_arg(cpu, 1) as c_int;
+        let (class, dpflags) = (sb_arg(cpu, 2) as c_int, sb_arg(cpu, 3) as c_int);
+        let mode = sb_open_mode(flags, sb_arg(cpu, 4));
+        let f = open_dprotected_np as *const c_void;
+        sb_raised(SB_LIB, c"_open_dprotected_np", c"i(piiii)", f, || {
+            open_dprotected_np(path, flags, class, dpflags, mode)
+        })
+        .into()
+    }
+    sys_openat_dprotected_np(cpu) {
+        let fd = sb_arg(cpu, 0) as c_int;
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 1));
+        let flags = sb_arg(cpu, 2) as c_int;
+        let (class, dpflags) = (sb_arg(cpu, 3) as c_int, sb_arg(cpu, 4) as c_int);
+        let mode = sb_open_mode(flags, sb_arg(cpu, 5));
+        let f = openat_dprotected_np as *const c_void;
+        sb_raised(SB_LIB, c"_openat_dprotected_np", c"i(ipiiii)", f, || {
+            openat_dprotected_np(fd, path, flags, class, dpflags, mode)
+        })
+        .into()
+    }
+    sys_guarded_open_np(cpu) {
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let guard = sb_ptr::<u64>(sb_arg(cpu, 1));
+        let guardflags = sb_arg(cpu, 2) as u32;
+        let flags = sb_arg(cpu, 3) as c_int;
+        let mode = sb_open_mode(flags, sb_arg(cpu, 4));
+        let f = guarded_open_np as *const c_void;
+        sb_raised(SB_LIB, c"_guarded_open_np", c"i(ppuii)", f, || {
+            guarded_open_np(path, guard, guardflags, flags, mode)
+        })
+        .into()
+    }
+    sys_guarded_open_dprotected_np(cpu) {
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let guard = sb_ptr::<u64>(sb_arg(cpu, 1));
+        let guardflags = sb_arg(cpu, 2) as u32;
+        let flags = sb_arg(cpu, 3) as c_int;
+        let (class, dpflags) = (sb_arg(cpu, 4) as c_int, sb_arg(cpu, 5) as c_int);
+        let mode = sb_open_mode(flags, sb_arg(cpu, 6));
+        let f = guarded_open_dprotected_np as *const c_void;
+        sb_raised(SB_LIB, c"_guarded_open_dprotected_np", c"i(ppuiiii)", f, || {
+            guarded_open_dprotected_np(path, guard, guardflags, flags, class, dpflags, mode)
+        })
+        .into()
+    }
+}
+
+// ---- 128-bit integer helpers ----
+
+/// # Safety
+///
+/// `cpu` at the call.
+unsafe fn sb_arg128(cpu: *const Cpu, first: usize) -> u128 {
+    // SAFETY: per the contract.
+    unsafe { u128::from(sb_arg(cpu, first)) | u128::from(sb_arg(cpu, first + 1)) << 64 }
+}
+
+/// # Safety
+///
+/// As [`sb_ret`].
+unsafe fn sb_ret128(vm: *mut Vm, cpu: *mut Cpu, v: u128) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        (*cpu).gpr[RDX as usize] = (v >> 64) as u64;
+        sb_ret(vm, cpu, v as u64 as i64)
+    }
+}
+
+/// A 128-bit division by zero raises SIGFPE in the guest, as the instruction would.
+///
+/// # Safety
+///
+/// As [`sb_ret`].
+unsafe fn sb_div128_zero(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    const OCERZ_SIGFPE: i32 = 8;
+    const OCERZ_FPE_INTDIV: i32 = 7;
+    // SAFETY: per the contract.
+    unsafe {
+        let at = ld((*cpu).gpr[RSP as usize], 8);
+        (*cpu).gpr[RSP as usize] += 8;
+        (*cpu).rip = at;
+        if crate::syscall::ocerz_signal_deliver(cpu, OCERZ_SIGFPE, at, OCERZ_FPE_INTDIV, 0) != 0 {
+            return crate::bridge::bridge_settle(vm, cpu);
+        }
+        diag!("ocerz: guest divided a 128-bit integer by zero, near rip={}\n", Hx(at));
+        libc::fflush(core::ptr::null_mut());
+        libc::signal(libc::SIGFPE, libc::SIG_DFL);
+        libc::raise(libc::SIGFPE);
+        libc::abort()
+    }
+}
+
+/// The 128-bit division handlers.
+macro_rules! sys_div {
+    ($($name:ident: |$a:ident, $b:ident| $value:expr;)+) => {$(
+        /// # Safety
+        ///
+        /// `vm`, `cpu` at the call.
+        pub unsafe fn $name(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+            // SAFETY: per the contract.
+            unsafe {
+                let ($a, $b) = (sb_arg128(cpu, 0), sb_arg128(cpu, 2));
+                if $b == 0 {
+                    return sb_div128_zero(vm, cpu);
+                }
+                sb_ret128(vm, cpu, $value)
+            }
+        }
+    )+};
+}
+
+sys_div! {
+    sys_udivti3: |a, b| a / b;
+    sys_umodti3: |a, b| a % b;
+    sys_divti3: |a, b| (a as i128).wrapping_div(b as i128) as u128;
+    sys_modti3: |a, b| (a as i128).wrapping_rem(b as i128) as u128;
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_udivmodti4(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let (a, b) = (sb_arg128(cpu, 0), sb_arg128(cpu, 2));
+        let rem = sb_arg(cpu, 4);
+        if b == 0 {
+            return sb_div128_zero(vm, cpu);
+        }
+        if rem != 0 {
+            let r = a % b;
+            ocerz_st(rem, 8, r as u64);
+            ocerz_st(rem + 8, 8, (r >> 64) as u64);
+        }
+        sb_ret128(vm, cpu, a / b)
+    }
+}
+
+sys_call! {
+    sys_clzti2(cpu) { i64::from(sb_arg128(cpu, 0).leading_zeros()) }
+}
+
+/// xmm0 as a double, or as the float in its low half.
+///
+/// # Safety
+///
+/// `cpu` valid.
+unsafe fn sb_xmm0(cpu: *const Cpu, single: bool) -> f64 {
+    // SAFETY: per the contract.
+    let lo = unsafe { (*cpu).xmm.0[0].lo };
+    if single {
+        f64::from(f32::from_bits(lo as u32))
+    } else {
+        f64::from_bits(lo)
+    }
+}
+
+fn sb_fix_signed(d: f64) -> u128 {
+    // a NaN saturates by its sign; `as` saturates the rest
+    if d.is_nan() {
+        return if d.is_sign_negative() {
+            i128::MIN as u128
+        } else {
+            i128::MAX as u128
+        };
+    }
+    (d as i128) as u128
+}
+
+fn sb_fix_unsigned(d: f64) -> u128 {
+    if d.is_nan() {
+        return if d.is_sign_negative() { 0 } else { u128::MAX };
+    }
+    d as u128
+}
+
+macro_rules! sys_fix {
+    ($($name:ident: $single:expr, $f:ident;)+) => {$(
+        /// # Safety
+        ///
+        /// `vm`, `cpu` at the call.
+        pub unsafe fn $name(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+            // SAFETY: per the contract.
+            unsafe { sb_ret128(vm, cpu, $f(sb_xmm0(cpu, $single))) }
+        }
+    )+};
+}
+
+sys_fix! {
+    sys_fixdfti: false, sb_fix_signed;
+    sys_fixsfti: true, sb_fix_signed;
+    sys_fixunsdfti: false, sb_fix_unsigned;
+    sys_fixunssfti: true, sb_fix_unsigned;
+}
+
+// ---- the floating-point environment ----
+
+const SB_FE_ALL: u32 = 0x3f;
+const SB_FE_OVERFLOW: u32 = 0x08;
+const SB_FE_UNDERFLOW: u32 = 0x10;
+const SB_FE_INEXACT: u32 = 0x20;
+const SB_FE_ROUND: u32 = 0xc00;
+const SB_FE_MASKS: u32 = 0x1f80;
+
+/// (x86 exception flag, FPSR bit).
+const SB_FE_FLAGS: [(u32, u64); 6] = [
+    (0x01, 1 << 0),
+    (0x04, 1 << 1),
+    (0x08, 1 << 2),
+    (0x10, 1 << 3),
+    (0x20, 1 << 4),
+    (0x02, 1 << 7),
+];
+
+fn fpsr_read() -> u64 {
+    let v: u64;
+    // SAFETY: reading FPSR has no effect.
+    unsafe { core::arch::asm!("mrs {}, fpsr", out(reg) v, options(nostack)) };
+    v
+}
+
+fn fpsr_write(v: u64) {
+    // SAFETY: only the cumulative exception flags change.
+    unsafe { core::arch::asm!("msr fpsr, {}", in(reg) v, options(nostack)) };
+}
+
+/// The guest's raised exceptions: what its control words record and what the host's FPSR has accumulated.
+///
+/// # Safety
+///
+/// `cpu` valid.
 unsafe fn sb_fe_raised(cpu: *const Cpu) -> u32 {
-    todo!("port sb_fe_raised")
+    let fpsr = fpsr_read();
+    // SAFETY: per the contract.
+    let mut f = unsafe { ((*cpu).mxcsr | u32::from((*cpu).fsw)) & SB_FE_ALL };
+    for (x86, host) in SB_FE_FLAGS {
+        if fpsr & host != 0 {
+            f |= x86;
+        }
+    }
+    f
 }
 
-/// Port of C `sb_fe_clear` (src/sysbridge.c:647).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 unsafe fn sb_fe_clear(cpu: *mut Cpu, e: u32) {
-    todo!("port sb_fe_clear")
+    let fpsr = fpsr_read();
+    let e = e & SB_FE_ALL;
+    let keep = SB_FE_FLAGS
+        .iter()
+        .filter(|&&(x86, _)| e & x86 != 0)
+        .fold(fpsr, |k, &(_, host)| k & !host);
+    if keep != fpsr {
+        fpsr_write(keep);
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        (*cpu).mxcsr &= !e;
+        (*cpu).fsw &= !e as u16;
+    }
 }
 
-/// Port of C `sb_fe_raise` (src/sysbridge.c:660).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 unsafe fn sb_fe_raise(cpu: *mut Cpu, e: u32) {
-    todo!("port sb_fe_raise")
+    let mut e = e & SB_FE_ALL;
+    if e & (SB_FE_OVERFLOW | SB_FE_UNDERFLOW) != 0 {
+        e |= SB_FE_INEXACT;
+    }
+    // SAFETY: per the contract.
+    unsafe { (*cpu).mxcsr |= e };
 }
 
-/// Port of C `sb_fe_store` (src/sysbridge.c:668).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_fe_store(cpu: *mut Cpu, env: u64) {
-    todo!("port sb_fe_store")
+/// `cpu` valid, `env` a guest fenv_t.
+unsafe fn sb_fe_store(cpu: *const Cpu, env: u64) {
+    // SAFETY: per the contract.
+    unsafe {
+        ocerz_st(env, 2, (*cpu).fcw.into());
+        let sw = (u32::from((*cpu).fsw) & !(7 << 11)) | u32::from((*cpu).ftop & 7) << 11;
+        ocerz_st(env + 2, 2, sw.into());
+        ocerz_st(env + 4, 4, ((*cpu).mxcsr | sb_fe_raised(cpu)).into());
+        ocerz_st(env + 8, 8, 0);
+    }
 }
 
-/// Port of C `sb_fe_load` (src/sysbridge.c:676).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`sb_fe_store`].
 unsafe fn sb_fe_load(cpu: *mut Cpu, env: u64) {
-    todo!("port sb_fe_load")
+    // SAFETY: per the contract.
+    unsafe {
+        sb_fe_clear(cpu, SB_FE_ALL);
+        (*cpu).fcw = ld(env, 2) as u16;
+        (*cpu).fsw = (ld(env + 2, 2) & !(7 << 11)) as u16;
+        (*cpu).mxcsr = ld(env + 4, 4) as u32;
+        crate::cpu::apply_mxcsr_round((*cpu).mxcsr);
+    }
 }
 
-/// Port of C `ocerz_sys_feclearexcept` (src/sysbridge.c:685).
-///
+sys_call! {
+    sys_feclearexcept(cpu) {
+        sb_fe_clear(cpu, sb_arg(cpu, 0) as u32);
+        0
+    }
+    sys_feraiseexcept(cpu) {
+        sb_fe_raise(cpu, sb_arg(cpu, 0) as u32);
+        0
+    }
+    sys_fetestexcept(cpu) { i64::from(sb_fe_raised(cpu) & sb_arg(cpu, 0) as u32) }
+    sys_fegetexceptflag(cpu) {
+        ocerz_st(sb_arg(cpu, 0), 2, u64::from(sb_fe_raised(cpu) & sb_arg(cpu, 1) as u32));
+        0
+    }
+    sys_fesetexceptflag(cpu) {
+        let e = sb_arg(cpu, 1) as u32 & SB_FE_ALL;
+        let want = ld(sb_arg(cpu, 0), 2) as u32 & e;
+        sb_fe_clear(cpu, e);
+        (*cpu).mxcsr |= want;
+        0
+    }
+    sys_fegetround(cpu) { i64::from(u32::from((*cpu).fcw) & SB_FE_ROUND) }
+    sys_fesetround(cpu) {
+        let mode = sb_arg(cpu, 0) as u32;
+        if mode & !SB_FE_ROUND != 0 {
+            i64::from(mode as i32)
+        } else {
+            (*cpu).fcw = ((u32::from((*cpu).fcw) & !SB_FE_ROUND) | mode) as u16;
+            (*cpu).mxcsr = ((*cpu).mxcsr & !(3 << 13)) | mode << 3;
+            crate::cpu::apply_mxcsr_round((*cpu).mxcsr);
+            0
+        }
+    }
+    sys_fegetenv(cpu) {
+        sb_fe_store(cpu, sb_arg(cpu, 0));
+        0
+    }
+    sys_fesetenv(cpu) {
+        sb_fe_load(cpu, sb_arg(cpu, 0));
+        0
+    }
+    sys_feholdexcept(cpu) {
+        sb_fe_store(cpu, sb_arg(cpu, 0));
+        sb_fe_clear(cpu, SB_FE_ALL);
+        (*cpu).fcw |= SB_FE_ALL as u16;
+        (*cpu).mxcsr |= SB_FE_MASKS;
+        0
+    }
+    sys_feupdateenv(cpu) {
+        let raised = sb_fe_raised(cpu);
+        sb_fe_load(cpu, sb_arg(cpu, 0));
+        (*cpu).mxcsr |= raised;
+        0
+    }
+}
+
+// ---- fcntl, ioctl and the System V calls ----
+
+/// Whether the third argument of fcntl `cmd` is a pointer.
+fn sb_fcntl_takes_pointer(cmd: c_int) -> bool {
+    matches!(
+        cmd,
+        7..=10
+            | 42..=44
+            | 49
+            | 50
+            | 52
+            | 59
+            | 61
+            | 65
+            | 66
+            | 71
+            | 72
+            | 75
+            | 78
+            | 83
+            | 90..=93
+            | 97..=105
+            | 111
+            | 113
+            | 116
+    )
+}
+
+fn sb_fcntl_arg(cmd: c_int, raw: u64) -> u64 {
+    if sb_fcntl_takes_pointer(cmd) {
+        sb_ptr::<c_void>(raw) as u64
+    } else {
+        raw
+    }
+}
+
+sys_call! {
+    sys_fcntl(cpu) {
+        let fd = sb_arg(cpu, 0) as c_int;
+        let cmd = sb_arg(cpu, 1) as c_int;
+        let arg = sb_fcntl_arg(cmd, sb_arg(cpu, 2));
+        let f = libc::fcntl as *const c_void;
+        sb_raised(SB_LIB, c"_fcntl", c"i(iip)", f, || libc::fcntl(fd, cmd, arg)).into()
+    }
+    sys_fcntl_nocancel(cpu) {
+        let fd = sb_arg(cpu, 0) as c_int;
+        let cmd = sb_arg(cpu, 1) as c_int;
+        let arg = sb_fcntl_arg(cmd, sb_arg(cpu, 2));
+        let f = fcntl_nocancel as *const c_void;
+        sb_raised(SB_LIB, c"_fcntl$NOCANCEL", c"i(iip)", f, || fcntl_nocancel(fd, cmd, arg)).into()
+    }
+    sys_ioctl(cpu) {
+        const IOC_IN_OUT: u64 = 0xc000_0000;
+        let fd = sb_arg(cpu, 0) as c_int;
+        let request = sb_arg(cpu, 1);
+        let raw = sb_arg(cpu, 2);
+        let arg = if request & IOC_IN_OUT != 0 { sb_ptr::<c_void>(raw) as u64 } else { raw };
+        let f = libc::ioctl as *const c_void;
+        sb_raised(SB_LIB, c"_ioctl", c"i(iLp)", f, || libc::ioctl(fd, request as libc::c_ulong, arg)).into()
+    }
+    sys_sem_open(cpu) {
+        let name = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let oflag = sb_arg(cpu, 1) as c_int;
+        let (mode, value) = (sb_arg(cpu, 2) as c_int, sb_arg(cpu, 3) as u32);
+        let f = libc::sem_open as *const c_void;
+        let r = sb_raised(SB_LIB, c"_sem_open", c"p(piiu)", f, || {
+            if oflag & libc::O_CREAT != 0 { libc::sem_open(name, oflag, mode, value) } else { libc::sem_open(name, oflag) }
+        });
+        r as i64
+    }
+    sys_shm_open(cpu) {
+        let name = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let oflag = sb_arg(cpu, 1) as c_int;
+        let mode = sb_arg(cpu, 2) as c_int;
+        let f = libc::shm_open as *const c_void;
+        sb_raised(SB_LIB, c"_shm_open", c"i(pii)", f, || {
+            if oflag & libc::O_CREAT != 0 { libc::shm_open(name, oflag, mode) } else { libc::shm_open(name, oflag) }
+        })
+        .into()
+    }
+    sys_semctl(cpu) {
+        let (semid, semnum, cmd) = (sb_arg(cpu, 0) as c_int, sb_arg(cpu, 1) as c_int, sb_arg(cpu, 2) as c_int);
+        let raw = sb_arg(cpu, 3);
+        // union semun: a pointer for these commands
+        let pointer = matches!(cmd, libc::IPC_STAT | libc::IPC_SET | libc::GETALL | libc::SETALL);
+        let u = if pointer { sb_ptr::<c_void>(raw) as u64 } else { raw };
+        let f = semctl as *const c_void;
+        sb_raised(SB_LIB, c"_semctl", c"i(iiip)", f, || semctl(semid, semnum, cmd, u)).into()
+    }
+    sys_ulimit(cpu) {
+        const UL_SETFSIZE: c_int = 2;
+        let cmd = sb_arg(cpu, 0) as c_int;
+        let limit = sb_arg(cpu, 1) as c_long;
+        let f = ulimit as *const c_void;
+        sb_raised(SB_LIB, c"_ulimit", c"l(il)", f, || {
+            if cmd == UL_SETFSIZE { ulimit(cmd, limit) } else { ulimit(cmd) }
+        })
+    }
+}
+
+// ---- memory ----
+
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_feclearexcept(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_feclearexcept")
-}
-
-/// Port of C `ocerz_sys_feraiseexcept` (src/sysbridge.c:691).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_feraiseexcept(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_feraiseexcept")
-}
-
-/// Port of C `ocerz_sys_fetestexcept` (src/sysbridge.c:697).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fetestexcept(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fetestexcept")
-}
-
-/// Port of C `ocerz_sys_fegetexceptflag` (src/sysbridge.c:702).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fegetexceptflag(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fegetexceptflag")
-}
-
-/// Port of C `ocerz_sys_fesetexceptflag` (src/sysbridge.c:708).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fesetexceptflag(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fesetexceptflag")
-}
-
-/// Port of C `ocerz_sys_fegetround` (src/sysbridge.c:717).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fegetround(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fegetround")
-}
-
-/// Port of C `ocerz_sys_fesetround` (src/sysbridge.c:722).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fesetround(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fesetround")
-}
-
-/// Port of C `ocerz_sys_fegetenv` (src/sysbridge.c:733).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fegetenv(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fegetenv")
-}
-
-/// Port of C `ocerz_sys_fesetenv` (src/sysbridge.c:739).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fesetenv(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fesetenv")
-}
-
-/// Port of C `ocerz_sys_feholdexcept` (src/sysbridge.c:745).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_feholdexcept(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_feholdexcept")
-}
-
-/// Port of C `ocerz_sys_feupdateenv` (src/sysbridge.c:754).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_feupdateenv(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_feupdateenv")
-}
-
-/// Port of C `sb_fcntl_takes_pointer` (src/sysbridge.c:762).
-fn sb_fcntl_takes_pointer(cmd: i32) -> i32 {
-    todo!("port sb_fcntl_takes_pointer")
-}
-
-/// Port of C `sb_fcntl_arg` (src/sysbridge.c:780).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_fcntl_arg(cmd: i32, raw: u64) -> *mut c_void {
-    todo!("port sb_fcntl_arg")
-}
-
-/// Port of C `ocerz_sys_fcntl` (src/sysbridge.c:785).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fcntl(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fcntl")
-}
-
-/// Port of C `ocerz_sys_fcntl_nocancel` (src/sysbridge.c:797).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_fcntl_nocancel(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fcntl_nocancel")
-}
-
-/// Port of C `ocerz_sys_ioctl` (src/sysbridge.c:810).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_ioctl(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_ioctl")
-}
-
-/// Port of C `ocerz_sys_sem_open` (src/sysbridge.c:823).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sem_open(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sem_open")
-}
-
-/// Port of C `ocerz_sys_shm_open` (src/sysbridge.c:835).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_shm_open(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_shm_open")
-}
-
-/// Port of C `ocerz_sys_semctl` (src/sysbridge.c:846).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_semctl(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_semctl")
-}
-
-/// Port of C `ocerz_sys_ulimit` (src/sysbridge.c:865).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_ulimit(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_ulimit")
-}
-
-/// Port of C `ocerz_sys_mmap` (src/sysbridge.c:875).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_mmap(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_mmap")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut out = 0;
+        let e = crate::syscall::guest_mmap(
+            vm,
+            cpu,
+            sb_arg(cpu, 0),
+            sb_arg(cpu, 1),
+            sb_arg(cpu, 2) as i32,
+            sb_arg(cpu, 3) as i32,
+            sb_arg(cpu, 4) as i32,
+            sb_arg(cpu, 5),
+            &raw mut out,
+        );
+        sb_result(vm, cpu, if e != 0 { Err(e) } else { Ok(out as i64) })
+    }
 }
 
-/// Port of C `ocerz_sys_munmap` (src/sysbridge.c:887).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_munmap(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_munmap")
+    // SAFETY: per the contract.
+    unsafe {
+        let e = crate::syscall::guest_munmap(vm, cpu, sb_arg(cpu, 0), sb_arg(cpu, 1));
+        sb_posix(vm, cpu, e)
+    }
 }
 
-/// Port of C `ocerz_sys_mprotect` (src/sysbridge.c:892).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_mprotect(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_mprotect")
+    // SAFETY: per the contract.
+    unsafe {
+        let e = crate::syscall::guest_mprotect(vm, cpu, sb_arg(cpu, 0), sb_arg(cpu, 1), sb_arg(cpu, 2) as i32);
+        sb_posix(vm, cpu, e)
+    }
 }
 
-/// Port of C `ocerz_sys_madvise` (src/sysbridge.c:898).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_madvise(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_madvise")
+    // SAFETY: per the contract.
+    unsafe {
+        let e = crate::syscall::guest_madvise(vm, cpu, sb_arg(cpu, 0), sb_arg(cpu, 1), sb_arg(cpu, 2) as i32);
+        sb_posix(vm, cpu, e)
+    }
 }
 
-/// Port of C `ocerz_sys_vm_allocate` (src/sysbridge.c:904).
+sys_call! {
+    sys_vm_allocate(cpu) {
+        let task = u64::from(sb_arg(cpu, 0) as u32);
+        let (addrp, size, flags) = (sb_arg(cpu, 1), sb_arg(cpu, 2), sb_arg(cpu, 3) as i32);
+        i64::from(crate::syscall::guest_vm_allocate((*cpu).vm, cpu, task, addrp, size, flags))
+    }
+    sys_vm_deallocate(cpu) {
+        let task = u64::from(sb_arg(cpu, 0) as u32);
+        i64::from(crate::syscall::guest_vm_deallocate((*cpu).vm, cpu, task, sb_arg(cpu, 1), sb_arg(cpu, 2)))
+    }
+    sys_vm_protect(cpu) {
+        let task = u64::from(sb_arg(cpu, 0) as u32);
+        let (addr, size) = (sb_arg(cpu, 1), sb_arg(cpu, 2));
+        let (maximum, prot) = (sb_arg(cpu, 3) as i32, sb_arg(cpu, 4) as i32);
+        i64::from(crate::syscall::guest_vm_protect((*cpu).vm, cpu, task, addr, size, maximum, prot))
+    }
+}
+
+// ---- setjmp and longjmp ----
+
+const JB_RBX: u64 = 0;
+const JB_RBP: u64 = 8;
+const JB_RSP: u64 = 16;
+const JB_R12: u64 = 24;
+const JB_R13: u64 = 32;
+const JB_R14: u64 = 40;
+const JB_R15: u64 = 48;
+const JB_RIP: u64 = 56;
+const JB_MXCSR: u64 = 72;
+const JB_FPCW: u64 = 76;
+const JB_TSD_PTR_MUNGE: u64 = 0x38;
+
+/// The guest's pointer-mangling token.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_vm_allocate(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_vm_allocate")
-}
-
-/// Port of C `ocerz_sys_vm_deallocate` (src/sysbridge.c:910).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_vm_deallocate(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_vm_deallocate")
-}
-
-/// Port of C `ocerz_sys_vm_protect` (src/sysbridge.c:916).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_vm_protect(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_vm_protect")
-}
-
-/// Port of C `sb_jmp_token` (src/sysbridge.c:923).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` valid.
 unsafe fn sb_jmp_token(cpu: *const Cpu) -> u64 {
-    todo!("port sb_jmp_token")
+    // SAFETY: per the contract.
+    let gs = unsafe { (*cpu).gs_base };
+    let slot = gs + JB_TSD_PTR_MUNGE;
+    if gs != 0 && crate::mem::addr_readable(slot) != 0 {
+        ld(slot, 8)
+    } else {
+        0
+    }
 }
 
-/// Port of C `sb_jmp_save` (src/sysbridge.c:929).
+/// # Safety
+///
+/// `vm`, `cpu` at the call, `env` the guest's jmp_buf.
+unsafe fn sb_jmp_save(vm: *mut Vm, cpu: *mut Cpu, env: u64, save_mask: bool) {
+    // SAFETY: per the contract.
+    unsafe {
+        let g = |r: u32| (*cpu).gpr[r as usize];
+        let rsp = g(RSP);
+        let tok = sb_jmp_token(cpu);
+        ocerz_st(env + JB_RBX, 8, g(RBX));
+        ocerz_st(env + JB_RBP, 8, g(RBP) ^ tok);
+        ocerz_st(env + JB_RSP, 8, (rsp + 8) ^ tok);
+        ocerz_st(env + JB_R12, 8, g(R12));
+        ocerz_st(env + JB_R13, 8, g(R13));
+        ocerz_st(env + JB_R14, 8, g(R14));
+        ocerz_st(env + JB_R15, 8, g(R15));
+        ocerz_st(env + JB_RIP, 8, ld(rsp, 8) ^ tok);
+        ocerz_st(env + JB_MXCSR, 4, (*cpu).mxcsr.into());
+        ocerz_st(env + JB_FPCW, 2, (*cpu).fcw.into());
+        if save_mask {
+            crate::syscall::guest_sigprocmask(vm, cpu, libc::SIG_BLOCK, 0, env + JB_MASK);
+            ocerz_st(env + JB_ONSSTACK, 4, crate::syscall::guest_altstack_flags(cpu).into());
+        }
+        ocerz_st(env + JB_OCERZ_MAGIC, 8, JB_MAGIC);
+        ocerz_st(env + JB_OCERZ_LEVEL, 8, crate::bridge::bridge_level());
+    }
+}
+
+/// Refuses a longjmp that would skip native frames.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_jmp_save(vm: *mut Vm, cpu: *mut Cpu, env: u64, save_mask: i32) {
-    todo!("port sb_jmp_save")
+/// `env` the guest's jmp_buf.
+unsafe fn sb_jmp_check(env: u64, sym: &str) {
+    // SAFETY: the thread's own frames.
+    unsafe {
+        let cb = crate::bridge::bridge_callback_frame().as_ref();
+        let call = cb
+            .filter(|f| !f.sym.is_null())
+            .map_or("native code".into(), |f| crate::util::cs(f.sym));
+        if ld(env + JB_OCERZ_MAGIC, 8) != JB_MAGIC {
+            if cb.is_none() {
+                return;
+            }
+            sb_refuse(
+                sym,
+                &format!(
+                    "was handed a jmp_buf no setjmp of ocerz's filled, inside a callback {call} made, so it cannot tell \
+                     whether the jump would skip {call}'s native frames; refused"
+                ),
+            );
+        }
+        let want = ld(env + JB_OCERZ_LEVEL, 8);
+        if want == crate::bridge::bridge_level() {
+            return;
+        }
+        let mut f = cb;
+        while let Some(frame) = f {
+            if frame.level == want {
+                sb_refuse(
+                    sym,
+                    &format!(
+                        "from inside a callback {call} made, to a setjmp taken outside that call, would skip the native \
+                         frames of {call}; refused"
+                    ),
+                );
+            }
+            f = frame.around.as_ref();
+        }
+        sb_refuse(
+            sym,
+            "to a setjmp whose call has returned, or that another thread took; refused",
+        );
+    }
 }
 
-/// Port of C `sb_jmp_check` (src/sysbridge.c:951).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_jmp_check(env: u64, sym: *const c_char) {
-    todo!("port sb_jmp_check")
+/// As [`sb_jmp_save`].
+unsafe fn sb_jmp(vm: *mut Vm, cpu: *mut Cpu, env: u64, val: u32, restore_mask: bool, sym: &str) -> i32 {
+    const SS_ONSTACK: u64 = 1;
+    // SAFETY: per the contract.
+    unsafe {
+        sb_jmp_check(env, sym);
+        if restore_mask {
+            crate::syscall::guest_sigprocmask(vm, cpu, libc::SIG_SETMASK, env + JB_MASK, 0);
+            crate::syscall::guest_set_onstack(cpu, i32::from(ld(env + JB_ONSSTACK, 4) & SS_ONSTACK != 0));
+        }
+        let tok = sb_jmp_token(cpu);
+        let gpr = &mut (*cpu).gpr;
+        gpr[RBX as usize] = ld(env + JB_RBX, 8);
+        gpr[RBP as usize] = ld(env + JB_RBP, 8) ^ tok;
+        gpr[R12 as usize] = ld(env + JB_R12, 8);
+        gpr[R13 as usize] = ld(env + JB_R13, 8);
+        gpr[R14 as usize] = ld(env + JB_R14, 8);
+        gpr[R15 as usize] = ld(env + JB_R15, 8);
+        (*cpu).rip = ld(env + JB_RIP, 8) ^ tok;
+        gpr[RSP as usize] = ld(env + JB_RSP, 8) ^ tok;
+        (*cpu).fsw = 0;
+        (*cpu).ftw = 0;
+        (*cpu).ftop = 0;
+        (*cpu).fcw = ld(env + JB_FPCW, 2) as u16;
+        (*cpu).mxcsr = ld(env + JB_MXCSR, 4) as u32;
+        crate::cpu::apply_mxcsr_round((*cpu).mxcsr);
+        (*cpu).rflags &= !crate::cpu::DF;
+        gpr[RAX as usize] = if val != 0 { val.into() } else { 1 };
+        crate::bridge::bridge_settle(vm, cpu)
+    }
 }
 
-/// Port of C `sb_jmp` (src/sysbridge.c:978).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_jmp(vm: *mut Vm, cpu: *mut Cpu, env: u64, val: u32, restore_mask: i32, sym: *const c_char) -> i32 {
-    todo!("port sb_jmp")
-}
-
-/// Port of C `ocerz_sys_setjmp` (src/sysbridge.c:1006).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_setjmp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_setjmp")
+    // SAFETY: per the contract.
+    unsafe {
+        sb_jmp_save(vm, cpu, sb_arg(cpu, 0), true);
+        sb_ret(vm, cpu, 0)
+    }
 }
 
-/// Port of C `ocerz_sys__setjmp` (src/sysbridge.c:1012).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_u_setjmp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys__setjmp")
+    // SAFETY: per the contract.
+    unsafe {
+        sb_jmp_save(vm, cpu, sb_arg(cpu, 0), false);
+        sb_ret(vm, cpu, 0)
+    }
 }
 
-/// Port of C `ocerz_sys_sigsetjmp` (src/sysbridge.c:1018).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_sigsetjmp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sigsetjmp")
+    // SAFETY: per the contract.
+    unsafe {
+        let env = sb_arg(cpu, 0);
+        let savemask = sb_arg(cpu, 1) as u32;
+        ocerz_st(env + JB_SAVEMASK, 4, savemask.into());
+        sb_jmp_save(vm, cpu, env, savemask != 0);
+        sb_ret(vm, cpu, 0)
+    }
 }
 
-/// Port of C `ocerz_sys_longjmp` (src/sysbridge.c:1027).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_longjmp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_longjmp")
+    // SAFETY: per the contract.
+    unsafe { sb_jmp(vm, cpu, sb_arg(cpu, 0), sb_arg(cpu, 1) as u32, true, "_longjmp") }
 }
 
-/// Port of C `ocerz_sys__longjmp` (src/sysbridge.c:1032).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_u_longjmp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys__longjmp")
+    // SAFETY: per the contract.
+    unsafe { sb_jmp(vm, cpu, sb_arg(cpu, 0), sb_arg(cpu, 1) as u32, false, "__longjmp") }
 }
 
-/// Port of C `ocerz_sys_siglongjmp` (src/sysbridge.c:1037).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_siglongjmp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_siglongjmp")
+    // SAFETY: per the contract.
+    unsafe {
+        let env = sb_arg(cpu, 0);
+        let restore = ld(env + JB_SAVEMASK, 4) != 0;
+        sb_jmp(vm, cpu, env, sb_arg(cpu, 1) as u32, restore, "_siglongjmp")
+    }
 }
 
-/// Port of C `sb_translated_frame_below` (src/sysbridge.c:1044).
+// ---- system calls, fork and exec ----
+
+/// Whether a translated (or engine) frame lies below this one on the thread's stack.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_translated_frame_below(vm: *mut Vm) -> i32 {
-    todo!("port sb_translated_frame_below")
+/// `vm` valid.
+unsafe fn sb_translated_frame_below(vm: *mut Vm) -> bool {
+    // SAFETY: the walk stays within the thread's own stack.
+    unsafe {
+        let me = libc::pthread_self();
+        let top = libc::pthread_get_stackaddr_np(me) as usize;
+        let bottom = top - libc::pthread_get_stacksize_np(me);
+        let mut fp: usize;
+        core::arch::asm!("mov {}, x29", out(reg) fp, options(nomem, nostack));
+        let hook = *crate::vm::ENGINE_PC_IN_CODE.get();
+        let mut depth = 0;
+        while depth < 65536 && fp >= bottom && fp + 16 <= top && fp & 7 == 0 {
+            let record = fp as *const usize;
+            let pc = *record.add(1) as *const c_void;
+            if crate::jit::jit_pc_in_arena(vm, pc) != 0 || hook.is_some_and(|h| h(pc) != 0) {
+                return true;
+            }
+            if *record <= fp {
+                break;
+            }
+            fp = *record;
+            depth += 1;
+        }
+    }
+    false
 }
 
-/// Port of C `ocerz_sys_syscall` (src/sysbridge.c:1068).
+/// syscall and __syscall.  The native ones would make the system call on the host's terms: an x86 structure handed to the
+/// arm64 kernel, a mapping ocerz never hears of, a signal mask that is not the guest's.  ocerz's own system call layer
+/// answers instead, as it answers the syscall instruction in cache mode, and the carry flag it leaves becomes the -1 and
+/// errno the C function returns.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_syscall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_syscall")
+    // SAFETY: per the contract.
+    unsafe {
+        let rc = crate::syscall::guest_syscall(vm, cpu);
+        if rc != STEP_OK as i32 {
+            return rc;
+        }
+        let rax = (*cpu).gpr[RAX as usize];
+        let r = if (*cpu).rflags & crate::cpu::CF != 0 {
+            Err(rax as i32)
+        } else {
+            Ok(rax as i64)
+        };
+        sb_result(vm, cpu, r)
+    }
 }
 
-/// Port of C `ocerz_sys_fork` (src/sysbridge.c:1080).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_fork(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_fork")
+    // SAFETY: per the contract.
+    unsafe {
+        let cb = crate::bridge::bridge_callback_frame().as_ref();
+        if let Some(cb) = cb {
+            if env_set!(c"OCERZ_FORK_CALLBACK_REFUSE") && sb_translated_frame_below(vm) {
+                let by = if cb.sym.is_null() {
+                    "native code".into()
+                } else {
+                    crate::util::cs(cb.sym)
+                };
+                sb_refuse(
+                    "_fork",
+                    &format!(
+                        "was called inside a callback {by} made from translated code, and the child would return into a \
+                         translation it does not inherit; refused"
+                    ),
+                );
+            }
+        }
+        let mut pid = 0;
+        let e = crate::syscall::guest_fork(vm, cpu, &raw mut pid);
+        sb_result(vm, cpu, if e != 0 { Err(e) } else { Ok(pid.into()) })
+    }
 }
 
-/// Port of C `sb_exec` (src/sysbridge.c:1102).
+/// Starts `path` with `argv`; an errno when it does not.
+type SbTry<'a> = dyn FnMut(*const c_char, *const *mut c_char) -> i32 + 'a;
+
+/// execvp's search for `name` along `search`, `attempt` making each try.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` null or a C string, `argv` null or a NULL-terminated vector.
+unsafe fn sb_path_search(
+    name: *const c_char,
+    search: Option<&[u8]>,
+    argv: *const *mut c_char,
+    attempt: &mut SbTry,
+) -> i32 {
+    if name.is_null() {
+        return libc::EFAULT;
+    }
+    // SAFETY: per the contract.
+    let leaf = unsafe { cstr_bytes(name) };
+    let single = leaf.contains(&b'/');
+    if !single && leaf.is_empty() {
+        return libc::ENOENT;
+    }
+    let search = search.unwrap_or(SB_PATH_DEF);
+    let dirs: Vec<&[u8]> = if single {
+        vec![b""]
+    } else {
+        search.split(|&c| c == b':').collect()
+    };
+    let mut eacces = false;
+    for dir in dirs {
+        let mut buf = Vec::new();
+        let tried = if single {
+            name
+        } else {
+            let dir: &[u8] = if dir.is_empty() { b"." } else { dir };
+            if dir.len() + leaf.len() + 2 > libc::PATH_MAX as usize {
+                continue;
+            }
+            buf.extend_from_slice(dir);
+            buf.push(b'/');
+            buf.extend_from_slice(leaf);
+            buf.push(0);
+            buf.as_ptr().cast()
+        };
+        let err = attempt(tried, argv);
+        match err {
+            0 | libc::E2BIG | libc::ENOMEM | libc::ETXTBSY => return err,
+            libc::ELOOP | libc::ENAMETOOLONG | libc::ENOENT | libc::ENOTDIR => {}
+            libc::ENOEXEC => {
+                // a script without a #! line: the shell runs it
+                let mut memp = vec![c"sh".as_ptr().cast_mut(), tried.cast_mut()];
+                // SAFETY: a NULL-terminated vector.
+                unsafe {
+                    let mut k = 1;
+                    while !argv.is_null() && !(*argv).is_null() && !(*argv.add(k)).is_null() {
+                        memp.push(*argv.add(k));
+                        k += 1;
+                    }
+                }
+                memp.push(core::ptr::null_mut());
+                return attempt(SB_BSHELL.as_ptr(), memp.as_ptr());
+            }
+            _ => {
+                // SAFETY: a C string and a local.
+                let there = unsafe {
+                    let mut sb: libc::stat = core::mem::zeroed();
+                    libc::stat(tried, &raw mut sb) == 0
+                };
+                if there {
+                    if err != libc::EACCES {
+                        return err;
+                    }
+                    eacces = true;
+                }
+            }
+        }
+    }
+    if eacces { libc::EACCES } else { libc::ENOENT }
+}
+
+/// The guest's PATH, as the host's environment holds it.
+fn sb_path_var() -> Option<&'static [u8]> {
+    getenv(c"PATH").map(CStr::to_bytes)
+}
+
+/// # Safety
+///
+/// As [`sys_execve`]'s arguments.
 unsafe fn sb_exec(
     vm: *mut Vm,
     cpu: *mut Cpu,
@@ -1073,841 +1457,1594 @@ unsafe fn sb_exec(
     argv: *const *mut c_char,
     envp: *const *mut c_char,
 ) -> i32 {
-    todo!("port sb_exec")
+    // SAFETY: per the contract.
+    unsafe { crate::syscall::guest_execve(vm, cpu, path, argv, envp) }
 }
 
-/// Port of C `sb_path_search` (src/sysbridge.c:1110).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_path_search(
-    name: *const c_char,
-    search: *const c_char,
-    argv: *const *mut c_char,
-    try_: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const *mut c_char) -> i32>,
-    ctx: *mut c_void,
-) -> i32 {
-    todo!("port sb_path_search")
-}
-
-/// C `SbExecCtx` (sysbridge.c:1197).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct SbExecCtx {
-    pub vm: *mut Vm,
-    pub cpu: *mut Cpu,
-    pub envp: *const *mut c_char,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(SbExecCtx, vm) == 0);
-    assert!(core::mem::offset_of!(SbExecCtx, cpu) == 8);
-    assert!(core::mem::offset_of!(SbExecCtx, envp) == 16);
-    assert!(core::mem::size_of::<SbExecCtx>() == 24);
-    assert!(core::mem::align_of::<SbExecCtx>() == 8);
-};
-
-impl Default for SbExecCtx {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// Port of C `sb_try_exec` (src/sysbridge.c:1203).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_try_exec(ctx: *mut c_void, path: *const c_char, argv: *const *mut c_char) -> i32 {
-    todo!("port sb_try_exec")
-}
-
-/// Port of C `sb_exec_search` (src/sysbridge.c:1209).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// As [`sb_exec`]; `name` and `argv` as [`sb_path_search`].
 unsafe fn sb_exec_search(
     vm: *mut Vm,
     cpu: *mut Cpu,
     name: *const c_char,
-    search: *const c_char,
+    search: Option<&[u8]>,
     argv: *const *mut c_char,
 ) -> i32 {
-    todo!("port sb_exec_search")
-}
-
-/// Port of C `ocerz_sys_execve` (src/sysbridge.c:1216).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execve(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execve")
-}
-
-/// Port of C `ocerz_sys_execv` (src/sysbridge.c:1226).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execv(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execv")
-}
-
-/// Port of C `ocerz_sys_execvp` (src/sysbridge.c:1234).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execvp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execvp")
-}
-
-/// Port of C `ocerz_sys_execvP` (src/sysbridge.c:1241).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execv_p(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execvP")
-}
-
-/// Port of C `sb_list_argv` (src/sysbridge.c:1250).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_list_argv(cpu: *const Cpu, first: i32, out: *mut *mut c_char, cap: i32, after: *mut i32) -> i32 {
-    todo!("port sb_list_argv")
-}
-
-/// Port of C `ocerz_sys_execl` (src/sysbridge.c:1265).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execl(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execl")
-}
-
-/// Port of C `ocerz_sys_execle` (src/sysbridge.c:1274).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execle(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execle")
-}
-
-/// Port of C `ocerz_sys_execlp` (src/sysbridge.c:1286).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_execlp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_execlp")
-}
-
-/// C `SbSpawnCtx` (sysbridge.c:1295).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct SbSpawnCtx {
-    pub vm: *mut Vm,
-    pub cpu: *mut Cpu,
-    pub pid: i32,
-    pub fa: *const *mut c_void,
-    pub attr: *const *mut c_void,
-    pub envp: *const *mut c_char,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(SbSpawnCtx, vm) == 0);
-    assert!(core::mem::offset_of!(SbSpawnCtx, cpu) == 8);
-    assert!(core::mem::offset_of!(SbSpawnCtx, pid) == 16);
-    assert!(core::mem::offset_of!(SbSpawnCtx, fa) == 24);
-    assert!(core::mem::offset_of!(SbSpawnCtx, attr) == 32);
-    assert!(core::mem::offset_of!(SbSpawnCtx, envp) == 40);
-    assert!(core::mem::size_of::<SbSpawnCtx>() == 48);
-    assert!(core::mem::align_of::<SbSpawnCtx>() == 8);
-};
-
-impl Default for SbSpawnCtx {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    // SAFETY: per the contract.
+    unsafe {
+        let err = sb_path_search(name, search, argv, &mut |p, a| sb_exec(vm, cpu, p, a, environ));
+        sb_posix(vm, cpu, err)
     }
 }
 
-/// Port of C `sb_try_spawn` (src/sysbridge.c:1304).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_try_spawn(ctx: *mut c_void, path: *const c_char, argv: *const *mut c_char) -> i32 {
-    todo!("port sb_try_spawn")
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execve(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let (gargv, genv) = (sb_arg(cpu, 1), sb_arg(cpu, 2));
+        let argv = sb_vector(gargv, SB_ARGV_MAX);
+        let envp = sb_vector(genv, SB_ENV_MAX);
+        let e = sb_exec(
+            vm,
+            cpu,
+            sb_ptr(sb_arg(cpu, 0)),
+            sb_vector_ptr(gargv, &argv),
+            sb_vector_ptr(genv, &envp),
+        );
+        sb_posix(vm, cpu, e)
+    }
 }
 
-/// Port of C `sb_spawn` (src/sysbridge.c:1310).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_spawn(vm: *mut Vm, cpu: *mut Cpu, search: i32) -> i32 {
-    todo!("port sb_spawn")
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execv(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let gargv = sb_arg(cpu, 1);
+        let argv = sb_vector(gargv, SB_ARGV_MAX);
+        let e = sb_exec(vm, cpu, sb_ptr(sb_arg(cpu, 0)), sb_vector_ptr(gargv, &argv), environ);
+        sb_posix(vm, cpu, e)
+    }
 }
 
-/// Port of C `ocerz_sys_posix_spawn` (src/sysbridge.c:1325).
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execvp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let argv = sb_vector(sb_arg(cpu, 1), SB_ARGV_MAX);
+        sb_exec_search(vm, cpu, sb_ptr(sb_arg(cpu, 0)), sb_path_var(), argv.as_ptr())
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execv_p(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let argv = sb_vector(sb_arg(cpu, 2), SB_ARGV_MAX);
+        let search = sb_ptr::<c_char>(sb_arg(cpu, 1));
+        let search = if search.is_null() {
+            SB_PATH_DEF
+        } else {
+            cstr_bytes(search)
+        };
+        sb_exec_search(vm, cpu, sb_ptr(sb_arg(cpu, 0)), Some(search), argv.as_ptr())
+    }
+}
+
+/// The arguments from `first` up to the null, and the index after it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` at the call.
+unsafe fn sb_list_argv(cpu: *const Cpu, first: usize) -> Result<(Vec<*mut c_char>, usize), i32> {
+    let mut out = Vec::new();
+    let mut i = first;
+    // SAFETY: per the contract.
+    unsafe {
+        loop {
+            let p = sb_arg(cpu, i);
+            i += 1;
+            if p == 0 {
+                break;
+            }
+            if out.len() >= SB_ARGV_MAX - 1 {
+                return Err(libc::E2BIG);
+            }
+            out.push(g2h(p).cast());
+        }
+    }
+    out.push(core::ptr::null_mut());
+    Ok((out, i))
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execl(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let e = match sb_list_argv(cpu, 1) {
+            Ok((argv, _)) => sb_exec(vm, cpu, sb_ptr(sb_arg(cpu, 0)), argv.as_ptr(), environ),
+            Err(e) => e,
+        };
+        sb_posix(vm, cpu, e)
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execle(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let e = match sb_list_argv(cpu, 1) {
+            Ok((argv, after)) => {
+                let genv = sb_arg(cpu, after);
+                let envp = sb_vector(genv, SB_ENV_MAX);
+                sb_exec(
+                    vm,
+                    cpu,
+                    sb_ptr(sb_arg(cpu, 0)),
+                    argv.as_ptr(),
+                    sb_vector_ptr(genv, &envp),
+                )
+            }
+            Err(e) => e,
+        };
+        sb_posix(vm, cpu, e)
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_execlp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        match sb_list_argv(cpu, 1) {
+            Ok((argv, _)) => sb_exec_search(vm, cpu, sb_ptr(sb_arg(cpu, 0)), sb_path_var(), argv.as_ptr()),
+            Err(e) => sb_posix(vm, cpu, e),
+        }
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+unsafe fn sb_spawn(vm: *mut Vm, cpu: *mut Cpu, search: bool) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let (gpid, gargv, genv) = (sb_arg(cpu, 0), sb_arg(cpu, 4), sb_arg(cpu, 5));
+        let argv = sb_vector(gargv, SB_ARGV_MAX);
+        let envp = sb_vector(genv, SB_ENV_MAX);
+        let (fa, attr) = (
+            sb_ptr::<*mut c_void>(sb_arg(cpu, 2)),
+            sb_ptr::<*mut c_void>(sb_arg(cpu, 3)),
+        );
+        let path = sb_ptr::<c_char>(sb_arg(cpu, 1));
+        let argv = sb_vector_ptr(gargv, &argv);
+        let envp = sb_vector_ptr(genv, &envp);
+        let mut pid = 0;
+        let mut attempt = |p: *const c_char, a: *const *mut c_char| {
+            crate::syscall::guest_posix_spawn(vm, cpu, &raw mut pid, p, fa, attr, a, envp)
+        };
+        let e = if search {
+            sb_path_search(path, sb_path_var(), argv, &mut attempt)
+        } else {
+            attempt(path, argv)
+        };
+        if e == 0 && gpid != 0 {
+            ocerz_st(gpid, 4, u64::from(pid as u32));
+        }
+        sb_ret(vm, cpu, e.into())
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_posix_spawn(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_posix_spawn")
+    // SAFETY: per the contract.
+    unsafe { sb_spawn(vm, cpu, false) }
 }
 
-/// Port of C `ocerz_sys_posix_spawnp` (src/sysbridge.c:1330).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_posix_spawnp(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_posix_spawnp")
+    // SAFETY: per the contract.
+    unsafe { sb_spawn(vm, cpu, true) }
 }
 
-/// C `static pthread_mutex_t g_sb_system_lock` (src/sysbridge.c:1335).
-static G_SB_SYSTEM_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
+/// system(3) calls in progress, and the dispositions they replaced.
+struct SystemState {
+    count: u32,
+    intact: [u8; 16],
+    quitact: [u8; 16],
+}
 
-/// C `static int g_sb_system_count` (src/sysbridge.c:1336).
-static G_SB_SYSTEM_COUNT: AtomicI32 = AtomicI32::new(0);
+static G_SB_SYSTEM: Mutex<SystemState> = Mutex::new(SystemState {
+    count: 0,
+    intact: [0; 16],
+    quitact: [0; 16],
+});
 
-/// C `static uint8_t[16] g_sb_intact` (src/sysbridge.c:1337).
-static G_SB_INTACT: crate::util::RacyCell<[u8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 16]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static uint8_t[16] g_sb_quitact` (src/sysbridge.c:1337).
-static G_SB_QUITACT: crate::util::RacyCell<[u8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 16]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `sb_ignore` (src/sysbridge.c:1339).
+/// Ignores `sig` for the guest, keeping what it had in `saved`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `scratch` 32 writable guest bytes.
 unsafe fn sb_ignore(
     vm: *mut Vm,
     cpu: *mut Cpu,
-    sig: i32,
+    sig: c_int,
     scratch: u64,
-    saved: *mut u8,
-    defaults: *mut libc::sigset_t,
-    flags: *mut i16,
+    saved: &mut [u8; 16],
+    defaults: &mut libc::sigset_t,
+    flags: &mut libc::c_short,
 ) {
-    todo!("port sb_ignore")
+    let (act, oact) = (scratch, scratch + 16);
+    // SAFETY: per the contract.
+    unsafe {
+        ocerz_st(act, 8, libc::SIG_IGN as u64);
+        ocerz_st(act + 8, 4, 0);
+        ocerz_st(act + 12, 4, 0);
+        crate::syscall::guest_sigaction_user(vm, cpu, sig, act, oact);
+        core::ptr::copy_nonoverlapping(g2h(oact).cast::<u8>(), saved.as_mut_ptr(), 16);
+        if ld(oact, 8) != libc::SIG_IGN as u64 {
+            libc::sigaddset(defaults, sig);
+            *flags |= libc::POSIX_SPAWN_SETSIGDEF as libc::c_short;
+        }
+    }
 }
 
-/// Port of C `sb_restore` (src/sysbridge.c:1354).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_restore(vm: *mut Vm, cpu: *mut Cpu, sig: i32, scratch: u64, saved: *const u8) {
-    todo!("port sb_restore")
+/// As [`sb_ignore`].
+unsafe fn sb_restore(vm: *mut Vm, cpu: *mut Cpu, sig: c_int, scratch: u64, saved: &[u8; 16]) {
+    // SAFETY: per the contract.
+    unsafe {
+        core::ptr::copy_nonoverlapping(saved.as_ptr(), g2h(scratch).cast::<u8>(), 16);
+        crate::syscall::guest_sigaction_user(vm, cpu, sig, scratch, 0);
+    }
 }
 
-/// Port of C `ocerz_sys_system` (src/sysbridge.c:1360).
-///
+fn sb_exit_code(code: c_int) -> c_int {
+    code << 8
+}
+
+/// Waits for `pid`, the wait status or -1.
+fn sb_wait(pid: libc::pid_t) -> c_int {
+    let mut pstat = 0;
+    loop {
+        // SAFETY: a local status.
+        let w = unsafe { libc::wait4(pid, &raw mut pstat, 0, core::ptr::null_mut()) };
+        if w != -1 {
+            return pstat;
+        }
+        if errno() != libc::EINTR {
+            return -1;
+        }
+    }
+}
+
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_system(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_system")
-}
+    // SAFETY: per the contract; the scratch area lies below the guest's red zone.
+    unsafe {
+        let gcmd = sb_arg(cpu, 0);
+        if gcmd == 0 {
+            let has = libc::access(SB_BSHELL.as_ptr(), libc::F_OK) != -1;
+            return sb_ret(vm, cpu, has.into());
+        }
+        let scratch = ((*cpu).gpr[RSP as usize] - 128 - 64) & !0xf;
+        let (set, oset) = (scratch + 32, scratch + 48);
+        let mut defaults: libc::sigset_t = core::mem::zeroed();
+        libc::sigemptyset(&raw mut defaults);
+        let mut flags = libc::POSIX_SPAWN_SETSIGMASK as libc::c_short;
+        {
+            let mut st = G_SB_SYSTEM.lock().unwrap_or_else(PoisonError::into_inner);
+            let first = st.count == 0;
+            st.count += 1;
+            if first {
+                sb_ignore(
+                    vm,
+                    cpu,
+                    libc::SIGINT,
+                    scratch,
+                    &mut st.intact,
+                    &mut defaults,
+                    &mut flags,
+                );
+                sb_ignore(
+                    vm,
+                    cpu,
+                    libc::SIGQUIT,
+                    scratch,
+                    &mut st.quitact,
+                    &mut defaults,
+                    &mut flags,
+                );
+            }
+        }
+        ocerz_st(set, 4, 1 << (libc::SIGCHLD - 1));
+        crate::syscall::guest_sigprocmask(vm, cpu, libc::SIG_BLOCK, set, oset);
+        let old = ld(oset, 4) as libc::sigset_t;
 
-/// C `SbPopen` (sysbridge.c:1418).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct SbPopen {
-    pub next: *mut SbPopen,
-    pub fp: *mut libc::FILE,
-    pub pid: i32,
-}
+        let mut attr: libc::posix_spawnattr_t = core::mem::zeroed();
+        libc::posix_spawnattr_init(&raw mut attr);
+        libc::posix_spawnattr_setsigmask(&raw mut attr, &raw const old);
+        if flags & libc::POSIX_SPAWN_SETSIGDEF as libc::c_short != 0 {
+            libc::posix_spawnattr_setsigdefault(&raw mut attr, &raw const defaults);
+        }
+        libc::posix_spawnattr_setflags(&raw mut attr, flags);
+        let argv = [
+            c"sh".as_ptr().cast_mut(),
+            c"-c".as_ptr().cast_mut(),
+            g2h(gcmd).cast(),
+            core::ptr::null_mut(),
+        ];
+        let mut pid = 0;
+        let err = crate::syscall::guest_posix_spawn(
+            vm,
+            cpu,
+            &raw mut pid,
+            SB_BSHELL.as_ptr(),
+            core::ptr::null(),
+            (&raw const attr).cast(),
+            argv.as_ptr(),
+            environ,
+        );
+        libc::posix_spawnattr_destroy(&raw mut attr);
 
-const _: () = {
-    assert!(core::mem::offset_of!(SbPopen, next) == 0);
-    assert!(core::mem::offset_of!(SbPopen, fp) == 8);
-    assert!(core::mem::offset_of!(SbPopen, pid) == 16);
-    assert!(core::mem::size_of::<SbPopen>() == 24);
-    assert!(core::mem::align_of::<SbPopen>() == 8);
-};
-
-impl Default for SbPopen {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+        let pstat = match err {
+            0 => sb_wait(pid),
+            libc::ENOMEM | libc::EAGAIN => -1,
+            _ => sb_exit_code(127),
+        };
+        let saved_errno = errno();
+        {
+            let mut st = G_SB_SYSTEM.lock().unwrap_or_else(PoisonError::into_inner);
+            st.count -= 1;
+            if st.count == 0 {
+                sb_restore(vm, cpu, libc::SIGINT, scratch, &st.intact);
+                sb_restore(vm, cpu, libc::SIGQUIT, scratch, &st.quitact);
+            }
+        }
+        crate::syscall::guest_sigprocmask(vm, cpu, libc::SIG_SETMASK, oset, 0);
+        set_errno(saved_errno);
+        sb_ret(vm, cpu, pstat.into())
     }
 }
 
-/// C `static SbPopen * g_sb_popen` (src/sysbridge.c:1424).
-static G_SB_POPEN: core::sync::atomic::AtomicPtr<SbPopen> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+/// The streams popen made and their children: (FILE, pid).
+static G_SB_POPEN: Mutex<Vec<(usize, libc::pid_t)>> = Mutex::new(Vec::new());
 
-/// C `static pthread_mutex_t g_sb_popen_lock` (src/sysbridge.c:1425).
-static G_SB_POPEN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
+fn popen_list() -> std::sync::MutexGuard<'static, Vec<(usize, libc::pid_t)>> {
+    G_SB_POPEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-/// Port of C `sb_popen` (src/sysbridge.c:1427).
+/// popen(3) with the child started by the guest's posix_spawn.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_popen(vm: *mut Vm, cpu: *mut Cpu, command: *const c_char, type_: *const c_char) -> *mut libc::FILE {
-    todo!("port sb_popen")
-}
-
-/// Port of C `ocerz_sys_popen` (src/sysbridge.c:1524).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_popen(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_popen")
-}
-
-/// Port of C `ocerz_sys_pclose` (src/sysbridge.c:1530).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pclose(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pclose")
-}
-
-/// C `SB_KEY_FIRST` (src/sysbridge.c:1557).
-const SB_KEY_FIRST: u64 = 256u64;
-
-/// C `SB_KEY_END` (src/sysbridge.c:1558).
-const SB_KEY_END: u64 = 768u64;
-
-/// C `SB_KEY_ROUNDS` (src/sysbridge.c:1559).
-const SB_KEY_ROUNDS: u64 = 4u64;
-
-/// C `SB_RESERVED_FIRST` (src/sysbridge.c:1560).
-const SB_RESERVED_FIRST: u64 = 10u64;
-
-/// C `SbKey` (sysbridge.c:1562).
-#[repr(C)]
-#[derive(Debug)]
-pub struct SbKey {
-    pub used: AtomicI32,
-    pub destructor: AtomicU64,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(SbKey, used) == 0);
-    assert!(core::mem::offset_of!(SbKey, destructor) == 8);
-    assert!(core::mem::size_of::<SbKey>() == 16);
-    assert!(core::mem::align_of::<SbKey>() == 8);
-};
-
-impl Default for SbKey {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `static SbKey[512] g_sb_keys` (src/sysbridge.c:1567).
-static G_SB_KEYS: crate::util::RacyCell<[SbKey; 512]> =
-    // SAFETY: all-zero bytes are a valid `[SbKey; 512]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static SbKey[256] g_sb_reserved` (src/sysbridge.c:1568).
-static G_SB_RESERVED: crate::util::RacyCell<[SbKey; 256]> =
-    // SAFETY: all-zero bytes are a valid `[SbKey; 256]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static unsigned int g_sb_key_next` (src/sysbridge.c:1569).
-static G_SB_KEY_NEXT: AtomicU32 = AtomicU32::new(0);
-
-/// C `static pthread_mutex_t g_sb_key_lock` (src/sysbridge.c:1570).
-static G_SB_KEY_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// Port of C `sb_key` (src/sysbridge.c:1572).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_key(key: u64) -> *mut SbKey {
-    todo!("port sb_key")
-}
-
-/// Port of C `ocerz_sys_pthread_key_create` (src/sysbridge.c:1582).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_key_create(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_key_create")
-}
-
-/// Port of C `ocerz_sys_pthread_key_init_np` (src/sysbridge.c:1606).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_key_init_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_key_init_np")
-}
-
-/// Port of C `ocerz_sys_pthread_key_delete` (src/sysbridge.c:1616).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_key_delete(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_key_delete")
-}
-
-/// Port of C `ocerz_sys_pthread_setspecific` (src/sysbridge.c:1627).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_setspecific(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_setspecific")
-}
-
-/// Port of C `ocerz_sys_pthread_getspecific` (src/sysbridge.c:1636).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_getspecific(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_getspecific")
-}
-
-/// Port of C `sb_key_destructors` (src/sysbridge.c:1643).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_key_destructors(vm: *mut Vm, cpu: *mut Cpu) {
-    todo!("port sb_key_destructors")
-}
-
-/// C `SbThreadStart` (sysbridge.c:1673).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct SbThreadStart {
-    pub entry: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub arg: *mut c_void,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(SbThreadStart, entry) == 0);
-    assert!(core::mem::offset_of!(SbThreadStart, arg) == 8);
-    assert!(core::mem::size_of::<SbThreadStart>() == 16);
-    assert!(core::mem::align_of::<SbThreadStart>() == 8);
-};
-
-impl Default for SbThreadStart {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// Port of C `sb_thread_main` (src/sysbridge.c:1678).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_thread_main(p: *mut c_void) -> *mut c_void {
-    todo!("port sb_thread_main")
-}
-
-/// Port of C `ocerz_sys_pthread_create` (src/sysbridge.c:1692).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_create(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_create")
-}
-
-/// Port of C `ocerz_sys_pthread_exit` (src/sysbridge.c:1737).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_exit(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_exit")
-}
-
-thread_local! {
-    /// C `static __thread uint8_t t_cancel_off` (src/sysbridge.c:1784).
-    static T_CANCEL_OFF: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
-}
-
-thread_local! {
-    /// C `static __thread uint8_t t_cancel_async` (src/sysbridge.c:1784).
-    static T_CANCEL_ASYNC: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
-}
-
-/// Port of C `ocerz_sys_cancel_enabled` (src/sysbridge.c:1786).
-pub fn sys_cancel_enabled() -> i32 {
-    todo!("port ocerz_sys_cancel_enabled")
-}
-
-/// Port of C `sb_cancel_unwind` (src/sysbridge.c:1791).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_cancel_unwind(arg: *mut c_void) {
-    todo!("port sb_cancel_unwind")
-}
-
-/// Port of C `ocerz_sys_cancel_open` (src/sysbridge.c:1813).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_cancel_open(vm: *mut Vm, cpu: *mut Cpu, s: *mut CancelScope) {
-    todo!("port ocerz_sys_cancel_open")
-}
-
-/// Port of C `ocerz_sys_cancel_close` (src/sysbridge.c:1826).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_cancel_close(s: *mut CancelScope) {
-    todo!("port ocerz_sys_cancel_close")
-}
-
-/// Port of C `ocerz_sys_pthread_cancel` (src/sysbridge.c:1832).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_cancel(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_cancel")
-}
-
-/// Port of C `ocerz_sys_pthread_setcancelstate` (src/sysbridge.c:1838).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_setcancelstate(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_setcancelstate")
-}
-
-/// Port of C `ocerz_sys_pthread_setcanceltype` (src/sysbridge.c:1850).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_setcanceltype(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_setcanceltype")
-}
-
-/// Port of C `ocerz_sys_pthread_testcancel` (src/sysbridge.c:1863).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_testcancel(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_testcancel")
-}
-
-/// Port of C `ocerz_sys_glob` (src/sysbridge.c:1873).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_glob(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_glob")
-}
-
-/// Port of C `ocerz_sys_globfree` (src/sysbridge.c:1889).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_globfree(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_globfree")
-}
-
-/// Port of C `ocerz_sys_dispatch_main` (src/sysbridge.c:1898).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_dispatch_main(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_dispatch_main")
-}
-
-/// Port of C `sb_vm_region` (src/sysbridge.c:1916).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_vm_region(vm: *mut Vm, cpu: *mut Cpu, export: *const c_char) -> i32 {
-    todo!("port sb_vm_region")
-}
-
-/// Port of C `ocerz_sys_mach_vm_region` (src/sysbridge.c:1942).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_mach_vm_region(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_mach_vm_region")
-}
-
-/// Port of C `ocerz_sys_vm_region_64` (src/sysbridge.c:1947).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_vm_region_64(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_vm_region_64")
-}
-
-/// C `SB_USER_VA_END` (src/sysbridge.c:1958).
-const SB_USER_VA_END: u64 = 0x0000800000000000u64;
-
-/// Port of C `sb_anywhere_floor` (src/sysbridge.c:1965).
-fn sb_anywhere_floor(target: u32, flags: i32, addr: u64) -> u64 {
-    todo!("port sb_anywhere_floor")
-}
-
-/// Port of C `sb_vm_map_low` (src/sysbridge.c:1972).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_vm_map_low(
-    vm: *mut Vm,
-    addr: u64,
-    size: u64,
-    flags: i32,
-    object: u32,
-    offset: u64,
-    copy: i32,
-    cur: i32,
-    max: i32,
-    inherit: u32,
-) -> i32 {
-    todo!("port sb_vm_map_low")
-}
-
-/// Port of C `sb_vm_map_claim` (src/sysbridge.c:2004).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_vm_map_claim(vm: *mut Vm, addr: u64, size: u64, flags: i32) -> i32 {
-    todo!("port sb_vm_map_claim")
-}
-
-/// Port of C `ocerz_sys_mach_vm_map` (src/sysbridge.c:2021).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_mach_vm_map(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_mach_vm_map")
-}
-
-/// Port of C `ocerz_sys_mach_vm_remap` (src/sysbridge.c:2056).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_mach_vm_remap(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_mach_vm_remap")
-}
-
-/// Port of C `ocerz_sys_pthread_get_stackaddr_np` (src/sysbridge.c:2084).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_get_stackaddr_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_get_stackaddr_np")
-}
-
-/// Port of C `ocerz_sys_pthread_get_stacksize_np` (src/sysbridge.c:2093).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_pthread_get_stacksize_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_pthread_get_stacksize_np")
-}
-
-/// Port of C `ocerz_sys_getpagesize` (src/sysbridge.c:2102).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_getpagesize(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_getpagesize")
-}
-
-/// Port of C `ocerz_sys_sysconf` (src/sysbridge.c:2107).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sysconf(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sysconf")
-}
-
-/// Port of C `ocerz_sys_host_page_size` (src/sysbridge.c:2119).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_host_page_size(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_host_page_size")
-}
-
-/// Port of C `sb_sysctl_page_size` (src/sysbridge.c:2127).
-fn sb_sysctl_page_size(is_page_size: i32, oldp: u64, oldlenp: u64, r: i32) {
-    todo!("port sb_sysctl_page_size")
-}
-
-/// Port of C `sb_sysctl_x86` (src/sysbridge.c:2138).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_sysctl_x86(
+/// `command` and `kind` null or C strings.
+unsafe fn sb_popen(
     vm: *mut Vm,
     cpu: *mut Cpu,
-    name: *const c_char,
-    oldp: u64,
-    oldlenp: u64,
-    step: *mut i32,
-) -> i32 {
-    todo!("port sb_sysctl_x86")
+    command: *const c_char,
+    kind: *const c_char,
+) -> Result<*mut libc::FILE, i32> {
+    if kind.is_null() {
+        return Err(libc::EINVAL);
+    }
+    // SAFETY: per the contract.
+    let kind = unsafe { cstr_bytes(kind) };
+    let twoway = kind.contains(&b'+');
+    let mode: &CStr = if twoway {
+        c"r+"
+    } else {
+        match kind {
+            b"r" => c"r",
+            b"w" => c"w",
+            _ => return Err(libc::EINVAL),
+        }
+    };
+    let reads = mode.to_bytes()[0] == b'r';
+    let mut pdes = [0; 2];
+    // SAFETY: descriptors this function makes and hands on or closes.
+    unsafe {
+        let made = if twoway {
+            libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, pdes.as_mut_ptr())
+        } else {
+            libc::pipe(pdes.as_mut_ptr())
+        };
+        if made < 0 {
+            return Err(errno());
+        }
+        let (mine, other) = if reads { (pdes[0], pdes[1]) } else { (pdes[1], pdes[0]) };
+        let iop = libc::fdopen(mine, mode.as_ptr());
+        if iop.is_null() {
+            let e = errno();
+            libc::close(pdes[0]);
+            libc::close(pdes[1]);
+            return Err(e);
+        }
+        let mut fa: libc::posix_spawn_file_actions_t = core::mem::zeroed();
+        let err = libc::posix_spawn_file_actions_init(&raw mut fa);
+        if err != 0 {
+            libc::fclose(iop);
+            libc::close(other);
+            return Err(err);
+        }
+        let dup2 = |fa: &mut libc::posix_spawn_file_actions_t, from, to| {
+            libc::posix_spawn_file_actions_adddup2(fa, from, to);
+        };
+        let close = |fa: &mut libc::posix_spawn_file_actions_t, fd| {
+            libc::posix_spawn_file_actions_addclose(fa, fd);
+        };
+        if reads {
+            if pdes[1] != libc::STDOUT_FILENO {
+                dup2(&mut fa, pdes[1], libc::STDOUT_FILENO);
+                close(&mut fa, pdes[1]);
+                if twoway {
+                    dup2(&mut fa, libc::STDOUT_FILENO, libc::STDIN_FILENO);
+                }
+            } else if twoway && pdes[1] != libc::STDIN_FILENO {
+                dup2(&mut fa, pdes[1], libc::STDIN_FILENO);
+            }
+            close(&mut fa, pdes[0]);
+        } else {
+            if pdes[0] != libc::STDIN_FILENO {
+                dup2(&mut fa, pdes[0], libc::STDIN_FILENO);
+                close(&mut fa, pdes[0]);
+            }
+            close(&mut fa, pdes[1]);
+        }
+        for &(fp, _) in popen_list().iter() {
+            close(&mut fa, libc::fileno(fp as *mut libc::FILE));
+        }
+
+        let argv = [
+            c"sh".as_ptr().cast_mut(),
+            c"-c".as_ptr().cast_mut(),
+            command.cast_mut(),
+            core::ptr::null_mut(),
+        ];
+        let mut pid = 0;
+        let err = crate::syscall::guest_posix_spawn(
+            vm,
+            cpu,
+            &raw mut pid,
+            SB_BSHELL.as_ptr(),
+            (&raw const fa).cast(),
+            core::ptr::null(),
+            argv.as_ptr(),
+            environ,
+        );
+        libc::posix_spawn_file_actions_destroy(&raw mut fa);
+        if err == libc::ENOMEM || err == libc::EAGAIN {
+            libc::fclose(iop);
+            libc::close(other);
+            return Err(err);
+        }
+        if err != 0 {
+            pid = -1;
+        }
+        libc::close(other);
+        popen_list().push((iop as usize, pid));
+        fwide(iop, -1);
+        Ok(iop)
+    }
 }
 
-/// Port of C `ocerz_sys_sysctl` (src/sysbridge.c:2167).
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_popen(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let r = sb_popen(vm, cpu, sb_ptr(sb_arg(cpu, 0)), sb_ptr(sb_arg(cpu, 1)));
+        if let Err(e) = r {
+            set_errno(e);
+        }
+        sb_ret(vm, cpu, r.map_or(0, |f| sb_gaddr(f.cast()) as i64))
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_pclose(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract; only streams popen made are closed.
+    unsafe {
+        let iop = sb_ptr::<libc::FILE>(sb_arg(cpu, 0));
+        let found = {
+            let mut list = popen_list();
+            list.iter()
+                .position(|&(fp, _)| fp == iop as usize)
+                .map(|k| list.remove(k))
+        };
+        let Some((_, pid)) = found else {
+            return sb_ret(vm, cpu, -1);
+        };
+        libc::fclose(iop);
+        let status = if pid < 0 { sb_exit_code(127) } else { sb_wait(pid) };
+        sb_ret(vm, cpu, status.into())
+    }
+}
+
+// ---- thread-specific data ----
+
+const SB_KEY_FIRST: u64 = 256;
+const SB_KEY_END: u64 = 768;
+const SB_KEY_ROUNDS: u32 = 4;
+const SB_RESERVED_FIRST: u64 = 10;
+
+struct SbKey {
+    used: AtomicBool,
+    destructor: AtomicU64,
+}
+
+impl SbKey {
+    const NEW: SbKey = SbKey {
+        used: AtomicBool::new(false),
+        destructor: AtomicU64::new(0),
+    };
+}
+
+static G_SB_KEYS: [SbKey; (SB_KEY_END - SB_KEY_FIRST) as usize] =
+    [const { SbKey::NEW }; (SB_KEY_END - SB_KEY_FIRST) as usize];
+static G_SB_RESERVED: [SbKey; SB_KEY_FIRST as usize] = [const { SbKey::NEW }; SB_KEY_FIRST as usize];
+static G_SB_KEY_NEXT: Mutex<usize> = Mutex::new(0);
+
+/// The record of `key`: a reserved one, or one pthread_key_create handed out.
+fn sb_key(key: u64) -> Option<&'static SbKey> {
+    if (SB_RESERVED_FIRST..SB_KEY_FIRST).contains(&key) {
+        return Some(&G_SB_RESERVED[key as usize]);
+    }
+    if !(SB_KEY_FIRST..SB_KEY_END).contains(&key) {
+        return None;
+    }
+    Some(&G_SB_KEYS[(key - SB_KEY_FIRST) as usize]).filter(|k| k.used.load(Acquire))
+}
+
+sys_call! {
+    sys_pthread_key_create(cpu) {
+        let (out, destructor) = (sb_arg(cpu, 0), sb_arg(cpu, 1));
+        let got = {
+            let mut next = G_SB_KEY_NEXT.lock().unwrap_or_else(PoisonError::into_inner);
+            let n = G_SB_KEYS.len();
+            let got = (0..n).map(|i| (*next + i) % n).find(|&at| !G_SB_KEYS[at].used.load(Acquire));
+            if let Some(at) = got {
+                G_SB_KEYS[at].destructor.store(destructor, Relaxed);
+                G_SB_KEYS[at].used.store(true, Release);
+                *next = at + 1;
+            }
+            got
+        };
+        match got {
+            None => i64::from(libc::EAGAIN),
+            Some(got) => {
+                let key = SB_KEY_FIRST + got as u64;
+                if (*cpu).gs_base != 0 {
+                    ocerz_st((*cpu).gs_base + 8 * key, 8, 0);
+                }
+                ocerz_st(out, 8, key);
+                0
+            }
+        }
+    }
+    sys_pthread_key_init_np(cpu) {
+        let (key, destructor) = (u64::from(sb_arg(cpu, 0) as u32), sb_arg(cpu, 1));
+        if !(SB_RESERVED_FIRST..SB_KEY_FIRST).contains(&key) {
+            i64::from(libc::EINVAL)
+        } else {
+            G_SB_RESERVED[key as usize].destructor.store(destructor, Relaxed);
+            G_SB_RESERVED[key as usize].used.store(true, Release);
+            0
+        }
+    }
+    sys_pthread_key_delete(cpu) {
+        let which = sb_arg(cpu, 0);
+        match if which >= SB_KEY_FIRST { sb_key(which) } else { None } {
+            None => i64::from(libc::EINVAL),
+            Some(k) => {
+                k.used.store(false, Release);
+                k.destructor.store(0, Relaxed);
+                0
+            }
+        }
+    }
+    sys_pthread_setspecific(cpu) {
+        let key = sb_arg(cpu, 0);
+        if sb_key(key).is_none() || (*cpu).gs_base == 0 {
+            i64::from(libc::EINVAL)
+        } else {
+            ocerz_st((*cpu).gs_base + 8 * key, 8, sb_arg(cpu, 1));
+            0
+        }
+    }
+    sys_pthread_getspecific(cpu) {
+        let key = sb_arg(cpu, 0);
+        let v = if sb_key(key).is_some() && (*cpu).gs_base != 0 { ld((*cpu).gs_base + 8 * key, 8) } else { 0 };
+        v as i64
+    }
+}
+
+/// Calls guest function `f` with one argument below the guest's stack.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` this thread's.
+unsafe fn sb_call1(vm: *mut Vm, cpu: *mut Cpu, f: u64, value: u64) {
+    let args = [value];
+    // SAFETY: per the contract.
+    unsafe { crate::vm::vm_call(vm, f, args.as_ptr(), 1, ((*cpu).gpr[RSP as usize] - 256) & !0xf) };
+}
+
+/// Runs the guest's thread-specific data destructors at thread exit.
+///
+/// # Safety
+///
+/// `vm`, `cpu` null or this thread's.
+unsafe fn sb_key_destructors(vm: *mut Vm, cpu: *mut Cpu) {
+    // SAFETY: per the contract.
+    unsafe {
+        if env_set!(c"OCERZ_NO_TSD_DTORS") || vm.is_null() || cpu.is_null() || (*cpu).gs_base == 0 {
+            return;
+        }
+        for _ in 0..SB_KEY_ROUNDS {
+            let mut ran = false;
+            let mut key = SB_RESERVED_FIRST;
+            while key < SB_KEY_END && (*vm).exited == 0 {
+                let this = key;
+                key += 1;
+                let reserved = this < SB_KEY_FIRST;
+                let k = if reserved {
+                    &G_SB_RESERVED[this as usize]
+                } else {
+                    &G_SB_KEYS[(this - SB_KEY_FIRST) as usize]
+                };
+                let used = k.used.load(Acquire);
+                if reserved && !used {
+                    continue;
+                }
+                let destructor = if used { k.destructor.load(Relaxed) } else { 0 };
+                let slot = (*cpu).gs_base + 8 * this;
+                let value = ld(slot, 8);
+                if value == 0 {
+                    continue;
+                }
+                ocerz_st(slot, 8, 0);
+                if destructor == 0 {
+                    continue;
+                }
+                sb_call1(vm, cpu, destructor, value);
+                ran = true;
+            }
+            if !ran {
+                break;
+            }
+        }
+    }
+}
+
+// ---- threads ----
+
+struct SbThreadStart {
+    entry: extern "C" fn(*mut c_void) -> *mut c_void,
+    arg: *mut c_void,
+}
+
+extern "C" fn sb_thread_main(p: *mut c_void) -> *mut c_void {
+    // SAFETY: the box sys_pthread_create made for this thread.
+    let start = unsafe { Box::from_raw(p.cast::<SbThreadStart>()) };
+    let SbThreadStart { entry, arg } = *start;
+    // until a call that waits; see sys_cancel_open
+    // SAFETY: the thread's own state.
+    unsafe { pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, core::ptr::null_mut()) };
+    let result = entry(arg);
+    let mut cpu = crate::vm::vm_current_cpu();
+    // SAFETY: this thread's cpu.
+    unsafe {
+        if cpu.is_null() {
+            cpu = crate::vm::thread_attach(crate::vm::vm_process());
+        }
+        if !cpu.is_null() {
+            sb_key_destructors((*cpu).vm, cpu);
+        }
+    }
+    result
+}
+
+/// The thread runs ocerz's translator and the guest on one stack, and translation alone can outgrow a small guest-sized
+/// one (a Unity worker overflowed its guard page mid-translation).  Unless the guest brought its own stack memory, the
+/// host thread gets at least this much, which costs address space only.
+const SB_MIN_STACK: usize = 4 << 20;
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_pthread_create(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract; the guest's attributes are a pthread_attr_t.
+    unsafe {
+        let (out, attr, routine, arg) = (sb_arg(cpu, 0), sb_arg(cpu, 1), sb_arg(cpu, 2), sb_arg(cpu, 3));
+        let entry = if routine != 0 {
+            crate::abi::abi_callback_intern(routine, c"p(p)".as_ptr())
+        } else {
+            core::ptr::null_mut()
+        };
+        if entry.is_null() {
+            return sb_ret(vm, cpu, if routine != 0 { libc::EAGAIN } else { libc::EINVAL }.into());
+        }
+        let start = Box::into_raw(Box::new(SbThreadStart {
+            entry: core::mem::transmute::<*mut c_void, extern "C" fn(*mut c_void) -> *mut c_void>(entry),
+            arg: sb_ptr(arg),
+        }));
+        let given = sb_ptr::<libc::pthread_attr_t>(attr);
+        let mut a: libc::pthread_attr_t = core::mem::zeroed();
+        if given.is_null() {
+            libc::pthread_attr_init(&raw mut a);
+        } else {
+            a = core::ptr::read(given);
+        }
+        let mut own_stack = core::ptr::null_mut();
+        let mut size = 0;
+        pthread_attr_getstackaddr(&raw const a, &raw mut own_stack);
+        libc::pthread_attr_getstacksize(&raw const a, &raw mut size);
+        if own_stack.is_null() && size < SB_MIN_STACK {
+            libc::pthread_attr_setstacksize(&raw mut a, SB_MIN_STACK);
+        }
+        let mut made: libc::pthread_t = 0;
+        let f = libc::pthread_create as *const c_void;
+        let rc = sb_raised(SB_LIB, c"_pthread_create", c"i(ppc{p(p)}p)", f, || {
+            libc::pthread_create(&raw mut made, &raw const a, sb_thread_main, start.cast())
+        });
+        if given.is_null() {
+            libc::pthread_attr_destroy(&raw mut a);
+        }
+        if rc != 0 {
+            drop(Box::from_raw(start));
+        } else if out != 0 {
+            ocerz_st(out, 8, made as u64);
+        }
+        sb_ret(vm, cpu, rc.into())
+    }
+}
+
+/// The head of the calling thread's cleanup stack, `__cleanup_stack`, after the signature word of Darwin's pthread_t.
+fn cleanup_stack() -> *mut *mut PthreadHandlerRec {
+    // SAFETY: pthread_self is the thread's own structure.
+    unsafe { (libc::pthread_self() as *mut u8).add(8).cast() }
+}
+
+/// Runs the guest's cleanup handlers from `head`, innermost first, taking each off the list.
+///
+/// # Safety
+///
+/// `head` a list of records, `vm`, `cpu` this thread's.
+unsafe fn sb_run_cleanups(vm: *mut Vm, cpu: *mut Cpu, head: *mut *mut PthreadHandlerRec) {
+    // SAFETY: per the contract.
+    unsafe {
+        while !(*head).is_null() && (*vm).exited == 0 {
+            let rec = *head as u64;
+            let (routine, value) = (ld(rec, 8), ld(rec + 8, 8));
+            if crate::abi::abi_is_guest_code(routine) == 0 {
+                break;
+            }
+            *head = ld(rec + 16, 8) as *mut PthreadHandlerRec;
+            sb_call1(vm, cpu, routine, value);
+        }
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_pthread_exit(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let value = sb_ptr::<c_void>(sb_arg(cpu, 0));
+        // The guest's pthread_cleanup_push is a macro that links its handler onto pthread_self()->__cleanup_stack, and
+        // pthread_self is the host's, so the host's pthread_exit would call those x86 routines as arm64 code (Mono's
+        // Boehm GC_thread_exit_proc when a Unity game quits).  They run as guest code first, innermost first, as Darwin
+        // runs them before the key destructors.
+        sb_run_cleanups(vm, cpu, cleanup_stack());
+        sb_key_destructors(vm, cpu);
+        pthread_exit(value)
+    }
+}
+
+// Thread cancellation.  A guest thread is a host thread, and the host's cancellation is what cancels it: the kernel that
+// wakes a thread out of read or a condition wait for a cancel is the host's.  What kept pthread_cancel a stub is where
+// the host acts on one.  It acts at a cancellation point, and ocerz makes those for itself, reading a file or taking a
+// lock inside the translator, where a thread that died would take the lock with it; and it then runs the thread's cleanup
+// handlers, which the guest's pthread_cleanup_push links onto the host's own list as x86 routines.
+//
+// So the host's cancel state stays disabled on every thread that runs guest code (ocerz_thread_attach, the thread's first
+// instruction and main), and the guest's own state and type are kept here, per thread, by the handlers of
+// pthread_setcancelstate and pthread_setcanceltype.  A bridged call that waits in the kernel (bridge.rs,
+// br_cross_waiting) is where a guest thread is at a cancellation point and nowhere inside ocerz: if the guest's state
+// allows it, sys_cancel_open enables the host's for the length of that call, with a cleanup record of ocerz's own on top
+// of the thread's list.  The host does the rest.  A cancel made while the thread ran guest code is only pending in the
+// host's library, which pthread_testcancel acts on as the scope opens; one made while the thread waits reaches the
+// kernel, which ends the wait.  Either way the host runs ocerz's record first, and sb_cancel_unwind runs the guest's
+// handlers beneath it as the guest code they are, innermost first, then the guest's key destructors, and takes them off
+// the list before the host reads on.  The thread's guest personality goes with the host thread, as it does when it
+// returns.
+//
+// An asynchronous cancel type is kept and answered and acted on as a deferred one, which POSIX allows: the request may be
+// acted on at any time.  The calls that wait through a handler of their own (sigsuspend, sigwait, pause) are not
+// cancellation points here.
+thread_local! {
+    static T_CANCEL_OFF: Cell<bool> = const { Cell::new(false) };
+    static T_CANCEL_ASYNC: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Port of C `ocerz_sys_cancel_enabled` (src/sysbridge.c:1630).
+pub fn sys_cancel_enabled() -> i32 {
+    i32::from(!T_CANCEL_OFF.get())
+}
+
+unsafe extern "C" fn sb_cancel_unwind(arg: *mut c_void) {
+    // SAFETY: the record sys_cancel_open made, on the thread being cancelled.
+    unsafe {
+        let s = arg.cast::<CancelScope>();
+        let (vm, cpu) = ((*s).vm, (*s).cpu);
+        let mut saved = core::mem::MaybeUninit::<BridgeFrame>::zeroed();
+        crate::bridge::bridge_guest_enter(saved.as_mut_ptr());
+        let fpcr = crate::abi::abi_round_swap(crate::abi::abi_round_of_mxcsr((*cpu).mxcsr));
+        sb_run_cleanups(vm, cpu, &raw mut (*s).rec.next);
+        sb_key_destructors(vm, cpu);
+        crate::abi::abi_round_swap(fpcr & crate::abi::ABI_ROUND_MASK);
+        crate::bridge::bridge_guest_leave(saved.as_ptr());
+    }
+}
+
+/// Port of C `ocerz_sys_cancel_open` (src/sysbridge.c:1661).
+///
+/// # Safety
+///
+/// `s` writable and alive until [`sys_cancel_close`].
+pub unsafe fn sys_cancel_open(vm: *mut Vm, cpu: *mut Cpu, s: *mut CancelScope) {
+    let head = cleanup_stack();
+    // SAFETY: per the contract.
+    unsafe {
+        s.write(CancelScope {
+            rec: PthreadHandlerRec {
+                routine: Some(sb_cancel_unwind),
+                arg: s.cast(),
+                next: *head,
+            },
+            vm,
+            cpu,
+        });
+        *head = &raw mut (*s).rec;
+        pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, core::ptr::null_mut());
+        pthread_testcancel();
+    }
+}
+
+/// Port of C `ocerz_sys_cancel_close` (src/sysbridge.c:1674).
+///
+/// # Safety
+///
+/// `s` the scope [`sys_cancel_open`] filled.
+pub unsafe fn sys_cancel_close(s: *mut CancelScope) {
+    // SAFETY: per the contract.
+    unsafe {
+        pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, core::ptr::null_mut());
+        *cleanup_stack() = (*s).rec.next;
+    }
+}
+
+sys_call! {
+    sys_pthread_cancel(cpu) {
+        let thread = sb_arg(cpu, 0) as libc::pthread_t;
+        i64::from(if thread != 0 { pthread_cancel(thread) } else { libc::ESRCH })
+    }
+    sys_pthread_setcancelstate(cpu) {
+        let state = sb_arg(cpu, 0) as c_int;
+        let old = sb_arg(cpu, 1);
+        if state != PTHREAD_CANCEL_ENABLE && state != PTHREAD_CANCEL_DISABLE {
+            i64::from(libc::EINVAL)
+        } else {
+            if old != 0 {
+                let was = if T_CANCEL_OFF.get() { PTHREAD_CANCEL_DISABLE } else { PTHREAD_CANCEL_ENABLE };
+                ocerz_st(old, 4, was as u64);
+            }
+            T_CANCEL_OFF.set(state == PTHREAD_CANCEL_DISABLE);
+            0
+        }
+    }
+    sys_pthread_setcanceltype(cpu) {
+        let kind = sb_arg(cpu, 0) as c_int;
+        let old = sb_arg(cpu, 1);
+        if kind != PTHREAD_CANCEL_DEFERRED && kind != PTHREAD_CANCEL_ASYNCHRONOUS {
+            i64::from(libc::EINVAL)
+        } else {
+            if old != 0 {
+                let was = if T_CANCEL_ASYNC.get() { PTHREAD_CANCEL_ASYNCHRONOUS } else { PTHREAD_CANCEL_DEFERRED };
+                ocerz_st(old, 4, was as u64);
+            }
+            T_CANCEL_ASYNC.set(kind == PTHREAD_CANCEL_ASYNCHRONOUS);
+            0
+        }
+    }
+}
+
+/// A cancellation point with nothing to wait for: the scope opens, which acts on a pending cancel, and closes.
+///
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_pthread_testcancel(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        if sys_cancel_enabled() != 0 {
+            let mut scope = core::mem::MaybeUninit::<CancelScope>::uninit();
+            sys_cancel_open(vm, cpu, scope.as_mut_ptr());
+            sys_cancel_close(scope.as_mut_ptr());
+        }
+        sb_ret(vm, cpu, 0)
+    }
+}
+
+// ---- glob and dispatch_main ----
+
+sys_call! {
+    sys_glob(cpu) {
+        const GLOB_ALTDIRFUNC: c_int = 64;
+        let flags = sb_arg(cpu, 1) as c_int;
+        let errfunc = sb_arg(cpu, 2);
+        let mut slot = 0;
+        if flags & GLOB_ALTDIRFUNC != 0 {
+            sb_refuse("_glob", "was given GLOB_ALTDIRFUNC, whose directory functions in glob_t are x86 code");
+        }
+        if errfunc != 0
+            && (crate::abi::abi_callback_convert(errfunc, c"i(pi)".as_ptr(), &raw mut slot) != OK || slot == 0)
+        {
+            sb_refuse("_glob", "could not bind its error function to a callback");
+        }
+        let pattern = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let pglob = sb_ptr::<c_void>(sb_arg(cpu, 3));
+        let efn = sb_ptr::<c_void>(slot);
+        let f = glob as *const c_void;
+        sb_raised(SB_LIB, c"_glob", c"i(pic{i(pi)}p)", f, || glob(pattern, flags, efn, pglob)).into()
+    }
+    sys_globfree(cpu) {
+        let pglob = sb_ptr::<c_void>(sb_arg(cpu, 0));
+        sb_raised(SB_LIB, c"_globfree", c"v(p)", globfree as *const c_void, || globfree(pglob));
+        0
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_dispatch_main(vm: *mut Vm, _cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract; CFRunLoopRun takes nothing.
+    unsafe {
+        if libc::pthread_main_np() == 0 {
+            diag!("ocerz: bridge: dispatch_main() must be called on the main thread\n");
+            crate::vm::vm_request_exit(vm, 134);
+            return STEP_EXIT as i32;
+        }
+        let run =
+            crate::bridge::bridge_host_symbol(crate::bridge::BRIDGE_COREFOUNDATION.as_ptr(), c"CFRunLoopRun".as_ptr());
+        if run.is_null() {
+            diag!("ocerz: bridge: dispatch_main needs the native CFRunLoopRun, which could not be found\n");
+            libc::exit(crate::vdylib::BRIDGE_UNIMPL_EXIT as i32);
+        }
+        let run_fn: unsafe extern "C" fn() = core::mem::transmute(run);
+        sb_raised(SB_LIB, c"_dispatch_main", c"v()", run, || -> i32 {
+            loop {
+                run_fn();
+            }
+        })
+    }
+}
+
+// ---- Mach virtual memory ----
+
+const KERN_SUCCESS: c_int = 0;
+const KERN_INVALID_ARGUMENT: c_int = 4;
+const KERN_NO_SPACE: c_int = 3;
+const VM_FLAGS_FIXED: c_int = 0;
+const VM_FLAGS_ANYWHERE: c_int = 1;
+const VM_FLAGS_OVERWRITE: c_int = 0x4000;
+const VM_PROT_READ: c_int = 1;
+const VM_PROT_WRITE: c_int = 2;
+const VM_PROT_EXECUTE: c_int = 4;
+
+fn task_self() -> u32 {
+    // SAFETY: the task's own port, set before main.
+    unsafe { mach_task_self_ }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+unsafe fn sb_vm_region(vm: *mut Vm, cpu: *mut Cpu, export: &CStr) -> i32 {
+    const VM_REGION_BASIC_INFO_64: c_int = 9;
+    const VM_REGION_BASIC_INFO: c_int = 10;
+    // SAFETY: per the contract; the guest's pointers go to the kernel.
+    unsafe {
+        let task = sb_arg(cpu, 0) as u32;
+        let (addrp, sizep, info) = (sb_arg(cpu, 1), sb_arg(cpu, 2), sb_arg(cpu, 4));
+        let flavor = sb_arg(cpu, 3) as c_int;
+        let query = if addrp != 0 { ld(addrp, 8) } else { 0 };
+        let count = sb_ptr::<u32>(sb_arg(cpu, 5));
+        let object = sb_ptr::<u32>(sb_arg(cpu, 6));
+        let f = mach_vm_region as *const c_void;
+        let kr = sb_raised(SB_LIB, export, c"i(uppippp)", f, || {
+            mach_vm_region(task, sb_ptr(addrp), sb_ptr(sizep), flavor, sb_ptr(info), count, object)
+        });
+        if kr == KERN_SUCCESS
+            && task == task_self()
+            && addrp != 0
+            && sizep != 0
+            && info != 0
+            && (flavor == VM_REGION_BASIC_INFO_64 || flavor == VM_REGION_BASIC_INFO)
+        {
+            let (mut ga, mut gsz) = (query, 0);
+            let (mut prot, mut maxprot) = (0, 0);
+            crate::mem::guest_vm_region(&raw mut ga, &raw mut gsz, &raw mut prot, &raw mut maxprot);
+            if (prot != 0 || maxprot != 0) && ((ga <= query && query - ga < gsz) || ga <= ld(addrp, 8)) {
+                ocerz_st(addrp, 8, ga);
+                ocerz_st(sizep, 8, gsz);
+                ocerz_st(info, 4, prot.into());
+                ocerz_st(info + 4, 4, maxprot.into());
+            }
+        }
+        sb_ret(vm, cpu, kr.into())
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_mach_vm_region(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe { sb_vm_region(vm, cpu, c"_mach_vm_region") }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_vm_region_64(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe { sb_vm_region(vm, cpu, c"_vm_region_64") }
+}
+
+// A fixed mach_vm_map below the low limit in a Wine process names the guest's shadow, not the host's address: Wine probes
+// free space with FIXED and no OVERWRITE before it maps there, which the host answered for its own memory, and msync maps
+// the wineserver's shared memory object.  The range is checked and claimed in ocerz's tables, and an object is mapped over
+// the claimed shadow pages.
+const SB_USER_VA_END: u64 = 0x0000_8000_0000_0000;
+
+fn low_base() -> bool {
+    crate::mem::LOW_BASE.load(Relaxed) != 0
+}
+
+/// With a low shadow, guest code reads every address below 12 GB through the shadow, so a host mapping the kernel placed
+/// there would be one page to the caller and another to the code that uses it: MacNdCheese's wineserver keeps msync's wait
+/// words in such pages and its wakes were lost.  An anywhere map the guest asks for searches from 12 GB up.
+fn sb_anywhere_floor(target: u32, flags: c_int, addr: u64) -> u64 {
+    if low_base() && target == task_self() && flags & VM_FLAGS_ANYWHERE != 0 && addr < crate::mem::LOW_LIMIT {
+        return crate::mem::LOW_LIMIT;
+    }
+    addr
+}
+
+/// The arguments of mach_vm_map after the address.
+struct VmMapArgs {
+    size: u64,
+    mask: u64,
+    flags: c_int,
+    object: u32,
+    offset: u64,
+    copy: c_int,
+    cur: c_int,
+    max: c_int,
+    inherit: u32,
+}
+
+/// # Safety
+///
+/// `vm` valid.
+unsafe fn sb_vm_map_low(vm: *mut Vm, addr: u64, a: &VmMapArgs) -> c_int {
+    let size = a.size;
+    if size == 0 || addr & (crate::mem::HOST_PAGE_SIZE - 1) != 0 {
+        return KERN_INVALID_ARGUMENT;
+    }
+    if size > crate::mem::LOW_LIMIT - addr {
+        return KERN_NO_SPACE;
+    }
+    if a.flags & VM_FLAGS_OVERWRITE == 0 && crate::mem::mem_range_in_use(addr, size) != 0 {
+        return KERN_NO_SPACE;
+    }
+    if crate::mem::mem_pinned(addr, size) != 0 {
+        return KERN_NO_SPACE;
+    }
+    // SAFETY: per the contract.
+    unsafe { crate::jit::jit_invalidate_range(vm, addr, size) };
+    let mut prot = 0;
+    for (mach, posix) in [
+        (VM_PROT_READ, libc::PROT_READ),
+        (VM_PROT_WRITE, libc::PROT_WRITE),
+        (VM_PROT_EXECUTE, libc::PROT_EXEC),
+    ] {
+        if a.cur & mach != 0 {
+            prot |= posix;
+        }
+    }
+    let map_prot = if a.object == 0 {
+        prot
+    } else {
+        libc::PROT_READ | libc::PROT_WRITE
+    };
+    if crate::mem::map_fixed(addr, size, map_prot) != OK {
+        return KERN_NO_SPACE;
+    }
+    if a.object == 0 {
+        return KERN_SUCCESS;
+    }
+    let mut host = g2h(addr) as u64;
+    // SAFETY: over pages just claimed.
+    let kr = unsafe {
+        mach_vm_map(
+            task_self(),
+            &raw mut host,
+            size,
+            0,
+            VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+            a.object,
+            a.offset,
+            a.copy,
+            a.cur & !VM_PROT_EXECUTE,
+            a.max,
+            a.inherit,
+        )
+    };
+    if kr != KERN_SUCCESS {
+        crate::mem::unmap(addr, size);
+    }
+    kr
+}
+
+/// An anonymous fixed map above the low window is guest memory, as a fixed mmap is: cache mode claims it in ocerz's map
+/// (syscall.rs) and so does this.  Sent to the host instead, it was a mapping ocerz did not know, and Wine's
+/// anon_mmap_tryfixed - this map, then mmap(MAP_FIXED) over it - found its own reservation in the way, so Chromium's
+/// 16 GB PartitionAlloc pools failed.
+///
+/// # Safety
+///
+/// `vm` valid.
+unsafe fn sb_vm_map_claim(vm: *mut Vm, addr: u64, size: u64, flags: c_int) -> c_int {
+    use crate::mem::{map_claim_fixed, map_claim_region, map_fixed, mem_register_range};
+    let rw = libc::PROT_READ | libc::PROT_WRITE;
+    let ok = if flags & VM_FLAGS_OVERWRITE != 0 {
+        map_fixed(addr, size, rw) == OK
+            || (mem_register_range(addr, addr + size) == OK && map_fixed(addr, size, rw) == OK)
+    } else {
+        map_claim_fixed(addr, size, rw) == OK
+            || map_claim_region(addr, size, rw) == OK
+            || (mem_register_range(addr, addr + size) == OK && map_claim_region(addr, size, rw) == OK)
+    };
+    if !ok {
+        return KERN_NO_SPACE;
+    }
+    // SAFETY: per the contract.
+    unsafe { crate::jit::jit_invalidate_range(vm, addr, size) };
+    KERN_SUCCESS
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_mach_vm_map(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract; the guest's arguments are mach_vm_map's.
+    unsafe {
+        let target = sb_arg(cpu, 0) as u32;
+        let addrp = sb_arg(cpu, 1);
+        let a = VmMapArgs {
+            size: sb_arg(cpu, 2),
+            mask: sb_arg(cpu, 3),
+            flags: sb_arg(cpu, 4) as c_int,
+            object: sb_arg(cpu, 5) as u32,
+            offset: sb_arg(cpu, 6),
+            copy: sb_arg(cpu, 7) as c_int,
+            cur: sb_arg(cpu, 8) as c_int,
+            max: sb_arg(cpu, 9) as c_int,
+            inherit: sb_arg(cpu, 10) as u32,
+        };
+        let fixed = a.flags & VM_FLAGS_ANYWHERE == 0;
+        let mut addr = if addrp != 0 { ld(addrp, 8) } else { 0 };
+        // An anywhere hint above user space cannot be met, and only an uninitialized variable passes one: MacNdCheese's
+        // wineserver maps its msync pages from a stack slot x86 libsystem frames would have overwritten under Rosetta
+        // and that native mode leaves holding old strings, so the hint is dropped.
+        if !fixed && addr >= SB_USER_VA_END {
+            addr = 0;
+        }
+        addr = sb_anywhere_floor(target, a.flags, addr);
+        let own = target == task_self();
+        if own && low_base() && fixed && addr < crate::mem::LOW_LIMIT {
+            return sb_ret(vm, cpu, sb_vm_map_low(vm, addr, &a).into());
+        }
+        if own && fixed && a.size != 0 && a.object == 0 && addr >= crate::mem::LOW_LIMIT {
+            return sb_ret(vm, cpu, sb_vm_map_claim(vm, addr, a.size, a.flags).into());
+        }
+        if own && fixed && a.size != 0 {
+            crate::jit::jit_invalidate_range(vm, addr, a.size);
+        }
+        let f = mach_vm_map as *const c_void;
+        let kr = sb_raised(SB_LIB, c"_mach_vm_map", c"i(upLLiuLiiiu)", f, || {
+            mach_vm_map(
+                target,
+                &raw mut addr,
+                a.size,
+                a.mask,
+                a.flags,
+                a.object,
+                a.offset,
+                a.copy,
+                a.cur & !VM_PROT_EXECUTE,
+                a.max,
+                a.inherit,
+            )
+        });
+        if kr == KERN_SUCCESS && addrp != 0 {
+            ocerz_st(addrp, 8, addr);
+        }
+        sb_ret(vm, cpu, kr.into())
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_mach_vm_remap(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let target = sb_arg(cpu, 0) as u32;
+        let (addrp, curp, maxp) = (sb_arg(cpu, 1), sb_arg(cpu, 8), sb_arg(cpu, 9));
+        let (size, mask) = (sb_arg(cpu, 2), sb_arg(cpu, 3));
+        let flags = sb_arg(cpu, 4) as c_int;
+        let (source_task, source) = (sb_arg(cpu, 5) as u32, sb_arg(cpu, 6));
+        let (copy, inherit) = (sb_arg(cpu, 7) as c_int, sb_arg(cpu, 10) as u32);
+        let mut addr = if addrp != 0 { ld(addrp, 8) } else { 0 };
+        let (mut cur, mut max) = (0, 0);
+        addr = sb_anywhere_floor(target, flags, addr);
+        if target == task_self() && flags & VM_FLAGS_ANYWHERE == 0 && size != 0 {
+            crate::jit::jit_invalidate_range(vm, addr, size);
+        }
+        let f = mach_vm_remap as *const c_void;
+        let kr = sb_raised(SB_LIB, c"_mach_vm_remap", c"i(upLLiuLippu)", f, || {
+            mach_vm_remap(
+                target,
+                &raw mut addr,
+                size,
+                mask,
+                flags,
+                source_task,
+                source,
+                copy,
+                &raw mut cur,
+                &raw mut max,
+                inherit,
+            )
+        });
+        if kr == KERN_SUCCESS {
+            if addrp != 0 {
+                ocerz_st(addrp, 8, addr);
+            }
+            if curp != 0 {
+                ocerz_st(curp, 4, u64::from(cur as u32));
+            }
+            if maxp != 0 {
+                ocerz_st(maxp, 4, u64::from(max as u32));
+            }
+        }
+        sb_ret(vm, cpu, kr.into())
+    }
+}
+
+/// The guest stack of `thread`, when it is one ocerz runs.
+///
+/// # Safety
+///
+/// `vm` valid.
+unsafe fn guest_stack(vm: *mut Vm, thread: *mut c_void) -> Option<(u64, u64)> {
+    // SAFETY: per the contract.
+    unsafe { crate::vm::vm_guest_stack(vm, thread) }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_pthread_get_stackaddr_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let thread = sb_ptr::<c_void>(sb_arg(cpu, 0));
+        let at = match guest_stack(vm, thread) {
+            Some((_, hi)) => hi,
+            None => sb_gaddr(libc::pthread_get_stackaddr_np(thread as libc::pthread_t)),
+        };
+        sb_ret(vm, cpu, at as i64)
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
+pub unsafe fn sys_pthread_get_stacksize_np(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let thread = sb_ptr::<c_void>(sb_arg(cpu, 0));
+        let size = match guest_stack(vm, thread) {
+            Some((lo, hi)) => hi - lo,
+            None => libc::pthread_get_stacksize_np(thread as libc::pthread_t) as u64,
+        };
+        sb_ret(vm, cpu, size as i64)
+    }
+}
+
+// ---- the machine ----
+
+const SC_PAGESIZE: c_int = 29;
+
+sys_call! {
+    sys_getpagesize(_cpu) { GUEST_PAGE_SIZE as i64 }
+    sys_sysconf(cpu) {
+        let name = sb_arg(cpu, 0) as c_int;
+        if name == SC_PAGESIZE {
+            GUEST_PAGE_SIZE as i64
+        } else {
+            sb_raised(SB_LIB, c"_sysconf", c"l(i)", libc::sysconf as *const c_void, || libc::sysconf(name))
+        }
+    }
+    sys_host_page_size(cpu) {
+        let out = sb_arg(cpu, 1);
+        if out != 0 {
+            ocerz_st(out, 8, GUEST_PAGE_SIZE);
+        }
+        KERN_SUCCESS.into()
+    }
+}
+
+fn sb_sysctl_page_size(is_page_size: bool, oldp: u64, oldlenp: u64, r: c_int) {
+    if !is_page_size || r != 0 || oldp == 0 || oldlenp == 0 {
+        return;
+    }
+    let len = ld(oldlenp, 8);
+    if len == 4 || len == 8 {
+        ocerz_st(oldp, len as i32, GUEST_PAGE_SIZE);
+    }
+}
+
+/// Answers `name` from the values an x86 process is told (syscall.rs), in the way the kernel lets one be read; `None`
+/// when it has none.
+///
+/// # Safety
+///
+/// `name` null or a C string; `vm`, `cpu` at the call.
+unsafe fn sb_sysctl_x86(vm: *mut Vm, cpu: *mut Cpu, name: *const c_char, oldp: u64, oldlenp: u64) -> Option<i32> {
+    let mut s = core::ptr::null();
+    let (mut v, mut width) = (0, 0);
+    // SAFETY: per the contract.
+    unsafe {
+        if name.is_null() || crate::syscall::sysctl_x86_value(name, &raw mut s, &raw mut v, &raw mut width) == 0 {
+            return None;
+        }
+        let need = if s.is_null() {
+            u64::from(width)
+        } else {
+            cstr_bytes(s).len() as u64 + 1
+        };
+        if oldp != 0 {
+            let cap = if oldlenp != 0 { ld(oldlenp, 8) } else { need };
+            if cap < need {
+                if oldlenp != 0 {
+                    ocerz_st(oldlenp, 8, need);
+                }
+                set_errno(libc::ENOMEM);
+                return Some(sb_ret(vm, cpu, -1));
+            }
+            if s.is_null() {
+                ocerz_st(oldp, need as i32, v);
+            } else {
+                core::ptr::copy(s.cast::<u8>(), g2h(oldp).cast::<u8>(), need as usize);
+            }
+        }
+        if oldlenp != 0 {
+            ocerz_st(oldlenp, 8, need);
+        }
+        Some(sb_ret(vm, cpu, 0))
+    }
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_sysctl(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sysctl")
+    const CTL_HW: i32 = 6;
+    const HW_PAGESIZE: i32 = 7;
+    // SAFETY: per the contract.
+    unsafe {
+        let mib = sb_ptr::<c_int>(sb_arg(cpu, 0));
+        let n = sb_arg(cpu, 1) as u32;
+        let (oldp, oldlenp) = (sb_arg(cpu, 2), sb_arg(cpu, 3));
+        let page = !mib.is_null() && n == 2 && *mib == CTL_HW && *mib.add(1) == HW_PAGESIZE;
+        if !mib.is_null() && !page && sb_arg(cpu, 4) == 0 {
+            let name = crate::syscall::sysctl_x86_name(mib, n);
+            if let Some(step) = sb_sysctl_x86(vm, cpu, name, oldp, oldlenp) {
+                return step;
+            }
+        }
+        let (newp, newlen) = (sb_ptr::<c_void>(sb_arg(cpu, 4)), sb_arg(cpu, 5) as usize);
+        let f = libc::sysctl as *const c_void;
+        let r = sb_raised(SB_LIB, c"_sysctl", c"i(pupppL)", f, || {
+            libc::sysctl(mib, n, sb_ptr(oldp), sb_ptr(oldlenp), newp, newlen)
+        });
+        sb_sysctl_page_size(page, oldp, oldlenp, r);
+        sb_ret(vm, cpu, r.into())
+    }
 }
 
-/// Port of C `ocerz_sys_sysctlbyname` (src/sysbridge.c:2184).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sysctlbyname")
+    // SAFETY: per the contract.
+    unsafe {
+        let name = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let (oldp, oldlenp) = (sb_arg(cpu, 1), sb_arg(cpu, 2));
+        let page = !name.is_null() && matches!(cstr_bytes(name), b"hw.pagesize" | b"hw.pagesize32" | b"vm.pagesize");
+        if !page && sb_arg(cpu, 3) == 0 {
+            if let Some(step) = sb_sysctl_x86(vm, cpu, name, oldp, oldlenp) {
+                return step;
+            }
+        }
+        let (newp, newlen) = (sb_ptr::<c_void>(sb_arg(cpu, 3)), sb_arg(cpu, 4) as usize);
+        let f = libc::sysctlbyname as *const c_void;
+        let r = sb_raised(SB_LIB, c"_sysctlbyname", c"i(ppppL)", f, || {
+            libc::sysctlbyname(name, sb_ptr(oldp), sb_ptr(oldlenp), newp, newlen)
+        });
+        sb_sysctl_page_size(page, oldp, oldlenp, r);
+        sb_ret(vm, cpu, r.into())
+    }
 }
 
-/// Port of C `ocerz_sys_sysctlnametomib` (src/sysbridge.c:2201).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_sysctlnametomib(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sysctlnametomib")
+    // SAFETY: per the contract.
+    unsafe {
+        let name = sb_ptr::<c_char>(sb_arg(cpu, 0));
+        let mibp = sb_ptr::<c_int>(sb_arg(cpu, 1));
+        let sizep = sb_ptr::<usize>(sb_arg(cpu, 2));
+        let mut mib = [0; 2];
+        if !name.is_null()
+            && !mibp.is_null()
+            && !sizep.is_null()
+            && crate::syscall::sysctl_x86_mib(name, mib.as_mut_ptr()) != 0
+        {
+            if *sizep < 2 {
+                return sb_result(vm, cpu, Err(libc::ENOMEM));
+            }
+            *mibp = mib[0];
+            *mibp.add(1) = mib[1];
+            *sizep = 2;
+            return sb_ret(vm, cpu, 0);
+        }
+        let f = libc::sysctlnametomib as *const c_void;
+        let r = sb_raised(SB_LIB, c"_sysctlnametomib", c"i(ppp)", f, || {
+            libc::sysctlnametomib(name, mibp, sizep)
+        });
+        sb_ret(vm, cpu, r.into())
+    }
 }
 
-/// Port of C `ocerz_sys_uname` (src/sysbridge.c:2225).
+/// The machine an x86 process is told it runs on; the rest is the host's, struct utsname being the same on both.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` at the call.
 pub unsafe fn sys_uname(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_uname")
+    // SAFETY: per the contract.
+    unsafe {
+        let u = sb_ptr::<libc::utsname>(sb_arg(cpu, 0));
+        let r = sb_raised(SB_LIB, c"_uname", c"i(p)", libc::uname as *const c_void, || {
+            libc::uname(u)
+        });
+        if r == 0 {
+            crate::util::cbuf_set(&mut (*u).machine, b"x86_64");
+        }
+        sb_ret(vm, cpu, r.into())
+    }
 }
 
-// TODO(port): C macro SB_SANDBOX_FILTER_MASK = 0x3fffffff (src/sysbridge.c:2237)
+// ---- the sandbox ----
 
-/// Port of C `ocerz_sys_sandbox_check` (src/sysbridge.c:2241).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sandbox_check(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sandbox_check")
+const SB_SANDBOX_LIB: &CStr = c"/usr/lib/libsandbox.1.dylib";
+
+sys_call! {
+    sys_sandbox_check(cpu) {
+        const SB_SANDBOX_FILTER_MASK: c_int = 0x3fff_ffff;
+        let pid = sb_arg(cpu, 0) as libc::pid_t;
+        let operation = sb_ptr::<c_char>(sb_arg(cpu, 1));
+        let kind = sb_arg(cpu, 2) as c_int;
+        let filtered = sb_ptr::<c_void>(sb_arg(cpu, 3));
+        let f = sandbox_check as *const c_void;
+        sb_raised(SB_LIB, c"_sandbox_check", c"i(ipi)", f, || {
+            if kind & SB_SANDBOX_FILTER_MASK != 0 {
+                sandbox_check(pid, operation, kind, filtered)
+            } else {
+                sandbox_check(pid, operation, kind)
+            }
+        })
+        .into()
+    }
 }
 
-/// C `SB_SANDBOX_LIB` (src/sysbridge.c:2254).
-const SB_SANDBOX_LIB: &core::ffi::CStr = c"/usr/lib/libsandbox.1.dylib";
-
-/// Port of C `sb_sandbox_sym` (src/sysbridge.c:2256).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sb_sandbox_sym(lib: *const c_char, name: *const c_char) -> *mut c_void {
-    todo!("port sb_sandbox_sym")
+/// The host's `name`, from `lib` or from whatever is loaded; 0 when it has none.
+fn sb_sandbox_sym(lib: Option<&CStr>, name: &CStr) -> *mut c_void {
+    // SAFETY: C strings.
+    unsafe {
+        let h = lib.map_or(libc::RTLD_DEFAULT, |l| libc::dlopen(l.as_ptr(), libc::RTLD_LAZY));
+        if h.is_null() { h } else { libc::dlsym(h, name.as_ptr()) }
+    }
 }
 
-/// Port of C `ocerz_sys_sandbox_init` (src/sysbridge.c:2262).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sandbox_init(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sandbox_init")
+/// The sandbox entry points: the databases are read before the guest closes itself in.
+macro_rules! sys_sandbox {
+    ($($fname:ident($cpu:ident, $lib:expr, $sym:literal, $export:literal, $sig:literal,
+        $shown:expr) -> ($($t:ty),*) ($($a:expr),*);)+) => {$(
+        /// # Safety
+        ///
+        /// `vm`, `cpu` at the call.
+        pub unsafe fn $fname(vm: *mut Vm, $cpu: *mut Cpu) -> i32 {
+            // SAFETY: per the contract; the symbol has this type.
+            unsafe {
+                let host = sb_sandbox_sym($lib, $sym);
+                crate::apidb::apidb_preload();
+                let mut r = -1;
+                sb_raised($shown, $export, $sig, host, || {
+                    if !host.is_null() {
+                        let f: unsafe extern "C" fn($($t),*) -> c_int = core::mem::transmute(host);
+                        r = f($($a),*);
+                    }
+                });
+                sb_ret(vm, $cpu, r.into())
+            }
+        }
+    )+};
 }
 
-/// Port of C `ocerz_sys_sandbox_init_with_parameters` (src/sysbridge.c:2276).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sandbox_init_with_parameters(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sandbox_init_with_parameters")
-}
-
-/// Port of C `ocerz_sys_sandbox_ms` (src/sysbridge.c:2291).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sandbox_ms(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sandbox_ms")
-}
-
-/// Port of C `ocerz_sys_sandbox_apply` (src/sysbridge.c:2305).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn sys_sandbox_apply(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_sys_sandbox_apply")
-}
-
-/// `struct __darwin_pthread_handler_rec`: one entry of a thread's cancellation cleanup stack.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct PthreadHandlerRec {
-    pub routine: Option<unsafe extern "C" fn(*mut c_void)>,
-    pub arg: *mut c_void,
-    pub next: *mut PthreadHandlerRec,
+sys_sandbox! {
+    sys_sandbox_init(cpu, None, c"sandbox_init", c"_sandbox_init", c"i(pLp)", SB_LIB)
+        -> (*const c_char, u64, *mut *mut c_char)
+        (sb_ptr(sb_arg(cpu, 0)), sb_arg(cpu, 1), sb_ptr(sb_arg(cpu, 2)));
+    sys_sandbox_init_with_parameters(cpu, None, c"sandbox_init_with_parameters", c"_sandbox_init_with_parameters",
+        c"i(pLpp)", SB_LIB) -> (*const c_char, u64, *const *const c_char, *mut *mut c_char)
+        (sb_ptr(sb_arg(cpu, 0)), sb_arg(cpu, 1), sb_ptr(sb_arg(cpu, 2)), sb_ptr(sb_arg(cpu, 3)));
+    sys_sandbox_ms(cpu, None, c"__sandbox_ms", c"___sandbox_ms", c"i(pip)", SB_LIB)
+        -> (*const c_char, c_int, *mut c_void)
+        (sb_ptr(sb_arg(cpu, 0)), sb_arg(cpu, 1) as c_int, sb_ptr(sb_arg(cpu, 2)));
+    sys_sandbox_apply(cpu, Some(SB_SANDBOX_LIB), c"sandbox_apply", c"_sandbox_apply", c"i(p)", SB_SANDBOX_LIB)
+        -> (*mut c_void)
+        (sb_ptr(sb_arg(cpu, 0)));
 }
