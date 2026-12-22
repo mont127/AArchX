@@ -452,7 +452,7 @@ fn hptr<T>(g: u32) -> *mut T {
 /// # Safety
 ///
 /// `cpu` at the call.
-unsafe fn ret(cpu: *mut Cpu, v: u32) -> i32 {
+pub(crate) unsafe fn ret(cpu: *mut Cpu, v: u32) -> i32 {
     // SAFETY: per the contract.
     unsafe {
         m32_save_errno(cpu);
