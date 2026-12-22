@@ -845,13 +845,13 @@ impl Default for JitCodeIndex {
 }
 
 /// C `EDGE_XBLOCK` (src/jit.c).
-pub(super) const EDGE_XBLOCK: i64 = 0;
+pub(super) const EDGE_XBLOCK: u8 = 0;
 
 /// C `EDGE_SELFLOOP` (src/jit.c).
 pub(super) const EDGE_SELFLOOP: i64 = 1;
 
 /// C `EDGE_BODY` (src/jit.c).
-pub(super) const EDGE_BODY: i64 = 2;
+pub(super) const EDGE_BODY: u8 = 2;
 
 /// C `OcerzJit` (jit.c:1147).
 #[repr(C)]
@@ -1269,40 +1269,40 @@ impl Default for RasLit {
 }
 
 /// C `TCR_SYM` (src/jit.c).
-pub(super) const TCR_SYM: i64 = 1;
+pub(super) const TCR_SYM: i32 = 1;
 
 /// C `TCR_COMMPAGE` (src/jit.c).
-pub(super) const TCR_COMMPAGE: i64 = 2;
+pub(super) const TCR_COMMPAGE: i32 = 2;
 
 /// C `TCR_BUCKETS` (src/jit.c).
-pub(super) const TCR_BUCKETS: i64 = 3;
+pub(super) const TCR_BUCKETS: i32 = 3;
 
 /// C `TCR_LEAF` (src/jit.c).
-pub(super) const TCR_LEAF: i64 = 4;
+pub(super) const TCR_LEAF: i32 = 4;
 
 /// C `TCR_DSTUB` (src/jit.c).
-pub(super) const TCR_DSTUB: i64 = 5;
+pub(super) const TCR_DSTUB: i32 = 5;
 
 /// C `TCR_BLK` (src/jit.c).
-pub(super) const TCR_BLK: i64 = 6;
+pub(super) const TCR_BLK: i32 = 6;
 
 /// C `TCR_INSN` (src/jit.c).
-pub(super) const TCR_INSN: i64 = 7;
+pub(super) const TCR_INSN: i32 = 7;
 
 /// C `TCR_PROF` (src/jit.c).
-pub(super) const TCR_PROF: i64 = 8;
+pub(super) const TCR_PROF: i32 = 8;
 
 /// C `TCR_RASSLOT` (src/jit.c).
-pub(super) const TCR_RASSLOT: i64 = 9;
+pub(super) const TCR_RASSLOT: i32 = 9;
 
 /// C `TCR_PSC` (src/jit.c).
-pub(super) const TCR_PSC: i64 = 10;
+pub(super) const TCR_PSC: i32 = 10;
 
 /// C `TCR_RASCELL` (src/jit.c).
-pub(super) const TCR_RASCELL: i64 = 11;
+pub(super) const TCR_RASCELL: i32 = 11;
 
 /// C `TCR_IMG` (src/jit.c).
-pub(super) const TCR_IMG: i64 = 12;
+pub(super) const TCR_IMG: i32 = 12;
 
 /// C `TCS_FLAGS_MATERIALIZE` (src/jit.c).
 pub(super) const TCS_FLAGS_MATERIALIZE: i64 = 0;
@@ -2099,7 +2099,7 @@ pub(super) static G_CONT_NEW: core::sync::atomic::AtomicPtr<JitLayout> =
 pub(super) static G_TAIL_GAP: AtomicU32 = AtomicU32::new(0);
 
 /// C `SIDE_MAX` (src/jit.c:1624).
-pub(super) const SIDE_MAX: u64 = 6u64;
+pub(super) const SIDE_MAX: i32 = 6;
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1625:8)` (jit.c:1625).
 #[repr(C)]

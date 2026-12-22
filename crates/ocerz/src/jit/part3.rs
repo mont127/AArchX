@@ -9502,7 +9502,7 @@ unsafe fn emit_bt_cf(b: *mut A64Buf, mat: bool, lazy: bool) {
 }
 
 /// A pinned general register a bit instruction can use (not rsp kept as a host pointer).
-fn pinned_reg(o: &X86Operand) -> Option<i32> {
+pub(super) fn pinned_reg(o: &X86Operand) -> Option<i32> {
     let r = u32::from(o.reg);
     if o.high8 != 0 || pin_slot(r) < 0 || (rsp_is_ptr() != 0 && r == crate::cpu::RSP) {
         return None;
