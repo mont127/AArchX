@@ -8924,7 +8924,7 @@ unsafe fn emit_rip_const(b: *mut A64Buf, c: u64) {
 /// # Safety
 ///
 /// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
-unsafe fn emit_guarded_base(
+pub(super) unsafe fn emit_guarded_base(
     b: *mut A64Buf,
     insn: *const X86Insn,
     exit_sites: *mut *mut u32,
@@ -9637,7 +9637,7 @@ fn sse_mem() -> (i32, i32, i32) {
 /// # Safety
 ///
 /// `b` a valid emission buffer.
-unsafe fn emit_ins_low(b: *mut A64Buf, dbl: bool, vd: i32, vs: i32) {
+pub(super) unsafe fn emit_ins_low(b: *mut A64Buf, dbl: bool, vd: i32, vs: i32) {
     // SAFETY: per the contract.
     unsafe {
         if dbl {
