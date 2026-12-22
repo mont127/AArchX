@@ -8636,7 +8636,7 @@ unsafe fn emit_narrow_record(b: *mut A64Buf, size: i32, is_sub: bool) {
 /// # Safety
 ///
 /// `b` a valid emission buffer.
-unsafe fn emit_cf_of_af(b: *mut A64Buf, need: u64, cf_cond: u32) {
+pub(super) unsafe fn emit_cf_of_af(b: *mut A64Buf, need: u64, cf_cond: u32) {
     // SAFETY: per the contract.
     unsafe {
         if need & crate::cpu::CF != 0 {
@@ -8724,7 +8724,7 @@ fn shift_cc_kind(op: u32) -> u32 {
 /// # Safety
 ///
 /// `b` a valid emission buffer.
-unsafe fn emit_add_disp(b: *mut A64Buf, rd: i32, rn: i32, disp: i64) {
+pub(super) unsafe fn emit_add_disp(b: *mut A64Buf, rd: i32, rn: i32, disp: i64) {
     // SAFETY: per the contract.
     unsafe {
         if disp > 0 {
