@@ -215,7 +215,7 @@ pub fn pinned_page(gaddr: u64) -> i32 {
 /// autorelease pool is token 1), so it crosses as it is.  Cache mode keeps it in
 /// the shadow, where its translated code puts it too.
 #[inline(always)]
-fn g2h(gaddr: u64) -> *mut c_void {
+pub(crate) fn g2h(gaddr: u64) -> *mut c_void {
     let cp = COMMPAGE.load(Relaxed);
     if !cp.is_null() && gaddr >= COMMPAGE_LO && gaddr < COMMPAGE_HI {
         return cp.wrapping_add((gaddr - COMMPAGE_LO) as usize).cast();

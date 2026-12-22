@@ -233,7 +233,7 @@ pub unsafe fn m32_export(lib: *const c_char, name: *const c_char) -> u32 {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn m32_fastcall(vm: *mut Vm, cpu: *mut Cpu, trap: u32) -> i32 {
+pub unsafe extern "C" fn m32_fastcall(vm: *mut Vm, cpu: *mut Cpu, trap: u32) -> i32 {
     todo!("port m32_fastcall")
 }
 

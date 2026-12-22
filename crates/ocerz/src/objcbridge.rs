@@ -3919,6 +3919,6 @@ unsafe fn ob_fastcall_body(ctx: *mut c_void) {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn objc_fastcall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+pub unsafe extern "C" fn objc_fastcall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port ocerz_objc_fastcall")
 }

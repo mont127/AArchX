@@ -93,7 +93,8 @@ pub const M32_WINE_FLOOR: u64 = 0x82000000u64;
 /// C `M32_ID_FIRST`.
 pub const M32_ID_FIRST: u64 = 0x0010u64;
 
-// TODO(port): C macro M32_ID_LIMIT = 0xfff0
+/// C `M32_ID_LIMIT`.
+pub const M32_ID_LIMIT: u64 = 0xfff0;
 
 /// C `M32_TSD_KEYS`.
 pub const M32_TSD_KEYS: u64 = 768u64;

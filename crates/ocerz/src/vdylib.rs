@@ -1357,7 +1357,7 @@ pub unsafe fn vdylib_fastcall_answer(vm: *mut Vm, cpu: *mut Cpu, rc: i32, rsp0: 
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn vdylib_fastcall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+pub unsafe extern "C" fn vdylib_fastcall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     todo!("port ocerz_vdylib_fastcall")
 }
 

@@ -164,7 +164,16 @@ unsafe fn gl_leaf(id: u32, e: *const M32Export) -> *const M32Leaf {
 /// # Safety
 ///
 /// Pointer arguments follow the C function's contract.
-pub unsafe fn m32_leaf_tramp(l: *const M32Leaf, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64 {
+pub unsafe extern "C" fn m32_leaf_tramp(
+    l: *const M32Leaf,
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+) -> u64 {
     todo!("port m32_leaf_tramp")
 }
 
