@@ -18,7 +18,7 @@ use crate::apidb::ApiEntry;
 use crate::cache::Cache;
 use crate::cpu::Cpu;
 use crate::macho::{LC_DYSYMTAB, LC_SYMTAB, LC_UUID, MH_EXECUTE, MH_PIE, MachHeader64};
-use crate::types::{EFORMAT, ENOMEM, OK};
+use crate::types::{EFORMAT, ENOMEM, EUNSUP, OK};
 use crate::util::{cbuf, cbuf_set, cstr_bytes};
 use crate::vm::Vm;
 
@@ -3194,22 +3194,143 @@ pub(super) unsafe fn protect_ro_drop(img: *const DynImage) {
 /// C `static int g_flat_defer` (src/dyld.c:2554).
 pub(super) static G_FLAT_DEFER: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `apply_fixups` (src/dyld.c:2565).
+/// Port of C `apply_fixups` (src/dyld.c:2567): applies an image's chained fixups.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image, `cache` null or valid; on the loading thread.
 pub(super) unsafe fn apply_fixups(img: *mut DynImage, cache: *mut Cache) -> i32 {
-    todo!("port apply_fixups")
+    G_ORD_IMG.store(core::ptr::null_mut(), Relaxed);
+    // SAFETY: per the contract; the fixup chains are in the image's linkedit and segments.
+    unsafe {
+        let im = &*img;
+        if im.cf_off == 0 {
+            return OK;
+        }
+        let cf = im.slice.add(im.cf_off as usize);
+        let starts_off = rd32(cf.add(4)) as usize;
+        let imports_off = rd32(cf.add(8)) as usize;
+        let symbols_off = rd32(cf.add(12)) as usize;
+        let imports_cnt = rd32(cf.add(16));
+        let imports_format = rd32(cf.add(20));
+        if !(1..=3).contains(&imports_format) || rd32(cf.add(24)) != 0 {
+            ocerz_fatal!(
+                "unsupported chained import format {}, symbols format {}\n",
+                imports_format,
+                rd32(cf.add(24))
+            );
+            return EUNSUP;
+        }
+        let mut memo: Vec<Option<u64>> = vec![
+            None;
+            if imports_cnt < (1 << 24) {
+                imports_cnt as usize
+            } else {
+                0
+            }
+        ];
+
+        let sii = cf.add(starts_off);
+        for s in 0..rd32(sii) as usize {
+            let so = rd32(sii.add(4 + s * 4)) as usize;
+            if so == 0 {
+                continue;
+            }
+            let sis = sii.add(so);
+            let page_size = u64::from(rd16(sis.add(4)));
+            let ptr_format = rd16(sis.add(6));
+            let seg_off = rd64(sis.add(8));
+            let page_count = rd16(sis.add(0x14));
+            let page_start = sis.add(0x16);
+            if ptr_format != 2 && ptr_format != 6 {
+                ocerz_fatal!("unsupported chained pointer format {}\n", ptr_format);
+                return EUNSUP;
+            }
+            for pg in 0..usize::from(page_count) {
+                let start = rd16(page_start.add(pg * 2));
+                if start == 0xffff {
+                    continue;
+                }
+                let mut addr = im.load_base + seg_off + pg as u64 * page_size + u64::from(start);
+                loop {
+                    let raw = crate::mem::ld(addr, 8);
+                    let next = (raw >> 51) & 0xfff;
+                    if raw >> 63 != 0 {
+                        let ordinal = (raw & 0xff_ffff) as u32;
+                        let addend = (raw >> 24) & 0xff;
+                        let mut value = 0;
+                        let mut deferred = false;
+                        if ordinal < imports_cnt {
+                            let (libord, weakimp, noff, iaddend) =
+                                chained_import(cf.add(imports_off), imports_format, ordinal as usize);
+                            let name = cf.add(symbols_off + noff as usize).cast::<c_char>();
+                            deferred = libord == FLAT_LOOKUP
+                                && G_FLAT_DEFER.load(Relaxed) != 0
+                                && flat_defer(img, addr, name, (iaddend + addend) as i64, weakimp, 0) != 0;
+                            if !deferred {
+                                let slot = memo.get_mut(ordinal as usize);
+                                value = match slot.as_deref() {
+                                    Some(&Some(v)) => v,
+                                    _ => {
+                                        let v = resolve_import(cache, img, name, libord, weakimp);
+                                        if let Some(slot) = slot {
+                                            *slot = Some(v);
+                                        }
+                                        v
+                                    }
+                                };
+                                value = value.wrapping_add(iaddend);
+                            }
+                        }
+                        if !deferred {
+                            crate::mem::ocerz_st(addr, 8, value.wrapping_add(addend));
+                        }
+                    } else {
+                        let target = raw & 0xf_ffff_ffff;
+                        let high8 = (raw >> 36) & 0xff;
+                        let value = if ptr_format == 6 {
+                            im.load_base.wrapping_add(target)
+                        } else {
+                            target.wrapping_add(im.slide)
+                        };
+                        crate::mem::ocerz_st(addr, 8, value | high8 << 56);
+                    }
+                    if next == 0 {
+                        break;
+                    }
+                    addr += next * 4;
+                }
+            }
+        }
+    }
+    OK
 }
 
-/// Port of C `self_sleb` (src/dyld.c:2664).
+/// Port of C `self_sleb` (src/dyld.c:2668).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `*pp..end` readable.
 pub(super) unsafe fn self_sleb(pp: *mut *const u8, end: *const u8) -> i64 {
-    todo!("port self_sleb")
+    let mut r = 0i64;
+    let mut sh = 0u32;
+    let mut b = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        while *pp < end {
+            b = **pp;
+            *pp = (*pp).add(1);
+            r |= i64::from(b & 0x7f).checked_shl(sh).unwrap_or(0);
+            sh += 7;
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+    }
+    if sh < 64 && b & 0x40 != 0 {
+        r |= -1i64 << sh;
+    }
+    r
 }
 
 /// C `ClassicMemo` (dyld.c:2681).
@@ -3241,11 +3362,12 @@ impl Default for ClassicMemo {
     }
 }
 
-/// Port of C `classic_resolve` (src/dyld.c:2687).
+/// Port of C `classic_resolve` (src/dyld.c:2690): [`resolve_import`], remembering the last answer for a run of binds of
+/// one symbol.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`resolve_import`]; `m` valid.
 pub(super) unsafe fn classic_resolve(
     img: *mut DynImage,
     cache: *mut Cache,
@@ -3254,25 +3376,154 @@ pub(super) unsafe fn classic_resolve(
     weak: i32,
     m: *mut ClassicMemo,
 ) -> u64 {
-    todo!("port classic_resolve")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*m).valid != 0 && name == (*m).name && libord == (*m).libord && weak == (*m).weak {
+            return (*m).value;
+        }
+        let v = resolve_import(cache, img, name, libord, weak);
+        m.write(ClassicMemo {
+            name,
+            libord,
+            weak,
+            valid: 1,
+            value: v,
+        });
+        v
+    }
 }
 
-/// Port of C `scan_rebase` (src/dyld.c:2715).
+/// Port of C `scan_rebase` (src/dyld.c:2718).
+///
+/// Rebases a slid non-PIE executable (see map_segments).  x86_64 Darwin code is always position-independent, and
+/// -no_pie only drops the rebase information, so its absolute pointers are in the file-backed sections of its __DATA
+/// segments: Objective-C metadata, CFStrings, initializers, vtables, lazy pointers.  An aligned word there that points
+/// into one of the image's sections is taken to be one.  Requiring a section rejects the pairs of 32-bit fields whose
+/// second is 1 (a method list's entsize and a count of 1 read as the image base plus 24), which land in the header: 183
+/// such words in Aragami, against 50,800 pointers.  Pointers into the middle of strings ("kPrimitive" + 10) and of
+/// functions are real, so nothing finer is asked.  A non-pointer whose halves are 1 and an offset inside a section
+/// would be slid too; none has been seen.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image.
 pub(super) unsafe fn scan_rebase(img: *mut DynImage) {
-    todo!("port scan_rebase")
+    // SAFETY: per the contract; the sections are in the mapped image.
+    unsafe {
+        let im = &*img;
+        let mut sects = Vec::with_capacity(256);
+        for (cmd, lc) in load_commands(im.slice) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            for k in 0..rd32(lc.add(64)) as usize {
+                if sects.len() >= 256 {
+                    break;
+                }
+                let sect = lc.add(72 + k * 80);
+                let lo = rd64(sect.add(32));
+                sects.push((lo, lo + rd64(sect.add(40))));
+            }
+        }
+        let (mut n, mut skipped) = (0u64, 0u64);
+        for (cmd, lc) in load_commands(im.slice) {
+            if cmd != LC_SEGMENT_64 || core::slice::from_raw_parts(lc.add(8), 6) != b"__DATA" {
+                continue;
+            }
+            for k in 0..rd32(lc.add(64)) as usize {
+                let sect = lc.add(72 + k * 80);
+                let kind = rd32(sect.add(64)) & 0xff;
+                if matches!(kind, 0x1 | 0xc | 0x12) {
+                    continue; // zerofill: nothing from the file
+                }
+                let mut a = (rd64(sect.add(32)) + 7) & !7;
+                let e = rd64(sect.add(32)) + rd64(sect.add(40));
+                while a + 8 <= e {
+                    let v = crate::mem::ld(a.wrapping_add(im.slide), 8);
+                    if v >= im.scan_lo && v < im.scan_hi {
+                        if sects.iter().any(|&(lo, hi)| v >= lo && v < hi) {
+                            crate::mem::ocerz_st(a.wrapping_add(im.slide), 8, v.wrapping_add(im.slide));
+                            n += 1;
+                        } else {
+                            skipped += 1;
+                        }
+                    }
+                    a += 8;
+                }
+            }
+        }
+        ocerz_log!(
+            "non-PIE {} slid by {}: {} pointers rebased by scan, {} look-alikes left\n",
+            String::from_utf8_lossy(cbuf(&im.path)),
+            Hx(im.slide),
+            n,
+            skipped
+        );
+    }
 }
 
-/// Port of C `classic_rebase` (src/dyld.c:2762).
+/// Port of C `classic_rebase` (src/dyld.c:2766): runs the rebase opcode stream.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image.
 pub(super) unsafe fn classic_rebase(img: *mut DynImage) {
-    todo!("port classic_rebase")
+    // SAFETY: per the contract; the stream is in the image's linkedit.
+    unsafe {
+        let im = &*img;
+        if im.scan_hi != 0 {
+            scan_rebase(img);
+        }
+        if im.rebase_size == 0 {
+            return;
+        }
+        let mut p = im.slice.add(im.rebase_off as usize);
+        let end = p.add(im.rebase_size as usize);
+        let pp = &raw mut p;
+        let mut addr = 0u64;
+        let slide = |addr: u64| crate::mem::ocerz_st(addr, 8, crate::mem::ld(addr, 8).wrapping_add(im.slide));
+        while *pp < end {
+            let op = **pp & 0xf0;
+            let imm = **pp & 0x0f;
+            *pp = (*pp).add(1);
+            match op {
+                0x10 => {}
+                0x20 => {
+                    let off = self_uleb(pp, end);
+                    if i32::from(imm) < im.seg_count {
+                        addr = im.seg_vmaddr[usize::from(imm)].wrapping_add(im.slide).wrapping_add(off);
+                    }
+                }
+                0x30 => addr = addr.wrapping_add(self_uleb(pp, end)),
+                0x40 => addr = addr.wrapping_add(u64::from(imm) * 8),
+                0x50 => {
+                    for _ in 0..imm {
+                        slide(addr);
+                        addr = addr.wrapping_add(8);
+                    }
+                }
+                0x60 => {
+                    for _ in 0..self_uleb(pp, end) {
+                        slide(addr);
+                        addr = addr.wrapping_add(8);
+                    }
+                }
+                0x70 => {
+                    slide(addr);
+                    addr = addr.wrapping_add(8).wrapping_add(self_uleb(pp, end));
+                }
+                0x80 => {
+                    let cnt = self_uleb(pp, end);
+                    let skip = self_uleb(pp, end);
+                    for _ in 0..cnt {
+                        slide(addr);
+                        addr = addr.wrapping_add(8).wrapping_add(skip);
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
 }
 
 /// C `FlatPending` (dyld.c:2839).
@@ -3316,11 +3567,18 @@ pub(super) static G_FLAT_PENDING_N: AtomicUsize = AtomicUsize::new(0);
 /// C `static size_t g_flat_pending_cap` (src/dyld.c:2841).
 pub(super) static G_FLAT_PENDING_CAP: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `flat_defer` (src/dyld.c:2844).
+/// Port of C `flat_defer` (src/dyld.c:2854).
+///
+/// dyld binds a launch's images once all of them are loaded, and a lazy flat-namespace bind only on first call, so a
+/// flat lookup sees every image the program loads at launch.  ocerz binds eagerly as each image loads: LÖVE's
+/// love.framework imports Lua's API flat while the executable loads Lua.framework after it, and Photoshop's
+/// libmkl_intel_lp64 points __got and __data at MKL's BLAS and threader names, which libmkl_sequential, loaded after
+/// it, defines.  While the main executable's dependencies load, every flat bind waits here, lazy or not, from the
+/// classic streams or chained fixups, and is resolved once all are in.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// On the loading thread; `img` and `name` outlive the pending entry.
 pub(super) unsafe fn flat_defer(
     img: *mut DynImage,
     addr: u64,
@@ -3329,23 +3587,73 @@ pub(super) unsafe fn flat_defer(
     weak: i32,
     lazy: i32,
 ) -> i32 {
-    todo!("port flat_defer")
+    let n = G_FLAT_PENDING_N.load(Relaxed);
+    let cap = G_FLAT_PENDING_CAP.load(Relaxed);
+    // SAFETY: per the contract; the list is the loading thread's.
+    unsafe {
+        if n == cap {
+            let cap = if cap != 0 { cap * 2 } else { 256 };
+            let p = libc::realloc(G_FLAT_PENDING.load(Relaxed).cast(), cap * size_of::<FlatPending>())
+                .cast::<FlatPending>();
+            if p.is_null() {
+                return 0;
+            }
+            G_FLAT_PENDING.store(p, Relaxed);
+            G_FLAT_PENDING_CAP.store(cap, Relaxed);
+        }
+        G_FLAT_PENDING.load(Relaxed).add(n).write(FlatPending {
+            img,
+            addr,
+            name,
+            addend,
+            weak,
+            lazy,
+        });
+    }
+    G_FLAT_PENDING_N.store(n + 1, Relaxed);
+    1
 }
 
-/// Port of C `flat_flush` (src/dyld.c:2861).
+/// Port of C `flat_flush` (src/dyld.c:2871): resolves the deferred flat binds.
+///
+/// In native mode a lazy one that nothing loaded by then defines stays as the image left it, its lazy pointer on the
+/// __stub_helper entry, and binds on its first call through dyld_stub_binder (ocerz_dyld_lazy_bind), as under dyld,
+/// for a program that loads the definition itself later.  Cache mode still writes 0 there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// On the loading thread.
 pub(super) unsafe fn flat_flush(cache: *mut Cache) {
-    todo!("port flat_flush")
+    G_FLAT_DEFER.store(0, Relaxed);
+    let native = crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut i = 0;
+        while i < G_FLAT_PENDING_N.load(Relaxed) {
+            let f = G_FLAT_PENDING.load(Relaxed).add(i).read();
+            i += 1;
+            let quiet = f.lazy != 0 && native;
+            G_CHECK_LAZY.store(i32::from(quiet), Relaxed);
+            let v = resolve_import(cache, f.img, f.name, FLAT_LOOKUP, i32::from(quiet || f.weak != 0));
+            G_CHECK_LAZY.store(0, Relaxed);
+            if v != 0 || !quiet {
+                crate::mem::ocerz_st(f.addr, 8, if v != 0 { v.wrapping_add(f.addend as u64) } else { 0 });
+            }
+        }
+        libc::free(G_FLAT_PENDING.load(Relaxed).cast());
+    }
+    G_FLAT_PENDING.store(core::ptr::null_mut(), Relaxed);
+    G_FLAT_PENDING_N.store(0, Relaxed);
+    G_FLAT_PENDING_CAP.store(0, Relaxed);
 }
 
-/// Port of C `classic_bind` (src/dyld.c:2888).
+/// Port of C `classic_bind` (src/dyld.c:2900): one bind of the classic streams.  A lazy flat bind outside the launch (a
+/// dlopened library's) that nothing defines yet is left on its stub helper in native mode, to bind on first call.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`resolve_import`]; `addr` in the image's writable segments, `memo` valid.
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn classic_bind(
     img: *mut DynImage,
     cache: *mut Cache,
@@ -3357,39 +3665,142 @@ pub(super) unsafe fn classic_bind(
     is_lazy: i32,
     memo: *mut ClassicMemo,
 ) {
-    todo!("port classic_bind")
+    // SAFETY: per the contract.
+    unsafe {
+        if libord == FLAT_LOOKUP {
+            if G_FLAT_DEFER.load(Relaxed) != 0 && flat_defer(img, addr, name, addend, weak, is_lazy) != 0 {
+                return;
+            }
+            if is_lazy != 0 && crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32 {
+                G_CHECK_LAZY.store(1, Relaxed);
+                let lv = resolve_import(cache, img, name, libord, 1);
+                G_CHECK_LAZY.store(0, Relaxed);
+                if lv != 0 {
+                    crate::mem::ocerz_st(addr, 8, lv.wrapping_add(addend as u64));
+                }
+                return;
+            }
+        }
+        let v = classic_resolve(img, cache, name, libord, weak, memo);
+        crate::mem::ocerz_st(addr, 8, if v != 0 { v.wrapping_add(addend as u64) } else { 0 });
+    }
 }
 
-/// Port of C `classic_bind_stream` (src/dyld.c:2907).
+/// Port of C `classic_bind_stream` (src/dyld.c:2918): runs a bind, weak-bind or lazy-bind opcode stream.
+///
+/// The weak-bind stream (weak_stream) names no library: each of its binds is a weak-def lookup, which is how dyld runs
+/// it.  ocerz took it as ordinal 0, the image itself, but asked the whole cache first, so every template copy a C++
+/// program binds to itself was a search of 3,900 images that found nothing: 1,743 of them, 621 ms, in ffmpeg -version.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`resolve_import`]; `p..end` the stream in the image's linkedit.
 pub(super) unsafe fn classic_bind_stream(
     img: *mut DynImage,
     cache: *mut Cache,
-    p: *const u8,
+    mut p: *const u8,
     end: *const u8,
     is_lazy: i32,
     weak_stream: i32,
 ) {
-    todo!("port classic_bind_stream")
+    let mut memo = ClassicMemo {
+        name: core::ptr::null(),
+        libord: 0,
+        weak: 0,
+        valid: 0,
+        value: 0,
+    };
+    let mut addr = 0u64;
+    let mut name = c"".as_ptr();
+    let mut addend = 0i64;
+    let mut libord = if weak_stream != 0 { WEAK_LOOKUP } else { 0 };
+    let mut weak = 0;
+    let pp = &raw mut p;
+    let m = &raw mut memo;
+    // SAFETY: per the contract.
+    unsafe {
+        let bind = |addr: u64, name: *const c_char, libord: i32, weak: i32, addend: i64| {
+            classic_bind(img, cache, addr, name, libord, weak, addend, is_lazy, m);
+        };
+        while *pp < end {
+            let op = **pp & 0xf0;
+            let imm = **pp & 0x0f;
+            *pp = (*pp).add(1);
+            match op {
+                0x00 => {
+                    if is_lazy == 0 {
+                        break;
+                    }
+                    addr = 0;
+                    addend = 0;
+                    weak = 0;
+                }
+                0x10 => libord = i32::from(imm),
+                0x20 => libord = self_uleb(pp, end) as i32,
+                0x30 => libord = if imm != 0 { i32::from((0xf0 | imm) as i8) } else { 0 },
+                0x40 => {
+                    weak = i32::from(imm & 0x1 != 0);
+                    name = (*pp).cast();
+                    *pp = (*pp).add(libc::strlen(name) + 1);
+                }
+                0x50 => {}
+                0x60 => addend = self_sleb(pp, end),
+                0x70 => {
+                    let off = self_uleb(pp, end);
+                    if i32::from(imm) < (*img).seg_count {
+                        addr = (*img).seg_vmaddr[usize::from(imm)]
+                            .wrapping_add((*img).slide)
+                            .wrapping_add(off);
+                    }
+                }
+                0x80 => addr = addr.wrapping_add(self_uleb(pp, end)),
+                0x90 => {
+                    bind(addr, name, libord, weak, addend);
+                    addr = addr.wrapping_add(8);
+                }
+                0xa0 => {
+                    bind(addr, name, libord, weak, addend);
+                    addr = addr.wrapping_add(8).wrapping_add(self_uleb(pp, end));
+                }
+                0xb0 => {
+                    bind(addr, name, libord, weak, addend);
+                    addr = addr.wrapping_add(8 + u64::from(imm) * 8);
+                }
+                0xc0 => {
+                    let cnt = self_uleb(pp, end);
+                    let skip = self_uleb(pp, end);
+                    for _ in 0..cnt {
+                        bind(addr, name, libord, weak, addend);
+                        addr = addr.wrapping_add(8).wrapping_add(skip);
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
 }
 
-/// Port of C `legacy_ordinal` (src/dyld.c:2987).
+/// Port of C `legacy_ordinal` (src/dyld.c:3013): the bind ordinal of a symbol table entry.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a parsed image.
 pub(super) unsafe fn legacy_ordinal(img: *const DynImage, n_desc: u16) -> i32 {
-    todo!("port legacy_ordinal")
+    // SAFETY: per the contract.
+    let flags = unsafe { rd32((*img).slice.add(24)) };
+    let ord = i32::from(n_desc >> 8);
+    // MH_TWOLEVEL
+    if flags & 0x80 == 0 || ord == 0xff {
+        return BIND_ORDINAL_FLAT_LOOKUP as i32;
+    }
+    if ord == 0xfe { -1 } else { ord }
 }
 
-/// Port of C `legacy_symbol` (src/dyld.c:2998).
+/// Port of C `legacy_symbol` (src/dyld.c:3024): the value of symbol `index` for a legacy relocation or pointer.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`resolve_import`]; `syms` and `strs` the image's symbol and string tables.
 pub(super) unsafe fn legacy_symbol(
     img: *mut DynImage,
     cache: *mut Cache,
@@ -3399,30 +3810,176 @@ pub(super) unsafe fn legacy_symbol(
     strsize: u32,
     index: u32,
 ) -> u64 {
-    todo!("port legacy_symbol")
+    const N_ABS: u8 = 0x2;
+    const N_WEAK_REF: u16 = 0x40;
+    if index >= nsyms {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let n = syms.add(index as usize * 16);
+        let strx = rd32(n);
+        let kind = *n.add(4);
+        let desc = rd16(n.add(6));
+        let value = rd64(n.add(8));
+        if kind & N_TYPE == N_SECT {
+            return value.wrapping_add((*img).slide);
+        }
+        if kind & N_TYPE == N_ABS {
+            return value;
+        }
+        if strx >= strsize {
+            return 0;
+        }
+        resolve_import(
+            cache,
+            img,
+            strs.add(strx as usize),
+            legacy_ordinal(img, desc),
+            i32::from(desc & N_WEAK_REF != 0),
+        )
+    }
 }
 
-/// Port of C `apply_legacy_relocations` (src/dyld.c:3019).
+/// Port of C `apply_legacy_relocations` (src/dyld.c:3045): the relocations and indirect symbol pointers of an image
+/// without dyld info.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`apply_fixups`].
 pub(super) unsafe fn apply_legacy_relocations(img: *mut DynImage, cache: *mut Cache) -> i32 {
-    todo!("port apply_legacy_relocations")
+    const INDIRECT_SYMBOL_LOCAL: u32 = 0x8000_0000;
+    const INDIRECT_SYMBOL_ABS: u32 = 0x4000_0000;
+    // SAFETY: per the contract; the tables are in the image's linkedit.
+    unsafe {
+        let h = (*img).slice;
+        let img_slide = (*img).slide;
+        let mut symtab = core::ptr::null::<u8>();
+        let mut dysymtab = core::ptr::null::<u8>();
+        let mut reloc_base = None;
+        for (cmd, lc) in load_commands(h) {
+            if rd32(lc.add(4)) < 8 {
+                return OK;
+            }
+            if cmd == LC_SYMTAB {
+                symtab = lc;
+            } else if cmd == LC_DYSYMTAB {
+                dysymtab = lc;
+            } else if cmd == LC_SEGMENT_64 && reloc_base.is_none() && rd32(lc.add(60)) & 2 != 0 {
+                reloc_base = Some(rd64(lc.add(24)).wrapping_add(img_slide));
+            }
+        }
+        if symtab.is_null() || dysymtab.is_null() {
+            return OK;
+        }
+        let at = |lc: *const u8, off: usize| rd32(lc.add(off));
+        let syms = h.add(at(symtab, 8) as usize);
+        let nsyms = at(symtab, 12);
+        let strs = h.add(at(symtab, 16) as usize).cast::<c_char>();
+        let strsize = at(symtab, 20);
+        let indirect = h.add(at(dysymtab, 0x38) as usize);
+        let nindirect = at(dysymtab, 0x3c);
+        let extrel = h.add(at(dysymtab, 0x40) as usize);
+        let nextrel = at(dysymtab, 0x44);
+        let locrel = h.add(at(dysymtab, 0x48) as usize);
+        let nlocrel = at(dysymtab, 0x4c);
+        let symbol = |index: u32| legacy_symbol(img, cache, syms, nsyms, strs, strsize, index);
+        // A relocation_info of a 64-bit pointer: (address, its info word).
+        let reloc = |table: *const u8, i: u32| {
+            (
+                rd32(table.add(i as usize * 8)) as i32,
+                rd32(table.add(i as usize * 8 + 4)),
+            )
+        };
+        let add = |a: u64, v: u64| crate::mem::ocerz_st(a, 8, crate::mem::ld(a, 8).wrapping_add(v));
+
+        if let Some(base) = reloc_base {
+            if img_slide != 0 {
+                for i in 0..nlocrel {
+                    let (addr, info) = reloc(locrel, i);
+                    if (info >> 25) & 3 != 3 || (info >> 24) & 1 != 0 || (info >> 27) & 1 != 0 || info >> 28 != 0 {
+                        continue;
+                    }
+                    add(base.wrapping_add(i64::from(addr) as u64), img_slide);
+                }
+            }
+            for i in 0..nextrel {
+                let (addr, info) = reloc(extrel, i);
+                if (info >> 25) & 3 != 3 || (info >> 24) & 1 != 0 || (info >> 27) & 1 == 0 || info >> 28 != 0 {
+                    continue;
+                }
+                let target = symbol(info & 0xff_ffff);
+                add(base.wrapping_add(i64::from(addr) as u64), target);
+            }
+        }
+        for (cmd, lc) in load_commands(h) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            let size = rd32(lc.add(4));
+            let mut k = 0;
+            while k < rd32(lc.add(64)) && 72 + (k + 1) * 80 <= size {
+                let sc = lc.add(72 + k as usize * 80);
+                k += 1;
+                // S_NON_LAZY_SYMBOL_POINTERS or S_LAZY_SYMBOL_POINTERS
+                let kind = rd32(sc.add(64)) & 0xff;
+                if kind != 6 && kind != 7 {
+                    continue;
+                }
+                let addr = rd64(sc.add(32)).wrapping_add(img_slide);
+                let count = rd64(sc.add(40)) / 8;
+                let first = rd32(sc.add(68));
+                let mut j = 0;
+                while j < count && u64::from(first) + j < u64::from(nindirect) {
+                    let index = rd32(indirect.add((u64::from(first) + j) as usize * 4));
+                    let slot = addr + j * 8;
+                    j += 1;
+                    if index == INDIRECT_SYMBOL_ABS || index == (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS) {
+                        continue;
+                    }
+                    if index == INDIRECT_SYMBOL_LOCAL {
+                        add(slot, img_slide);
+                    } else {
+                        crate::mem::ocerz_st(slot, 8, symbol(index));
+                    }
+                }
+            }
+        }
+    }
+    OK
 }
 
-/// Port of C `weak_stream_enabled` (src/dyld.c:3101).
+/// Port of C `weak_stream_enabled` (src/dyld.c:3134).
 pub(super) fn weak_stream_enabled() -> i32 {
-    todo!("port weak_stream_enabled")
+    cached!(i32, i32::from(getenv(c"OCERZ_NO_WEAK_STREAM").is_none()))
 }
 
-/// Port of C `apply_classic_fixups` (src/dyld.c:3109).
+/// Port of C `apply_classic_fixups` (src/dyld.c:3142): the fixups of an image without chained fixups.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`apply_fixups`].
 pub(super) unsafe fn apply_classic_fixups(img: *mut DynImage, cache: *mut Cache) -> i32 {
-    todo!("port apply_classic_fixups")
+    G_ORD_IMG.store(core::ptr::null_mut(), Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        if (*img).has_dyld_info == 0 {
+            return apply_legacy_relocations(img, cache);
+        }
+        classic_rebase(img);
+        let im = &*img;
+        for (off, size, lazy, weak) in [
+            (im.bind_off, im.bind_size, 0, 0),
+            (im.weak_bind_off, im.weak_bind_size, 0, weak_stream_enabled()),
+            (im.lazy_bind_off, im.lazy_bind_size, 1, 0),
+        ] {
+            if size != 0 {
+                let p = im.slice.add(off as usize);
+                classic_bind_stream(img, cache, p, p.add(size as usize), lazy, weak);
+            }
+        }
+    }
+    OK
 }
 
 /// C `DynFrame` (dyld.c:3128).
@@ -3460,20 +4017,26 @@ impl Default for DynFrame {
     }
 }
 
-/// Port of C `put_str` (src/dyld.c:3139).
+/// Port of C `put_str` (src/dyld.c:3170): pushes a string below `*sp` in guest memory.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `s` a C string; the memory below `*sp` mapped.
 pub(super) unsafe fn put_str(sp: *mut u64, s: *const c_char) -> u64 {
-    todo!("port put_str")
+    // SAFETY: per the contract.
+    unsafe {
+        let l = libc::strlen(s) + 1;
+        *sp -= l as u64;
+        core::ptr::copy_nonoverlapping(s, crate::mem::g2h(*sp).cast(), l);
+        *sp
+    }
 }
 
-/// Port of C `build_frame` (src/dyld.c:3147).
+/// Port of C `build_frame` (src/dyld.c:3178): the main thread's guest stack, strings and vectors.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string, `argv` `argc` C strings, `envp` null or a null-terminated array, `out` writable.
 pub(super) unsafe fn build_frame(
     path: *const c_char,
     argc: i32,
@@ -3481,7 +4044,123 @@ pub(super) unsafe fn build_frame(
     envp: *mut *mut c_char,
     out: *mut DynFrame,
 ) -> i32 {
-    todo!("port build_frame")
+    use crate::mem::{ocerz_map_anywhere, ocerz_st};
+    // SAFETY: per the contract.
+    unsafe {
+        let argc = argc.max(0) as usize;
+        let mut envc = 0;
+        while !envp.is_null() && !(*envp.add(envc)).is_null() {
+            envc += 1;
+        }
+        let mut apple0 = b"executable_path=".to_vec();
+        apple0.extend_from_slice(cstr_bytes(path));
+        apple0.truncate(2047);
+        apple0.push(0);
+        let mut need = apple0.len() + 512;
+        for i in 0..argc {
+            need += libc::strlen(*argv.add(i)) + 1;
+        }
+        for i in 0..envc {
+            need += libc::strlen(*envp.add(i)) + 1;
+        }
+        need += (argc + envc + 16) * 8 + 256;
+        let mut aux_size = 1u64 << 20;
+        if need as u64 + 65536 > aux_size {
+            aux_size = (need as u64 + 65536 + 0x3fff) & !0x3fff;
+        }
+        let rw = libc::PROT_READ | libc::PROT_WRITE;
+        let aux = ocerz_map_anywhere(aux_size, rw);
+        let stack = ocerz_map_anywhere(DYN_STACK_SIZE, rw);
+        if aux == 0 || stack == 0 {
+            return ENOMEM;
+        }
+        crate::vm::vm_set_main_stack(stack, stack + DYN_STACK_SIZE);
+
+        const EXIT_STUB: [u8; 9] = [0x89, 0xc7, 0xb8, 0x01, 0x00, 0x00, 0x02, 0x0f, 0x05];
+        (*out).exit_stub = stack + DYN_STACK_SIZE - 64;
+        core::ptr::copy_nonoverlapping(
+            EXIT_STUB.as_ptr(),
+            crate::mem::g2h((*out).exit_stub).cast(),
+            EXIT_STUB.len(),
+        );
+        (*out).stack_top = ((*out).exit_stub - 256) & !0xf;
+
+        let mut sp = aux + aux_size;
+        let spp = &raw mut sp;
+        let mut argv_g = vec![0u64; argc];
+        for i in (0..argc).rev() {
+            argv_g[i] = put_str(spp, *argv.add(i));
+        }
+        let mut envp_g = vec![0u64; envc];
+        for i in (0..envc).rev() {
+            envp_g[i] = put_str(spp, *envp.add(i));
+        }
+        let thbuf = format!("th_port=0x{:x}\0", mach_thread_self());
+        let stkbuf = format!(
+            "main_stack=0x{:x},0x{:x},0x{:x},0x{:x}\0",
+            stack + DYN_STACK_SIZE,
+            DYN_STACK_SIZE,
+            0x4000,
+            0x4000
+        );
+        let apple_g = [
+            put_str(spp, apple0.as_ptr().cast()),
+            put_str(spp, c"stack_guard=0x6f6365727a5f6700".as_ptr()),
+            put_str(spp, c"ptr_munge=0xa3f1c2b4d5e60718".as_ptr()),
+            put_str(spp, c"malloc_entropy=0x91827364a5b6c7d8,0x1f2e3d4c5b6a7988".as_ptr()),
+            put_str(spp, stkbuf.as_ptr().cast()),
+            put_str(spp, thbuf.as_ptr().cast()),
+        ];
+        (*out).exec_path = put_str(spp, path);
+
+        sp &= !0xf;
+
+        // Stores a null-terminated vector at `at`, returning the address after it.
+        let vector = |at: u64, items: &[u64]| {
+            for (i, &v) in items.iter().enumerate() {
+                ocerz_st(at + i as u64 * 8, 8, v);
+            }
+            ocerz_st(at + items.len() as u64 * 8, 8, 0);
+            at + (items.len() as u64 + 1) * 8
+        };
+        let vec_bytes = (argc + 1 + envc + 1 + apple_g.len() + 1) as u64 * 8;
+        let argv_arr = (sp - vec_bytes) & !0xf;
+        let envp_arr = vector(argv_arr, &argv_g);
+        let apple_arr = vector(envp_arr, &envp_g);
+        vector(apple_arr, &apple_g);
+
+        let cells = (argv_arr - 8 * 8) & !0xf;
+        let arg0 = cstr_bytes(*argv);
+        let leaf =
+            argv_g.first().copied().unwrap_or(0) + arg0.iter().rposition(|&c| c == b'/').map_or(0, |s| s + 1) as u64;
+        ocerz_st(cells, 4, argc as u64);
+        ocerz_st(cells + 8, 8, argv_arr);
+        ocerz_st(cells + 16, 8, envp_arr);
+        ocerz_st(cells + 24, 8, leaf);
+
+        let pv = cells - 48;
+        let main_mh = MAIN_MH.load(Relaxed);
+        ocerz_st(
+            pv,
+            8,
+            if main_mh != 0 {
+                main_mh
+            } else {
+                crate::mem::ARENA_LO.load(Relaxed)
+            },
+        );
+        ocerz_st(pv + 8, 8, cells);
+        ocerz_st(pv + 16, 8, cells + 8);
+        ocerz_st(pv + 24, 8, cells + 16);
+        ocerz_st(pv + 32, 8, cells + 24);
+
+        (*out).argc = argc as u64;
+        (*out).argv_arr = argv_arr;
+        (*out).envp_arr = envp_arr;
+        (*out).apple_arr = apple_arr;
+        (*out).progvars = pv;
+    }
+    OK
 }
 
 /// Port of C `find_dylib_init` (src/dyld.c:3247).
@@ -4289,4 +4968,51 @@ unsafe extern "C" fn native_check_sort(a: *const c_void, b: *const c_void) -> i3
 /// The form of [`crate::dyldapi::dyldapi_cache_image_loaded`] the cache's weak resolver takes.
 unsafe extern "C" fn cache_image_loaded(mh: u64) -> i32 {
     crate::dyldapi::dyldapi_cache_image_loaded(mh)
+}
+
+/// `BIND_SPECIAL_DYLIB_FLAT_LOOKUP` (mach-o/loader.h).
+const FLAT_LOOKUP: i32 = -2;
+
+/// `BIND_SPECIAL_DYLIB_WEAK_LOOKUP` (mach-o/loader.h).
+const WEAK_LOOKUP: i32 = -3;
+
+/// One entry of a chained-fixups import table: library ordinal, weak import, name offset and addend.  The table has
+/// three layouts, which the linker picks by the largest addend an import carries (a bind pointer holds only 8 bits of
+/// one): 4-byte entries with none, 8-byte ones with a 32-bit addend, and 16-byte ones with a 16-bit library ordinal and
+/// a 64-bit addend.  Reading every table as the first bound each ordinal to another import's name, or to the empty name
+/// in an addend word: Photoshop's dvaui has the second.
+///
+/// # Safety
+///
+/// `table` holds more than `ordinal` entries of `format`.
+unsafe fn chained_import(table: *const u8, format: u32, ordinal: usize) -> (i32, i32, u32, u64) {
+    // SAFETY: per the contract.
+    unsafe {
+        if format == 3 {
+            let imp = rd64(table.add(ordinal * 16));
+            let addend = rd64(table.add(ordinal * 16 + 8));
+            return (
+                i32::from(imp as u16 as i16),
+                ((imp >> 16) & 1) as i32,
+                (imp >> 32) as u32,
+                addend,
+            );
+        }
+        let esz = if format == 2 { 8 } else { 4 };
+        let imp = rd32(table.add(ordinal * esz));
+        let addend = if format == 2 {
+            i64::from(rd32(table.add(ordinal * 8 + 4)) as i32) as u64
+        } else {
+            0
+        };
+        (i32::from(imp as u8 as i8), ((imp >> 8) & 1) as i32, imp >> 9, addend)
+    }
+}
+
+/// The calling thread's Mach port.
+fn mach_thread_self() -> u32 {
+    unsafe extern "C" {
+        safe fn mach_thread_self() -> u32;
+    }
+    mach_thread_self()
 }
