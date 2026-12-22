@@ -64,7 +64,10 @@ pub struct GGarmT {
     pub src: i32,
 }
 
-const _: () = assert!(core::mem::offset_of!(crate::cpu::Cpu, xmm) % 16 == 0, "xmm must be 16-aligned for scaled q loads");
+const _: () = assert!(
+    core::mem::offset_of!(crate::cpu::Cpu, xmm) % 16 == 0,
+    "xmm must be 16-aligned for scaled q loads"
+);
 
 impl Default for GGarmT {
     fn default() -> Self {
@@ -95,7 +98,13 @@ pub(super) fn low_guard_fast_ok() -> i32 {
             let start = w.as_mut_ptr();
             // SAFETY: two words of room in `w`.
             unsafe {
-                let mut t = A64Buf { start, p: start, end: start.add(2), overflow: 0, sink: 0 };
+                let mut t = A64Buf {
+                    start,
+                    p: start,
+                    end: start.add(2),
+                    overflow: 0,
+                    sink: 0,
+                };
                 ok = a64_try_orr_imm(&raw mut t, 1, 1, 1, low_base);
             }
         }
@@ -300,7 +309,10 @@ pub(super) unsafe fn insn_stack_implicit(in_: *const X86Insn) -> i32 {
     use crate::decode::{OP_CALL, OP_LEAVE, OP_POP, OP_POPF, OP_PUSH, OP_PUSHF, OP_RET};
     // SAFETY: per the contract.
     let op = u32::from(unsafe { (*in_).op });
-    i32::from(matches!(op, OP_PUSH | OP_POP | OP_CALL | OP_RET | OP_LEAVE | OP_PUSHF | OP_POPF))
+    i32::from(matches!(
+        op,
+        OP_PUSH | OP_POP | OP_CALL | OP_RET | OP_LEAVE | OP_PUSHF | OP_POPF
+    ))
 }
 
 /// Port of C `insn_stack_only` (src/jit.c:5761): whether every guest access an instruction makes is a stack slot:
@@ -457,8 +469,11 @@ pub(super) unsafe fn wine_guard_expects_high(insn: *const X86Insn) -> i32 {
             return 0;
         }
         let x = &*insn;
-        let Some(m) =
-            x.ops.iter().take(usize::from(x.nops)).find(|o| u32::from(o.kind) == crate::decode::OPK_MEM)
+        let Some(m) = x
+            .ops
+            .iter()
+            .take(usize::from(x.nops))
+            .find(|o| u32::from(o.kind) == crate::decode::OPK_MEM)
         else {
             return 0;
         };
@@ -560,7 +575,8 @@ pub(super) unsafe fn emit_commpage_guard(
             return none;
         }
         // With rsp's register a host pointer an address may be either, and the ordinary guard is right for both.
-        if G_LOWSTACK.load(Relaxed) != 0 && G_LOWPTR.load(Relaxed) == 0 && !insn.is_null() && insn_stack_only(insn) != 0 {
+        if G_LOWSTACK.load(Relaxed) != 0 && G_LOWPTR.load(Relaxed) == 0 && !insn.is_null() && insn_stack_only(insn) != 0
+        {
             G_EA_IS_CONST.store(0, Relaxed);
             a64_add_reg(b, 1, addr_reg, addr_reg, JGB, 0);
             return none;
@@ -1573,7 +1589,12 @@ pub(super) unsafe fn emit_plain_mem_fast(
     if cached!(bool, getenv(c"OCERZ_NO_PLAINFAST").is_some()) {
         return 0;
     }
-    let acc = FastAccess { size, reg, store: store != 0, vec: vec != 0 };
+    let acc = FastAccess {
+        size,
+        reg,
+        store: store != 0,
+        vec: vec != 0,
+    };
     // SAFETY: per the contract.
     unsafe {
         let disp = (*m).disp;
@@ -2015,11 +2036,44 @@ pub(super) unsafe fn insn_is_afp_fp(in_: *const X86Insn) -> i32 {
     i32::from(
         matches!(
             op,
-            OP_ADDSS | OP_SUBSS | OP_MULSS | OP_DIVSS | OP_MAXSS | OP_MINSS | OP_SQRTSS | OP_ADDSD | OP_SUBSD
-                | OP_MULSD | OP_DIVSD | OP_MAXSD | OP_MINSD | OP_SQRTSD | OP_ADDPS | OP_SUBPS | OP_MULPS | OP_DIVPS
-                | OP_MAXPS | OP_MINPS | OP_SQRTPS | OP_ADDPD | OP_SUBPD | OP_MULPD | OP_DIVPD | OP_MAXPD | OP_MINPD
-                | OP_SQRTPD | OP_RCPSS | OP_RCPPS | OP_RSQRTSS | OP_RSQRTPS | OP_HADDPS | OP_HADDPD | OP_HSUBPS
-                | OP_HSUBPD | OP_ADDSUBPS | OP_ADDSUBPD
+            OP_ADDSS
+                | OP_SUBSS
+                | OP_MULSS
+                | OP_DIVSS
+                | OP_MAXSS
+                | OP_MINSS
+                | OP_SQRTSS
+                | OP_ADDSD
+                | OP_SUBSD
+                | OP_MULSD
+                | OP_DIVSD
+                | OP_MAXSD
+                | OP_MINSD
+                | OP_SQRTSD
+                | OP_ADDPS
+                | OP_SUBPS
+                | OP_MULPS
+                | OP_DIVPS
+                | OP_MAXPS
+                | OP_MINPS
+                | OP_SQRTPS
+                | OP_ADDPD
+                | OP_SUBPD
+                | OP_MULPD
+                | OP_DIVPD
+                | OP_MAXPD
+                | OP_MINPD
+                | OP_SQRTPD
+                | OP_RCPSS
+                | OP_RCPPS
+                | OP_RSQRTSS
+                | OP_RSQRTPS
+                | OP_HADDPS
+                | OP_HADDPD
+                | OP_HSUBPS
+                | OP_HSUBPD
+                | OP_ADDSUBPS
+                | OP_ADDSUBPD
         ) || (OP_VFMA_FIRST..=OP_VFMA_LAST).contains(&op),
     )
 }
@@ -3615,7 +3669,11 @@ pub(super) unsafe fn cc_consumer_inline_ok(c: *const X86Insn) -> i32 {
             G_DEFER.load(Relaxed) != 0
                 && wide(d)
                 && !(rsp_is_ptr() != 0 && u32::from(d.reg) == RSP)
-                && if u32::from(sr.kind) == OPK_REG { same_reg(sr) } else { u32::from(sr.kind) == OPK_IMM }
+                && if u32::from(sr.kind) == OPK_REG {
+                    same_reg(sr)
+                } else {
+                    u32::from(sr.kind) == OPK_IMM
+                }
         }
         _ => false,
     };
@@ -3636,7 +3694,10 @@ pub(super) unsafe fn comis_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 
         if cc_consumer_inline_ok(c) == 0 {
             return -1;
         }
-        if !matches!(u32::from((*c).cc), CC_A | CC_AE | CC_B | CC_BE | CC_P | CC_NP | CC_E | CC_NE) {
+        if !matches!(
+            u32::from((*c).cc),
+            CC_A | CC_AE | CC_B | CC_BE | CC_P | CC_NP | CC_E | CC_NE
+        ) {
             return -1;
         }
         let pi = last_flag_writer(insns, ci);
@@ -3655,7 +3716,11 @@ pub(super) unsafe fn comis_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 
             return -1;
         }
         let other = (!smem).then_some(p.ops[1].reg);
-        if xmm_window_clear(insns, pi, ci, p.ops[0].reg, other) { pi } else { -1 }
+        if xmm_window_clear(insns, pi, ci, p.ops[0].reg, other) {
+            pi
+        } else {
+            -1
+        }
     }
 }
 
@@ -3694,7 +3759,11 @@ pub(super) unsafe fn ptest_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 
         {
             return -1;
         }
-        if xmm_window_clear(insns, pi, ci, p.ops[0].reg, Some(p.ops[1].reg)) { pi } else { -1 }
+        if xmm_window_clear(insns, pi, ci, p.ops[0].reg, Some(p.ops[1].reg)) {
+            pi
+        } else {
+            -1
+        }
     }
 }
 
@@ -3780,10 +3849,7 @@ pub(super) unsafe fn mem_inline_ok(insn: *const X86Insn, op: *const X86Operand) 
     if unsafe { mem_plain_ok(insn, op) } != 0 {
         return 1;
     }
-    if crate::mem::LOW_BASE.load(Relaxed) == 0
-        || G_PIN_CLASS.load(Relaxed) != 3
-        || env_set!(c"OCERZ_NO_LOW_NZCV_MEM")
-    {
+    if crate::mem::LOW_BASE.load(Relaxed) == 0 || G_PIN_CLASS.load(Relaxed) != 3 || env_set!(c"OCERZ_NO_LOW_NZCV_MEM") {
         return 0;
     }
     // SAFETY: per the contract.
@@ -3862,11 +3928,7 @@ pub(super) unsafe fn nzcv_gap_load(in_: *const X86Insn) -> i32 {
         return 0;
     }
     let (d, m) = (&x.ops[0], &x.ops[1]);
-    if u32::from(d.kind) != OPK_REG
-        || d.high8 != 0
-        || (d.size != 4 && d.size != 8)
-        || val_slot(u32::from(d.reg)) < 0
-    {
+    if u32::from(d.kind) != OPK_REG || d.high8 != 0 || (d.size != 4 && d.size != 8) || val_slot(u32::from(d.reg)) < 0 {
         return 0;
     }
     if u32::from(m.kind) != OPK_MEM {
@@ -3940,7 +4002,14 @@ pub(super) unsafe fn nzcv_gap_ok(insns: *const X86Insn, m: i32, k: i32) -> i32 {
             // no FP batch can be open: one checks its NaNs at a side exit, with a compare
             for j in 0..m {
                 let (mut pk, mut dbl, mut fm, mut sq) = (0, 0, 0, 0);
-                if fpb_class(insns.add(j as usize), &raw mut pk, &raw mut dbl, &raw mut fm, &raw mut sq) > 0 {
+                if fpb_class(
+                    insns.add(j as usize),
+                    &raw mut pk,
+                    &raw mut dbl,
+                    &raw mut fm,
+                    &raw mut sq,
+                ) > 0
+                {
                     return 0;
                 }
             }
@@ -4062,7 +4131,10 @@ pub(super) unsafe fn nzcv_producer_of(insns: *const X86Insn, ci: i32) -> i32 {
         if env_set!(c"OCERZ_NZCV_PROD_CHECK") {
             let k = nzcv_fuse_producer(insns, ci);
             if k != have {
-                diag!("ocerz: NZCV-PROD rip={} insn {ci}: table {have}, asked again {k}\n", Hx((*insns.add(ci as usize)).rip));
+                diag!(
+                    "ocerz: NZCV-PROD rip={} insn {ci}: table {have}, asked again {k}\n",
+                    Hx((*insns.add(ci as usize)).rip)
+                );
                 libc::abort();
             }
         }
@@ -4132,7 +4204,10 @@ pub(super) unsafe fn nzcv_regen_scan(insns: *const X86Insn, n: i32) {
         let regen = &mut *G_NZCV_REGEN.get();
         regen[..n as usize].fill(-1);
         for ci in 1..n {
-            if !matches!(u32::from((*insns.add(ci as usize)).op), OP_SETCC | OP_CMOVCC | OP_ADC | OP_SBB | OP_JCC) {
+            if !matches!(
+                u32::from((*insns.add(ci as usize)).op),
+                OP_SETCC | OP_CMOVCC | OP_ADC | OP_SBB | OP_JCC
+            ) {
                 continue;
             }
             let k = nzcv_producer_of(insns, ci);
@@ -4312,18 +4387,93 @@ pub(super) unsafe fn nzcv_regen_recipes(
     1
 }
 
-/// Port of C `nzcv_fuse_producer_core` (src/jit.c:8672).
+/// Port of C `nzcv_fuse_producer_core` (src/jit.c:8672): the producer whose host flags the consumer at `ci` can
+/// take, by the forms of both and of what sits between them; -1 for none (OCERZ_NO_NZCVFWD=1 always).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds more than `ci` instructions; under the JIT lock.
 pub(super) unsafe fn nzcv_fuse_producer_core(insns: *const X86Insn, ci: i32) -> i32 {
-    todo!("port nzcv_fuse_producer_core")
+    use crate::decode::*;
+    let dis = cached!(bool, getenv(c"OCERZ_NO_NZCVFWD").is_some());
+    if dis || ci < 1 || G_DEFER.load(Relaxed) == 0 || G_NO_REGFLAGS.load(Relaxed) != 0 {
+        return -1;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let c = &*insns.add(ci as usize);
+        if cc_consumer_inline_ok(c) == 0 {
+            return -1;
+        }
+        let cop = u32::from(c.op);
+        let cc = match cop {
+            OP_SETCC | OP_CMOVCC | OP_JCC => u32::from(c.cc),
+            OP_ADC | OP_SBB => CC_B,
+            _ => return -1,
+        };
+        let mut k = ci - 1;
+        while k >= 0
+            && ci - 1 - k < nzcv_gap_max()
+            && nzcv_producer_candidate(insns.add(k as usize)) == 0
+            && nzcv_gap_shape(insns.add(k as usize)) != 0
+        {
+            k -= 1;
+        }
+        if k < 0 || nzcv_producer_candidate(insns.add(k as usize)) == 0 {
+            return -1;
+        }
+        let p = &*insns.add(k as usize);
+        // A setcc or cmovcc reads the forwarded NZCV, never the producer's registers, so a sibling consumer in the
+        // gap may write one of them (cmp [rcx],eax ; setg al ; setl dl).  A jcc can re-derive its condition from
+        // them, so it keeps the rule.
+        let reads_nzcv_only = matches!(cop, OP_SETCC | OP_CMOVCC | OP_ADC | OP_SBB);
+        for m in k + 1..ci {
+            if nzcv_gap_ok(insns, m, k) == 0 {
+                return -1;
+            }
+            let mi = insns.add(m as usize);
+            if reads_nzcv_only
+                && matches!(u32::from((*mi).op), OP_SETCC | OP_CMOVCC)
+                && !env_set!(c"OCERZ_NO_NZCV_SIBLING")
+            {
+                continue;
+            }
+            let writes = |r: u8| u32::from(r) != crate::cpu::REG_NONE && insn_writes_reg(mi, u32::from(r)) != 0;
+            for po in p.ops.iter().take(usize::from(p.nops)) {
+                let kind = u32::from(po.kind);
+                if kind == OPK_REG && insn_writes_reg(mi, u32::from(po.reg)) != 0 {
+                    return -1;
+                }
+                if kind == OPK_MEM && (writes(po.base) || writes(po.index)) {
+                    return -1;
+                }
+            }
+        }
+        if fuse_forms_ok(p, c, cc) { k } else { -1 }
+    }
 }
 
-/// Port of C `cc_after_adds` (src/jit.c:8808).
+/// Port of C `cc_after_adds` (src/jit.c:8808): the host condition that means `cc` after a host ADDS, -1 for none.
 pub(super) fn cc_after_adds(cc: u32) -> i32 {
-    todo!("port cc_after_adds")
+    const T: [i32; 16] = [
+        A64_VS as i32,
+        A64_VC as i32,
+        A64_CS as i32,
+        A64_CC as i32,
+        A64_EQ as i32,
+        A64_NE as i32,
+        -1,
+        -1,
+        A64_MI as i32,
+        A64_PL as i32,
+        -1,
+        -1,
+        A64_LT as i32,
+        A64_GE as i32,
+        A64_LE as i32,
+        A64_GT as i32,
+    ];
+    T.get(cc as usize).copied().unwrap_or(-1)
 }
 
 /// C `static int g_cc_direct` (src/jit.c:8815).
@@ -4403,7 +4553,11 @@ pub(super) unsafe fn emit_cc_predicate_ex(b: *mut A64Buf, cc: u32, want_direct: 
         let from = G_NZCV_FROM.load(Relaxed);
         if from >= 0 && !insns.is_null() && from < idx && nzcv_producer_of(insns, idx) == from {
             let c = &*insns.add(idx as usize);
-            let want_cc = if matches!(u32::from(c.op), OP_ADC | OP_SBB) { CC_B } else { u32::from(c.cc) };
+            let want_cc = if matches!(u32::from(c.op), OP_ADC | OP_SBB) {
+                CC_B
+            } else {
+                u32::from(c.cc)
+            };
             if want_cc == cc {
                 let dc = nzcv_dc_for(G_NZCV_KIND.load(Relaxed), cc);
                 if dc == A64_AL as i32 || dc == A64_NV as i32 {
@@ -4587,7 +4741,10 @@ pub(super) unsafe fn emit_cc_predicate_ex(b: *mut A64Buf, cc: u32, want_direct: 
             return;
         }
         if !producer.is_null()
-            && matches!(u32::from((*producer).op), OP_UCOMISD | OP_UCOMISS | OP_COMISD | OP_COMISS | OP_PTEST)
+            && matches!(
+                u32::from((*producer).op),
+                OP_UCOMISD | OP_UCOMISS | OP_COMISD | OP_COMISS | OP_PTEST
+            )
         {
             emit_cc_predicate_rflags(b, cc);
             emit_test_jtf(b);
@@ -4764,9 +4921,7 @@ pub(super) unsafe fn emit_adc_sbb(b: *mut A64Buf, insn: *const X86Insn, need: u6
         }
         if need == 0
             && pin_slot(dreg) >= 0
-            && (sk == OPK_IMM
-                || s_mem
-                || (pin_slot(sreg) >= 0 && !(rsp_is_ptr() != 0 && sreg == crate::cpu::RSP)))
+            && (sk == OPK_IMM || s_mem || (pin_slot(sreg) >= 0 && !(rsp_is_ptr() != 0 && sreg == crate::cpu::RSP)))
         {
             let rd = pin_hreg(pin_slot(dreg));
             emit_cc_predicate_ex(b, CC_B, 1);
@@ -5215,10 +5370,19 @@ pub(super) unsafe fn emit_div(
                 // the compare with -1: cmn hdv, #1 in place of the word just emitted
                 a64_subs_imm(b, sf, zr, hdv, 0);
                 (*b).p = (*b).p.sub(1);
-                a64_emit32(b, (if sf != 0 { 0xb100_041f } else { 0x3100_041f }) | ((hdv as u32) << 5));
+                a64_emit32(
+                    b,
+                    (if sf != 0 { 0xb100_041f } else { 0x3100_041f }) | ((hdv as u32) << 5),
+                );
                 let not_m1 = a64_label(b);
                 a64_bcond(b, ne, 0);
-                a64_try_eor_imm(b, sf, JTT, hax, if sf != 0 { 0x8000_0000_0000_0000 } else { 0x8000_0000 });
+                a64_try_eor_imm(
+                    b,
+                    sf,
+                    JTT,
+                    hax,
+                    if sf != 0 { 0x8000_0000_0000_0000 } else { 0x8000_0000 },
+                );
                 sites[ns] = a64_label(b);
                 ns += 1;
                 a64_cbz(b, sf, JTT, 0);
@@ -5281,9 +5445,62 @@ pub(super) unsafe fn emit_div(
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
 pub(super) unsafe fn emit_not_neg(b: *mut A64Buf, insn: *const X86Insn, need: u64) -> i32 {
-    todo!("port emit_not_neg")
+    use crate::decode::{OP_NOT, OPK_REG};
+    use crate::flags::{CC_SUB, cc_pack};
+    let zr = A64_ZR as i32;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let d = &x.ops[0];
+        let dreg = u32::from(d.reg);
+        let is_not = u32::from(x.op) == OP_NOT;
+        let size = i32::from(d.size);
+        let ptr_rsp = rsp_is_ptr() != 0 && dreg == crate::cpu::RSP;
+        let is_reg = u32::from(d.kind) == OPK_REG && d.high8 == 0;
+        if is_reg && (size == 1 || size == 2) && G_DEFER.load(Relaxed) != 0 && pin_slot(dreg) >= 0 && !ptr_rsp {
+            let rd = pin_hreg(pin_slot(dreg));
+            if is_not {
+                a64_try_eor_imm(b, 1, rd, rd, if size == 1 { 0xff } else { 0xffff });
+                return 1;
+            }
+            emit_zext_narrow(b, size, JT0, rd);
+            a64_neg_reg(b, 0, JT2, JT0);
+            a64_bfi(b, 1, rd, JT2, 0, size * 8);
+            if need != 0 {
+                a64_mov_imm64(b, JT1, 0);
+                emit_defer_flags(b, cc_pack(CC_SUB, size, 0), JT1, JT0);
+            }
+            return 1;
+        }
+        if !is_reg || (size != 4 && size != 8) {
+            return 0;
+        }
+        let sf = i32::from(size == 8);
+        let ds = pin_slot(dreg);
+        if is_not {
+            if ds >= 0 && !ptr_rsp {
+                a64_orn_reg(b, sf, pin_hreg(ds), zr, pin_hreg(ds), 0);
+                return 1;
+            }
+            emit_gpr_rd(b, sf, JT0, dreg);
+            a64_orn_reg(b, sf, JT2, zr, JT0, 0);
+            emit_gpr_wr(b, JT2, dreg);
+            return 1;
+        }
+        if G_DEFER.load(Relaxed) == 0 && need != 0 {
+            return 0;
+        }
+        emit_gpr_rd(b, sf, JT0, dreg);
+        a64_sub_reg(b, sf, JT2, zr, JT0, 0);
+        emit_gpr_wr(b, JT2, dreg);
+        if need != 0 {
+            a64_mov_imm64(b, JT1, 0);
+            emit_defer_flags(b, cc_pack(CC_SUB, size, 0), JT1, JT0);
+        }
+    }
+    1
 }
 
 /// Port of C `emit_shift_count` (src/jit.c:9641): a shift count from an immediate (into `const_cnt`) or from cl
@@ -5684,7 +5901,11 @@ pub(super) unsafe fn emit_setcc(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
             return 1;
         }
         emit_cc_predicate_ex(b, u32::from(x.cc), 1);
-        let zx = if pin_slot(dreg) >= 0 { setcc_zx_partner(insn) } else { -1 };
+        let zx = if pin_slot(dreg) >= 0 {
+            setcc_zx_partner(insn)
+        } else {
+            -1
+        };
         if zx >= 0 {
             a64_cset(b, pin_hreg(pin_slot(dreg)), direct_cond());
             (*G_MOV_SKIP.get())[zx as usize] = 1;
@@ -5749,7 +5970,10 @@ pub(super) fn xmm_pinning_enabled() -> i32 {
 
 /// Port of C `xmm_global_enabled` (src/jit.c:9966).
 pub(super) fn xmm_global_enabled() -> i32 {
-    cached!(i32, i32::from(getenv(c"OCERZ_NO_XMM_GLOBAL").is_none() && getenv(c"OCERZ_NO_FULLPIN").is_none()))
+    cached!(
+        i32,
+        i32::from(getenv(c"OCERZ_NO_XMM_GLOBAL").is_none() && getenv(c"OCERZ_NO_FULLPIN").is_none())
+    )
 }
 
 /// Port of C `xmm_vreg` (src/jit.c:9972): the host vector register of a pinned XMM register.
@@ -5999,7 +6223,16 @@ pub(super) unsafe fn emit_mem_load_any(
             return 1;
         }
         let mut skip = core::ptr::null_mut();
-        if emit_sse_mem_addr(b, insn, op, size, core::ptr::null_mut(), core::ptr::null_mut(), &raw mut skip) == 0 {
+        if emit_sse_mem_addr(
+            b,
+            insn,
+            op,
+            size,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            &raw mut skip,
+        ) == 0
+        {
             return 0;
         }
         emit_sse_mem_ld_gpr(b, size, rd);
@@ -6184,7 +6417,11 @@ pub(super) unsafe fn emit_sse_movlh(
             return 1;
         }
         if u32::from(d.kind) == OPK_MEM && u32::from(s.kind) == OPK_XMM {
-            let vs = if hi == 0 && xmm_is_pinned(sr) != 0 { l0_src2(b, sr, 1) } else { VX0 };
+            let vs = if hi == 0 && xmm_is_pinned(sr) != 0 {
+                l0_src2(b, sr, 1)
+            } else {
+                VX0
+            };
             if vs == VX0 {
                 if xmm_is_pinned(sr) != 0 {
                     a64_v_dup_d(b, VX0, xmm_vreg(sr), hi);
@@ -6253,7 +6490,11 @@ pub(super) unsafe fn emit_sse_movs(
             return 1;
         }
         if u32::from(d.kind) == OPK_MEM && u32::from(s.kind) == OPK_XMM {
-            let vs = if xmm_is_pinned(sr) != 0 { l0_src2(b, sr, i32::from(dbl)) } else { VX0 };
+            let vs = if xmm_is_pinned(sr) != 0 {
+                l0_src2(b, sr, i32::from(dbl))
+            } else {
+                VX0
+            };
             if vs == VX0 {
                 emit_xmm_ld_lo(b, size, VX0, sr);
             }
@@ -6390,7 +6631,14 @@ pub(super) unsafe fn emit_nan_fix_scalar2(b: *mut A64Buf, dbl: i32, vr: i32, va:
         G_FCMP_SELF_IDX.store(G_CUR_INSN_IDX.load(Relaxed) + 1, Relaxed);
         if G_SCALAR_MERGE_NEXT.load(Relaxed) != 0 {
             G_SCALAR_MERGE_NEXT.store(0, Relaxed);
-            *G_SCPEND.get() = GScpendT { valid: 1, idx: G_CUR_INSN_IDX.load(Relaxed), dbl, vr, va, vb };
+            *G_SCPEND.get() = GScpendT {
+                valid: 1,
+                idx: G_CUR_INSN_IDX.load(Relaxed),
+                dbl,
+                vr,
+                va,
+                vb,
+            };
             return;
         }
         if push_nanool(b, A64_VS as i32, dbl, false, (vr, va, vb, 0), true) {
@@ -6493,15 +6741,7 @@ pub(super) unsafe fn emit_nan_cold_packed(b: *mut A64Buf, dbl: i32, vr: i32, va:
 /// # Safety
 ///
 /// As [`emit_nan_fix_scalar2`].
-pub(super) unsafe fn emit_nan_fix_packed2(
-    b: *mut A64Buf,
-    dbl: i32,
-    vr: i32,
-    va: i32,
-    vb: i32,
-    t1: i32,
-    _t2: i32,
-) {
+pub(super) unsafe fn emit_nan_fix_packed2(b: *mut A64Buf, dbl: i32, vr: i32, va: i32, vb: i32, t1: i32, _t2: i32) {
     // SAFETY: per the contract.
     unsafe {
         a64_v_fcmeq(b, dbl, t1, vr, vr);
@@ -6720,12 +6960,60 @@ pub(super) unsafe fn mov_sink_gap_ok(in_: *const X86Insn, dreg: u32, sreg: u32) 
     let op = u32::from(x.op);
     if !matches!(
         op,
-        OP_MOV | OP_MOVZX | OP_MOVSX | OP_LEA | OP_ADD | OP_SUB | OP_AND | OP_OR | OP_XOR | OP_CMP | OP_TEST
-            | OP_INC | OP_DEC | OP_NEG | OP_NOT | OP_SHL | OP_SHR | OP_SAR | OP_ADDSS | OP_ADDSD | OP_SUBSS
-            | OP_SUBSD | OP_MULSS | OP_MULSD | OP_DIVSS | OP_DIVSD | OP_SQRTSS | OP_SQRTSD | OP_MINSS | OP_MINSD
-            | OP_MAXSS | OP_MAXSD | OP_ADDPS | OP_ADDPD | OP_SUBPS | OP_SUBPD | OP_MULPS | OP_MULPD | OP_DIVPS
-            | OP_DIVPD | OP_CVTTSS2SI | OP_CVTTSD2SI | OP_UCOMISS | OP_UCOMISD | OP_COMISS | OP_COMISD
-            | OP_MOVAPS | OP_MOVUPS | OP_MOVDQA | OP_MOVDQU | OP_MOVSS | OP_MOVSDX | OP_UNPCKHPD | OP_UNPCKLPD
+        OP_MOV
+            | OP_MOVZX
+            | OP_MOVSX
+            | OP_LEA
+            | OP_ADD
+            | OP_SUB
+            | OP_AND
+            | OP_OR
+            | OP_XOR
+            | OP_CMP
+            | OP_TEST
+            | OP_INC
+            | OP_DEC
+            | OP_NEG
+            | OP_NOT
+            | OP_SHL
+            | OP_SHR
+            | OP_SAR
+            | OP_ADDSS
+            | OP_ADDSD
+            | OP_SUBSS
+            | OP_SUBSD
+            | OP_MULSS
+            | OP_MULSD
+            | OP_DIVSS
+            | OP_DIVSD
+            | OP_SQRTSS
+            | OP_SQRTSD
+            | OP_MINSS
+            | OP_MINSD
+            | OP_MAXSS
+            | OP_MAXSD
+            | OP_ADDPS
+            | OP_ADDPD
+            | OP_SUBPS
+            | OP_SUBPD
+            | OP_MULPS
+            | OP_MULPD
+            | OP_DIVPS
+            | OP_DIVPD
+            | OP_CVTTSS2SI
+            | OP_CVTTSD2SI
+            | OP_UCOMISS
+            | OP_UCOMISD
+            | OP_COMISS
+            | OP_COMISD
+            | OP_MOVAPS
+            | OP_MOVUPS
+            | OP_MOVDQA
+            | OP_MOVDQU
+            | OP_MOVSS
+            | OP_MOVSDX
+            | OP_UNPCKHPD
+            | OP_UNPCKLPD
     ) {
         return 0;
     }
@@ -6768,7 +7056,10 @@ pub(super) unsafe fn mov_sink_scan(insns: *const X86Insn, n: i32, fl_need: *cons
         sink_at[i] = -1;
         skip[i] = 0;
     }
-    let dis = cached!(bool, getenv(c"OCERZ_NO_MOVFUSE").is_some() || getenv(c"OCERZ_NO_MOVSINK").is_some());
+    let dis = cached!(
+        bool,
+        getenv(c"OCERZ_NO_MOVFUSE").is_some() || getenv(c"OCERZ_NO_MOVSINK").is_some()
+    );
     if dis || G_DEFER.load(Relaxed) == 0 {
         return;
     }
@@ -6870,36 +7161,70 @@ pub(super) unsafe fn mem_may_alias(
 }
 
 /// C `RK_END` (src/jit.c).
-pub(super) const RK_END: i64 = 0;
+pub(super) const RK_END: i32 = 0;
 
 /// C `RK_DET` (src/jit.c).
-pub(super) const RK_DET: i64 = 1;
+pub(super) const RK_DET: i32 = 1;
 
 /// C `RK_STORE` (src/jit.c).
-pub(super) const RK_STORE: i64 = 2;
+pub(super) const RK_STORE: i32 = 2;
 
 /// C `RK_LOAD` (src/jit.c).
-pub(super) const RK_LOAD: i64 = 3;
+pub(super) const RK_LOAD: i32 = 3;
 
 /// C `RK_MOVE` (src/jit.c).
-pub(super) const RK_MOVE: i64 = 4;
+pub(super) const RK_MOVE: i32 = 4;
 
 /// C `RK_LMOVE` (src/jit.c).
-pub(super) const RK_LMOVE: i64 = 5;
+pub(super) const RK_LMOVE: i32 = 5;
 
 /// C `RK_UNPCKH` (src/jit.c).
-pub(super) const RK_UNPCKH: i64 = 6;
+pub(super) const RK_UNPCKH: i32 = 6;
 
 /// C `RK_UNPCKL` (src/jit.c).
-pub(super) const RK_UNPCKL: i64 = 7;
+pub(super) const RK_UNPCKL: i32 = 7;
 
-/// Port of C `fpb_region_class` (src/jit.c:10500).
+/// Port of C `fpb_region_class` (src/jit.c:10500): how an instruction after a floating-point batch may extend its
+/// deferred region (RK_END when it may not).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn fpb_region_class(in_: *const X86Insn) -> i32 {
-    todo!("port fpb_region_class")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    if x.vex != 0 || u32::from(x.seg) != crate::cpu::SEG_NONE || x.nops < 2 {
+        return RK_END;
+    }
+    let (d, sr) = (&x.ops[0], &x.ops[1]);
+    let dx = u32::from(d.kind) == OPK_XMM && xmm_is_pinned(u32::from(d.reg)) != 0;
+    let sx = u32::from(sr.kind) == OPK_XMM && xmm_is_pinned(u32::from(sr.reg)) != 0;
+    let dm = u32::from(d.kind) == OPK_MEM && x.addrsize == 8;
+    let sm = u32::from(sr.kind) == OPK_MEM && (sr.riprel != 0 || x.addrsize == 8);
+    let pick = |cond: bool, kind: i32| if cond { kind } else { RK_END };
+    let load_store = || if dm && sx { RK_STORE } else { pick(dx && sm, RK_LOAD) };
+    match u32::from(x.op) {
+        OP_UCOMISD | OP_COMISD => pick(dx && sx, RK_DET),
+        OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU => {
+            if dx && sx {
+                RK_MOVE
+            } else {
+                load_store()
+            }
+        }
+        OP_MOVSDX => {
+            if dx && sx {
+                RK_LMOVE
+            } else {
+                load_store()
+            }
+        }
+        OP_MOVLPS | OP_MOVHPS => pick(dm && sx, RK_STORE),
+        OP_UNPCKHPD => pick(dx && sx && d.reg == sr.reg, RK_UNPCKH),
+        OP_UNPCKLPD => pick(dx && sx && d.reg == sr.reg, RK_UNPCKL),
+        _ => RK_END,
+    }
 }
 
 /// C `static int g_fpb_fast` (src/jit.c:10528).
@@ -6921,11 +7246,12 @@ pub(super) static G_N_FPBMAP: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_fpb_v1_active` (src/jit.c:10536).
 pub(super) static G_FPB_V1_ACTIVE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `fpb_class` (src/jit.c:10537).
+/// Port of C `fpb_class` (src/jit.c:10537): whether an instruction can be part of a floating-point batch: 1
+/// arithmetic, 2 a full move, 3 a scalar move, 0 not.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// All pointers valid.
 pub(super) unsafe fn fpb_class(
     in_: *const X86Insn,
     packed: *mut i32,
@@ -6933,56 +7259,416 @@ pub(super) unsafe fn fpb_class(
     from_mem: *mut i32,
     sqrt_like: *mut i32,
 ) -> i32 {
-    todo!("port fpb_class")
+    // SAFETY: per the contract.
+    unsafe {
+        let k = fp_class(&*in_);
+        *packed = k.packed;
+        *dbl = k.dbl;
+        *from_mem = k.from_mem;
+        *sqrt_like = k.sq;
+        k.c
+    }
 }
 
-/// Port of C `fpb_scan_v1` (src/jit.c:10579).
+/// Port of C `fpb_scan_v1` (src/jit.c:10579): the first floating-point batching scheme: runs of SSE arithmetic
+/// whose NaN checks are done once at the end, with the registers checkpointed first, and then extended over moves,
+/// stores and comparisons while the unchecked values do not escape.  `bat` gets each instruction's batch, -1 for
+/// none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` and `bat` hold `n` entries; under the JIT lock.
 pub(super) unsafe fn fpb_scan_v1(insns: *const X86Insn, n: i32, bat: *mut i8) {
-    todo!("port fpb_scan_v1")
+    use crate::decode::{OP_JCC, OPK_IMM, OPK_XMM};
+    G_N_FPB.store(0, Relaxed);
+    G_N_FPB_SITES.store(0, Relaxed);
+    let n = n.max(0) as usize;
+    // SAFETY: per the contract; the tables are the translator's, under the JIT lock.
+    let (ins, bat, member, det, sidechk, mrd, mwr, mmem, marith, fpbs) = unsafe {
+        (
+            core::slice::from_raw_parts(insns, n),
+            core::slice::from_raw_parts_mut(bat, n),
+            &mut *G_FPB_MEMBER.get(),
+            &mut *G_FPB_DET.get(),
+            &mut *G_FPB_SIDECHK.get(),
+            &mut *G_FPB_MRD.get(),
+            &mut *G_FPB_MWR.get(),
+            &mut *G_FPB_MMEM.get(),
+            &mut *G_FPB_MARITH.get(),
+            &mut *G_FPB.get(),
+        )
+    };
+    bat.fill(-1);
+    member[..n].fill(0);
+    det[..n].fill(0);
+    sidechk[..n].fill(0);
+    let mut planned_sites = 0u64;
+    let mut disabled = G_FPB_DISABLED.load(Relaxed);
+    if disabled < 0 {
+        disabled = i32::from(getenv(c"OCERZ_NO_FPBATCH").is_some());
+        G_FPB_DISABLED.store(disabled, Relaxed);
+    }
+    if disabled != 0 || sse_enabled() == 0 || xmm_global_enabled() == 0 {
+        return;
+    }
+    let mut i = 0;
+    while i < n {
+        if fp_class(&ins[i]).c == 0 {
+            i += 1;
+            continue;
+        }
+        let nfpb = G_N_FPB.load(Relaxed);
+        let mut j = i;
+        let (mut written, mut ckpt, mut full, mut s0, mut d0) = (0u16, 0u16, 0u16, 0u16, 0u16);
+        let (mut gain, mut n_arith) = (0i32, 0);
+        let mut flow = FpFlow::new();
+        while j < n {
+            let k = fp_class(&ins[j]);
+            if k.c == 0 {
+                break;
+            }
+            let c = k.c;
+            let (d, sr) = (&ins[j].ops[0], &ins[j].ops[1]);
+            let dr = u32::from(d.reg);
+            let dru = dr as usize;
+            let dbit = 1u16 << dr;
+            let s_xmm = u32::from(sr.kind) == OPK_XMM;
+            let srr = u32::from(sr.reg);
+            let sbit: u16 = if s_xmm { 1 << srr } else { 0 };
+            let mm = is_minmax(ins[j].op);
+            if c == 1 && s_xmm && srr != dr && flow.n_edges < 64 && !mm {
+                flow.link(srr, dr, j as i32, k.packed != 0, k.dbl != 0, (full, s0, d0));
+            }
+            if c == 1 {
+                flow.taint_dbl[dru] = k.dbl as u8;
+            }
+            flow.lastw[dru] = j as i32;
+            if c != 1 || mm || (k.sq != 0 && !(s_xmm && srr == dr)) {
+                flow.lastbreak[dru] = j as i32;
+            }
+            let mut reads = sbit;
+            if c == 1 || c == 3 {
+                reads |= dbit;
+            }
+            if c == 3 && k.from_mem != 0 {
+                reads &= !dbit;
+            }
+            ckpt |= reads & !written;
+            mrd[j] = reads;
+            mwr[j] = dbit;
+            mmem[j] = k.from_mem as u8;
+            marith[j] = u8::from(c == 1);
+            let (st_full, st_s0, st_d0) = (full & sbit != 0, s0 & sbit != 0, d0 & sbit != 0);
+            if c == 1 {
+                if k.packed != 0 {
+                    full |= dbit;
+                    s0 &= !dbit;
+                    d0 &= !dbit;
+                } else if k.dbl != 0 {
+                    d0 |= dbit;
+                    s0 &= !dbit;
+                } else {
+                    s0 |= dbit;
+                    d0 &= !dbit;
+                }
+                if !mm {
+                    gain += if k.packed != 0 { 6 } else { 2 };
+                    n_arith += 1;
+                }
+            } else if c == 2 {
+                if k.from_mem != 0 {
+                    full &= !dbit;
+                    s0 &= !dbit;
+                    d0 &= !dbit;
+                } else {
+                    full = (full & !dbit) | if st_full { dbit } else { 0 };
+                    s0 = (s0 & !dbit) | if st_s0 { dbit } else { 0 };
+                    d0 = (d0 & !dbit) | if st_d0 { dbit } else { 0 };
+                }
+            } else if k.from_mem != 0 {
+                full &= !dbit;
+                s0 &= !dbit;
+                d0 &= !dbit;
+            } else {
+                if st_full {
+                    full |= dbit;
+                }
+                if k.dbl != 0 {
+                    if st_d0 || st_full {
+                        d0 |= dbit;
+                    }
+                    s0 &= !dbit;
+                } else {
+                    if st_s0 || st_full {
+                        s0 |= dbit;
+                    }
+                    d0 &= !dbit;
+                }
+            }
+            written |= dbit;
+            j += 1;
+        }
+        // the batch ends at its last arithmetic instruction
+        let mut last = j as i32 - 1;
+        while last >= i as i32 && fp_class(&ins[last as usize]).c != 1 {
+            last -= 1;
+        }
+        let ckpt_raw = ckpt;
+        ckpt &= written;
+        if !cached!(bool, getenv(c"OCERZ_NO_FPB_ABSORB").is_some()) {
+            for e in &flow.edges[..flow.n_edges] {
+                if !flow.absorbs(e, last) {
+                    continue;
+                }
+                let bit = !(1u16 << e.s);
+                match e.cls {
+                    0 => full &= bit,
+                    1 => s0 &= bit,
+                    _ => d0 &= bit,
+                }
+            }
+        }
+        let nregs = (full | s0 | d0).count_ones() as i32;
+        let cost = ckpt.count_ones() as i32 + 3 + nregs;
+        if n_arith >= 1 && gain > cost && (nfpb as u64) < FPB_MAX && last >= i as i32 && (full | s0 | d0) != 0 {
+            let last = last as usize;
+            let fb = &mut fpbs[nfpb as usize];
+            fb.first = i as i32;
+            fb.last = last as i32;
+            fb.ckpt = ckpt;
+            fb.ckpt_emit = ckpt;
+            fb.written = written;
+            fb.dirty_open = 0;
+            fb.dblonly = 0;
+            fb.full = full;
+            fb.s0 = s0;
+            fb.d0 = d0;
+            fb.gain = gain - cost;
+            fb.site = core::ptr::null_mut();
+            fb.back = core::ptr::null_mut();
+            fb.end = last as i32;
+            for k in i..=last {
+                bat[k] = nfpb as i8;
+                member[k] = 1;
+            }
+            let dbl_only = s0 == 0 && (0..16).all(|r| full & (1 << r) == 0 || flow.taint_dbl[r] != 0);
+            let nodefer = cached!(bool, getenv(c"OCERZ_NO_FPB_DEFER").is_some());
+            if dbl_only && !nodefer && G_XLAT_MODE32.load(Relaxed) == 0 {
+                // which unchecked value each lane of each register holds (0 none)
+                let mut vid = [[0u8; 2]; 16];
+                for r in 0..16 {
+                    if full & (1 << r) != 0 {
+                        vid[r] = [1 + 2 * r as u8, 2 + 2 * r as u8];
+                    } else if d0 & (1 << r) != 0 {
+                        vid[r][0] = 1 + 2 * r as u8;
+                    }
+                }
+                let live_mask = |vid: &[[u8; 2]; 16]| {
+                    (0..16)
+                        .filter(|&r| vid[r][0] != 0 || vid[r][1] != 0)
+                        .fold(0u16, |m, r| m | 1 << r)
+                };
+                let (mut rck, mut rwr) = (ckpt_raw, written);
+                let mut jj = last + 1;
+                let mut cnt = 0;
+                let mut left = true;
+                let mut det_jcc: i32 = -1;
+                while jj < n && cnt < 24 && planned_sites < FPB_SITES_MAX - 2 {
+                    let x = &ins[jj];
+                    // SAFETY: a valid instruction.
+                    let rk = unsafe { fpb_region_class(x) };
+                    if rk == RK_END {
+                        if u32::from(x.op) != OP_JCC || jj as i32 != det_jcc {
+                            break;
+                        }
+                        let m = live_mask(&vid);
+                        sidechk[jj] = m;
+                        if m != 0 {
+                            planned_sites += 1;
+                        }
+                        det_jcc = -1;
+                        mrd[jj] = 0;
+                        mwr[jj] = 0;
+                        jj += 1;
+                        cnt += 1;
+                        continue;
+                    }
+                    let xr = |o: &X86Operand| {
+                        if u32::from(o.kind) == OPK_XMM {
+                            u32::from(o.reg)
+                        } else {
+                            16
+                        }
+                    };
+                    let (dr, sr) = (xr(&x.ops[0]), xr(&x.ops[1]));
+                    let bit = |r: u32| 1u32.checked_shl(r).unwrap_or(0) as u16;
+                    let (mut reads, mut writes) = (0u16, 0u16);
+                    if rk == RK_STORE {
+                        let (mut fa, mut conflict, mut shift) = (None, false, false);
+                        for k in fb.first as usize..=last {
+                            if marith[k] != 0 {
+                                fa = Some(k);
+                                break;
+                            }
+                        }
+                        for k in fb.first as usize..=last {
+                            // SAFETY: both instructions are in the block.
+                            if mmem[k] != 0 && unsafe { mem_may_alias(&ins[k], &ins[k].ops[1], x, &x.ops[0]) } != 0 {
+                                if marith[k] != 0 || fa.is_none_or(|fa| k >= fa) {
+                                    conflict = true;
+                                } else {
+                                    shift = true;
+                                }
+                            }
+                        }
+                        let Some(fa) = fa.filter(|_| !conflict) else { break };
+                        if shift {
+                            fb.first = fa as i32;
+                            rck = 0;
+                            rwr = 0;
+                            for k in fa..jj {
+                                rck |= mrd[k] & !rwr;
+                                rwr |= mwr[k];
+                            }
+                        }
+                    }
+                    if rk == RK_DET {
+                        let mut k = jj + 1;
+                        while k < n {
+                            // SAFETY: a valid instruction.
+                            let rk2 = unsafe { fpb_region_class(&ins[k]) };
+                            if rk2 == RK_END || rk2 == RK_DET {
+                                break;
+                            }
+                            k += 1;
+                        }
+                        let fused = k + 1 < n
+                            && u32::from(ins[k].op) == OP_JCC
+                            && u32::from(ins[k].ops[0].kind) == OPK_IMM
+                            && ins[k].ops[0].imm > ins[k].rip
+                            && ins[k].ops[0].imm != ins[0].rip
+                            // SAFETY: the block's instructions.
+                            && unsafe { comis_fuse_producer(insns, k as i32) } == jj as i32;
+                        let lane0 = |r: u32| vid.get(r as usize).map_or(0, |v| v[0]);
+                        let (ida, idb) = (lane0(dr), lane0(sr));
+                        for v in &mut vid {
+                            for l in v {
+                                if *l != 0 && (*l == ida || *l == idb) {
+                                    *l = 0;
+                                }
+                            }
+                        }
+                        det[jj] = if fused { 1 } else { 2 };
+                        planned_sites += 1;
+                        det_jcc = if fused { k as i32 } else { -1 };
+                        reads = bit(dr) | bit(sr);
+                    } else {
+                        let (d, s) = (dr as usize & 15, sr as usize & 15);
+                        match rk {
+                            RK_STORE => reads = bit(sr),
+                            RK_LOAD => {
+                                writes = bit(dr);
+                                vid[d] = [0, 0];
+                            }
+                            RK_MOVE => {
+                                reads = bit(sr);
+                                writes = bit(dr);
+                                vid[d] = vid[s];
+                            }
+                            RK_LMOVE => {
+                                reads = bit(sr) | bit(dr);
+                                writes = bit(dr);
+                                vid[d][0] = vid[s][0];
+                            }
+                            RK_UNPCKH => {
+                                reads = bit(dr);
+                                writes = bit(dr);
+                                vid[d][0] = vid[d][1];
+                            }
+                            RK_UNPCKL => {
+                                reads = bit(dr);
+                                writes = bit(dr);
+                                vid[d][1] = vid[d][0];
+                            }
+                            _ => {}
+                        }
+                    }
+                    rck |= reads & !rwr;
+                    rwr |= writes;
+                    mrd[jj] = reads;
+                    mwr[jj] = writes;
+                    jj += 1;
+                    cnt += 1;
+                    let m = live_mask(&vid);
+                    if m == 0 && (det_jcc < 0 || rk != RK_DET) {
+                        left = false;
+                        break;
+                    }
+                }
+                if jj - 1 > last {
+                    fb.end = jj as i32 - 1;
+                    fb.ckpt = rck & rwr;
+                    fb.written = rwr;
+                    fb.full = if left { live_mask(&vid) } else { 0 };
+                    fb.s0 = 0;
+                    fb.d0 = 0;
+                    for k in last + 1..jj {
+                        bat[k] = nfpb as i8;
+                    }
+                    for k in i..fb.first as usize {
+                        bat[k] = -1;
+                        member[k] = 0;
+                    }
+                }
+            }
+            let end = fb.end;
+            G_N_FPB.store(nfpb + 1, Relaxed);
+            if end > last as i32 {
+                j = end as usize + 1;
+            }
+        }
+        i = j;
+    }
 }
 
 /// C `K2_END` (src/jit.c).
-pub(super) const K2_END: i64 = 0;
+pub(super) const K2_END: i32 = 0;
 
 /// C `K2_ARITH` (src/jit.c).
-pub(super) const K2_ARITH: i64 = 1;
+pub(super) const K2_ARITH: i32 = 1;
 
 /// C `K2_MOVE` (src/jit.c).
-pub(super) const K2_MOVE: i64 = 2;
+pub(super) const K2_MOVE: i32 = 2;
 
 /// C `K2_LMOVE` (src/jit.c).
-pub(super) const K2_LMOVE: i64 = 3;
+pub(super) const K2_LMOVE: i32 = 3;
 
 /// C `K2_STORE` (src/jit.c).
-pub(super) const K2_STORE: i64 = 4;
+pub(super) const K2_STORE: i32 = 4;
 
 /// C `K2_ZERO` (src/jit.c).
-pub(super) const K2_ZERO: i64 = 5;
+pub(super) const K2_ZERO: i32 = 5;
 
 /// C `K2_UNPCKH` (src/jit.c).
-pub(super) const K2_UNPCKH: i64 = 6;
+pub(super) const K2_UNPCKH: i32 = 6;
 
 /// C `K2_UNPCKL` (src/jit.c).
-pub(super) const K2_UNPCKL: i64 = 7;
+pub(super) const K2_UNPCKL: i32 = 7;
 
 /// C `K2_DUP` (src/jit.c).
-pub(super) const K2_DUP: i64 = 8;
+pub(super) const K2_DUP: i32 = 8;
 
 /// C `K2_DET` (src/jit.c).
-pub(super) const K2_DET: i64 = 9;
+pub(super) const K2_DET: i32 = 9;
 
 /// C `K2_SHUF` (src/jit.c).
-pub(super) const K2_SHUF: i64 = 10;
+pub(super) const K2_SHUF: i32 = 10;
 
-/// Port of C `fpb2_kind` (src/jit.c:10787).
+/// Port of C `fpb2_kind` (src/jit.c:10787): how an instruction takes part in the second batching scheme.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// All pointers valid.
 pub(super) unsafe fn fpb2_kind(
     in_: *const X86Insn,
     packed: *mut i32,
@@ -6991,25 +7677,53 @@ pub(super) unsafe fn fpb2_kind(
     sq: *mut i32,
     lane_only: *mut i32,
 ) -> i32 {
-    todo!("port fpb2_kind")
+    // SAFETY: per the contract.
+    unsafe {
+        let k = fp_kind2(&*in_);
+        *packed = k.packed;
+        *dbl = k.dbl;
+        *from_mem = k.from_mem;
+        *sq = k.sq;
+        *lane_only = k.lane_only;
+        k.c
+    }
 }
 
-/// Port of C `fpb2_usedef` (src/jit.c:10837).
+/// Port of C `fpb2_usedef` (src/jit.c:10837): the XMM registers an instruction reads and those it wholly
+/// overwrites.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// All pointers valid.
 pub(super) unsafe fn fpb2_usedef(in_: *const X86Insn, use_: *mut u16, kill: *mut u16) {
-    todo!("port fpb2_usedef")
+    // SAFETY: per the contract.
+    unsafe {
+        let (u, k) = fp_usedef(&*in_);
+        *use_ = u;
+        *kill = k;
+    }
 }
 
-/// Port of C `fpb2_gpr_after_ok` (src/jit.c:10874).
+/// Port of C `fpb2_gpr_after_ok` (src/jit.c:10874): whether an instruction after a batch in a self loop leaves the
+/// batch's address registers alone.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn fpb2_gpr_after_ok(in_: *const X86Insn, gprs: u16) -> i32 {
-    todo!("port fpb2_gpr_after_ok")
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    match u32::from(x.op) {
+        op @ (OP_JCC | OP_JMP | OP_NOP | OP_CMP | OP_TEST) => {
+            i32::from(x.nops == 0 || u32::from(x.ops[0].kind) != OPK_MEM || op == OP_CMP || op == OP_TEST)
+        }
+        OP_ADD | OP_SUB | OP_INC | OP_DEC | OP_AND | OP_OR | OP_XOR | OP_LEA | OP_MOV | OP_SHL | OP_SHR | OP_SAR
+        | OP_NEG | OP_NOT | OP_MOVZX | OP_MOVSX | OP_CMOVCC | OP_SETCC => {
+            i32::from(x.nops >= 1 && u32::from(x.ops[0].kind) == OPK_REG && gprs & (1 << (x.ops[0].reg & 15)) == 0)
+        }
+        _ => 0,
+    }
 }
 
 /// C `static uint16_t[256] g_fpb_live` (src/jit.c:10887).
@@ -7074,16 +7788,35 @@ pub(super) static G_FPB_UNDO_FROM: crate::util::RacyCell<[i16; 256]> =
 
 /// Port of C `fpb_undo_clear` (src/jit.c:10894).
 pub(super) fn fpb_undo_clear(i: i32) {
-    todo!("port fpb_undo_clear")
+    let i = i as usize;
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe {
+        (*G_FPB_UNDO.get())[i] = 0;
+        (*G_FPB_UNDO_SIZE.get())[i] = 0;
+        (*G_FPB_UNDO_DONE.get())[i] = 0;
+        (*G_FPB_UNDO_LD.get())[i] = 0;
+        (*G_FPB_UNDO_LDSZ.get())[i] = 0;
+        (*G_FPB_UNDO_LDST.get())[i] = -1;
+        (*G_FPB_UNDO_FROM.get())[i] = -1;
+    }
 }
 
-/// Port of C `mem_same` (src/jit.c:10899).
+/// Port of C `mem_same` (src/jit.c:10899): whether two operands name the same address.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both valid.
 pub(super) unsafe fn mem_same(a: *const X86Operand, b: *const X86Operand) -> i32 {
-    todo!("port mem_same")
+    // SAFETY: per the contract.
+    let (a, b) = unsafe { (&*a, &*b) };
+    i32::from(
+        a.riprel == 0
+            && b.riprel == 0
+            && a.base == b.base
+            && a.index == b.index
+            && a.scale == b.scale
+            && a.disp == b.disp,
+    )
 }
 
 /// C `static uint16_t g_fpb_exit_mask` (src/jit.c:10904).
@@ -7095,44 +7828,734 @@ pub(super) static G_FPB_EXIT_BATCH: AtomicI32 = AtomicI32::new(-1);
 /// C `static int g_fpb_exit_end` (src/jit.c:10905).
 pub(super) static G_FPB_EXIT_END: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `fpb2_membits` (src/jit.c:10906).
+/// Port of C `fpb2_membits` (src/jit.c:10906): the general registers an address uses.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `m` valid.
 pub(super) unsafe fn fpb2_membits(m: *const X86Operand) -> u16 {
-    todo!("port fpb2_membits")
+    // SAFETY: per the contract.
+    let m = unsafe { &*m };
+    let mut g = 0u16;
+    for r in [m.base, m.index] {
+        if u32::from(r) != crate::cpu::REG_NONE {
+            g |= 1 << (r & 15);
+        }
+    }
+    g
 }
 
 /// C `static int g_l0_fixed` (src/jit.c:10913).
 pub(super) static G_L0_FIXED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `lane_reserve` (src/jit.c:10914).
+/// Port of C `lane_reserve` (src/jit.c:10914): a low-lane vector register set aside for the block, -1 for none.
 pub(super) fn lane_reserve() -> i32 {
-    todo!("port lane_reserve")
+    let used = G_LANE_USED.load(Relaxed);
+    let Some(lane) = (0..L0_NLANES as i32).rev().find(|&k| used & (1 << k) == 0) else {
+        return -1;
+    };
+    if G_L0_FIXED.load(Relaxed) == 0 {
+        let n = G_L0_NLANES.load(Relaxed);
+        if lane != n - 1 || n <= 4 {
+            return -1;
+        }
+        G_L0_NLANES.store(n - 1, Relaxed);
+    }
+    G_LANE_USED.fetch_or(1 << lane, Relaxed);
+    4 + lane
 }
 
-/// Port of C `fpb_undo_lane` (src/jit.c:10926).
+/// Port of C `fpb_undo_lane` (src/jit.c:10926): the vector register that saves the `slot`th undone store.
 pub(super) fn fpb_undo_lane(slot: i32) -> i32 {
-    todo!("port fpb_undo_lane")
+    // SAFETY: the translator's table, under the JIT lock.
+    let vregs = unsafe { &mut *G_UNDO_VREG.get() };
+    loop {
+        let n = G_N_UNDO_LANES.load(Relaxed);
+        if slot < n {
+            return i32::from(vregs[slot as usize]);
+        }
+        if n as u64 >= FPB_UNDO_MAX {
+            return -1;
+        }
+        let v = lane_reserve();
+        if v < 0 {
+            return -1;
+        }
+        vregs[n as usize] = v as i8;
+        G_N_UNDO_LANES.store(n + 1, Relaxed);
+    }
 }
 
-/// Port of C `fpb2_undo_ok` (src/jit.c:10936).
+/// Port of C `fpb2_undo_ok` (src/jit.c:10936): whether a store inside a batch can be undone (OCERZ_FPB_NOUNDO=1
+/// never).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both valid.
 pub(super) unsafe fn fpb2_undo_ok(in_: *const X86Insn, m: *const X86Operand, size: i32) -> i32 {
-    todo!("port fpb2_undo_ok")
+    use crate::cpu::{REG_NONE, RSP};
+    let dis = cached!(bool, getenv(c"OCERZ_FPB_NOUNDO").is_some());
+    if dis || vec_tso_relaxed() == 0 || mem_fast_forms_ok() == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let (x, m) = unsafe { (&*in_, &*m) };
+    if u32::from(x.seg) != crate::cpu::SEG_NONE || x.addrsize != 8 || m.riprel != 0 {
+        return 0;
+    }
+    let (base, index) = (u32::from(m.base), u32::from(m.index));
+    if base == REG_NONE || pin_slot(base) < 0 {
+        return 0;
+    }
+    if index != REG_NONE && pin_slot(index) < 0 {
+        return 0;
+    }
+    if rsp_is_ptr() != 0 && (base == RSP || index == RSP) {
+        return 0;
+    }
+    i32::from(disp64_scaled(m.disp, size) || disp64_near(m.disp))
 }
 
-/// Port of C `fpb_scan_v2` (src/jit.c:10948).
+/// Port of C `fpb_scan_v2` (src/jit.c:10948): the second floating-point batching scheme: batches that may hold
+/// stores (checked or undone) and fused comparisons, checking only the registers that are still live and unchecked
+/// at their end.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` and `bat` hold `n` entries; under the JIT lock.
 pub(super) unsafe fn fpb_scan_v2(insns: *const X86Insn, n: i32, bat: *mut i8) {
-    todo!("port fpb_scan_v2")
+    use crate::decode::{OP_JCC, OP_JMP, OP_MOVHPS, OP_VFMA_FIRST, OP_VFMA_LAST, OPK_IMM, OPK_XMM, VEX_NDS};
+    G_N_FPB.store(0, Relaxed);
+    G_N_FPB_SITES.store(0, Relaxed);
+    G_FPB_EXIT_MASK.store(0, Relaxed);
+    G_FPB_EXIT_BATCH.store(-1, Relaxed);
+    G_FPB_EXIT_END.store(-1, Relaxed);
+    let n = n.max(0) as usize;
+    // SAFETY: per the contract; the tables are the translator's, under the JIT lock.
+    let (ins, bat, mut t, fpbs) = unsafe {
+        (
+            core::slice::from_raw_parts(insns, n),
+            core::slice::from_raw_parts_mut(bat, n),
+            Fpb2Tables {
+                member: &mut *G_FPB_MEMBER.get(),
+                det: &mut *G_FPB_DET.get(),
+                sidechk: &mut *G_FPB_SIDECHK.get(),
+                mrd: &mut *G_FPB_MRD.get(),
+                mwr: &mut *G_FPB_MWR.get(),
+                mmem: &mut *G_FPB_MMEM.get(),
+                marith: &mut *G_FPB_MARITH.get(),
+                mstore: &mut *G_FPB_MSTORE.get(),
+                stchk: &mut *G_FPB_STCHK.get(),
+                stlane: &mut *G_FPB_STLANE.get(),
+                stdbl: &mut *G_FPB_STDBL.get(),
+                live: &mut *G_FPB_LIVE.get(),
+                undo: &mut *G_FPB_UNDO.get(),
+                undo_size: &mut *G_FPB_UNDO_SIZE.get(),
+                undo_ld: &mut *G_FPB_UNDO_LD.get(),
+                undo_ldsz: &mut *G_FPB_UNDO_LDSZ.get(),
+                undo_ldst: &mut *G_FPB_UNDO_LDST.get(),
+                undo_from: &mut *G_FPB_UNDO_FROM.get(),
+            },
+            &mut *G_FPB.get(),
+        )
+    };
+    bat.fill(-1);
+    for i in 0..n {
+        t.member[i] = 0;
+        t.det[i] = 0;
+        t.sidechk[i] = 0;
+        t.stchk[i] = 0;
+        t.stlane[i] = 0;
+        t.stdbl[i] = 0;
+        t.live[i] = 0xffff;
+        fpb_undo_clear(i as i32);
+    }
+    let mut disabled = G_FPB_DISABLED.load(Relaxed);
+    if disabled < 0 {
+        disabled = i32::from(getenv(c"OCERZ_NO_FPBATCH").is_some());
+        G_FPB_DISABLED.store(disabled, Relaxed);
+    }
+    if disabled != 0 || sse_enabled() == 0 || xmm_global_enabled() == 0 || n == 0 {
+        return;
+    }
+    let tail = &ins[n - 1];
+    let selfloop = matches!(u32::from(tail.op), OP_JCC | OP_JMP)
+        && tail.nops == 1
+        && u32::from(tail.ops[0].kind) == OPK_IMM
+        && tail.ops[0].imm == ins[0].rip;
+    let mut uses = [0u16; JIT_MAX_BLOCK_INSNS as usize];
+    let mut kills = [0u16; JIT_MAX_BLOCK_INSNS as usize];
+    let mut wr = [0u16; JIT_MAX_BLOCK_INSNS as usize];
+    for i in 0..n {
+        (uses[i], kills[i]) = fp_usedef(&ins[i]);
+        let d = &ins[i].ops[0];
+        wr[i] = if ins[i].nops > 0 && u32::from(d.kind) == OPK_XMM && d.reg < 16 {
+            1 << d.reg
+        } else {
+            0
+        };
+        if u32::from(ins[i].op) == OP_JCC && !(selfloop && i == n - 1) {
+            uses[i] = 0xffff;
+        }
+    }
+    let mut live_in0 = 0u16;
+    for _ in 0..4 {
+        let mut cur = if selfloop { live_in0 } else { 0xffff };
+        for i in (0..n).rev() {
+            t.live[i] = cur;
+            cur = uses[i] | (cur & !kills[i]);
+        }
+        if !selfloop || cur == live_in0 {
+            break;
+        }
+        live_in0 = cur;
+    }
+    let mut planned_sites = 0i64;
+    let sites_max = FPB_SITES_MAX as i64;
+    let mut i = 0usize;
+    while i < n {
+        let k0 = fp_kind2(&ins[i]).c;
+        if k0 != K2_ARITH && k0 != K2_MOVE && k0 != K2_LMOVE {
+            i += 1;
+            continue;
+        }
+        let nfpb = G_N_FPB.load(Relaxed);
+        let mut j = i;
+        let (mut written, mut ckpt, mut full, mut s0, mut d0) = (0u16, 0u16, 0u16, 0u16, 0u16);
+        let (mut gprs, mut everf) = (0u16, 0u16);
+        let (mut gain, mut n_arith, mut cost_extra, mut sites) = (0i32, 0, 0i32, 0i64);
+        let mut flow = FpFlow::new();
+        let mut loads = [0usize; 64];
+        let mut loadsz = [0i32; 64];
+        let mut nload = 0;
+        let mut stores = [0usize; 64];
+        let mut nstore = 0;
+        let mut nundo = 0i32;
+        let mut st_at = [0usize; 16];
+        let mut st_cls = [0i32; 16];
+        let mut nst = 0;
+        let mut det_j: Option<usize> = None;
+        let mut n_fma = 0;
+        while j < n {
+            let x = &ins[j];
+            let k2 = fp_kind2(x);
+            let k = k2.c;
+            if fpb2_debug_stop(ins[0].rip, j) {
+                break;
+            }
+            if let Some(dj) = det_j {
+                if u32::from(x.op) == OP_JCC
+                    && j + 1 < n
+                    && u32::from(x.ops[0].kind) == OPK_IMM
+                    && x.ops[0].imm != ins[0].rip
+                    // SAFETY: the block's instructions.
+                    && unsafe { comis_fuse_producer(insns, j as i32) } == dj as i32
+                {
+                    t.det[dj] = 1;
+                    t.sidechk[j] = full | s0 | d0;
+                    t.mrd[j] = 0;
+                    t.mwr[j] = 0;
+                    t.mmem[j] = 0;
+                    t.marith[j] = 0;
+                    sites += 2;
+                    det_j = None;
+                    j += 1;
+                    continue;
+                }
+                j = dj;
+                break;
+            }
+            if k == K2_END {
+                break;
+            }
+            if planned_sites + sites + 4 >= sites_max {
+                break;
+            }
+            let (d, sr) = (&x.ops[0], &x.ops[1]);
+            let xr = |o: &X86Operand| {
+                if u32::from(o.kind) == OPK_XMM {
+                    u32::from(o.reg)
+                } else {
+                    16
+                }
+            };
+            let (dr, srr) = (xr(d), xr(sr));
+            let bit = |r: u32| if r < 16 { 1u16 << r } else { 0 };
+            let (sbit, dbit) = (bit(srr), bit(dr));
+            let (mut reads, mut writes) = (0u16, 0u16);
+            let mut is_mem = false;
+            let dbl = k2.dbl != 0;
+            let from_mem = k2.from_mem != 0;
+            let lane_only = k2.lane_only != 0;
+            if k == K2_STORE {
+                // SAFETY: both instructions are in the block.
+                let conflict = loads[..nload]
+                    .iter()
+                    .any(|&l| unsafe { mem_may_alias(&ins[l], &ins[l].ops[1], x, &x.ops[0]) } != 0);
+                let usz = if lane_only {
+                    if dbl { 8 } else { 4 }
+                } else if u32::from(x.op) == OP_MOVHPS {
+                    8
+                } else {
+                    16
+                };
+                if conflict {
+                    if nundo as u64 >= FPB_UNDO_MAX
+                        || nstore >= 64
+                        // SAFETY: the instruction and its destination.
+                        || unsafe { fpb2_undo_ok(x, d, usz) } == 0
+                        || fpb_undo_lane(nundo) < 0
+                    {
+                        break;
+                    }
+                    nundo += 1;
+                    t.undo[j] = nundo as u8;
+                    t.undo_size[j] = usz as u8;
+                    // an earlier load of the same address, untouched since, already holds the old value
+                    let reuse = (0..nload).rev().find(|&q| {
+                        let l = loads[q];
+                        if loadsz[q] < usz
+                            || u32::from(ins[l].seg) != crate::cpu::SEG_NONE
+                            || ins[l].addrsize != 8
+                            || t.undo_ld[l] != 0
+                        {
+                            return false;
+                        }
+                        // SAFETY: operands of the block's instructions.
+                        unsafe {
+                            mem_same(&ins[l].ops[1], d) != 0
+                                && !stores[..nstore].iter().any(|&s| {
+                                    s > l && mem_may_alias(&ins[l], &ins[l].ops[1], &ins[s], &ins[s].ops[0]) != 0
+                                })
+                        }
+                    });
+                    if let Some(q) = reuse {
+                        let l = loads[q];
+                        t.undo_ld[l] = nundo as u8;
+                        t.undo_ldsz[l] = loadsz[q] as u8;
+                        t.undo_ldst[l] = j as i16;
+                        t.undo_from[j] = l as i16;
+                        cost_extra += 1;
+                    } else {
+                        cost_extra += 2;
+                    }
+                }
+                if nstore < 64 {
+                    stores[nstore] = j;
+                    nstore += 1;
+                }
+                // SAFETY: the destination operand.
+                gprs |= unsafe { fpb2_membits(d) };
+                reads = sbit;
+                if (full | s0 | d0) & sbit != 0 {
+                    if nst < 16 {
+                        st_at[nst] = j;
+                        st_cls[nst] = if lane_only {
+                            if dbl { 3 } else { 2 }
+                        } else if full & sbit != 0 {
+                            1
+                        } else if d0 & sbit != 0 {
+                            3
+                        } else {
+                            2
+                        };
+                        nst += 1;
+                    }
+                    t.stchk[j] = sbit;
+                    if lane_only {
+                        t.stlane[j] = 1;
+                        t.stdbl[j] = dbl as u8;
+                        cost_extra += 2;
+                    } else {
+                        cost_extra += 3;
+                        full &= !sbit;
+                    }
+                    d0 &= !sbit;
+                    s0 &= !sbit;
+                    sites += 1;
+                }
+            } else if k == K2_DET {
+                if j + 1 >= n {
+                    break;
+                }
+                reads = sbit | dbit;
+                det_j = Some(j);
+            } else {
+                if u32::from(sr.kind) == crate::decode::OPK_MEM {
+                    if nload >= 64 {
+                        break;
+                    }
+                    loadsz[nload] = match k {
+                        K2_MOVE | K2_SHUF => 16,
+                        K2_LMOVE => {
+                            if dbl {
+                                8
+                            } else {
+                                4
+                            }
+                        }
+                        K2_DUP => 8,
+                        K2_ARITH => {
+                            if k2.packed != 0 {
+                                16
+                            } else if dbl {
+                                8
+                            } else {
+                                4
+                            }
+                        }
+                        _ => 0,
+                    };
+                    loads[nload] = j;
+                    nload += 1;
+                    // SAFETY: the source operand.
+                    gprs |= unsafe { fpb2_membits(sr) };
+                    is_mem = true;
+                }
+                let dru = (dr & 15) as usize;
+                // clears or sets the destination in all three value masks
+                let clear = |full: &mut u16, s0: &mut u16, d0: &mut u16| {
+                    *full &= !dbit;
+                    *s0 &= !dbit;
+                    *d0 &= !dbit;
+                };
+                let carry = |m: u16, from: u16| (m & !dbit) | if from != 0 { dbit } else { 0 };
+                match k {
+                    K2_ARITH => {
+                        let mm = is_minmax(x.op);
+                        let op = u32::from(x.op);
+                        let fma = (OP_VFMA_FIRST..=OP_VFMA_LAST).contains(&op);
+                        n_fma += i32::from(fma);
+                        let has_nds = u64::from(x.vex) & VEX_NDS != 0;
+                        let nds = has_nds && !fma;
+                        let vr = if has_nds { u32::from(x.vvvv & 15) } else { dr };
+                        let vbit = 1u16 << (vr & 15);
+                        for sx in [srr, if has_nds { vr } else { 16 }] {
+                            if sx >= 16 || sx == dr || mm || flow.n_edges >= 64 {
+                                continue;
+                            }
+                            flow.link(sx, dr, j as i32, k2.packed != 0, dbl, (full, s0, d0));
+                        }
+                        flow.taint_dbl[dru] = dbl as u8;
+                        if !dbl {
+                            everf |= dbit;
+                        } else {
+                            everf &= !dbit;
+                        }
+                        if mm || (k2.sq != 0 && srr != dr) {
+                            flow.lastbreak[dru] = j as i32;
+                        }
+                        reads = sbit | vbit | if fma { dbit } else { 0 };
+                        writes = dbit;
+                        if k2.packed != 0 {
+                            full |= dbit;
+                            s0 &= !dbit;
+                            d0 &= !dbit;
+                        } else {
+                            if nds {
+                                full = carry(full, full & vbit);
+                            }
+                            if dbl {
+                                d0 |= dbit;
+                                s0 &= !dbit;
+                            } else {
+                                s0 |= dbit;
+                                d0 &= !dbit;
+                            }
+                        }
+                        if !mm {
+                            gain += if k2.packed != 0 { 6 } else { 2 };
+                            n_arith += 1;
+                        }
+                    }
+                    K2_MOVE => {
+                        reads = sbit;
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        if from_mem {
+                            clear(&mut full, &mut s0, &mut d0);
+                            everf &= !dbit;
+                        } else {
+                            everf = carry(everf, everf & sbit);
+                            full = carry(full, full & sbit);
+                            s0 = carry(s0, s0 & sbit);
+                            d0 = carry(d0, d0 & sbit);
+                            flow.taint_dbl[dru] = flow.taint_dbl[(srr & 15) as usize];
+                        }
+                    }
+                    K2_LMOVE => {
+                        reads = sbit | if from_mem { 0 } else { dbit };
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        if !dbl || everf & sbit != 0 {
+                            everf |= dbit;
+                        }
+                        if from_mem {
+                            clear(&mut full, &mut s0, &mut d0);
+                            if dbl {
+                                everf &= !dbit;
+                            }
+                        } else {
+                            if full & sbit != 0 {
+                                full |= dbit;
+                            }
+                            if dbl {
+                                d0 = carry(d0, (d0 | full) & sbit);
+                                s0 &= !dbit;
+                            } else {
+                                s0 = carry(s0, (s0 | full) & sbit);
+                                d0 &= !dbit;
+                            }
+                            flow.taint_dbl[dru] = dbl as u8;
+                        }
+                    }
+                    K2_ZERO => {
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        clear(&mut full, &mut s0, &mut d0);
+                        everf &= !dbit;
+                    }
+                    K2_UNPCKH => {
+                        reads = sbit | dbit;
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        if full & (sbit | dbit) != 0 {
+                            full |= dbit;
+                            d0 &= !dbit;
+                            s0 &= !dbit;
+                        } else {
+                            clear(&mut full, &mut s0, &mut d0);
+                        }
+                    }
+                    K2_UNPCKL => {
+                        reads = sbit | dbit;
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        if (full | d0 | s0) & sbit != 0 {
+                            full |= dbit;
+                            d0 &= !dbit;
+                            s0 &= !dbit;
+                        }
+                    }
+                    K2_DUP => {
+                        reads = sbit;
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        everf = carry(everf, if from_mem { 0 } else { everf & sbit });
+                        if !from_mem && (full | d0 | s0) & sbit != 0 {
+                            full |= dbit;
+                            d0 &= !dbit;
+                            s0 &= !dbit;
+                        } else {
+                            clear(&mut full, &mut s0, &mut d0);
+                        }
+                    }
+                    K2_SHUF => {
+                        let vb2 = if u64::from(x.vex) & VEX_NDS != 0 {
+                            1u16 << (x.vvvv & 15)
+                        } else {
+                            dbit
+                        };
+                        reads = sbit | vb2;
+                        writes = dbit;
+                        flow.lastbreak[dru] = j as i32;
+                        let srcs2 = sbit | vb2;
+                        everf = carry(everf, everf & srcs2);
+                        if (full | d0 | s0) & srcs2 != 0 {
+                            full |= dbit;
+                            d0 &= !dbit;
+                            s0 &= !dbit;
+                        } else {
+                            clear(&mut full, &mut s0, &mut d0);
+                        }
+                    }
+                    _ => {}
+                }
+                if dr < 16 {
+                    flow.lastw[dru] = j as i32;
+                }
+            }
+            ckpt |= reads & !written;
+            written |= writes;
+            t.mrd[j] = reads;
+            t.mwr[j] = writes;
+            t.mmem[j] = u8::from(is_mem);
+            t.marith[j] = u8::from(k == K2_ARITH);
+            t.mstore[j] = u8::from(k == K2_STORE);
+            j += 1;
+        }
+        if let Some(dj) = det_j {
+            j = dj;
+        }
+        let mut end = j as i64 - 1;
+        // trailing stores are left out of the batch
+        while end > i as i64 && t.mstore[end as usize] != 0 {
+            let e = end as usize;
+            if t.undo[e] != 0 {
+                cost_extra -= t.drop_undo(e);
+                nundo -= 1;
+            }
+            if t.stchk[e] != 0 {
+                let sb = t.stchk[e];
+                cost_extra -= if t.stlane[e] != 0 { 2 } else { 3 };
+                sites -= 1;
+                t.stchk[e] = 0;
+                t.stlane[e] = 0;
+                if let Some(q) = (0..nst).find(|&q| st_at[q] == e) {
+                    match st_cls[q] {
+                        1 => full |= sb,
+                        3 => d0 |= sb,
+                        _ => s0 |= sb,
+                    }
+                    nst = q;
+                }
+            }
+            end -= 1;
+        }
+        if end < i as i64 || n_arith < 1 {
+            t.unmark(i..j.min(n));
+            i = if j > i { j } else { i + 1 };
+            continue;
+        }
+        let end = end as usize;
+        t.unmark(end + 1..j);
+        ckpt &= written;
+        let tainted = full | s0 | d0;
+        let live = t.live[end];
+        let mut wr_after = 0u16;
+        let mut exit_ok = selfloop;
+        for m in end + 1..n {
+            wr_after |= wr[m];
+            // SAFETY: a valid instruction.
+            if exit_ok && unsafe { fpb2_gpr_after_ok(&ins[m], gprs) } == 0 {
+                exit_ok = false;
+            }
+        }
+        let mut tt = tainted & live;
+        let rest = tainted & !tt & !wr_after;
+        let mut exitchk = 0u16;
+        if exit_ok {
+            exitchk = rest;
+        } else {
+            tt |= rest;
+        }
+        let (mut tf, mut ts, mut td) = (full & tt, s0 & tt, d0 & tt);
+        for q in 0..nst {
+            let sj = st_at[q];
+            if sj > end {
+                break;
+            }
+            let sb = t.stchk[sj];
+            if (sj + 1..=end).any(|m| t.mwr[m] & sb != 0) {
+                continue;
+            }
+            if sj == end && (tt | exitchk) == 0 {
+                if t.undo[sj] != 0 {
+                    cost_extra -= t.drop_undo(sj);
+                    nundo -= 1;
+                }
+                continue;
+            }
+            cost_extra -= if t.stlane[sj] != 0 { 2 } else { 3 };
+            sites -= 1;
+            t.stchk[sj] = 0;
+            t.stlane[sj] = 0;
+            match st_cls[q] {
+                1 => tf |= sb,
+                3 => td |= sb,
+                _ => ts |= sb,
+            }
+            tt |= sb;
+        }
+        if crate::cpu::afp() != 0 && n_fma == 0 {
+            t.unmark(i..end + 1);
+            tt = 0;
+            tf = 0;
+            ts = 0;
+            td = 0;
+            exitchk = 0;
+            ckpt = 0;
+            sites = 0;
+            cost_extra = 0;
+            nundo = 0;
+        }
+        let mut u = tt | exitchk;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for e in &flow.edges[..flow.n_edges] {
+                if e.s == e.d || e.t > end as i32 {
+                    continue;
+                }
+                if flow.lastbreak[usize::from(e.d)] > e.t || flow.lastw[usize::from(e.s)] > e.t {
+                    continue;
+                }
+                if u & (1 << e.d) == 0 {
+                    continue;
+                }
+                let sbit = 1u16 << e.s;
+                if e.cls == 0 {
+                    if tf & sbit != 0 {
+                        tf &= !sbit;
+                        changed = true;
+                    }
+                } else if e.cls == 1 {
+                    if ts & sbit != 0 && tf & sbit == 0 {
+                        ts &= !sbit;
+                        changed = true;
+                    }
+                } else if td & sbit != 0 && tf & sbit == 0 {
+                    td &= !sbit;
+                    changed = true;
+                }
+                if exitchk & sbit != 0 && (e.cls == 0 || full & sbit == 0) {
+                    exitchk &= !sbit;
+                    changed = true;
+                }
+                u = tf | ts | td | exitchk;
+            }
+        }
+        let nregs = (tf | ts | td).count_ones() as i32;
+        let cost = ckpt.count_ones() as i32 + if nregs != 0 { 3 + nregs } else { 0 } + cost_extra;
+        if gain > cost && (nfpb as u64) < FPB_MAX && planned_sites + sites + 2 < sites_max {
+            let fb = &mut fpbs[nfpb as usize];
+            fb.first = i as i32;
+            fb.last = end as i32;
+            fb.end = end as i32;
+            fb.ckpt = ckpt;
+            fb.ckpt_emit = ckpt;
+            fb.written = written;
+            fb.dirty_open = 0;
+            fb.full = tf;
+            fb.s0 = ts;
+            fb.d0 = td;
+            fb.gain = gain - cost;
+            fb.dblonly = written & !everf;
+            fb.site = core::ptr::null_mut();
+            fb.back = core::ptr::null_mut();
+            for q in i..=end {
+                bat[q] = nfpb as i8;
+                t.member[q] = t.marith[q];
+            }
+            if env_set!(c"OCERZ_FPB_DBGPRINT") {
+                diag!(
+                    "FPB rip={} batch {nfpb} [{i}..{end}] ckpt={ckpt:04x} written={written:04x} Tf={tf:04x} Ts={ts:04x} Td={td:04x} exit={exitchk:04x} tainted={tainted:04x} live={live:04x} undo={nundo}\n",
+                    Hx(ins[0].rip)
+                );
+            }
+            if exitchk != 0 {
+                G_FPB_EXIT_MASK.store(exitchk, Relaxed);
+                G_FPB_EXIT_BATCH.store(nfpb, Relaxed);
+                G_FPB_EXIT_END.store(end as i32, Relaxed);
+                sites += 1;
+            }
+            planned_sites += sites + 1;
+            G_N_FPB.store(nfpb + 1, Relaxed);
+        } else {
+            t.unmark(i..end + 1);
+        }
+        i = end + 1;
+    }
 }
 
 /// A garm (out-of-line guard arm) entry for the top strip's three-range guard, branching at `site`; false when the
@@ -7542,12 +8965,7 @@ fn m32_opsize(x: &X86Insn) -> u8 {
 /// # Safety
 ///
 /// As [`emit_mov_mem`].
-unsafe fn emit_push64_insn(
-    b: *mut A64Buf,
-    insn: *const X86Insn,
-    exit_sites: *mut *mut u32,
-    n_exits: *mut i32,
-) -> i32 {
+unsafe fn emit_push64_insn(b: *mut A64Buf, insn: *const X86Insn, exit_sites: *mut *mut u32, n_exits: *mut i32) -> i32 {
     use crate::cpu::RSP;
     use crate::decode::{OPK_IMM, OPK_REG};
     // SAFETY: per the contract.
@@ -7678,12 +9096,7 @@ unsafe fn emit_push64_insn(
 /// # Safety
 ///
 /// As [`emit_mov_mem`].
-unsafe fn emit_pop64_insn(
-    b: *mut A64Buf,
-    insn: *const X86Insn,
-    exit_sites: *mut *mut u32,
-    n_exits: *mut i32,
-) -> i32 {
+unsafe fn emit_pop64_insn(b: *mut A64Buf, insn: *const X86Insn, exit_sites: *mut *mut u32, n_exits: *mut i32) -> i32 {
     use crate::cpu::RSP;
     // SAFETY: per the contract.
     unsafe {
@@ -8212,7 +9625,11 @@ pub(super) const XMM_BASE_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, xmm)
 
 /// The base register, offset and ordering of the access [`emit_sse_mem_addr`] formed.
 fn sse_mem() -> (i32, i32, i32) {
-    (G_SSE_MEM_RA.load(Relaxed), G_SSE_MEM_DISP.load(Relaxed) as i32, G_SSE_MEM_PLAINACC.load(Relaxed))
+    (
+        G_SSE_MEM_RA.load(Relaxed),
+        G_SSE_MEM_DISP.load(Relaxed) as i32,
+        G_SSE_MEM_PLAINACC.load(Relaxed),
+    )
 }
 
 /// Inserts the low lane of `vs` into the low lane of `vd`, 4 or 8 bytes.
@@ -8233,7 +9650,11 @@ unsafe fn emit_ins_low(b: *mut A64Buf, dbl: bool, vd: i32, vs: i32) {
 
 /// x86's quiet bit and default NaN at a width.
 fn nan_bits(dbl: i32) -> (u64, u64) {
-    if dbl != 0 { (0x0008_0000_0000_0000, 0xfff8_0000_0000_0000) } else { (0x0040_0000, 0xffc0_0000) }
+    if dbl != 0 {
+        (0x0008_0000_0000_0000, 0xfff8_0000_0000_0000)
+    } else {
+        (0x0040_0000, 0xffc0_0000)
+    }
 }
 
 /// Records an out-of-line NaN arm branching from here on `cond` (false when the table is full).
@@ -8274,4 +9695,521 @@ unsafe fn push_nanool(
     }
     G_N_NANOOL.store(n + 1, Relaxed);
     true
+}
+
+/// What [`fpb_class`] answers about an instruction: its class and the facts that come with it.
+#[derive(Clone, Copy, Default)]
+struct FpClass {
+    c: i32,
+    packed: i32,
+    dbl: i32,
+    from_mem: i32,
+    sq: i32,
+}
+
+/// [`fpb_class`] on references.
+fn fp_class(x: &X86Insn) -> FpClass {
+    use crate::decode::*;
+    let mut r = FpClass::default();
+    if u32::from(x.seg) != crate::cpu::SEG_NONE || x.nops < 2 {
+        return r;
+    }
+    let vex = u64::from(x.vex);
+    if vex != 0 && G_FPB_V1_ACTIVE.load(Relaxed) != 0 {
+        return r;
+    }
+    let nds = vex & VEX_NDS != 0;
+    if vex != 0
+        && (vex & VEX_L != 0 || x.mode32 != 0 || x.nops != 2 || (nds && xmm_is_pinned(u32::from(x.vvvv & 15)) == 0))
+    {
+        return r;
+    }
+    let (d, sr) = (&x.ops[0], &x.ops[1]);
+    if u32::from(d.kind) != OPK_XMM || xmm_is_pinned(u32::from(d.reg)) == 0 {
+        return r;
+    }
+    if u32::from(sr.kind) == OPK_MEM {
+        if sr.riprel == 0 && x.addrsize != 8 {
+            return r;
+        }
+        r.from_mem = 1;
+    } else if u32::from(sr.kind) != OPK_XMM || xmm_is_pinned(u32::from(sr.reg)) == 0 {
+        return r;
+    }
+    let op = u32::from(x.op);
+    if (OP_VFMA_FIRST..=OP_VFMA_LAST).contains(&op) {
+        let idx = (op - OP_VFMA_FIRST) as i32;
+        let kind = (idx >> 1) % 10;
+        if kind < 2 || !nds {
+            return r;
+        }
+        r.dbl = idx & 1;
+        r.packed = i32::from(kind & 1 == 0);
+        r.c = 1;
+        return r;
+    }
+    let plain_move = |c: i32| if nds { 0 } else { c };
+    // (class, packed, dbl, sqrt)
+    let (c, packed, dbl, sq) = match op {
+        OP_ADDSS | OP_SUBSS | OP_MULSS | OP_DIVSS | OP_MAXSS | OP_MINSS => (1, 0, 0, 0),
+        OP_ADDSD | OP_SUBSD | OP_MULSD | OP_DIVSD | OP_MAXSD | OP_MINSD => (1, 0, 1, 0),
+        OP_ADDPS | OP_SUBPS | OP_MULPS | OP_DIVPS | OP_MAXPS | OP_MINPS => (1, 1, 0, 0),
+        OP_ADDPD | OP_SUBPD | OP_MULPD | OP_DIVPD | OP_MAXPD | OP_MINPD => (1, 1, 1, 0),
+        OP_SQRTSS => (1, 0, 0, 1),
+        OP_SQRTSD => (1, 0, 1, 1),
+        OP_SQRTPS => (1, 1, 0, 1),
+        OP_SQRTPD => (1, 1, 1, 1),
+        OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU => (plain_move(2), 0, 0, 0),
+        OP_MOVSS => (plain_move(3), 0, 0, 0),
+        OP_MOVSDX => (plain_move(3), 0, 1, 0),
+        _ => (0, 0, 0, 0),
+    };
+    r.c = c;
+    r.packed = packed;
+    r.dbl = dbl;
+    r.sq = sq;
+    r
+}
+
+/// Whether an op is one of x86's min or max, whose result for a NaN is the second operand, so it keeps no NaN check.
+fn is_minmax(op: u16) -> bool {
+    use crate::decode::*;
+    matches!(
+        u32::from(op),
+        OP_MAXSS | OP_MINSS | OP_MAXSD | OP_MINSD | OP_MAXPS | OP_MINPS | OP_MAXPD | OP_MINPD
+    )
+}
+
+/// A source whose NaN check instruction `t`'s result check can stand in for: register `s`, of value class `cls`,
+/// read by `t` into `d`.
+#[derive(Clone, Copy, Default)]
+struct FpEdge {
+    s: u8,
+    d: u8,
+    cls: u8,
+    t: i32,
+}
+
+/// The edges a batch has collected, and per register the last write and the last instruction that broke the chain
+/// of NaN propagation.
+struct FpFlow {
+    edges: [FpEdge; 64],
+    n_edges: usize,
+    lastw: [i32; 16],
+    lastbreak: [i32; 16],
+    taint_dbl: [u8; 16],
+}
+
+impl FpFlow {
+    fn new() -> Self {
+        Self {
+            edges: [FpEdge::default(); 64],
+            n_edges: 0,
+            lastw: [-1; 16],
+            lastbreak: [-1; 16],
+            taint_dbl: [0; 16],
+        }
+    }
+
+    fn push(&mut self, s: u32, d: u32, cls: u8, t: i32) {
+        if self.n_edges < 64 {
+            self.edges[self.n_edges] = FpEdge {
+                s: s as u8,
+                d: d as u8,
+                cls,
+                t,
+            };
+            self.n_edges += 1;
+        }
+    }
+
+    /// The edges from `sx` to `dr` at `t`, given which registers hold unchecked packed, single and double values.
+    fn link(&mut self, sx: u32, dr: u32, t: i32, packed: bool, dbl: bool, masks: (u16, u16, u16)) {
+        let (full, s0, d0) = masks;
+        let bit = 1u16 << sx;
+        if packed && full & bit != 0 && self.taint_dbl[sx as usize] == u8::from(dbl) {
+            self.push(sx, dr, 0, t);
+        }
+        if !dbl && s0 & bit != 0 {
+            self.push(sx, dr, 1, t);
+        }
+        if dbl && d0 & bit != 0 {
+            self.push(sx, dr, 2, t);
+        }
+    }
+
+    /// Whether edge `e`'s source is checked through its destination, for a batch ending at `last`.
+    fn absorbs(&self, e: &FpEdge, last: i32) -> bool {
+        e.t <= last && self.lastbreak[usize::from(e.d)] <= e.t && self.lastw[usize::from(e.s)] <= e.t
+    }
+}
+
+/// [`fpb2_kind`] on references: the class (K2_*) and its facts.
+#[derive(Clone, Copy, Default)]
+struct FpKind2 {
+    c: i32,
+    packed: i32,
+    dbl: i32,
+    from_mem: i32,
+    sq: i32,
+    lane_only: i32,
+}
+
+/// See [`FpKind2`].
+fn fp_kind2(x: &X86Insn) -> FpKind2 {
+    use crate::decode::*;
+    let base = fp_class(x);
+    let mut r = FpKind2 {
+        c: K2_END,
+        packed: base.packed,
+        dbl: base.dbl,
+        from_mem: base.from_mem,
+        sq: base.sq,
+        lane_only: 0,
+    };
+    match base.c {
+        1 => r.c = K2_ARITH,
+        2 => r.c = K2_MOVE,
+        3 => r.c = K2_LMOVE,
+        _ => {}
+    }
+    if base.c != 0 || u32::from(x.seg) != crate::cpu::SEG_NONE || x.nops < 2 {
+        return r;
+    }
+    let (d, s) = (&x.ops[0], &x.ops[1]);
+    let dx = u32::from(d.kind) == OPK_XMM && xmm_is_pinned(u32::from(d.reg)) != 0;
+    let sx = u32::from(s.kind) == OPK_XMM && xmm_is_pinned(u32::from(s.reg)) != 0;
+    let dm = u32::from(d.kind) == OPK_MEM && x.addrsize == 8;
+    let sm = u32::from(s.kind) == OPK_MEM && (s.riprel != 0 || x.addrsize == 8);
+    let vex = u64::from(x.vex);
+    let op = u32::from(x.op);
+    let nds = vex & VEX_NDS != 0;
+    let pick = |cond: bool, kind: i32| if cond { kind } else { K2_END };
+    if op == OP_SHUFPD
+        && x.nops == 3
+        && u32::from(x.ops[2].kind) == OPK_IMM
+        && dx
+        && (sx || sm)
+        && vex & VEX_L == 0
+        && x.mode32 == 0
+        && (!nds || xmm_is_pinned(u32::from(x.vvvv & 15)) != 0)
+    {
+        r.dbl = 1;
+        r.from_mem = i32::from(sm);
+        r.c = K2_SHUF;
+        return r;
+    }
+    let same = d.reg == s.reg;
+    let lane_store = |r: &mut FpKind2, ok: bool| {
+        r.lane_only = 1;
+        r.c = pick(ok, K2_STORE);
+    };
+    if vex != 0 {
+        if vex & VEX_L != 0 || x.mode32 != 0 || x.nops != 2 {
+            return r;
+        }
+        match op {
+            OP_MOVDDUP => {
+                r.dbl = 1;
+                r.from_mem = i32::from(sm);
+                r.c = pick(!nds && dx && (sx || sm), K2_DUP);
+            }
+            OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU => r.c = pick(!nds && dm && sx, K2_STORE),
+            OP_MOVSDX => {
+                r.dbl = 1;
+                lane_store(&mut r, !nds && dm && sx);
+            }
+            OP_MOVSS => lane_store(&mut r, !nds && dm && sx),
+            OP_XORPS | OP_PXOR => r.c = pick(nds && dx && sx && same && (x.vvvv & 15) == d.reg, K2_ZERO),
+            OP_UCOMISD | OP_COMISD | OP_UCOMISS | OP_COMISS => r.c = pick(!nds && dx && sx, K2_DET),
+            _ => {}
+        }
+        return r;
+    }
+    match op {
+        OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU => r.c = pick(dm && sx, K2_STORE),
+        OP_MOVSDX | OP_MOVLPS => {
+            r.dbl = 1;
+            lane_store(&mut r, dm && sx);
+        }
+        OP_MOVSS => lane_store(&mut r, dm && sx),
+        OP_MOVHPS => r.c = pick(dm && sx, K2_STORE),
+        OP_XORPS | OP_PXOR => r.c = pick(dx && sx && same, K2_ZERO),
+        OP_UNPCKHPD => r.c = pick(dx && sx, K2_UNPCKH),
+        OP_UNPCKLPD => r.c = pick(dx && sx, K2_UNPCKL),
+        OP_MOVDDUP => {
+            r.dbl = 1;
+            r.from_mem = i32::from(sm);
+            r.c = pick(dx && (sx || sm), K2_DUP);
+        }
+        OP_UCOMISD | OP_COMISD | OP_UCOMISS | OP_COMISS => r.c = pick(dx && sx, K2_DET),
+        _ => {}
+    }
+    r
+}
+
+/// [`fpb2_usedef`] on references: (use, kill).
+fn fp_usedef(x: &X86Insn) -> (u16, u16) {
+    use crate::decode::*;
+    let mut u = 0u16;
+    let mut k = 0u16;
+    for o in x.ops.iter().take(usize::from(x.nops)) {
+        if u32::from(o.kind) == OPK_XMM && o.reg < 16 {
+            u |= 1 << o.reg;
+        }
+    }
+    let d = &x.ops[0];
+    let s = (x.nops > 1).then(|| &x.ops[1]);
+    let dx = x.nops > 0 && u32::from(d.kind) == OPK_XMM && d.reg < 16;
+    let vex = u64::from(x.vex);
+    let op = u32::from(x.op);
+    let s_kind = |kind: u32| s.is_some_and(|s| u32::from(s.kind) == kind);
+    let s_same = s_kind(OPK_XMM) && s.is_some_and(|s| s.reg == d.reg);
+    if vex != 0 {
+        let nds = vex & VEX_NDS != 0;
+        if nds {
+            u |= 1 << (x.vvvv & 15);
+        }
+        let lk = vex & VEX_L == 0
+            && x.mode32 == 0
+            && x.nops == 2
+            && dx
+            && match op {
+                OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU => !nds,
+                OP_MOVSS | OP_MOVSDX => !nds && s_kind(OPK_MEM),
+                OP_XORPS | OP_PXOR => nds && s_same && (x.vvvv & 15) == d.reg,
+                _ => false,
+            };
+        if lk {
+            k = 1 << d.reg;
+            u &= !k;
+            if op == OP_XORPS || op == OP_PXOR {
+                u = 0;
+            }
+        }
+        return (u, k);
+    }
+    let overwrites = match op {
+        OP_MOVUPS | OP_MOVAPS | OP_MOVDQA | OP_MOVDQU | OP_MOVDDUP => dx,
+        OP_MOVSS | OP_MOVSDX => dx && s_kind(OPK_MEM),
+        OP_XORPS | OP_PXOR if dx && s_same => {
+            return (0, 1 << d.reg);
+        }
+        _ => false,
+    };
+    if overwrites {
+        k = 1 << d.reg;
+        u &= !k;
+    }
+    (u, k)
+}
+
+/// The per-instruction tables of the second batching scheme.
+struct Fpb2Tables<'a> {
+    member: &'a mut [u8; 256],
+    det: &'a mut [u8; 256],
+    sidechk: &'a mut [u16; 256],
+    mrd: &'a mut [u16; 256],
+    mwr: &'a mut [u16; 256],
+    mmem: &'a mut [u8; 256],
+    marith: &'a mut [u8; 256],
+    mstore: &'a mut [u8; 256],
+    stchk: &'a mut [u16; 256],
+    stlane: &'a mut [u8; 256],
+    stdbl: &'a mut [u8; 256],
+    live: &'a mut [u16; 256],
+    undo: &'a mut [u8; 256],
+    undo_size: &'a mut [u8; 256],
+    undo_ld: &'a mut [u8; 256],
+    undo_ldsz: &'a mut [u8; 256],
+    undo_ldst: &'a mut [i16; 256],
+    undo_from: &'a mut [i16; 256],
+}
+
+impl Fpb2Tables<'_> {
+    /// Drops the checks and undo marks of the instructions in `range`.
+    fn unmark(&mut self, range: core::ops::Range<usize>) {
+        for q in range {
+            self.stchk[q] = 0;
+            self.stlane[q] = 0;
+            self.det[q] = 0;
+            self.sidechk[q] = 0;
+            fpb_undo_clear(q as i32);
+        }
+    }
+
+    /// Gives up the undo of the store at `at`, answering what it had added to the batch's cost.
+    fn drop_undo(&mut self, at: usize) -> i32 {
+        let from = self.undo_from[at];
+        if from >= 0 {
+            fpb_undo_clear(i32::from(from));
+        }
+        fpb_undo_clear(at as i32);
+        if from >= 0 { 1 } else { 2 }
+    }
+}
+
+/// The OCERZ_FPB_DBG* variables: the block and instruction to stop batching at.
+fn fpb2_debug_stop(block_rip: u64, j: usize) -> bool {
+    static DBG: std::sync::OnceLock<(u64, i64, u64, u64)> = std::sync::OnceLock::new();
+    let &(rip, max, lo, hi) = DBG.get_or_init(|| {
+        // SAFETY: strtoull reads the NUL-terminated strings getenv returned.
+        let num = |name: &core::ffi::CStr| {
+            getenv(name).map(|v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) })
+        };
+        (
+            num(c"OCERZ_FPB_DBGRIP").unwrap_or(0),
+            getenv(c"OCERZ_FPB_DBGMAX").map_or(100_000, crate::util::strtol0),
+            num(c"OCERZ_FPB_DBGLO").unwrap_or(0),
+            num(c"OCERZ_FPB_DBGHI").unwrap_or(0),
+        )
+    });
+    if hi == 0 || block_rip < lo || block_rip > hi {
+        return false;
+    }
+    let lim = if rip != 0 && rip == block_rip { max } else { -1 };
+    j as i64 > lim
+}
+
+/// Whether the producer `p` and the consumer `c` testing `cc` have forms whose emitters pass NZCV along.
+///
+/// # Safety
+///
+/// Under the JIT lock.
+unsafe fn fuse_forms_ok(p: &X86Insn, c: &X86Insn, cc: u32) -> bool {
+    use crate::decode::*;
+    let pop = u32::from(p.op);
+    let cop = u32::from(c.op);
+    let two = p.nops == 2 && u32::from(p.seg) == crate::cpu::SEG_NONE;
+    let rsp = crate::cpu::RSP;
+    let ptr_rsp = |r: u8| rsp_is_ptr() != 0 && u32::from(r) == rsp;
+    // A register the emitters can use directly: pinned, and not rsp kept as a host pointer.
+    let pinned = |o: &X86Operand| pin_slot(u32::from(o.reg)) >= 0 && !ptr_rsp(o.reg);
+    let kind = |o: &X86Operand| u32::from(o.kind);
+    let (d, sr) = (&p.ops[0], &p.ops[1]);
+    let wide = d.size == 4 || d.size == 8;
+    // SAFETY: the producer and its operands.
+    let mem_ok = |o: &X86Operand| unsafe { mem_inline_ok(p, o) != 0 };
+    if pop == OP_BSF || pop == OP_BSR {
+        if !matches!(cc, CC_E | CC_NE) || !two {
+            return false;
+        }
+        if kind(d) != OPK_REG || d.high8 != 0 || !wide || pin_slot(u32::from(d.reg)) < 0 {
+            return false;
+        }
+        let src_ok = if kind(sr) == OPK_REG {
+            sr.high8 == 0 && pin_slot(u32::from(sr.reg)) >= 0 && sr.size == d.size
+        } else {
+            // SAFETY: the producer and its source.
+            kind(sr) == OPK_MEM && unsafe { mem_plain_ok(p, sr) } != 0 && sr.size == d.size
+        };
+        return src_ok && G_PIN_CLASS.load(Relaxed) != 2;
+    }
+    if matches!(pop, OP_BT | OP_BTS | OP_BTR | OP_BTC) {
+        if !matches!(cc, CC_B | CC_AE) || !two || p.addrsize != 8 {
+            return false;
+        }
+        if d.size != 2 && !wide {
+            return false;
+        }
+        let base_ok = if kind(d) == OPK_REG {
+            d.high8 == 0 && pinned(d)
+        } else {
+            kind(d) == OPK_MEM && pop == OP_BT
+        };
+        let offset_ok = if kind(sr) == OPK_REG {
+            sr.high8 == 0 && pinned(sr)
+        } else {
+            kind(sr) == OPK_IMM
+        };
+        return base_ok && offset_ok;
+    }
+    if matches!(pop, OP_SHL | OP_SHR | OP_SAR) {
+        // A shift of a register by a constant leaves in CF the last bit it shifted out, which emit_shift tests in
+        // the value before shifting it, as bt's bit: the kind is bt's, and so are the conditions.  A zero or sign
+        // test after the shift tests the result's register.  OCERZ_NO_SHIFT_CF_NZCV=1.
+        let mask = if d.size == 8 { 63 } else { 31 };
+        return matches!(cc, CC_B | CC_AE)
+            && two
+            && kind(d) == OPK_REG
+            && d.high8 == 0
+            && wide
+            && pinned(d)
+            && kind(sr) == OPK_IMM
+            && sr.imm & mask != 0;
+    }
+    let answered = match pop {
+        OP_CMP | OP_SUB => cc_after_subs(cc) >= 0,
+        OP_ADD => cc_after_adds(cc) >= 0,
+        OP_TEST | OP_AND | OP_OR | OP_XOR => cc_after_ands(cc) >= 0,
+        _ => false,
+    };
+    if !answered || !two {
+        return false;
+    }
+    if d.size == 1 || d.size == 2 {
+        if sr.size != d.size || sr.high8 != 0 {
+            return false;
+        }
+        match kind(d) {
+            OPK_REG => {
+                if d.high8 != 0 || !pinned(d) {
+                    return false;
+                }
+            }
+            OPK_MEM => {
+                if pop != OP_CMP || !mem_ok(d) || kind(sr) == OPK_MEM {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        return match pop {
+            OP_TEST => kind(sr) == OPK_IMM && matches!(cc, CC_E | CC_NE),
+            OP_CMP => {
+                let src_ok = match kind(sr) {
+                    OPK_REG => pinned(sr),
+                    OPK_MEM => mem_ok(sr),
+                    k => k == OPK_IMM,
+                };
+                src_ok && matches!(cc, CC_E | CC_NE | CC_B | CC_AE | CC_A | CC_BE)
+            }
+            // and, or and xor into a byte or word register, from a register or an immediate: emit_arith_narrow
+            // sets N and Z from the result, C and V clear, so every condition a wide one answers is answered.
+            OP_AND | OP_OR | OP_XOR => {
+                kind(d) == OPK_REG
+                    && !env_set!(c"OCERZ_NO_NARROW_LOGIC_NZCV")
+                    && if kind(sr) == OPK_REG {
+                        pinned(sr)
+                    } else {
+                        kind(sr) == OPK_IMM
+                    }
+            }
+            _ => false,
+        };
+    }
+    if kind(d) == OPK_MEM
+        && (pop == OP_CMP || pop == OP_TEST)
+        && matches!(cop, OP_SETCC | OP_CMOVCC | OP_ADC | OP_SBB)
+        && wide
+        && sr.size == d.size
+    {
+        // SAFETY: the producer and its operand.
+        if unsafe { rmw_nzcv_ok(p, d) } == 0 {
+            return false;
+        }
+        return if kind(sr) == OPK_REG {
+            sr.high8 == 0 && pinned(sr)
+        } else {
+            kind(sr) == OPK_IMM
+        };
+    }
+    if kind(d) != OPK_REG || d.high8 != 0 || !pinned(d) || !wide || sr.size != d.size {
+        return false;
+    }
+    match kind(sr) {
+        OPK_REG => sr.high8 == 0 && pinned(sr),
+        OPK_MEM => mem_ok(sr),
+        k => k == OPK_IMM,
+    }
 }
