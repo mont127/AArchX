@@ -16,7 +16,8 @@ use core::sync::atomic::{
 
 use crate::cache::Cache;
 use crate::macho::SegmentCommand64;
-use crate::types::OK;
+use crate::macho::{MH_EXECUTE, MachHeader64};
+use crate::types::{ENOMEM, OK};
 use crate::vm::Vm;
 
 /// Port of C `run_load_phase` (src/dyld.c:4328): runs the +load methods of `mh`'s closure, dependencies first.
@@ -3912,90 +3913,344 @@ impl Default for NdlTarget {
     }
 }
 
-/// Port of C `ndl_tried` (src/dyld.c:6958).
+/// Appends `cand` to the list of places a dlopen looked.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `t` valid, `cand` a C string.
+///
+/// Port of C `ndl_tried` (src/dyld.c:6952).
 pub(super) unsafe fn ndl_tried(t: *mut NdlTarget, cand: *const c_char) {
-    todo!("port ndl_tried")
+    // SAFETY: per the contract.
+    unsafe {
+        let t = &mut *t;
+        let room = t.tried.len() - t.tried_len;
+        let sep: &[u8] = if t.tried_len != 0 { b", " } else { b"" };
+        let text = [sep, b"'", cstr_bytes(cand), b"' (no such file)"].concat();
+        cbuf_set(&mut t.tried[t.tried_len..], &text);
+        t.tried_len += if text.len() < room { text.len() } else { room - 1 };
+    }
 }
 
-/// Port of C `ndl_is_main_path` (src/dyld.c:6966).
+/// Port of C `ndl_is_main_path` (src/dyld.c:6960).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` a C string.
 pub(super) unsafe fn ndl_is_main_path(p: *const c_char) -> i32 {
-    todo!("port ndl_is_main_path")
+    let main = main_hostpath();
+    if main.is_empty() {
+        return 0;
+    }
+    let mut rp = [0 as c_char; libc::PATH_MAX as usize];
+    // SAFETY: per the contract; realpath(3) writes at most PATH_MAX bytes.
+    unsafe { i32::from(cstr_bytes(p) == main || (!libc::realpath(p, rp.as_mut_ptr()).is_null() && cbuf(&rp) == main)) }
 }
 
-/// Port of C `ndl_known` (src/dyld.c:6973).
+/// Port of C `ndl_known` (src/dyld.c:6968): whether `p` names something already loaded, or a virtual library.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` a C string, `t` writable.
 pub(super) unsafe fn ndl_known(p: *const c_char, t: *mut NdlTarget) -> i32 {
-    todo!("port ndl_known")
+    // SAFETY: per the contract.
+    unsafe {
+        if ndl_is_main_path(p) != 0 {
+            (*t).kind = NDL_MAIN as u64;
+            return 1;
+        }
+        (*t).img = dimg_find_by_path(p);
+        if (*t).img.is_null() {
+            (*t).img = dimg_find_by_install_name(p);
+        }
+        if !(*t).img.is_null() {
+            (*t).kind = NDL_LOADED as u64;
+            return 1;
+        }
+        let mut guest = [0 as c_char; libc::PATH_MAX as usize];
+        if native_guest_path(p, guest.as_mut_ptr(), guest.len()) == 0 && crate::vdylib::vdylib_have(p) != 0 {
+            (*t).kind = NDL_VIRTUAL as u64;
+            cbuf_set(&mut (*t).path, cstr_bytes(p));
+            return 1;
+        }
+    }
+    0
 }
 
-/// Port of C `ndl_try` (src/dyld.c:6995).
+/// Port of C `ndl_try` (src/dyld.c:6990): tries one candidate path of a dlopen; 1 when the search ends there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cand` a C string, `t` writable.
 pub(super) unsafe fn ndl_try(cand: *const c_char, t: *mut NdlTarget) -> i32 {
-    todo!("port ndl_try")
+    const MAX: usize = libc::PATH_MAX as usize;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut canon = [0 as c_char; MAX];
+        let mut guest = [0 as c_char; MAX];
+        let mut c = cand;
+        if ndl_known(cand, t) != 0 {
+            return 1;
+        }
+        let guest_override = native_guest_path(cand, guest.as_mut_ptr(), MAX) != 0;
+        if guest_override {
+            c = guest.as_ptr();
+        } else if canon_dylib_path(cand, canon.as_mut_ptr(), MAX) != 0 && cbuf(&canon) != cstr_bytes(cand) {
+            c = canon.as_ptr();
+            if ndl_known(c, t) != 0 {
+                return 1;
+            }
+        }
+        let (mut dev, mut ino) = (0, 0);
+        if file_identity(c, &raw mut dev, &raw mut ino) != 0 {
+            if MAIN_MH.load(Relaxed) != 0 && dev == G_MAIN_DEV.load(Relaxed) && ino == G_MAIN_INO.load(Relaxed) {
+                (*t).kind = NDL_MAIN as u64;
+                return 1;
+            }
+            (*t).img = dimg_find_by_identity(dev, ino);
+            if !(*t).img.is_null() {
+                (*t).kind = NDL_LOADED as u64;
+                return 1;
+            }
+            let mut abs = [0 as c_char; MAX];
+            if libc::realpath(c, abs.as_mut_ptr()).is_null() {
+                cbuf_set(&mut abs, cstr_bytes(c));
+            }
+            let mut len = 0;
+            let buf = read_file(abs.as_ptr(), &raw mut len);
+            let shown = cbuf(&abs);
+            if buf.is_null() {
+                return ndl_refuse(t, NDL_BAD_FILE, &[b"'", shown, b"' could not be read"]);
+            }
+            let magic = if len >= 4 { rd32(buf) } else { 0 };
+            if !select_slice(buf, len).is_null() {
+                (*t).kind = NDL_FILE as u64;
+                (*t).buf = buf;
+                (*t).len = len;
+                cbuf_set(&mut (*t).path, shown);
+                return 1;
+            }
+            free_file(buf.cast());
+            // the thin and fat magics, in either byte order
+            let macho = matches!(
+                magic,
+                crate::macho::MH_MAGIC_64 | 0xfeed_face | 0xcafe_babe | 0xbeba_feca | 0xcafe_babf | 0xbfba_feca
+            );
+            return if macho {
+                ndl_refuse(t, NDL_NATIVE_ONLY, &[b"'", shown, b"' has no x86_64 slice"])
+            } else {
+                ndl_refuse(t, NDL_BAD_FILE, &[b"'", shown, b"' is not a Mach-O file"])
+            };
+        }
+        if guest_override {
+            return ndl_refuse(
+                t,
+                NDL_BAD_FILE,
+                &[b"guest override '", cstr_bytes(c), b"' could not be read"],
+            );
+        }
+        let real = host_cache_real_path(cand);
+        if !real.is_null() {
+            if ndl_known(real, t) != 0 {
+                return 1;
+            }
+            return ndl_refuse(
+                t,
+                NDL_NATIVE_ONLY,
+                &[b"'", cstr_bytes(real), b"' is in the host's shared cache"],
+            );
+        }
+        ndl_tried(t, cand);
+    }
+    0
 }
 
-/// Port of C `ndl_try_dirs` (src/dyld.c:7066).
+/// Port of C `ndl_try_dirs` (src/dyld.c:7078): `leaf` in each directory of a colon-separated list.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `list` null or a C string, `leaf` a C string, `t` writable.
 pub(super) unsafe fn ndl_try_dirs(list: *const c_char, leaf: *const c_char, t: *mut NdlTarget) -> i32 {
-    todo!("port ndl_try_dirs")
+    // SAFETY: per the contract.
+    unsafe {
+        let leaf = cstr_bytes(leaf);
+        for dir in cstr_bytes(list).split(|&c| c == b':').filter(|d| !d.is_empty()) {
+            if let Some(cand) = joined_path(dir, leaf) {
+                if ndl_try(cand.as_ptr(), t) != 0 {
+                    return 1;
+                }
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `ndl_rpaths` (src/dyld.c:7082).
+/// Port of C `ndl_rpaths` (src/dyld.c:7095): the rpaths a dlopen from `caller` searches, malloc'd.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `caller` null or live.
 pub(super) unsafe fn ndl_rpaths(caller: *mut DynImage) -> *mut RpathList {
-    todo!("port ndl_rpaths")
+    // SAFETY: per the contract; all-zero is an empty list.
+    unsafe {
+        let own = libc::calloc(1, size_of::<RpathList>()).cast::<RpathList>();
+        let all = libc::calloc(1, size_of::<RpathList>()).cast::<RpathList>();
+        if own.is_null() || all.is_null() {
+            libc::free(own.cast());
+            libc::free(all.cast());
+            return core::ptr::null_mut();
+        }
+        if !caller.is_null() && caller != G_MAIN_DIMG.get() {
+            collect_rpaths(caller, core::ptr::null(), own);
+        }
+        if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+            collect_rpaths(G_MAIN_DIMG.get(), own, all);
+        } else {
+            core::ptr::copy_nonoverlapping(own, all, 1);
+        }
+        libc::free(own.cast());
+        all
+    }
 }
 
-/// Port of C `ndl_resolve` (src/dyld.c:7100).
+/// Port of C `ndl_resolve` (src/dyld.c:7111): finds what dlopen's path names, as dyld searches for it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `p` a C string, `caller` null or live, `t` writable.
 pub(super) unsafe fn ndl_resolve(p: *const c_char, caller: *mut DynImage, t: *mut NdlTarget) -> i32 {
-    todo!("port ndl_resolve")
+    // SAFETY: per the contract.
+    unsafe {
+        let path = cstr_bytes(p);
+        if let Some(leaf) = path.strip_prefix(b"@rpath/") {
+            let ok = ndl_try_rpaths(caller, leaf, t);
+            if !ok && (*t).tried_len == 0 {
+                ndl_tried(t, p);
+            }
+            return i32::from(ok);
+        }
+        if path.first() == Some(&b'@') {
+            let mut cand = [0 as c_char; libc::PATH_MAX as usize];
+            if expand_at_prefix(caller, p, cand.as_mut_ptr(), cand.len()) != 0 {
+                return ndl_try(cand.as_ptr(), t);
+            }
+            ndl_tried(t, p);
+            return 0;
+        }
+        if path.contains(&b'/') {
+            return ndl_try(p, t);
+        }
+        if ndl_try_dirs(libc::getenv(c"DYLD_LIBRARY_PATH".as_ptr()), p, t) != 0 {
+            return 1;
+        }
+        // dyld also tries a leaf name in the LC_RPATHs of the caller and the main executable before the working
+        // directory (dlopen(3)); MonoKickstart games find their native libraries that way (Celeste's
+        // @executable_path/osx/libSDL2-2.0.0.dylib).
+        if ndl_try_rpaths(caller, path, t) || ndl_try(p, t) != 0 {
+            return 1;
+        }
+        let fb = libc::getenv(c"DYLD_FALLBACK_LIBRARY_PATH".as_ptr());
+        let fb = if !fb.is_null() && *fb != 0 {
+            fb.cast_const()
+        } else {
+            c"/usr/local/lib:/usr/lib".as_ptr()
+        };
+        ndl_try_dirs(fb, p, t)
+    }
 }
 
-/// Port of C `rpaths_append` (src/dyld.c:7140).
+/// Port of C `rpaths_append` (src/dyld.c:7156).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `dst` writable, `src` null or valid.
 pub(super) unsafe fn rpaths_append(dst: *mut RpathList, src: *const RpathList) {
-    todo!("port rpaths_append")
+    if src.is_null() {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for e in &(&(*src).entry)[..(*src).n as usize] {
+            rpath_push(&mut *dst, cbuf(e));
+        }
+    }
 }
 
-/// Port of C `ndl_load_file` (src/dyld.c:7146).
+/// Port of C `ndl_load_file` (src/dyld.c:7162): loads the file a native dlopen found.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `t` a resolved file, `chain` null or valid; with the load lock.
 pub(super) unsafe fn ndl_load_file(t: *mut NdlTarget, chain: *const RpathList) -> *mut DynImage {
-    todo!("port ndl_load_file")
+    let none = core::ptr::null_mut();
+    let why = |w: &core::ffi::CStr| {
+        // SAFETY: a C string, on the loading thread.
+        unsafe { native_dl_reason(w.as_ptr(), core::ptr::null()) };
+    };
+    // SAFETY: per the contract.
+    unsafe {
+        if G_DIMGS_N.load(Relaxed) as usize >= (*G_DIMGS.get()).len() {
+            why(c"the loader holds as many images as it can");
+            return none;
+        }
+        let d = dimg_new();
+        (*d).slice = select_slice((*t).buf, (*t).len);
+        (*d).owned_buf = (*t).buf;
+        (*t).buf = core::ptr::null_mut();
+        let path = cbuf(&(*t).path);
+        cbuf_set(&mut (*d).path, path);
+        cbuf_set(&mut (*d).install_name, path);
+        file_identity((*t).path.as_ptr(), &raw mut (*d).file_dev, &raw mut (*d).file_ino);
+        dimg_record_id(d);
+        dimg_index(d);
+        if map_segments(d, 0) != OK {
+            why(c"its segments could not be mapped");
+            dimg_drop_last();
+            free_file((*d).owned_buf.cast());
+            core::ptr::write_bytes(d, 0, 1);
+            return none;
+        }
+        let cache = G_RUN_CACHE.load(Relaxed);
+        let mut rp = rpath_list();
+        collect_rpaths(d, core::ptr::null(), &raw mut *rp);
+        rpaths_append(&raw mut *rp, chain);
+        load_disk_deps(cache, d, &raw const *rp);
+        if apply_fixups(d, cache) != OK {
+            why(c"its chained fixups use a pointer format ocerz does not apply");
+            return none;
+        }
+        if (*d).cf_off == 0 {
+            apply_classic_fixups(d, cache);
+        }
+        protect_ro_segments(d);
+        (*d).seq = G_DIMG_SEQ.fetch_add(1, Relaxed) + 1;
+        dimg_changed();
+        ocerz_log!(
+            "dynamic: native dlopen loaded {} at load_base={} slide={}\n",
+            String::from_utf8_lossy(cbuf(&(*d).path)),
+            Hx((*d).load_base),
+            Hx((*d).slide)
+        );
+        d
+    }
 }
 
-/// Port of C `ndl_rollback` (src/dyld.c:7193).
+/// Port of C `ndl_rollback` (src/dyld.c:7212): unloads the images of a failed dlopen.
 pub(super) fn ndl_rollback(before: i32) {
-    todo!("port ndl_rollback")
+    // SAFETY: the images past `before` were added by this thread under the load lock and are not published.
+    unsafe {
+        for i in (before..G_DIMGS_N.load(Relaxed)).rev() {
+            let d = G_DIMGS.get().cast::<DynImage>().add(i as usize);
+            protect_ro_drop(d);
+            if (*d).map_size != 0 {
+                crate::mem::unmap((*d).map_base, (*d).map_size);
+            }
+            free_file((*d).owned_buf.cast());
+            core::ptr::write_bytes(d, 0, 1);
+        }
+    }
+    G_DIMGS_N.store(before, Relaxed);
+    dimg_changed();
 }
 
 /// C `static uint64_t * g_ndl_add_funcs` (src/dyld.c:7207).
@@ -4028,40 +4283,66 @@ pub(super) static G_NDL_OBJC_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_ndl_objc_cap` (src/dyld.c:7212).
 pub(super) static G_NDL_OBJC_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ndl_append_func` (src/dyld.c:7214).
+/// Port of C `ndl_append_func` (src/dyld.c:7233): appends a guest callback to one of the lists.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The three describe one list; with the load lock.
 pub(super) unsafe fn ndl_append_func(arr: *mut *mut u64, n: *mut i32, cap: *mut i32, fn_: u64) -> i32 {
-    todo!("port ndl_append_func")
+    // SAFETY: per the contract.
+    unsafe {
+        if *n == *cap {
+            let c = if *cap != 0 { *cap * 2 } else { 16 };
+            let grown = libc::realloc((*arr).cast(), c as usize * size_of::<u64>()).cast::<u64>();
+            if grown.is_null() {
+                return 0;
+            }
+            *arr = grown;
+            *cap = c;
+        }
+        *(*arr).add(*n as usize) = fn_;
+        *n += 1;
+    }
+    1
 }
 
-/// Port of C `ndl_call_add` (src/dyld.c:7228).
+/// Port of C `ndl_call_add` (src/dyld.c:7248).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid; on a guest thread.
 pub(super) unsafe fn ndl_call_add(vm: *mut Vm, fn_: u64, mh: u64, slide: i64, stack_top: u64) {
-    todo!("port ndl_call_add")
+    let args = [mh, slide as u64];
+    // SAFETY: per the contract.
+    unsafe { crate::vm::vm_call(vm, fn_, args.as_ptr(), 2, stack_top) };
 }
 
-/// Port of C `ocerz_dyld_native_add_image_func` (src/dyld.c:7235).
+/// Port of C `ocerz_dyld_native_add_image_func` (src/dyld.c:7255).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`ndl_call_add`].
 pub unsafe fn dyld_native_add_image_func(vm: *mut Vm, func: u64, stack_top: u64) -> i32 {
-    todo!("port ocerz_dyld_native_add_image_func")
+    // SAFETY: per the contract.
+    unsafe {
+        ndl_register_func(vm, func, &G_NDL_ADD_FUNCS, &G_NDL_ADD_N, &G_NDL_ADD_CAP, |im| {
+            ndl_call_add(vm, func, im.mh, im.slide, stack_top);
+        })
+    }
 }
 
-/// Port of C `ocerz_dyld_native_objc_load_func` (src/dyld.c:7250).
+/// Port of C `ocerz_dyld_native_objc_load_func` (src/dyld.c:7270).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`ndl_call_add`].
 pub unsafe fn dyld_native_objc_load_func(vm: *mut Vm, func: u64, stack_top: u64) -> i32 {
-    todo!("port ocerz_dyld_native_objc_load_func")
+    // SAFETY: per the contract.
+    unsafe {
+        ndl_register_func(vm, func, &G_NDL_OBJC_FUNCS, &G_NDL_OBJC_N, &G_NDL_OBJC_CAP, |im| {
+            guest_call(vm, func, &[im.mh], stack_top);
+        })
+    }
 }
 
 // TODO(port): initializer at src/dyld.c:7281
@@ -4070,13 +4351,50 @@ pub(super) static G_SECTION_KINDS: crate::util::RacyCell<[*const c_char; 21]> =
     // SAFETY: all-zero bytes are a valid `[*const c_char; 21]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `ocerz_dyld_section_by_kind` (src/dyld.c:7289).
+/// Port of C `ocerz_dyld_section_by_kind` (src/dyld.c:7307).
+///
+/// Apple's Swift runtime, the one of the x86_64 cache, finds an image's Swift and Objective-C sections through
+/// objc_addLoadImageFunc2 and _dyld_lookup_section_info rather than objc_addLoadImageFunc and getsectiondata.  Its
+/// function gets the header and a handle dyld made for the image, and hands both back with a kind number to ask for one
+/// section.  ocerz makes the handle the header, and answers the kind from the image's own load commands.  The numbers
+/// are the ones a native process's _dyld_lookup_section_info answers for (a black-box probe on macOS 27): the six Swift
+/// sections, then the Objective-C image info and the fifteen Objective-C reference and list sections, in that order; any
+/// other number answers no section and the size ~0 the native call answers.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` 0 or a mapped image; `size` writable.
 pub unsafe fn dyld_section_by_kind(mh: u64, kind: u64, size: *mut u64) -> u64 {
-    todo!("port ocerz_dyld_section_by_kind")
+    // SAFETY: per the contract.
+    unsafe {
+        *size = 0;
+        let Some(want) = SECTION_KINDS.get(kind as usize) else {
+            *size = u64::MAX;
+            return 0;
+        };
+        if mh == 0 {
+            return 0;
+        }
+        let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+        if rd32(h) != crate::macho::MH_MAGIC_64 {
+            return 0;
+        }
+        let slide = image_slide_d(mh) as u64;
+        for (lc, seg) in segments(h) {
+            if (kind < 6) != seg.segname.starts_with(b"__TEXT\0") {
+                continue;
+            }
+            for s in 0..seg.nsects as usize {
+                let sec = lc.add(72 + s * 80);
+                let name = core::slice::from_raw_parts(sec, 16);
+                if name.starts_with(want) && name.get(want.len()).is_none_or(|&c| c == 0) {
+                    *size = rd64(sec.add(40));
+                    return rd64(sec.add(32)).wrapping_add(slide);
+                }
+            }
+        }
+    }
+    0
 }
 
 /// C `static uint64_t * g_ndl_objc2_funcs` (src/dyld.c:7320).
@@ -4089,43 +4407,96 @@ pub(super) static G_NDL_OBJC2_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_ndl_objc2_cap` (src/dyld.c:7321).
 pub(super) static G_NDL_OBJC2_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_dyld_native_objc_load_func2` (src/dyld.c:7323).
+/// Port of C `ocerz_dyld_native_objc_load_func2` (src/dyld.c:7342).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`ndl_call_add`].
 pub unsafe fn dyld_native_objc_load_func2(vm: *mut Vm, func: u64, stack_top: u64) -> i32 {
-    todo!("port ocerz_dyld_native_objc_load_func2")
+    // SAFETY: per the contract.
+    unsafe {
+        ndl_register_func(vm, func, &G_NDL_OBJC2_FUNCS, &G_NDL_OBJC2_N, &G_NDL_OBJC2_CAP, |im| {
+            guest_call(vm, func, &[im.mh, im.mh], stack_top);
+        })
+    }
 }
 
-/// Port of C `ocerz_dyld_native_remove_image_func` (src/dyld.c:7341).
+/// Port of C `ocerz_dyld_native_remove_image_func` (src/dyld.c:7363).
 pub fn dyld_native_remove_image_func(func: u64) -> i32 {
-    todo!("port ocerz_dyld_native_remove_image_func")
+    if func == 0 {
+        return 0;
+    }
+    // SAFETY: the list is changed under the load lock.
+    unsafe {
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let ok = ndl_append_func(
+            G_NDL_REMOVE_FUNCS.as_ptr(),
+            G_NDL_REMOVE_N.as_ptr(),
+            G_NDL_REMOVE_CAP.as_ptr(),
+            func,
+        );
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        ok
+    }
 }
 
-/// Port of C `ndl_seq_cmp` (src/dyld.c:7351).
+/// Port of C `ndl_seq_cmp` (src/dyld.c:7374): images in the order they finished loading.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to a `*mut DynImage`.
 pub(super) unsafe fn ndl_seq_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port ndl_seq_cmp")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { ((**a.cast::<*const DynImage>()).seq, (**b.cast::<*const DynImage>()).seq) };
+    x.cmp(&y) as i32
 }
 
-/// Port of C `ndl_fail_load` (src/dyld.c:7357).
+/// Port of C `ndl_fail_load` (src/dyld.c:7380): the dlerror of a dlopen that loaded nothing.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string.
 pub(super) unsafe fn ndl_fail_load(path: *const c_char, mode: i32, top: *mut DynImage, miss_before: i32) {
-    todo!("port ndl_fail_load")
+    // SAFETY: per the contract.
+    unsafe {
+        let ndl = ndl_load();
+        let path = String::from_utf8_lossy(cstr_bytes(path)).into_owned();
+        let head = format!("dlopen({path}, 0x{mode:04x})");
+        let s = |b: &[c_char]| String::from_utf8_lossy(cbuf(b)).into_owned();
+        let msg = if top.is_null() {
+            let why = if ndl.reason[0] != 0 {
+                s(&ndl.reason)
+            } else {
+                "it could not be loaded".into()
+            };
+            format!("{head}: {why}")
+        } else if ndl.missing[0] != 0 {
+            format!(
+                "{head}: Library not loaded: {}\n  Referenced from: {}\n  Reason: {}",
+                s(&ndl.missing),
+                s(&ndl.missing_from),
+                s(&ndl.reason)
+            )
+        } else if G_NATIVE_MISS_N.load(Relaxed) > miss_before {
+            let m = &(*G_NATIVE_MISS.get())[miss_before as usize];
+            format!(
+                "{head}: Symbol not found: {}\n  Referenced from: {}\n  Expected in: {}",
+                s(&m.sym),
+                s(&m.from),
+                s(&m.lib)
+            )
+        } else {
+            format!("{head}: more symbols were not found than ocerz keeps a record of")
+        };
+        ndl_err_bytes(msg.as_bytes());
+    }
 }
 
-/// Port of C `ndl_dlopen_locked` (src/dyld.c:7374).
+/// Port of C `ndl_dlopen_locked` (src/dyld.c:7400): a native-mode dlopen.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid, `path` null or a C string; on a guest thread with the load lock.
 pub(super) unsafe fn ndl_dlopen_locked(
     vm: *mut Vm,
     path: *const c_char,
@@ -4133,52 +4504,364 @@ pub(super) unsafe fn ndl_dlopen_locked(
     caller: u64,
     stack_top: u64,
 ) -> u64 {
-    todo!("port ndl_dlopen_locked")
+    ndl_err_clear();
+    let mode_bits = mode as u64;
+    if path.is_null() {
+        return if mode_bits & NDL_RTLD_FIRST != 0 {
+            NDL_MAIN_ONLY as u64
+        } else {
+            NDL_DEFAULT as u64
+        };
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let shown = String::from_utf8_lossy(cstr_bytes(path)).into_owned();
+        let head = format!("dlopen({shown}, 0x{mode:04x})");
+        let mut cim = ndl_image_none();
+        let caller_d = if ndl_containing(caller, &raw mut cim, core::ptr::null_mut()) != 0 {
+            cim.d
+        } else {
+            core::ptr::null_mut()
+        };
+        let t = libc::calloc(1, size_of::<NdlTarget>()).cast::<NdlTarget>();
+        if t.is_null() {
+            ndl_err_bytes(format!("{head}: no memory").as_bytes());
+            return 0;
+        }
+        let first = u64::from(mode_bits & NDL_RTLD_FIRST != 0);
+        let mut load = false;
+        let mut handle = 0;
+        if ndl_resolve(path, caller_d, t) == 0 {
+            ndl_err_bytes(format!("{head}: tried: {}", String::from_utf8_lossy(cbuf(&(*t).tried))).as_bytes());
+        } else {
+            let why = String::from_utf8_lossy(cbuf(&(*t).why)).into_owned();
+            match (*t).kind as i64 {
+                NDL_MAIN => handle = MAIN_MH.load(Relaxed) | first,
+                NDL_LOADED => {
+                    let img = (*t).img;
+                    if mode_bits & NDL_RTLD_LOCAL == 0 && (*img).local != 0 {
+                        (*img).local = 0;
+                        dimg_changed();
+                    }
+                    handle = (*img).load_base | first;
+                }
+                NDL_NATIVE_ONLY => {
+                    ndl_err_bytes(format!("{head}: native library without an API database: {why}").as_bytes());
+                }
+                NDL_BAD_FILE => ndl_err_bytes(format!("{head}: {why}").as_bytes()),
+                _ if mode_bits & NDL_RTLD_NOLOAD != 0 => {
+                    ndl_err_bytes(format!("{head}: not loaded, and RTLD_NOLOAD forbids loading it").as_bytes());
+                }
+                _ => load = true,
+            }
+        }
+        if !load {
+            free_file((*t).buf.cast());
+            libc::free(t.cast());
+            return handle;
+        }
+
+        let before = G_DIMGS_N.load(Relaxed);
+        let miss_before = G_NATIVE_MISS_N.load(Relaxed);
+        let dropped_before = G_NATIVE_MISS_DROPPED.load(Relaxed);
+        core::ptr::write_bytes(G_NDL.get(), 0, 1);
+        ndl_load().active = 1;
+        let top = if (*t).kind as i64 == NDL_VIRTUAL {
+            load_disk_dylib(
+                G_RUN_CACHE.load(Relaxed),
+                (*t).path.as_ptr(),
+                core::ptr::null_mut(),
+                core::ptr::null(),
+            )
+        } else {
+            let chain = ndl_rpaths(caller_d);
+            let top = ndl_load_file(t, chain);
+            libc::free(chain.cast());
+            top
+        };
+        ndl_load().active = 0;
+        free_file((*t).buf.cast());
+        libc::free(t.cast());
+        if top.is_null()
+            || ndl_load().missing[0] != 0
+            || G_NATIVE_MISS_N.load(Relaxed) > miss_before
+            || G_NATIVE_MISS_DROPPED.load(Relaxed) > dropped_before
+        {
+            ndl_fail_load(path, mode, top, miss_before);
+            G_NATIVE_MISS_N.store(miss_before, Relaxed);
+            G_NATIVE_MISS_DROPPED.store(dropped_before, Relaxed);
+            ndl_rollback(before);
+            return 0;
+        }
+        cacheguest_bind_all(G_RUN_CACHE.load(Relaxed), top);
+
+        if mode_bits & NDL_RTLD_LOCAL != 0 {
+            (*top).local = 1;
+        }
+        native_publish();
+        native_tlv_register_loaded(MAIN_MH.load(Relaxed));
+        ndl_start_loaded(vm, before, stack_top);
+        (*top).load_base | first
+    }
 }
 
-/// Port of C `ocerz_dyld_native_dlopen` (src/dyld.c:7491).
+/// Port of C `ocerz_dyld_native_dlopen` (src/dyld.c:7513).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`ndl_dlopen_locked`], without the lock.
 pub unsafe fn dyld_native_dlopen(vm: *mut Vm, path: *const c_char, mode: i32, caller: u64, stack_top: u64) -> u64 {
-    todo!("port ocerz_dyld_native_dlopen")
+    let log = getenv(c"OCERZ_DLOPENLOG").is_some();
+    let shown = || {
+        if path.is_null() {
+            "(null)".into()
+        } else {
+            // SAFETY: per the contract.
+            String::from_utf8_lossy(unsafe { cstr_bytes(path) }).into_owned()
+        }
+    };
+    if log {
+        diag!("ocerz: DLOPEN \"{}\" mode={mode:#x}\n", shown());
+    }
+    // SAFETY: per the contract.
+    let h = unsafe {
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let h = ndl_dlopen_locked(vm, path, mode, caller, stack_top);
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        h
+    };
+    if log {
+        diag!("ocerz: DLOPEN \"{}\" -> {}\n", shown(), Hx(h));
+    }
+    h
 }
 
-/// Port of C `lazy_load_record` (src/dyld.c:7512).
+/// Port of C `lazy_load_record` (src/dyld.c:7533): the record of the library an image links lazily whose flag is at
+/// `flag`: an LC_LAZY_LOAD_DYLIB_INFO's data in the image's file, which starts with the offset of the library's path,
+/// the flag's and the pointer table's offsets from the header, the count of symbols and the offset of their name
+/// offsets.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` live; `size` writable.
 pub(super) unsafe fn lazy_load_record(d: *const DynImage, flag: u64, size: *mut u32) -> *const u8 {
-    todo!("port lazy_load_record")
+    const LC_LAZY_LOAD_DYLIB_INFO: u32 = 0x3a;
+    let none = core::ptr::null();
+    // SAFETY: per the contract; every offset is checked against the record and __LINKEDIT.
+    unsafe {
+        let mh = (*d).slice;
+        let (mut le_off, mut le_size) = (0, 0);
+        for (cmd, lc) in load_commands(mh) {
+            if cmd == LC_SEGMENT_64 && core::slice::from_raw_parts(lc.add(8), 16).starts_with(b"__LINKEDIT\0") {
+                le_off = rd64(lc.add(40));
+                le_size = rd64(lc.add(48));
+            }
+        }
+        for (cmd, lc) in load_commands(mh) {
+            if cmd != LC_LAZY_LOAD_DYLIB_INFO || rd32(lc.add(4)) < 16 {
+                continue;
+            }
+            let off = u64::from(rd32(lc.add(8)));
+            let n = u64::from(rd32(lc.add(12)));
+            if n < 24 || off < le_off || off - le_off > le_size || n > le_size - (off - le_off) {
+                continue;
+            }
+            let info = mh.add(off as usize);
+            let word = |at: usize| u64::from(rd32(info.add(at)));
+            let (count, names, path) = (word(16), word(20), word(0));
+            if (*d).load_base + word(4) != flag
+                || path >= n
+                || names > n
+                || count > (n - names) / 4
+                || !core::slice::from_raw_parts(info.add(path as usize), (n - path) as usize).contains(&0)
+            {
+                continue;
+            }
+            *size = n as u32;
+            return info;
+        }
+    }
+    none
 }
 
-/// Port of C `ocerz_dyld_native_lazy_load` (src/dyld.c:7551).
+/// Port of C `ocerz_dyld_native_lazy_load` (src/dyld.c:7574).
+///
+/// _dyld_lazy_load(flag, mh), the call a linker for macOS 27 emits ahead of the first use of a library an image links
+/// lazily.  The library is loaded as dlopen loads it, each pointer of the record's table is set to the answer for its
+/// symbol, the table holding them in the symbols' order, and the flag becomes 1, which is what the emitted code tests
+/// before it calls again.  Only an image of the x86_64 cache is answered.  There the table is a row of plain pointers,
+/// which the cache's builder bound to its own copy of the library, and native mode has not mapped that copy when it
+/// answers the library itself: Apple's Swift runtime reaches CoreFoundation's string hashing and Foundation's error
+/// bridging this way.  In a file from disk the table is a fixup chain, which is not read yet, so 0 is returned for it
+/// as for a flag no record has, and the caller stops by name.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid; on a guest thread.
 pub unsafe fn dyld_native_lazy_load(vm: *mut Vm, flag: u64, mh: u64, caller: u64, stack_top: u64) -> i32 {
-    todo!("port ocerz_dyld_native_lazy_load")
+    if flag == 0 || mh == 0 {
+        return 0;
+    }
+    if crate::mem::ld(flag, 4) != 0 {
+        return 1;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let d = dimg_ptrs()
+            .find(|&d| (*d).load_base == mh && (*d).cache_image != 0 && (*d).is_virtual == 0)
+            .unwrap_or(core::ptr::null_mut());
+        let mut size = 0;
+        let info = if d.is_null() {
+            core::ptr::null()
+        } else {
+            lazy_load_record(d, flag, &raw mut size)
+        };
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        if info.is_null() {
+            return 0;
+        }
+        let path = info.add(rd32(info) as usize).cast::<c_char>();
+        let weak = rd16(info.add(8)) & 1 != 0;
+        let handle = dyld_native_dlopen(vm, path, 0x100, caller, stack_top);
+        if (*vm).exited != 0 {
+            return 1;
+        }
+        let shown = String::from_utf8_lossy(cstr_bytes(path)).into_owned();
+        let from = String::from_utf8_lossy(cbuf(&(*d).path)).into_owned();
+        if handle == 0 {
+            if !weak {
+                diag!("ocerz: native: {shown}, which {from} links lazily, could not be loaded\n");
+            }
+            return 1;
+        }
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let mut dep = dimg_find_by_install_name(path);
+        if dep.is_null() {
+            dep = dimg_find_by_path(path);
+        }
+        let table = mh + u64::from(rd32(info.add(12)));
+        let count = rd32(info.add(16));
+        let names = rd32(info.add(20)) as usize;
+        let mut bound = 0;
+        let cache = G_RUN_CACHE.load(Relaxed);
+        for k in 0..count {
+            if dep.is_null() {
+                break;
+            }
+            let at = rd32(info.add(names + 4 * k as usize));
+            if at >= size || !core::slice::from_raw_parts(info.add(at as usize), (size - at) as usize).contains(&0) {
+                continue;
+            }
+            let name = info.add(at as usize).cast::<c_char>();
+            let mut found = 0;
+            let mut value = 0;
+            if (*dep).is_virtual != 0 && is_swift_name(name) != 0 {
+                let half = cacheguest_half(cache, dep);
+                if !half.is_null() {
+                    value = image_self_resolve_ex(half, name, &raw mut found);
+                }
+            }
+            if found == 0 {
+                native_guest_runtime_for(cache, d, dep, name);
+                value = image_self_resolve_ex(dep, name, &raw mut found);
+            }
+            if found == 0 {
+                ocerz_log!(
+                    "dynamic: {} of {}, which {} links lazily, has no answer\n",
+                    String::from_utf8_lossy(cstr_bytes(name)),
+                    shown,
+                    from
+                );
+                continue;
+            }
+            wr64(crate::mem::g2h(table + 8 * u64::from(k)).cast(), value);
+            bound += 1;
+        }
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        ocerz_log!(
+            "dynamic: {} loaded lazily for {}, {} of {} pointers set\n",
+            shown,
+            from,
+            bound,
+            count
+        );
+        crate::mem::ocerz_st(flag, 4, 1);
+    }
+    1
 }
 
-/// Port of C `ocerz_dyld_native_dlopen_preflight` (src/dyld.c:7612).
+/// Port of C `ocerz_dyld_native_dlopen_preflight` (src/dyld.c:7632).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` null or a C string.
 pub unsafe fn dyld_native_dlopen_preflight(path: *const c_char, caller: u64) -> i32 {
-    todo!("port ocerz_dyld_native_dlopen_preflight")
+    let mut ok = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        ndl_err_clear();
+        let mut cim = ndl_image_none();
+        let caller_d = if ndl_containing(caller, &raw mut cim, core::ptr::null_mut()) != 0 {
+            cim.d
+        } else {
+            core::ptr::null_mut()
+        };
+        let t = if path.is_null() {
+            core::ptr::null_mut()
+        } else {
+            libc::calloc(1, size_of::<NdlTarget>()).cast::<NdlTarget>()
+        };
+        let head = || format!("dlopen_preflight({})", String::from_utf8_lossy(cstr_bytes(path)));
+        if path.is_null() {
+            ok = 1;
+        } else if t.is_null() {
+            ndl_err_bytes(format!("{}: no memory", head()).as_bytes());
+        } else if ndl_resolve(path, caller_d, t) == 0 {
+            ndl_err_bytes(format!("{}: tried: {}", head(), String::from_utf8_lossy(cbuf(&(*t).tried))).as_bytes());
+        } else if (*t).kind as i64 == NDL_NATIVE_ONLY {
+            let why = String::from_utf8_lossy(cbuf(&(*t).why));
+            ndl_err_bytes(format!("{}: native library without an API database: {why}", head()).as_bytes());
+        } else if (*t).kind as i64 == NDL_BAD_FILE {
+            ndl_err_bytes(format!("{}: {}", head(), String::from_utf8_lossy(cbuf(&(*t).why))).as_bytes());
+        } else {
+            ok = 1;
+        }
+        if !t.is_null() {
+            free_file((*t).buf.cast());
+        }
+        libc::free(t.cast());
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+    }
+    ok
 }
 
-/// Port of C `ocerz_dyld_native_names_library` (src/dyld.c:7640).
+/// Port of C `ocerz_dyld_native_names_library` (src/dyld.c:7662): whether `path` names a library native mode answers.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` null or a C string.
 pub unsafe fn dyld_native_names_library(path: *const c_char) -> i32 {
-    todo!("port ocerz_dyld_native_names_library")
+    // SAFETY: per the contract.
+    unsafe {
+        if path.is_null() || *path == 0 {
+            return 0;
+        }
+        let have = |p: *const c_char| crate::vdylib::vdylib_have(p) != 0;
+        if have(path) {
+            return 1;
+        }
+        let mut canon = [0 as c_char; libc::PATH_MAX as usize];
+        if canon_dylib_path(path, canon.as_mut_ptr(), canon.len()) != 0
+            && cbuf(&canon) != cstr_bytes(path)
+            && have(canon.as_ptr())
+        {
+            return 1;
+        }
+        let real = host_cache_real_path(path);
+        i32::from(!real.is_null() && have(real))
+    }
 }
 
 /// C `NdlBuildVersion` (dyld.c:7654).
@@ -4238,58 +4921,158 @@ pub(super) static G_NDL_HOST: crate::util::RacyCell<NdlHostDyld> =
 pub(super) static G_NDL_HOST_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
-/// Port of C `ndl_host_init` (src/dyld.c:7668).
+/// Port of C `ndl_host_init` (src/dyld.c:7694).
 pub(super) fn ndl_host_init() {
-    todo!("port ndl_host_init")
+    // SAFETY: dlsym of C strings; the symbols have these types, and pthread_once runs this once.
+    unsafe {
+        let sym = |n: &core::ffi::CStr| libc::dlsym(libc::RTLD_DEFAULT, n.as_ptr());
+        G_NDL_HOST.get().write(NdlHostDyld {
+            immutable: core::mem::transmute_copy(&sym(c"_dyld_is_memory_immutable")),
+            sdk_at_least: core::mem::transmute_copy(&sym(c"dyld_sdk_at_least")),
+            minos_at_least: core::mem::transmute_copy(&sym(c"dyld_minos_at_least")),
+        });
+    }
 }
 
-/// Port of C `ndl_host` (src/dyld.c:7676).
+/// Port of C `ndl_host` (src/dyld.c:7702): the host dyld's queries.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// None.
 pub(super) unsafe fn ndl_host() -> *const NdlHostDyld {
-    todo!("port ndl_host")
+    // SAFETY: written once under pthread_once, then only read.
+    unsafe { libc::pthread_once(G_NDL_HOST_ONCE.get(), Some(ndl_host_once)) };
+    G_NDL_HOST.get()
 }
 
-/// Port of C `ocerz_dyld_is_memory_immutable` (src/dyld.c:7682).
+/// Port of C `ocerz_dyld_is_memory_immutable` (src/dyld.c:7708).
 pub fn dyld_is_memory_immutable(addr: u64, len: u64) -> i32 {
-    todo!("port ocerz_dyld_is_memory_immutable")
+    // SAFETY: published images are mapped; the host query only reads its tables.
+    unsafe {
+        for i in 0..dyld_image_count() {
+            let mut ro = 0;
+            let mut im = ndl_image_none();
+            if ndl_image(i, &raw mut im) != 0 && ndl_covers(im.mh, addr, len, &raw mut ro) != 0 {
+                return ro;
+            }
+        }
+        let h = crate::mem::g2h(addr);
+        match (*ndl_host()).immutable {
+            Some(f) if crate::mem::host_in_guest_reservation(h) == 0 => i32::from(f(h, len as usize)),
+            _ => 0,
+        }
+    }
 }
 
-/// Port of C `ndl_is_image` (src/dyld.c:7697).
+/// Port of C `ndl_is_image` (src/dyld.c:7723).
 pub(super) fn ndl_is_image(mh: u64) -> i32 {
-    todo!("port ndl_is_image")
+    let mut slide = 0;
+    // SAFETY: `slide` is a local.
+    i32::from(mh != 0 && unsafe { dyld_image_slide(mh, &raw mut slide) } != 0)
 }
 
-/// Port of C `ocerz_dyld_build_version` (src/dyld.c:7703).
+/// Port of C `ocerz_dyld_build_version` (src/dyld.c:7729).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The out pointers writable.
 pub unsafe fn dyld_build_version(mh: u64, platform: *mut u32, minos: *mut u32, sdk: *mut u32) -> i32 {
-    todo!("port ocerz_dyld_build_version")
+    // SAFETY: per the contract.
+    unsafe {
+        *platform = 0;
+        *minos = 0;
+        *sdk = 0;
+        if ndl_is_image(mh) == 0 {
+            return 0;
+        }
+        for (cmd, lc) in load_commands(crate::mem::g2h(mh).cast()) {
+            if cmd == LC_BUILD_VERSION {
+                *platform = rd32(lc.add(8));
+                *minos = rd32(lc.add(12));
+                *sdk = rd32(lc.add(16));
+                return 1;
+            }
+            if cmd == LC_VERSION_MIN_MACOSX {
+                *platform = PLATFORM_MACOS;
+                *minos = rd32(lc.add(8));
+                *sdk = rd32(lc.add(12));
+                return 1;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `ocerz_dyld_version_at_least` (src/dyld.c:7730).
+/// Port of C `ocerz_dyld_version_at_least` (src/dyld.c:7756): `dyld_sdk_at_least` or `dyld_minos_at_least` for a guest
+/// image; `version` packs (platform, version).
 pub fn dyld_version_at_least(mh: u64, version: u64, sdk: i32) -> i32 {
-    todo!("port ocerz_dyld_version_at_least")
+    let v = NdlBuildVersion {
+        platform: version as u32,
+        version: (version >> 32) as u32,
+    };
+    let (mut platform, mut minos, mut have) = (0, 0, 0);
+    // SAFETY: locals; the host functions read the mapped header.
+    unsafe {
+        if dyld_build_version(mh, &raw mut platform, &raw mut minos, &raw mut have) == 0 {
+            return 0;
+        }
+        let host = if sdk != 0 {
+            (*ndl_host()).sdk_at_least
+        } else {
+            (*ndl_host()).minos_at_least
+        };
+        if let Some(f) = host {
+            return i32::from(f(crate::mem::g2h(mh), v));
+        }
+    }
+    if v.platform == u32::MAX {
+        return 1;
+    }
+    i32::from(v.platform == platform && (if sdk != 0 { have } else { minos }) >= v.version)
 }
 
-/// Port of C `native_image_minos` (src/dyld.c:7744).
+/// Port of C `native_image_minos` (src/dyld.c:7771): the macOS version an executable declares.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` a whole header and its load commands.
 pub(super) unsafe fn native_image_minos(mh: *const u8) -> u32 {
-    todo!("port native_image_minos")
+    // SAFETY: per the contract; the walk stays within sizeofcmds.
+    unsafe {
+        if rd32(mh) != crate::macho::MH_MAGIC_64 {
+            return 0;
+        }
+        let ncmds = rd32(mh.add(16));
+        let sizeofcmds = u64::from(rd32(mh.add(20)));
+        let mut lc = mh.add(size_of::<MachHeader64>());
+        let mut walked = 0u64;
+        for _ in 0..ncmds {
+            if walked + 16 > sizeofcmds {
+                break;
+            }
+            let cmd = rd32(lc);
+            let cmdsize = rd32(lc.add(4));
+            if cmdsize < 8 || walked + u64::from(cmdsize) > sizeofcmds {
+                break;
+            }
+            if cmd == LC_BUILD_VERSION && cmdsize >= 16 && rd32(lc.add(8)) == PLATFORM_MACOS {
+                return rd32(lc.add(12));
+            }
+            if cmd == LC_VERSION_MIN_MACOSX && cmdsize >= 12 {
+                return rd32(lc.add(8));
+            }
+            lc = lc.add(cmdsize as usize);
+            walked += u64::from(cmdsize);
+        }
+    }
+    0
 }
 
-/// Port of C `progvars_point_at` (src/dyld.c:7767).
+/// Port of C `progvars_point_at` (src/dyld.c:7794): points the program variables at libc's own where they exist.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `fr` a built frame.
 pub(super) unsafe fn progvars_point_at(
     fr: *const DynFrame,
     argc_at: u64,
@@ -4297,45 +5080,138 @@ pub(super) unsafe fn progvars_point_at(
     environ_at: u64,
     progname_at: u64,
 ) {
-    todo!("port progvars_point_at")
+    for (i, at) in [argc_at, argv_at, environ_at, progname_at].into_iter().enumerate() {
+        if at != 0 {
+            // SAFETY: per the contract.
+            crate::mem::ocerz_st(unsafe { (*fr).progvars } + 8 + 8 * i as u64, 8, at);
+        }
+    }
 }
 
-/// Port of C `native_exit_through_libsystem` (src/dyld.c:7776).
+/// Port of C `native_exit_through_libsystem` (src/dyld.c:7803): makes main's return go through libSystem's exit.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `fr` a built frame.
 pub(super) unsafe fn native_exit_through_libsystem(fr: *const DynFrame) {
-    todo!("port native_exit_through_libsystem")
+    // SAFETY: per the contract.
+    unsafe {
+        let libsys = dimg_find_by_install_name(c"/usr/lib/libSystem.B.dylib".as_ptr());
+        let mut found = 0;
+        let exit_fn = if libsys.is_null() {
+            0
+        } else {
+            image_self_resolve_ex(libsys, c"_exit".as_ptr(), &raw mut found)
+        };
+        if found == 0 || exit_fn == 0 {
+            return;
+        }
+        let mut code: [u8; 29] = [
+            0x89, 0xc3, 0x48, 0x83, 0xec, 0x08, 0x89, 0xc7, 0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd0, 0x89, 0xdf,
+            0xb8, 0x01, 0x00, 0x00, 0x02, 0x0f, 0x05,
+        ];
+        code[10..18].copy_from_slice(&exit_fn.to_le_bytes());
+        core::ptr::copy_nonoverlapping(code.as_ptr(), crate::mem::g2h((*fr).exit_stub).cast(), code.len());
+    }
 }
 
-/// Port of C `load_inserted_libraries` (src/dyld.c:7797).
+/// Port of C `load_inserted_libraries` (src/dyld.c:7825): DYLD_INSERT_LIBRARIES.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` valid; on the main guest thread.
 pub(super) unsafe fn load_inserted_libraries(vm: *mut Vm) {
-    todo!("port load_inserted_libraries")
+    let Some(list) = getenv(c"DYLD_INSERT_LIBRARIES") else {
+        return;
+    };
+    let list = list.to_bytes().to_vec();
+    for p in list.split(|&c| c == b':').filter(|p| !p.is_empty()) {
+        let Ok(path) = std::ffi::CString::new(p) else { continue };
+        // SAFETY: per the contract.
+        unsafe {
+            if (*vm).exited != 0 {
+                break;
+            }
+            // RTLD_NOW | RTLD_GLOBAL
+            if dlopen(vm, path.as_ptr(), 0x2 | 0x8) == 0 {
+                diag!(
+                    "ocerz: DYLD_INSERT_LIBRARIES: could not load {}\n",
+                    String::from_utf8_lossy(p)
+                );
+            }
+        }
+    }
 }
 
-/// Port of C `wine_preload_skip_pinned` (src/dyld.c:7818).
+/// Port of C `wine_preload_skip_pinned` (src/dyld.c:7845).
+///
+/// Wine's loader tells ntdll.so what it reserved through the exported pointer wine_main_preload_info, and on macOS that
+/// list is a constant: its low range is all of [4 KB, 8 GB) whether the reservation took or not.  In native mode host
+/// memory pinned below 12 GB lies inside it, where ntdll's allocator maps with MAP_FIXED and asserts when refused, so
+/// the pointer is moved to a copy whose ranges leave the pinned ones out, the way Wine's own preloader drops a range it
+/// could not reserve.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` the mapped main image.
 pub(super) unsafe fn wine_preload_skip_pinned(img: *mut DynImage) {
-    todo!("port wine_preload_skip_pinned")
+    use crate::mem::{ld, ocerz_st};
+    let mut found = 0;
+    // SAFETY: per the contract.
+    let var = unsafe { image_self_resolve_ex(img, c"_wine_main_preload_info".as_ptr(), &raw mut found) };
+    let list = if found != 0 && var != 0 { ld(var, 8) } else { 0 };
+    if list == 0 {
+        return;
+    }
+    let mut parts = [0u64; 2 * 120];
+    let mut n = 0;
+    let mut cut = false;
+    let mut i = 0;
+    while i < 16 && n < 120 {
+        let (addr, size) = (ld(list + i * 16, 8), ld(list + i * 16 + 8, 8));
+        i += 1;
+        if size == 0 {
+            break;
+        }
+        if crate::mem::mem_pinned(addr, size) != 0 {
+            cut = true;
+            // SAFETY: the buffer holds the parts left.
+            n += unsafe {
+                crate::mem::mem_unpinned_parts(addr, addr + size, parts.as_mut_ptr().add(2 * n), (120 - n) as i32)
+            } as usize;
+        } else {
+            parts[2 * n] = addr;
+            parts[2 * n + 1] = size;
+            n += 1;
+        }
+    }
+    let copy = if cut {
+        crate::mem::ocerz_map_anywhere((n as u64 + 2) * 16, libc::PROT_READ | libc::PROT_WRITE)
+    } else {
+        0
+    };
+    if copy == 0 {
+        return;
+    }
+    for i in 0..n {
+        ocerz_st(copy + i as u64 * 16, 8, parts[2 * i]);
+        ocerz_st(copy + i as u64 * 16 + 8, 8, parts[2 * i + 1]);
+    }
+    ocerz_st(var, 8, copy);
+    ocerz_log!(
+        "dynamic: wine_main_preload_info now lists {} ranges that leave out host memory pinned below {}\n",
+        n,
+        Hx(crate::mem::LOW_LIMIT)
+    );
 }
 
-/// C `static char ** g_aot_paths` (src/dyld.c:7852).
-pub(super) static G_AOT_PATHS: core::sync::atomic::AtomicPtr<*mut c_char> =
+/// The paths of -aot and whether to take their dependencies.
+static G_AOT_PATHS: core::sync::atomic::AtomicPtr<*mut c_char> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_aot_n` (src/dyld.c:7853).
-pub(super) static G_AOT_N: AtomicI32 = AtomicI32::new(0);
+static G_AOT_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_aot_deps` (src/dyld.c:7853).
-pub(super) static G_AOT_DEPS: AtomicI32 = AtomicI32::new(0);
+static G_AOT_DEPS: AtomicI32 = AtomicI32::new(0);
 
 /// C `AotVec` (dyld.c:7855).
 #[repr(C)]
@@ -4362,128 +5238,507 @@ impl Default for AotVec {
     }
 }
 
-/// Port of C `aot_push` (src/dyld.c:7857).
+/// Port of C `aot_push` (src/dyld.c:7894).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` a valid vector.
 pub(super) unsafe fn aot_push(a: *mut AotVec, x: u64) {
-    todo!("port aot_push")
+    // SAFETY: per the contract.
+    unsafe {
+        let a = &mut *a;
+        if a.n == a.cap {
+            let nc = if a.cap != 0 { a.cap * 2 } else { 4096 };
+            let nv = libc::realloc(a.v.cast(), nc * size_of::<u64>()).cast::<u64>();
+            if nv.is_null() {
+                return;
+            }
+            a.v = nv;
+            a.cap = nc;
+        }
+        *a.v.add(a.n) = x;
+        a.n += 1;
+    }
 }
 
-/// Port of C `aot_export` (src/dyld.c:7870).
+/// Port of C `aot_export` (src/dyld.c:7905): pushes each exported function's address.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn aot_export(ctx: *mut c_void, name: *const c_char, value: u64, flags: u64) -> i32 {
-    todo!("port aot_export")
+/// `ctx` an `AotVec`.
+pub(super) unsafe extern "C" fn aot_export(ctx: *mut c_void, name: *const c_char, value: u64, flags: u64) -> i32 {
+    let _ = name;
+    // a regular symbol that is no re-export
+    if flags & (0x3 | 0x8) == 0 {
+        // SAFETY: per the contract.
+        unsafe { aot_push(ctx.cast(), value) };
+    }
+    0
 }
 
-/// Port of C `aot_fileoff_addr` (src/dyld.c:7878).
+/// Port of C `aot_fileoff_addr` (src/dyld.c:7913): the guest address of file offset `off`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` live.
 pub(super) unsafe fn aot_fileoff_addr(d: *const DynImage, off: u64) -> u64 {
-    todo!("port aot_fileoff_addr")
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands((*d).slice) {
+            if cmd == LC_SEGMENT_64 && off.wrapping_sub(rd64(lc.add(40))) < rd64(lc.add(48)) {
+                return rd64(lc.add(24))
+                    .wrapping_add(off - rd64(lc.add(40)))
+                    .wrapping_add((*d).slide);
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `aot_image` (src/dyld.c:7892).
+/// Port of C `aot_image` (src/dyld.c:7929): an image's code sections, as ranges, and where its code is entered: every
+/// LC_FUNCTION_STARTS entry, every exported function, the entry point, and every case of a jump table LC_DATA_IN_CODE
+/// names (an int32 offset from the table each, as clang lays them out).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` a mapped image; the vectors valid.
 pub(super) unsafe fn aot_image(d: *const DynImage, seed: *mut AotVec, rng: *mut AotVec) {
-    todo!("port aot_image")
+    const LC_DATA_IN_CODE: u32 = 0x29;
+    const DICE_KIND_JUMP_TABLE32: u32 = 4;
+    // SAFETY: per the contract.
+    unsafe {
+        let mh = (*d).slice;
+        let slide = (*d).slide;
+        let (mut text, mut fs_off, mut fs_size, mut dic_off, mut dic_size) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        for (cmd, lc) in load_commands(mh) {
+            if cmd == LC_DATA_IN_CODE {
+                dic_off = rd32(lc.add(8)).into();
+                dic_size = rd32(lc.add(12)).into();
+            } else if cmd == LC_SEGMENT_64 {
+                if rd64(lc.add(40)) == 0 && rd64(lc.add(48)) != 0 {
+                    text = rd64(lc.add(24));
+                }
+                aot_code_sections(lc, slide, rng);
+            } else if cmd == 0x26 {
+                fs_off = rd32(lc.add(8)).into();
+                fs_size = rd32(lc.add(12)).into();
+            }
+        }
+        let mut at = text.wrapping_add(slide);
+        let mut p = mh.add(fs_off as usize);
+        let e = p.add(fs_size as usize);
+        while fs_size != 0 && p < e && *p != 0 {
+            let mut delta = 0u64;
+            let mut shift = 0;
+            while p < e && shift < 64 {
+                delta |= u64::from(*p & 0x7f) << shift;
+                shift += 7;
+                let more = *p & 0x80 != 0;
+                p = p.add(1);
+                if !more {
+                    break;
+                }
+            }
+            at = at.wrapping_add(delta);
+            aot_push(seed, at);
+        }
+        let ranges = aot_slice(rng).to_vec();
+        for (cmd, lc) in load_commands(mh) {
+            if cmd != LC_SEGMENT_64 || !core::slice::from_raw_parts(lc.add(8), 16).starts_with(b"__DATA") {
+                continue;
+            }
+            let lo = rd64(lc.add(24)).wrapping_add(slide);
+            let hi = lo + rd64(lc.add(48));
+            let mut a = (lo + 7) & !7;
+            while a + 8 <= hi {
+                let v = crate::mem::ld(a, 8);
+                if ranges
+                    .chunks_exact(2)
+                    .any(|r| v.wrapping_sub(r[0]) < r[1].wrapping_sub(r[0]))
+                {
+                    aot_push(seed, v);
+                }
+                a += 8;
+            }
+        }
+        let mut e = 0;
+        while e + 8 <= dic_size {
+            let ent = mh.add((dic_off + e) as usize);
+            e += 8;
+            let off = u64::from(rd32(ent));
+            let len = u64::from(rd32(ent.add(4)) & 0xffff);
+            let table = if rd32(ent.add(4)) >> 16 == DICE_KIND_JUMP_TABLE32 {
+                aot_fileoff_addr(d, off)
+            } else {
+                0
+            };
+            let mut j = 0;
+            while table != 0 && j + 4 <= len {
+                let rel = rd32(mh.add((off + j) as usize)) as i32;
+                aot_push(seed, table.wrapping_add(i64::from(rel) as u64));
+                j += 4;
+            }
+        }
+        dyld_trie_each((*d).slice, (*d).load_base, Some(aot_export), seed.cast());
+        if (*d).main_entry != 0 {
+            aot_push(seed, (*d).main_entry);
+        }
+    }
 }
 
-/// Port of C `aot_cache_code` (src/dyld.c:7958).
+/// Port of C `aot_cache_code` (src/dyld.c:8006): the code sections of one cache image.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mhaddr` a mapped cache image; `rng` valid.
 pub(super) unsafe fn aot_cache_code(mhaddr: u64, rng: *mut AotVec) {
-    todo!("port aot_cache_code")
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands(crate::mem::g2h(mhaddr).cast()) {
+            if cmd == LC_SEGMENT_64 {
+                aot_code_sections(lc, 0, rng);
+            }
+        }
+    }
 }
 
-/// Port of C `cmp_u64` (src/dyld.c:7974).
+/// Port of C `cmp_u64` (src/dyld.c:8022).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to a `u64`.
 pub(super) unsafe fn cmp_u64(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port cmp_u64")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { (*a.cast::<u64>(), *b.cast::<u64>()) };
+    x.cmp(&y) as i32
 }
 
-/// Port of C `cmp_prof` (src/dyld.c:7980).
+/// Port of C `cmp_prof` (src/dyld.c:8028): profile entries by their rip.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to a `u64`.
 pub(super) unsafe fn cmp_prof(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port cmp_prof")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { (*a.cast::<u64>(), *b.cast::<u64>()) };
+    (x & crate::tcache::TC_PROF_RIP).cmp(&(y & crate::tcache::TC_PROF_RIP)) as i32
 }
 
-/// Port of C `aot_below` (src/dyld.c:7986).
+/// Port of C `aot_below` (src/dyld.c:8034): how many of the `n` records of `stride` words, sorted by their first, are
+/// at or below `a`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `v` holds `n * stride` words.
 pub(super) unsafe fn aot_below(v: *const u64, n: usize, stride: usize, a: u64) -> usize {
-    todo!("port aot_below")
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        // SAFETY: per the contract.
+        if unsafe { *v.add(m * stride) } <= a {
+            lo = m + 1;
+        } else {
+            hi = m;
+        }
+    }
+    lo
 }
 
-/// Port of C `aot_profile` (src/dyld.c:8002).
+/// Port of C `aot_profile` (src/dyld.c:8049): the shared-cache rips the program's earlier runs kept (its profile), one
+/// entry a rip with the memory models it was kept under, those outside the code sections of the cache image they fall
+/// in dropped.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` valid, `pseed` and `dropped` writable.
 pub(super) unsafe fn aot_profile(cache: *mut Cache, pseed: *mut AotVec, dropped: *mut usize) -> usize {
-    todo!("port aot_profile")
+    use crate::tcache::{TC_PROF_ORDERED, TC_PROF_PLAIN, TC_PROF_RIP};
+    // SAFETY: per the contract.
+    unsafe {
+        let mut v = core::ptr::null_mut();
+        let n = if G_MAIN_DIMG_VALID.load(Relaxed) != 0 && (*cache).mapped != 0 {
+            crate::tcache::tcache_profile_read(main_profile_ident(), crate::cache::cache_uuid(), &raw mut v)
+        } else {
+            0
+        };
+        let entries: &mut [u64] = if n == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(v, n)
+        };
+        let mut mhs: Vec<u64> = if n == 0 {
+            Vec::new()
+        } else {
+            (0..(*cache).images_cnt)
+                .map(|i| crate::cache::cache_image_addr(cache, i, core::ptr::null_mut()))
+                .collect()
+        };
+        mhs.sort_unstable();
+        entries.sort_by_key(|&e| e & TC_PROF_RIP);
+        let mut rng = AotVec {
+            v: core::ptr::null_mut(),
+            n: 0,
+            cap: 0,
+        };
+        let rp = &raw mut rng;
+        let mut last = 0;
+        for &e in entries.iter() {
+            let k = mhs.partition_point(|&m| m <= e & TC_PROF_RIP);
+            if k != 0 && k != last {
+                aot_cache_code(mhs[k - 1], rp);
+            }
+            last = k;
+        }
+        let mut ranges: Vec<[u64; 2]> = aot_slice(rp).chunks_exact(2).map(|r| [r[0], r[1]]).collect();
+        ranges.sort_unstable_by_key(|r| r[0]);
+        let mut i = 0;
+        while i < n {
+            let rip = entries[i] & TC_PROF_RIP;
+            let mut bits = 0;
+            while i < n && entries[i] & TC_PROF_RIP == rip {
+                bits |= entries[i] & (TC_PROF_PLAIN | TC_PROF_ORDERED);
+                i += 1;
+            }
+            let r = ranges.partition_point(|r| r[0] <= rip);
+            if bits != 0 && r != 0 && rip < ranges[r - 1][1] {
+                aot_push(pseed, rip | bits);
+            } else {
+                *dropped += 1;
+            }
+        }
+        libc::free(v.cast());
+        libc::free((*rp).v.cast());
+        n
+    }
 }
 
-/// Port of C `aot_seen` (src/dyld.c:8039).
+/// Port of C `aot_seen` (src/dyld.c:8085): whether `d` was taken already, noting it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `seen` holds 2048 entries with `n` used.
 pub(super) unsafe fn aot_seen(seen: *mut *const DynImage, n: *mut i32, d: *const DynImage) -> i32 {
-    todo!("port aot_seen")
+    // SAFETY: per the contract.
+    unsafe {
+        if (0..*n as usize).any(|i| *seen.add(i) == d) {
+            return 1;
+        }
+        if (*n as usize) < (*G_DIMGS.get()).len() {
+            *seen.add(*n as usize) = d;
+            *n += 1;
+        }
+    }
+    0
 }
 
-/// Port of C `aot_run` (src/dyld.c:8049).
+/// Port of C `aot_run` (src/dyld.c:8095): -aot: the images are mapped and bound as for a launch; their code is
+/// translated into the store instead of run.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` and `cache` valid; on the main thread.
 pub(super) unsafe fn aot_run(vm: *mut Vm, cache: *mut Cache, first: i32) -> i32 {
-    todo!("port aot_run")
+    let empty = || AotVec {
+        v: core::ptr::null_mut(),
+        n: 0,
+        cap: 0,
+    };
+    let (mut seed, mut rng, mut pseed) = (empty(), empty(), empty());
+    let (seed, rng, pseed) = (&raw mut seed, &raw mut rng, &raw mut pseed);
+    let (mut nimg, mut nprofimg) = (0, 0);
+    let mut seen: Vec<*const DynImage> = Vec::new();
+    let see = |seen: &mut Vec<*const DynImage>, d: *const DynImage| {
+        if seen.contains(&d) {
+            true
+        } else {
+            seen.push(d);
+            false
+        }
+    };
+    let main_valid = G_MAIN_DIMG_VALID.load(Relaxed) != 0;
+    let paths = G_AOT_PATHS.load(Relaxed);
+    let first = first != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let main = G_MAIN_DIMG.get();
+        if main_valid && first {
+            aot_image(main, seed, rng);
+            see(&mut seen, main);
+            nimg += 1;
+        }
+        for k in usize::from(first)..G_AOT_N.load(Relaxed) as usize {
+            let given = *paths.add(k);
+            let mut abspath = [0 as c_char; libc::PATH_MAX as usize];
+            let p = if libc::realpath(given, abspath.as_mut_ptr()).is_null() {
+                given.cast_const()
+            } else {
+                abspath.as_ptr()
+            };
+            let loader = if main_valid { main } else { core::ptr::null_mut() };
+            let d = load_disk_dylib(cache, p, loader, core::ptr::null());
+            if d.is_null() {
+                diag!("ocerz: -aot: cannot load {}\n", String::from_utf8_lossy(cstr_bytes(p)));
+            } else if (*d).is_virtual == 0 && !see(&mut seen, d) {
+                aot_image(d, seed, rng);
+                nimg += 1;
+            }
+        }
+        // the disk images the program's launches loaded, by dlopen as well as statically (the profile's .images); with
+        // none recorded, every disk image it loads statically, as -aot-deps does
+        let mut deps = G_AOT_DEPS.load(Relaxed) != 0;
+        let pimg = if main_valid && first && getenv(c"OCERZ_AOT_NO_PROFILE_IMAGES").is_none() {
+            crate::tcache::tcache_profile_images(main_profile_ident())
+        } else {
+            core::ptr::null_mut()
+        };
+        let mut p = pimg;
+        while !p.is_null() && *p != 0 {
+            let e = libc::strchr(p, b'\n'.into());
+            if e.is_null() {
+                break;
+            }
+            *e = 0;
+            if libc::access(p, libc::R_OK) == 0 {
+                let d = load_disk_dylib(cache, p, main, core::ptr::null());
+                if !d.is_null() && (*d).is_virtual == 0 && !see(&mut seen, d) {
+                    aot_image(d, seed, rng);
+                    nimg += 1;
+                    nprofimg += 1;
+                }
+            }
+            p = e.add(1);
+        }
+        if main_valid && first && pimg.is_null() {
+            deps = true;
+        }
+        libc::free(pimg.cast());
+        if deps {
+            for d in dimg_ptrs() {
+                if (*d).is_virtual == 0 && !(*d).slice.is_null() && !see(&mut seen, d) {
+                    aot_image(d, seed, rng);
+                    nimg += 1;
+                }
+            }
+        }
+        let mut dropped = 0;
+        let nprof = aot_profile(cache, pseed, &raw mut dropped);
+        let mut st: crate::jit::JitAotStats = core::mem::zeroed();
+        let rc = crate::jit::jit_aot(
+            vm,
+            (*seed).v,
+            (*seed).n,
+            (*rng).v.cast(),
+            ((*rng).n / 2) as i32,
+            (*pseed).v,
+            (*pseed).n,
+            &raw mut st,
+        );
+        if rc != 0 {
+            diag!("ocerz: -aot needs the JIT and the translation cache on, in cache mode\n");
+        } else {
+            diag!(
+                "ocerz: -aot {}: {nimg} image{} ({nprofimg} from the profile{}), {} entries, {} profiled ({dropped} \
+                 dropped), {} blocks in {} memory model{} ({} profiled, {} kept, {} already kept), {} not translated, \
+                 {} ms{}\n",
+                String::from_utf8_lossy(cstr_bytes(*paths)),
+                if nimg == 1 { "" } else { "s" },
+                if deps { ", the rest static dependencies" } else { "" },
+                (*seed).n,
+                if nprof != 0 { (*pseed).n } else { 0 },
+                st.blocks,
+                if st.models != 0 { st.models } else { 1 },
+                if st.models > 1 { "s" } else { "" },
+                st.profiled,
+                st.saved,
+                st.present,
+                st.failed,
+                st.ms,
+                if st.full != 0 {
+                    "; stopped at half the store's room"
+                } else {
+                    ""
+                }
+            );
+        }
+        libc::free((*seed).v.cast());
+        libc::free((*rng).v.cast());
+        libc::free((*pseed).v.cast());
+        i32::from(rc != 0)
+    }
 }
 
-/// Port of C `ocerz_dyld_filetype` (src/dyld.c:8118).
+/// Port of C `ocerz_dyld_filetype` (src/dyld.c:8180): the Mach-O file type of the x86_64 slice at `path`, or -1.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string.
 pub unsafe fn dyld_filetype(path: *const c_char) -> i32 {
-    todo!("port ocerz_dyld_filetype")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut flen = 0;
+        let buf = read_file(path, &raw mut flen);
+        let slice = if buf.is_null() {
+            core::ptr::null()
+        } else {
+            select_slice(buf, flen)
+        };
+        let t = if slice.is_null() {
+            -1
+        } else {
+            rd32(slice.add(12)) as i32
+        };
+        free_file(buf.cast());
+        t
+    }
 }
 
-/// Port of C `ocerz_dyld_aot` (src/dyld.c:8128).
+/// Port of C `ocerz_dyld_aot` (src/dyld.c:8190).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` a fresh VM, `paths` `n` C strings, `envp` the environment; on the main thread.
 pub unsafe fn dyld_aot(vm: *mut Vm, n: i32, paths: *mut *mut c_char, deps: i32, envp: *mut *mut c_char) -> i32 {
-    todo!("port ocerz_dyld_aot")
+    G_AOT_PATHS.store(paths, Relaxed);
+    G_AOT_N.store(n, Relaxed);
+    G_AOT_DEPS.store(deps, Relaxed);
+    let cache_mode = crate::globals::MODE.load(Relaxed) == crate::mode::MODE_CACHE as i32;
+    // SAFETY: per the contract.
+    unsafe {
+        let t = dyld_filetype(*paths);
+        if t < 0 {
+            ocerz_fatal!(
+                "-aot: {} is no x86_64 Mach-O\n",
+                String::from_utf8_lossy(cstr_bytes(*paths))
+            );
+            return 65;
+        }
+        if t as u32 == MH_EXECUTE {
+            return dyld_run(vm, *paths, 1, paths, envp);
+        }
+        if crate::mem::mem_init_identity(DYN_ARENA_SIZE) != OK {
+            return ENOMEM;
+        }
+        let cache = RUN_CACHE_STORE.get();
+        if cache_mode && crate::cache::cache_map(cache) != OK {
+            ocerz_fatal!("cannot map shared cache for dynamic loading\n");
+            return crate::types::EIO;
+        }
+        G_RUN_CACHE.store(cache, Relaxed);
+        G_RUN_VM.store(vm, Relaxed);
+        crate::vm::vm_install_handlers(vm);
+        crate::mem::commpage_init();
+        if cache_mode {
+            crate::dyldapi::dyldapi_setup(cache);
+        }
+        aot_run(vm, cache, 0)
+    }
 }
 
-/// Port of C `ocerz_dyld_run` (src/dyld.c:8156).
+/// Port of C `ocerz_dyld_run` (src/dyld.c:8210): loads, binds, initializes and runs the program at `path`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm` a fresh VM, `path` a C string, `argv` `argc` C strings, `envp` the environment; on the main thread.
 pub unsafe fn dyld_run(
     vm: *mut Vm,
     path: *const c_char,
@@ -4491,16 +5746,366 @@ pub unsafe fn dyld_run(
     argv: *mut *mut c_char,
     envp: *mut *mut c_char,
 ) -> i32 {
-    todo!("port ocerz_dyld_run")
+    use crate::cpu::{R8, RCX, RDI, RDX, RSI, RSP};
+    use crate::types::{EFORMAT, EIO};
+    let native = native();
+    // SAFETY: per the contract.
+    unsafe {
+        if crate::mem::mem_init_identity(DYN_ARENA_SIZE) != OK {
+            return ENOMEM;
+        }
+
+        let cache = RUN_CACHE_STORE.get();
+        if !native {
+            if crate::cache::cache_map(cache) != OK {
+                ocerz_fatal!("cannot map shared cache for dynamic loading\n");
+                return EIO;
+            }
+        } else {
+            ocerz_log!("dynamic: native mode, shared cache not mapped\n");
+            ocerz_log!(
+                "dynamic: native mode is Rosetta-independent: x86 code runs JIT-translated, system calls bridge to arm64\n"
+            );
+            ocerz_log!(
+                "dynamic: native JIT {}, bridge fastcall {}\n",
+                if (*vm).jit_enabled != 0 {
+                    "enabled"
+                } else {
+                    "disabled (-no-jit)"
+                },
+                if getenv(c"OCERZ_NO_BRIDGE_FASTCALL").is_some() {
+                    "disabled (trap path)"
+                } else {
+                    "enabled"
+                }
+            );
+        }
+        G_RUN_CACHE.store(cache, Relaxed);
+        G_RUN_VM.store(vm, Relaxed);
+
+        let mut flen = 0;
+        let buf = read_file(path, &raw mut flen);
+        if buf.is_null() {
+            ocerz_fatal!("cannot read {}\n", String::from_utf8_lossy(cstr_bytes(path)));
+            return EIO;
+        }
+        let slice = select_slice(buf, flen);
+        if slice.is_null() {
+            ocerz_fatal!("{} has no x86_64 slice\n", String::from_utf8_lossy(cstr_bytes(path)));
+            free_file(buf.cast());
+            return EFORMAT;
+        }
+
+        let mut abspath = [0 as c_char; libc::PATH_MAX as usize];
+        let path = if libc::realpath(path, abspath.as_mut_ptr()).is_null() {
+            path
+        } else {
+            abspath.as_ptr()
+        };
+        let shown = String::from_utf8_lossy(cstr_bytes(path)).into_owned();
+
+        let mut img_box: Box<DynImage> = Box::new_zeroed().assume_init();
+        let img: *mut DynImage = &raw mut *img_box;
+        (*img).slice = slice;
+        cbuf_set(&mut (*img).path, cstr_bytes(path));
+        cbuf_set(&mut (*img).install_name, cstr_bytes(path));
+        cbuf_set(&mut *G_MAIN_HOSTPATH.get(), cstr_bytes(path));
+        let (mut dev, mut ino) = (0, 0);
+        file_identity(path, &raw mut dev, &raw mut ino);
+        G_MAIN_DEV.store(dev, Relaxed);
+        G_MAIN_INO.store(ino, Relaxed);
+        let r = map_segments(img, 1);
+        if r != OK {
+            ocerz_fatal!("cannot map segments of {}\n", shown);
+            free_file(buf.cast());
+            return r;
+        }
+        if (*img).main_entry == 0 && (*img).thread_entry == 0 {
+            ocerz_fatal!("{} has no LC_MAIN or LC_UNIXTHREAD entry\n", shown);
+            free_file(buf.cast());
+            return EFORMAT;
+        }
+
+        if native {
+            let minos = native_image_minos(slice);
+            ocerz_log!(
+                "dynamic: {} declares macOS {}.{}.{}\n",
+                shown,
+                minos >> 16,
+                (minos >> 8) & 0xff,
+                minos & 0xff
+            );
+            crate::apidb::apidb_set_minos(minos);
+            crate::bridge::bridge_set_process_args(argc, argv);
+        }
+
+        open_profile(vm, img);
+
+        let mut main_rpaths = rpath_list();
+        collect_rpaths(img, core::ptr::null(), &raw mut *main_rpaths);
+        G_FLAT_DEFER.store(1, Relaxed);
+        G_LAUNCH_OBJC_DEFER.store(i32::from(native), Relaxed);
+        G_MAIN_LOADING.store(img, Relaxed);
+        load_disk_deps(cache, img, &raw const *main_rpaths);
+        flat_flush(cache);
+        cacheguest_bind_all(cache, img);
+
+        let mut r = apply_fixups(img, cache);
+        if r == OK && (*img).cf_off == 0 {
+            r = apply_classic_fixups(img, cache);
+        }
+        if r != OK {
+            free_file(buf.cast());
+            return r;
+        }
+        protect_ro_segments(img);
+        cacheguest_bind_all(cache, img); // a Swift half the program's own imports loaded, and what it brought
+
+        if NATIVE_CHECK.load(Relaxed) != 0 {
+            let rc = native_check_report(path);
+            free_file(buf.cast());
+            return rc;
+        }
+        let misses = G_NATIVE_MISS_N.load(Relaxed);
+        if native && misses > 0 {
+            report_native_misses(misses as usize);
+            free_file(buf.cast());
+            return 71;
+        }
+        if native {
+            native_publish();
+            native_tlv_register_loaded((*img).load_base);
+            define_launch_objc(img);
+        }
+
+        let mut fr = DynFrame {
+            argc: 0,
+            argv_arr: 0,
+            envp_arr: 0,
+            apple_arr: 0,
+            progvars: 0,
+            stack_top: 0,
+            exit_stub: 0,
+            exec_path: 0,
+        };
+        if build_frame(path, argc, argv, envp, &raw mut fr) != OK {
+            ocerz_fatal!("cannot build dynamic entry frame\n");
+            free_file(buf.cast());
+            return ENOMEM;
+        }
+        if native {
+            native_exit_through_libsystem(&raw const fr);
+            crate::bridge::bridge_set_process_args(fr.argc as i32, crate::mem::g2h(fr.argv_arr).cast());
+        }
+
+        let tsd = crate::mem::ocerz_map_anywhere(0x8000, libc::PROT_READ | libc::PROT_WRITE);
+        if tsd == 0 {
+            free_file(buf.cast());
+            return ENOMEM;
+        }
+        let self_ = tsd + 0x4000;
+        let gs = self_ + 0xe0;
+        (*vm).cpu.gs_base = gs;
+        crate::mem::ocerz_st(gs, 8, self_);
+        let mut htid = 0;
+        libc::pthread_threadid_np(0 as libc::pthread_t, &raw mut htid);
+        crate::mem::ocerz_st(gs - 8, 8, htid);
+
+        let main = G_MAIN_DIMG.get();
+        if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+            free_file((*main).owned_buf.cast());
+        }
+        core::ptr::copy_nonoverlapping(img, main, 1);
+        (*main).owned_buf = buf;
+        G_MAIN_DIMG_VALID.store(1, Relaxed);
+        dimg_changed();
+        G_MAIN_LOADING.store(core::ptr::null_mut(), Relaxed);
+
+        crate::vm::vm_install_handlers(vm);
+        if native {
+            crate::syscall::fork_register();
+        }
+        crate::mem::commpage_init();
+        crate::vm::peek_dump("cache-mapped");
+        if !native && crate::dyldapi::dyldapi_setup(cache) != OK {
+            ocerz_log!("dynamic: dyld API shim not installed\n");
+        }
+        if G_AOT_N.load(Relaxed) != 0 {
+            return aot_run(vm, cache, 1);
+        }
+        if !native && (*vm).jit_enabled != 0 {
+            crate::jit::jit_prefault(vm, crate::tcache::tcache_profile_entries());
+        }
+
+        set_program_variables(cache, &raw const fr);
+
+        crate::dyldapi::G_MAIN_PATH.store(
+            if fr.exec_path != 0 {
+                fr.exec_path
+            } else if fr.argv_arr != 0 {
+                crate::mem::ld(fr.argv_arr, 8)
+            } else {
+                crate::dyldapi::G_MAIN_PATH.load(Relaxed)
+            },
+            Relaxed,
+        );
+
+        let mut ran_init = false;
+        let want_init =
+            getenv(c"OCERZ_NOINIT").is_none() && ((*img).links_dylib != 0 || getenv(c"OCERZ_INIT").is_some());
+        if want_init {
+            ran_init = match run_cache_initializers(vm, cache, img, &fr) {
+                Ok(ran) => ran,
+                Err(code) => return code,
+            };
+        }
+        if native {
+            if let Err(code) = run_native_initializers(vm, img, &fr) {
+                return code;
+            }
+        }
+
+        ocerz_log!(
+            "dynamic: load_base={} slide={} main={}\n",
+            Hx((*img).load_base),
+            Hx((*img).slide),
+            Hx((*img).main_entry)
+        );
+        if native && crate::mem::LOW_BASE.load(Relaxed) != 0 {
+            wine_preload_skip_pinned(img);
+        }
+
+        if getenv(c"OCERZ_ZONEPROBE").is_some() {
+            zone_probe();
+        }
+
+        let cpu = &raw mut (*vm).cpu;
+        let exited = || (*vm).exited != 0;
+        if (*img).main_entry == 0 {
+            let mut vec_end = fr.apple_arr;
+            while crate::mem::ld(vec_end, 8) != 0 {
+                vec_end += 8;
+            }
+            vec_end += 8;
+            let vec_len = vec_end - fr.argv_arr;
+            let sp = (fr.stack_top - vec_len - 8) & !0xf;
+            crate::mem::ocerz_st(sp, 8, fr.argc);
+            core::ptr::copy_nonoverlapping(
+                crate::mem::g2h(fr.argv_arr).cast::<u8>(),
+                crate::mem::g2h(sp + 8).cast::<u8>(),
+                vec_len as usize,
+            );
+            (*cpu).gpr[RSP as usize] = sp;
+            (*cpu).rip = (*img).thread_entry;
+            return crate::vm::vm_run(vm);
+        }
+
+        if ran_init {
+            let margs = [fr.argc, fr.argv_arr, fr.envp_arr, fr.apple_arr];
+            let rv = crate::vm::vm_call(vm, (*img).main_entry, margs.as_ptr(), 4, fr.stack_top);
+            if exited() {
+                return (*vm).exit_code;
+            }
+            let exit_fn = crate::cache::cache_resolve(cache, c"_exit".as_ptr());
+            if exit_fn != 0 {
+                let ea = [rv & 0xff];
+                crate::vm::vm_call(vm, exit_fn, ea.as_ptr(), 1, fr.stack_top);
+                if exited() {
+                    return (*vm).exit_code;
+                }
+            }
+            return (rv & 0xff) as i32;
+        }
+
+        (*cpu).gpr[RDI as usize] = fr.argc;
+        (*cpu).gpr[RSI as usize] = fr.argv_arr;
+        (*cpu).gpr[RDX as usize] = fr.envp_arr;
+        (*cpu).gpr[RCX as usize] = fr.apple_arr;
+        (*cpu).gpr[R8 as usize] = fr.progvars;
+        let rsp = (fr.stack_top & !0xf) - 8;
+        crate::mem::ocerz_st(rsp, 8, fr.exit_stub);
+        (*cpu).gpr[RSP as usize] = rsp;
+        (*cpu).rip = (*img).main_entry;
+        crate::vm::vm_run(vm)
+    }
 }
 
-/// Port of C `ocerz_dyld_lazy_bind` (src/dyld.c:8604).
+/// Port of C `ocerz_dyld_lazy_bind` (src/dyld.c:8615).
+///
+/// dyld_stub_binder, native mode (bridge.rs's special).  A binary linked with classic lazy binding jumps there from its
+/// __stub_helper the first time it calls a lazy import whose pointer the loader left unbound, which in native mode is a
+/// lazy flat-namespace import nothing loaded at launch defined (flat_flush).  The helper has pushed the import's offset
+/// in the image's lazy-bind information, then the address of the image's __dyld_private, so the image is the one that
+/// address lies in.  The import is resolved among everything loaded now, its lazy pointer written, and the bound address
+/// handed back; 0 when nothing defines it even now, with the name in name.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `target` writable, `name` writable for `n` bytes.
 pub unsafe fn dyld_lazy_bind(image_private: u64, offset: u64, target: *mut u64, name: *mut c_char, n: usize) -> i32 {
-    todo!("port ocerz_dyld_lazy_bind")
+    let mut ok = 0;
+    // SAFETY: per the contract; images are read under the load lock.
+    unsafe {
+        put_path(name, n, &[b"?"]);
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let covers = |d: *const DynImage| ndl_covers((*d).load_base, image_private, 8, core::ptr::null_mut()) != 0;
+        let main = G_MAIN_DIMG.get();
+        let img = if G_MAIN_DIMG_VALID.load(Relaxed) != 0 && covers(main) {
+            main
+        } else {
+            dimg_ptrs()
+                .find(|&d| (*d).is_virtual == 0 && covers(d))
+                .unwrap_or(core::ptr::null_mut())
+        };
+        if !img.is_null() && (*img).lazy_bind_size != 0 && offset < u64::from((*img).lazy_bind_size) {
+            let base = (*img).slice.add((*img).lazy_bind_off as usize);
+            let mut p = base.add(offset as usize);
+            let end = base.add((*img).lazy_bind_size as usize);
+            let pp = &raw mut p;
+            let mut addr = 0u64;
+            let mut addend = 0i64;
+            let mut libord = 0;
+            let mut bind = false;
+            let mut sym = core::ptr::null::<c_char>();
+            while *pp < end && !bind {
+                let op = **pp & 0xf0;
+                let imm = **pp & 0x0f;
+                *pp = (*pp).add(1);
+                match op {
+                    0x10 => libord = i32::from(imm),
+                    0x20 => libord = self_uleb(pp, end) as i32,
+                    0x30 => libord = if imm != 0 { i32::from((0xf0 | imm) as i8) } else { 0 },
+                    0x40 => {
+                        sym = (*pp).cast();
+                        let left = end.offset_from(*pp) as usize;
+                        *pp = (*pp).add(libc::strnlen(sym, left) + 1);
+                    }
+                    0x60 => addend = self_sleb(pp, end),
+                    0x70 => {
+                        let off = self_uleb(pp, end);
+                        if i32::from(imm) < (*img).seg_count {
+                            addr = (*img).seg_vmaddr[usize::from(imm)]
+                                .wrapping_add((*img).slide)
+                                .wrapping_add(off);
+                        }
+                    }
+                    0x90 => bind = true,
+                    _ => break,
+                }
+            }
+            if bind && !sym.is_null() && addr != 0 {
+                put_path(name, n, &[cstr_bytes(sym)]);
+                let v = resolve_import(G_RUN_CACHE.load(Relaxed), img, sym, libord, 1);
+                if v != 0 {
+                    crate::mem::ocerz_st(addr, 8, v.wrapping_add(addend as u64));
+                    *target = v.wrapping_add(addend as u64);
+                    ok = 1;
+                }
+            }
+        }
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+    }
+    ok
 }
 
 /// Whether dyld runs in native mode.
@@ -4943,5 +6548,657 @@ unsafe extern "C" fn ndl_sym_order(a: *const c_void, b: *const c_void) -> i32 {
 fn store_dl_info(info: u64, words: [u64; 4]) {
     for (i, w) in words.into_iter().enumerate() {
         crate::mem::ocerz_st(info + i as u64 * 8, 8, w);
+    }
+}
+
+/// Sets what a dlopen found and why it cannot load it.
+///
+/// # Safety
+///
+/// `t` writable.
+unsafe fn ndl_refuse(t: *mut NdlTarget, kind: i64, why: &[&[u8]]) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        (*t).kind = kind as u64;
+        cbuf_set(&mut (*t).why, &why.concat());
+    }
+    1
+}
+
+/// `dir/leaf` as a C path, when it fits in PATH_MAX.
+fn joined_path(dir: &[u8], leaf: &[u8]) -> Option<[c_char; libc::PATH_MAX as usize]> {
+    let path = [dir, b"/", leaf].concat();
+    let mut out = [0 as c_char; libc::PATH_MAX as usize];
+    (path.len() < out.len()).then(|| {
+        cbuf_set(&mut out, &path);
+        out
+    })
+}
+
+/// Tries `leaf` in each of `caller`'s rpaths.
+///
+/// # Safety
+///
+/// As [`ndl_resolve`].
+unsafe fn ndl_try_rpaths(caller: *mut DynImage, leaf: &[u8], t: *mut NdlTarget) -> bool {
+    // SAFETY: per the contract.
+    unsafe {
+        let rp = ndl_rpaths(caller);
+        let mut ok = false;
+        if !rp.is_null() {
+            for e in &(&(*rp).entry)[..(*rp).n as usize] {
+                if let Some(cand) = joined_path(cbuf(e), leaf) {
+                    ok = ndl_try(cand.as_ptr(), t) != 0;
+                    if ok {
+                        break;
+                    }
+                }
+            }
+        }
+        libc::free(rp.cast());
+        ok
+    }
+}
+
+/// Appends `func` to a callback list under the load lock, then calls it with each image loaded so far.
+///
+/// # Safety
+///
+/// `vm` valid; on a guest thread.
+unsafe fn ndl_register_func(
+    vm: *mut Vm,
+    func: u64,
+    list: &core::sync::atomic::AtomicPtr<u64>,
+    n: &AtomicI32,
+    cap: &AtomicI32,
+    call: impl Fn(&NdlImage),
+) -> i32 {
+    if func == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract; the lists are changed under the load lock.
+    unsafe {
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let ok = ndl_append_func(list.as_ptr(), n.as_ptr(), cap.as_ptr(), func);
+        let count = if ok != 0 { dyld_image_count() } else { 0 };
+        for i in 0..count {
+            if (*vm).exited != 0 {
+                break;
+            }
+            let mut im = ndl_image_none();
+            if ndl_image(i, &raw mut im) != 0 {
+                call(&im);
+            }
+        }
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        ok
+    }
+}
+
+/// Calls guest function `func` with `args`.
+///
+/// # Safety
+///
+/// As [`ndl_call_add`].
+unsafe fn guest_call(vm: *mut Vm, func: u64, args: &[u64], stack_top: u64) {
+    // SAFETY: per the contract.
+    unsafe { crate::vm::vm_call(vm, func, args.as_ptr(), args.len() as i32, stack_top) };
+}
+
+/// The sections `_dyld_lookup_section_info` answers by kind number (see [`dyld_section_by_kind`]).
+const SECTION_KINDS: [&[u8]; 21] = [
+    b"__swift5_protos",
+    b"__swift5_proto",
+    b"__swift5_types",
+    b"__swift5_replace",
+    b"__swift5_replac2",
+    b"__swift5_acfuncs",
+    b"__objc_imageinfo",
+    b"__objc_selrefs",
+    b"__objc_msgrefs",
+    b"__objc_classrefs",
+    b"__objc_superrefs",
+    b"__objc_protorefs",
+    b"__objc_classlist",
+    b"__objc_nlclslist",
+    b"__objc_stublist",
+    b"__objc_catlist",
+    b"__objc_catlist2",
+    b"__objc_nlcatlist",
+    b"__objc_protolist",
+    b"__objc_fork_ok",
+    b"__objc_rawisa",
+];
+
+/// Defines, initializes and announces the images a native dlopen added, `before..after`.
+///
+/// # Safety
+///
+/// As [`ndl_dlopen_locked`].
+unsafe fn ndl_start_loaded(vm: *mut Vm, before: i32, stack_top: u64) {
+    let after = G_DIMGS_N.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        let image = |i: i32| G_DIMGS.get().cast::<DynImage>().add(i as usize);
+        let funcs = |list: &core::sync::atomic::AtomicPtr<u64>, n: &AtomicI32| -> Vec<u64> {
+            (0..n.load(Relaxed) as usize)
+                .map(|i| *list.load(Relaxed).add(i))
+                .collect()
+        };
+        for f in funcs(&G_NDL_ADD_FUNCS, &G_NDL_ADD_N) {
+            for i in before..after {
+                if (*vm).exited != 0 {
+                    break;
+                }
+                ndl_call_add(vm, f, (*image(i)).load_base, (*image(i)).slide as i64, stack_top);
+            }
+        }
+
+        let mut order: Vec<*mut DynImage> = (before..after).map(image).filter(|&d| (*d).is_virtual == 0).collect();
+        order.sort_by_key(|&d| (*d).seq);
+        let mhs: Vec<*const u8> = order
+            .iter()
+            .map(|&d| crate::mem::g2h((*d).load_base).cast::<u8>().cast_const())
+            .collect();
+        let slides: Vec<i64> = order.iter().map(|&d| (*d).slide as i64).collect();
+        for (&mh, &slide) in mhs.iter().zip(&slides) {
+            crate::objcbridge::objcbridge_fix_selrefs(mh, slide);
+        }
+        crate::objcclass::objcbridge_define_images(mhs.as_ptr(), slides.as_ptr(), order.len() as i32);
+        if !dimg_find_by_install_name(c"/usr/lib/libobjc.A.dylib".as_ptr()).is_null() {
+            crate::objcbridge::objcbridge_install_uncaught();
+        }
+        for (list, n, twice) in [
+            (&G_NDL_OBJC_FUNCS, &G_NDL_OBJC_N, false),
+            (&G_NDL_OBJC2_FUNCS, &G_NDL_OBJC2_N, true),
+        ] {
+            for f in funcs(list, n) {
+                for i in before..after {
+                    if (*vm).exited != 0 {
+                        break;
+                    }
+                    let mh = (*image(i)).load_base;
+                    guest_call(vm, f, &[mh, mh][..if twice { 2 } else { 1 }], stack_top);
+                }
+            }
+        }
+        protect_ro_flush();
+        for (&d, &mh) in order.iter().zip(&mhs) {
+            if (*vm).exited != 0 {
+                break;
+            }
+            crate::objcclass::objcbridge_run_image_loads(vm, mh, stack_top);
+            if (*vm).exited == 0 && (*d).cache_half == 0 {
+                run_image_inits(vm, (*d).load_base, G_NATIVE_INIT_ARGS.get().cast(), stack_top);
+            }
+        }
+    }
+}
+
+/// pthread_once(3) form of [`ndl_host_init`].
+extern "C" fn ndl_host_once() {
+    ndl_host_init();
+}
+
+/// `LC_BUILD_VERSION`.
+const LC_BUILD_VERSION: u32 = 0x32;
+
+/// `LC_VERSION_MIN_MACOSX`.
+const LC_VERSION_MIN_MACOSX: u32 = 0x24;
+
+/// `PLATFORM_MACOS`.
+const PLATFORM_MACOS: u32 = 1;
+
+/// The code sections of the image at `mh`, as pairs of bounds pushed to `rng`, slid by `slide`.
+///
+/// # Safety
+///
+/// `lc` a segment command with its sections; `rng` valid.
+unsafe fn aot_code_sections(lc: *const u8, slide: u64, rng: *mut AotVec) {
+    // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+    const CODE: u32 = 0x8000_0400;
+    // SAFETY: per the contract.
+    unsafe {
+        for j in 0..rd32(lc.add(64)) as usize {
+            let sec = lc.add(72 + j * 80);
+            if rd32(sec.add(64)) & CODE != 0 {
+                aot_push(rng, rd64(sec.add(32)).wrapping_add(slide));
+                aot_push(
+                    rng,
+                    rd64(sec.add(32)).wrapping_add(rd64(sec.add(40))).wrapping_add(slide),
+                );
+            }
+        }
+    }
+}
+
+/// The entries of a vector.
+///
+/// # Safety
+///
+/// `v` valid and not changed while the slice lives.
+unsafe fn aot_slice<'a>(v: *const AotVec) -> &'a [u64] {
+    // SAFETY: per the contract.
+    unsafe {
+        if (*v).n == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*v).v, (*v).n)
+        }
+    }
+}
+
+/// The profile identity of the loaded program.
+///
+/// # Safety
+///
+/// The main image valid.
+unsafe fn main_profile_ident() -> u64 {
+    // SAFETY: per the contract.
+    unsafe {
+        let main = &*G_MAIN_DIMG.get();
+        profile_ident(main.slice, main.path.as_ptr())
+    }
+}
+
+/// The process's shared cache.
+static RUN_CACHE_STORE: crate::util::RacyCell<Cache> =
+    // SAFETY: all-zero bytes are an unmapped Cache, as C's static.
+    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+
+/// Prints why native mode cannot start the program: the imports no library exports.
+///
+/// # Safety
+///
+/// On the loading thread.
+unsafe fn report_native_misses(n: usize) {
+    // SAFETY: per the contract.
+    unsafe {
+        let text = |b: &[c_char]| String::from_utf8_lossy(cbuf(b)).into_owned();
+        let misses = &(&*G_NATIVE_MISS.get())[..n];
+        for m in misses {
+            diag!("ocerz: native: no bridge for {} in {}\n", text(&m.sym), text(&m.lib));
+        }
+        let dropped = G_NATIVE_MISS_DROPPED.load(Relaxed);
+        if dropped != 0 {
+            diag!("ocerz: native: {dropped} more unresolved imports not listed\n");
+        }
+        diag!(
+            "ocerz: native: {} unresolved imports, which no virtual library exports\n",
+            n as i32 + dropped
+        );
+        diag!(
+            "ocerz: native: to run it translated instead, supply an x86_64 build at $OCERZ_GUEST_ROOT{} (JIT, no \
+             Rosetta needed)\n",
+            " or runtime/guest beside ocerz"
+        );
+        // the plain way out, which the line above does not name: the x86_64 system libraries this Mac keeps for Rosetta
+        // have every one of these, Swift's among them
+        if !crate::cache::cache_dir().is_null() {
+            diag!(
+                "ocerz: native: or run it without -native: cache mode uses this Mac's own x86_64 system libraries, \
+                 which have them\n"
+            );
+        }
+        let swift_missing = misses.iter().filter(|m| is_swift_name(m.sym.as_ptr()) != 0).count();
+        if swift_missing != 0 && !crate::cache::cache_dir().is_null() && crate::cacheguest::cacheguest_enabled() == 0 {
+            diag!(
+                "ocerz: native: {swift_missing} of them are Swift; OCERZ_NATIVE_CACHE_SWIFT=1 takes Swift libraries \
+                 from those same x86_64 libraries and runs them translated (experimental)\n"
+            );
+        }
+        if misses.iter().any(|m| cbuf(&m.lib) == b"/usr/lib/libstdc++.6.dylib") {
+            diag!(
+                "ocerz: native: libstdc++ is GCC's C++ runtime; bash tools/fetch_guest_gnu_cxx.sh fetches an x86_64 \
+                 one into runtime/guest-gnu\n"
+            );
+        }
+    }
+}
+
+/// Makes the classes of the launch's images known to the host's Objective-C runtime.
+///
+/// # Safety
+///
+/// Native mode, on the loading thread; `img` bound.
+unsafe fn define_launch_objc(img: *const DynImage) {
+    // SAFETY: per the contract.
+    unsafe {
+        let base = |d: *const DynImage| crate::mem::g2h((*d).load_base).cast::<u8>().cast_const();
+        crate::objcbridge::objcbridge_fix_selrefs(base(img), (*img).slide as i64);
+        let waiting = &(&*G_LAUNCH_OBJC.get())[..G_LAUNCH_OBJC_N.load(Relaxed) as usize];
+        let (mhs, slides): (Vec<_>, Vec<_>) = waiting
+            .iter()
+            .map(|&d| d.cast_const())
+            .chain([img])
+            .map(|d| (base(d), (*d).slide as i64))
+            .unzip();
+        G_LAUNCH_OBJC_DEFER.store(0, Relaxed);
+        G_LAUNCH_OBJC_N.store(0, Relaxed);
+        crate::objcclass::objcbridge_define_images(mhs.as_ptr(), slides.as_ptr(), mhs.len() as i32);
+        if !dimg_find_by_install_name(c"/usr/lib/libobjc.A.dylib".as_ptr()).is_null() {
+            crate::objcbridge::objcbridge_install_uncaught();
+        }
+        protect_ro_flush();
+    }
+}
+
+/// Sets the program variables libc keeps: environ, __progname and the argument vector.
+///
+/// # Safety
+///
+/// `cache` valid or unmapped, `fr` the built frame.
+unsafe fn set_program_variables(cache: *mut Cache, fr: *const DynFrame) {
+    use crate::mem::{ld, ocerz_st};
+    // SAFETY: per the contract.
+    unsafe {
+        let resolve = |s: &core::ffi::CStr| crate::cache::cache_resolve(cache, s.as_ptr());
+        let fr_ref = &*fr;
+        let environ_addr = resolve(c"_environ");
+        if environ_addr != 0 {
+            ocerz_st(environ_addr, 8, fr_ref.envp_arr);
+            ocerz_log!("dynamic: environ={} set to {}\n", Hx(environ_addr), Hx(fr_ref.envp_arr));
+        }
+
+        let mut progname_addr = resolve(c"___progname");
+        if progname_addr == 0 {
+            progname_addr = resolve(c"__progname");
+        }
+        if progname_addr != 0 && fr_ref.argv_arr != 0 {
+            let argv0 = ld(fr_ref.argv_arr, 8);
+            let mut leaf = argv0;
+            let mut a = argv0;
+            let mut i = 0;
+            while argv0 != 0 && i < 4096 {
+                let c = ld(a, 1) as u8;
+                if c == 0 {
+                    break;
+                }
+                if c == b'/' {
+                    leaf = a + 1;
+                }
+                i += 1;
+                a += 1;
+            }
+            if argv0 != 0 {
+                ocerz_st(progname_addr, 8, leaf);
+            }
+            ocerz_log!(
+                "dynamic: libdyld __progname={} set to {}\n",
+                Hx(progname_addr),
+                Hx(leaf)
+            );
+        }
+
+        if crate::globals::MODE.load(Relaxed) == crate::mode::MODE_CACHE as i32 {
+            let argc_addr = resolve(c"_NXArgc");
+            let argv_addr = resolve(c"_NXArgv");
+            if argc_addr != 0 {
+                ocerz_st(argc_addr, 4, fr_ref.argc);
+            }
+            if argv_addr != 0 {
+                ocerz_st(argv_addr, 8, fr_ref.argv_arr);
+            }
+            progvars_point_at(fr, argc_addr, argv_addr, environ_addr, progname_addr);
+        } else {
+            let h = |p: *const c_void| crate::mem::h2g(p);
+            progvars_point_at(
+                fr,
+                h(libc::_NSGetArgc().cast()),
+                h(libc::_NSGetArgv().cast()),
+                h(libc::_NSGetEnviron().cast()),
+                h(libc::_NSGetProgname().cast()),
+            );
+        }
+    }
+}
+
+/// Runs the initializers of a cache-mode launch.  `Err` is the exit code of a guest that exited in one.
+///
+/// # Safety
+///
+/// `vm`, `cache` valid, `img` the bound main image, `fr` its frame; on the main thread.
+unsafe fn run_cache_initializers(
+    vm: *mut Vm,
+    cache: *mut Cache,
+    img: *const DynImage,
+    fr: &DynFrame,
+) -> Result<bool, i32> {
+    let ia = [fr.argc, fr.argv_arr, fr.envp_arr, fr.apple_arr, fr.progvars];
+    let mut ran_init = false;
+    // SAFETY: per the contract.
+    unsafe {
+        let exited = || {
+            if (*vm).exited != 0 {
+                Err((*vm).exit_code)
+            } else {
+                Ok(())
+            }
+        };
+        *G_RUN_INIT_ARGS.get() = ia;
+        let init = find_dylib_init(cache, c"libSystem.B.dylib".as_ptr());
+        if init != 0 {
+            ocerz_log!("dynamic: running libSystem_initializer at {}\n", Hx(init));
+            crate::vm::vm_call(vm, init, ia.as_ptr(), 5, fr.stack_top);
+            exited()?;
+            ocerz_log!("dynamic: libSystem_initializer returned\n");
+            crate::vm::peek_dump("post-libSystem");
+            ran_init = true;
+        } else {
+            ocerz_log!("dynamic: no libSystem initializer found\n");
+        }
+
+        if ran_init {
+            let libsys = dep_find(cache, c"/usr/lib/libSystem.B.dylib".as_ptr());
+            G_LIBSYS_MH.store(libsys, Relaxed);
+            init_mark_done_closure(cache, libsys);
+        }
+        let libsys = G_LIBSYS_MH.load(Relaxed);
+        let phase = getenv(c"OCERZ_NOINITPHASE").is_none();
+        if ran_init
+            && ((*img).links_cf != 0
+                || closure_links_cf(cache, (*img).load_base) != 0
+                || getenv(c"OCERZ_INITPHASE").is_some())
+            && phase
+        {
+            compute_eager_set(cache, (*img).load_base);
+            ocerz_log!(
+                "dynamic: eager init set = {} images (of closure)\n",
+                G_EAGER_N.load(Relaxed)
+            );
+            tlv_register_closure(vm, cache, (*img).load_base, fr.stack_top);
+            exited()?;
+            G_INIT_CUR_GEN.fetch_add(1, Relaxed);
+            run_load_phase(vm, cache, libsys, fr.stack_top, 0);
+            exited()?;
+            G_INIT_CUR_GEN.fetch_add(1, Relaxed);
+            ocerz_log!("dynamic: running dependency-ordered initializer phase\n");
+            run_init_root(vm, cache, (*img).load_base, ia.as_ptr(), fr.stack_top, libsys);
+            exited()?;
+            ocerz_log!("dynamic: initializer phase complete\n");
+            crate::vm::peek_dump("post-init-phase");
+        } else if ran_init && phase {
+            let mut order = vec![0u64; INIT_CLOSURE_CAP as usize];
+            let mut n = 0;
+            init_collect(
+                cache,
+                (*img).load_base,
+                order.as_mut_ptr(),
+                &raw mut n,
+                INIT_CLOSURE_CAP as i32,
+            );
+            order.truncate(n as usize);
+            for &mh in &order {
+                let idx = init_mark(mh);
+                if idx >= 0 {
+                    (*G_INIT_BEING.get())[idx as usize] = 0;
+                }
+            }
+            for &mh in &order {
+                if (*vm).exited != 0 {
+                    break;
+                }
+                tlv_register_image(vm, cache, mh, fr.stack_top);
+            }
+            exited()?;
+            G_INIT_CUR_GEN.fetch_add(1, Relaxed);
+            ocerz_log!("dynamic: running dependency-ordered initializers for {} images\n", n);
+            run_init_root(vm, cache, (*img).load_base, ia.as_ptr(), fr.stack_top, libsys);
+            exited()?;
+        }
+        if ran_init {
+            G_RUN_INIT_READY.store(1, Relaxed);
+        }
+        protect_ro_flush();
+        if ran_init {
+            load_inserted_libraries(vm);
+            exited()?;
+        }
+    }
+    Ok(ran_init)
+}
+
+/// Runs the initializers of a native-mode launch.  `Err` is the exit code of a guest that exited in one.
+///
+/// # Safety
+///
+/// As [`run_cache_initializers`].
+unsafe fn run_native_initializers(vm: *mut Vm, img: *const DynImage, fr: &DynFrame) -> Result<(), i32> {
+    let nia = [fr.argc, fr.argv_arr, fr.envp_arr, fr.apple_arr, fr.progvars];
+    // SAFETY: per the contract.
+    unsafe {
+        let exited = || {
+            if (*vm).exited != 0 {
+                Err((*vm).exit_code)
+            } else {
+                Ok(())
+            }
+        };
+        *G_NATIVE_INIT_ARGS.get() = nia;
+        let loaded = G_DIMGS_N.load(Relaxed) as usize;
+        crate::objcclass::objcbridge_run_loads(vm, fr.stack_top);
+        exited()?;
+        let seq = getenv(c"OCERZ_NO_INIT_SEQ").is_none();
+        let base = G_DIMGS.get().cast::<DynImage>();
+        let mut order: Vec<*mut DynImage> = (0..loaded)
+            .map(|i| base.add(if seq { i } else { loaded - 1 - i }))
+            .collect();
+        if seq {
+            order.sort_by_key(|&d| (*d).seq);
+        }
+        for d in order {
+            if (*vm).exited != 0 {
+                break;
+            }
+            if (*d).cache_half == 0 {
+                run_image_inits(vm, (*d).load_base, nia.as_ptr(), fr.stack_top);
+            }
+        }
+        if (*vm).exited == 0 {
+            run_image_inits(vm, (*img).load_base, nia.as_ptr(), fr.stack_top);
+        }
+        exited()
+    }
+}
+
+/// OCERZ_ZONEPROBE: the malloc zones of one particular shared cache, for debugging.
+fn zone_probe() {
+    use crate::mem::ld;
+    let nz = ld(0x7ff8_436b_49f0, 4);
+    let mzp = ld(0x7ff8_436b_4758, 8);
+    let dz = ld(0x7ff8_4388_c178, 8);
+    let z0 = if mzp != 0 { ld(mzp, 8) } else { 0 };
+    diag!(
+        "ZONEPROBE num_zones={nz} malloc_zones={} zones[0]={} default_zone={} initial_nano={} initial_scalable={}\n",
+        Hx(mzp),
+        Hx(z0),
+        Hx(dz),
+        Hx(0x7ff8_436b_47a0),
+        Hx(0x7ff8_436b_47a8)
+    );
+    for i in 0..nz.min(6) {
+        let z = ld(mzp + i * 8, 8);
+        let zmalloc = if z != 0 { ld(z + 0x18, 8) } else { 0 };
+        let znameptr = if z != 0 { ld(z + 0x20, 8) } else { 0 };
+        let mut name = Vec::new();
+        if znameptr != 0 {
+            for k in 0..63 {
+                match ld(znameptr + k, 1) as u8 {
+                    0 => break,
+                    c => name.push(c),
+                }
+            }
+        }
+        diag!(
+            "ZONEPROBE  zones[{i}]={} malloc={} name@+0x20={} name=\"{}\"\n",
+            Hx(z),
+            Hx(zmalloc),
+            Hx(znameptr),
+            String::from_utf8_lossy(&name)
+        );
+    }
+    let cfz = 0x7ff8_4009_5a00;
+    let cmpg = 0x7ff8_436c_2b20;
+    diag!(
+        "ZONEPROBE CFzone@{}: isa/[0]={} [+0x18 malloc]={} [+0x68 ver]={} [+0xd0]={} [+0xb0]={}\n",
+        Hx(cfz),
+        Hx(ld(cfz, 8)),
+        Hx(ld(cfz + 0x18, 8)),
+        Hx(ld(cfz + 0x68, 8)),
+        Hx(ld(cfz + 0xd0, 8)),
+        Hx(ld(cfz + 0xb0, 8))
+    );
+    diag!(
+        "ZONEPROBE cmpglobal@{}={}  (CFzone[0]==cmpglobal? {})\n",
+        Hx(cmpg),
+        Hx(ld(cmpg, 8)),
+        i32::from(ld(cfz, 8) == ld(cmpg, 8))
+    );
+    let cfa = 0x7ff8_4009_64a8;
+    diag!(
+        "ZONEPROBE kCFAllocatorSystemDefault@{} -> {}\n",
+        Hx(cfa),
+        Hx(ld(cfa, 8))
+    );
+}
+
+/// Opens the program's translation profile, so the records its initializers will ask for are decoded early.
+///
+/// The program's profile opens once the program is mapped, before its disk dependencies load and its fixups are applied:
+/// the warm thread (tcache.rs) then has that time, 0.3 ms for uname and 1.4 ms for perl's libperl, to decode the records
+/// the initializers will ask for, which the guest's thread decoded itself when they came too late.  The shared cache's
+/// slid pages the profile lists are filled in from here too (ocerz_jit_prefault_lazy); the rest of the prefault waits for
+/// the JIT, which ocerz_vm_install_handlers creates.
+///
+/// # Safety
+///
+/// `img` the mapped main image.
+unsafe fn open_profile(vm: *mut Vm, img: *const DynImage) {
+    unsafe extern "C" {
+        fn _dyld_get_shared_cache_uuid(uuid: *mut u8) -> bool;
+    }
+    let mode = crate::globals::MODE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        if G_AOT_N.load(Relaxed) != 0 || (*vm).jit_enabled == 0 {
+            return;
+        }
+        let (slice, path) = ((*img).slice, (*img).path.as_ptr());
+        if mode == crate::mode::MODE_CACHE as i32 {
+            crate::tcache::tcache_profile_open(launch_profile_ident(slice, path), crate::cache::cache_uuid(), path);
+            if crate::tcache::tcache_profile_ordered() != 0 {
+                crate::jit::jit_start_ordered(vm);
+            }
+            crate::jit::jit_prefault_lazy();
+        } else if mode == crate::mode::MODE_NATIVE as i32 && crate::tcache::tcache_native() != 0 {
+            // native mode has no x86 cache: a profile belongs to the arm64 one its records bridge to
+            let mut host_cache = [0u8; 16];
+            if _dyld_get_shared_cache_uuid(host_cache.as_mut_ptr()) {
+                crate::tcache::tcache_profile_open(profile_ident(slice, path), host_cache.as_ptr(), path);
+                if crate::tcache::tcache_profile_ordered() != 0 {
+                    crate::jit::jit_start_ordered(vm);
+                }
+            }
+        }
     }
 }
