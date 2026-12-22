@@ -1549,13 +1549,66 @@ pub(super) unsafe fn symtab_export_resolve(img: *mut DynImage, sym: *const c_cha
     }
 }
 
-/// Port of C `ocerz_dyld_trie_resolve` (src/dyld.c:1546).
+/// Port of C `ocerz_dyld_trie_resolve` (src/dyld.c:1537): looks `sym` up in the image's export trie.  `found` says
+/// whether it is exported; a re-export answers as not found.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slice` a whole Mach-O, `sym` a C string, `found` null or writable.
 pub unsafe fn dyld_trie_resolve(slice: *const u8, load_base: u64, sym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port ocerz_dyld_trie_resolve")
+    let mut dummy = 0;
+    let found = if found.is_null() { &raw mut dummy } else { found };
+    // SAFETY: per the contract; reads stay within the trie as C's did.
+    unsafe {
+        *found = 0;
+        let mut tsize = 0;
+        let toff = image_export_trie(slice, &raw mut tsize);
+        if toff == 0 || tsize == 0 {
+            return 0;
+        }
+        let start = slice.add(toff as usize);
+        let end = start.add(tsize as usize);
+        let mut p = start;
+        let mut s = core::ffi::CStr::from_ptr(sym).to_bytes();
+        while p < end {
+            let term = self_uleb(&raw mut p, end);
+            if s.is_empty() && term != 0 {
+                let mut tp = p;
+                let flags = self_uleb(&raw mut tp, end);
+                if flags & 0x08 != 0 {
+                    return 0;
+                }
+                *found = 1;
+                let value = self_uleb(&raw mut tp, end);
+                return if flags & 0x03 == 0x02 {
+                    value
+                } else {
+                    load_base.wrapping_add(value)
+                };
+            }
+            p = p.wrapping_add(term as usize);
+            if p >= end {
+                return 0;
+            }
+            let children = *p;
+            p = p.add(1);
+            let mut next = None;
+            for _ in 0..children {
+                let edge = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                p = p.add(edge.len() + 1);
+                let child_off = self_uleb(&raw mut p, end);
+                if next.is_none() && s.starts_with(edge) {
+                    s = &s[edge.len()..];
+                    next = Some(start.wrapping_add(child_off as usize));
+                }
+            }
+            match next {
+                Some(n) => p = n,
+                None => return 0,
+            }
+        }
+    }
+    0
 }
 
 /// C `TrieWalk` (dyld.c:1596).
@@ -1593,54 +1646,174 @@ impl Default for TrieWalk {
     }
 }
 
-/// Port of C `trie_walk` (src/dyld.c:1607).
+/// Port of C `trie_walk` (src/dyld.c:1597): visits every export under the node at `off`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `w` a walk over a readable trie.
 pub(super) unsafe fn trie_walk(w: *mut TrieWalk, off: u64, len: usize, depth: i32) -> i32 {
-    todo!("port trie_walk")
+    // SAFETY: per the contract; every read is checked against the end.
+    unsafe {
+        let end = (*w).end;
+        if depth > 512 || off >= end.offset_from((*w).start) as u64 {
+            return -1;
+        }
+        let mut p = (*w).start.add(off as usize);
+        let term = self_uleb(&raw mut p, end);
+        if p >= end || term >= end.offset_from(p) as u64 {
+            return -1;
+        }
+        let after = p.add(term as usize);
+        if term != 0 {
+            let mut tp = p;
+            let flags = self_uleb(&raw mut tp, after);
+            let mut value = 0;
+            if flags & 0x08 == 0 {
+                let raw = self_uleb(&raw mut tp, after);
+                value = if flags & 0x03 == 0x02 {
+                    raw
+                } else {
+                    (*w).load_base.wrapping_add(raw)
+                };
+            }
+            (*w).name[len] = 0;
+            (*w).count += 1;
+            if let Some(visit) = (*w).visit {
+                if visit((*w).ctx, (*w).name.as_ptr(), value, flags) != 0 {
+                    (*w).stopped = 1;
+                    return 0;
+                }
+            }
+        }
+        p = after;
+        let children = *p;
+        p = p.add(1);
+        for _ in 0..children {
+            if p >= end {
+                return -1;
+            }
+            let left = end.offset_from(p) as usize;
+            let elen = libc::strnlen(p.cast(), left);
+            if elen == left || len + elen >= (*w).name.len() {
+                return -1;
+            }
+            core::ptr::copy_nonoverlapping(p.cast::<c_char>(), (*w).name.as_mut_ptr().add(len), elen);
+            p = p.add(elen + 1);
+            let child = self_uleb(&raw mut p, end);
+            if trie_walk(w, child, len + elen, depth + 1) < 0 {
+                return -1;
+            }
+            if (*w).stopped != 0 {
+                return 0;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `ocerz_dyld_trie_each` (src/dyld.c:1650).
+/// Port of C `ocerz_dyld_trie_each` (src/dyld.c:1640): calls `visit` with each export; the number visited, or -1 for a
+/// malformed trie.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slice` null or a whole Mach-O; `visit` callable with `ctx`.
 pub unsafe fn dyld_trie_each(slice: *const u8, load_base: u64, visit: TrieVisit, ctx: *mut c_void) -> i32 {
-    todo!("port ocerz_dyld_trie_each")
+    // SAFETY: per the contract; an all-zero TrieWalk is valid.
+    unsafe {
+        let mut tsize = 0;
+        let toff = if slice.is_null() {
+            0
+        } else {
+            image_export_trie(slice, &raw mut tsize)
+        };
+        if toff == 0 || tsize == 0 {
+            return 0;
+        }
+        let w = libc::calloc(1, size_of::<TrieWalk>()).cast::<TrieWalk>();
+        if w.is_null() {
+            return -1;
+        }
+        (*w).start = slice.add(toff as usize);
+        (*w).end = (*w).start.add(tsize as usize);
+        (*w).load_base = load_base;
+        (&raw mut (*w).visit).write(visit);
+        (*w).ctx = ctx;
+        let rc = trie_walk(w, 0, 0, 0);
+        let n = (*w).count;
+        libc::free(w.cast());
+        if rc < 0 { -1 } else { n }
+    }
 }
 
-/// Port of C `ocerz_image_self_resolve_ex` (src/dyld.c:1670).
+/// Port of C `ocerz_image_self_resolve_ex` (src/dyld.c:1660): `sym` as the image itself exports it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image, `sym` a C string, `found` null or writable.
 pub(super) unsafe fn image_self_resolve_ex(img: *mut DynImage, sym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port ocerz_image_self_resolve_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        let set_found = || {
+            if !found.is_null() {
+                *found = 1;
+            }
+        };
+        if crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32
+            && (*img).is_virtual != 0
+            && cbuf(&(*img).install_name) == b"/usr/lib/libSystem.B.dylib"
+            && is_unwind_symbol(cstr_bytes(sym))
+        {
+            let unwind = dimg_find_by_install_name(c"/usr/lib/libunwind.1.dylib".as_ptr());
+            if !unwind.is_null() && (*unwind).is_virtual == 0 {
+                let mut present = 0;
+                let addr = dyld_trie_resolve((*unwind).slice, (*unwind).load_base, sym, &raw mut present);
+                if present != 0 {
+                    set_found();
+                    return addr;
+                }
+            }
+        }
+        let mut f = 0;
+        let v = dyld_trie_resolve((*img).slice, (*img).load_base, sym, &raw mut f);
+        if f != 0 {
+            set_found();
+            return v;
+        }
+        symtab_export_resolve(img, sym, found)
+    }
 }
 
-/// Port of C `ocerz_image_self_resolve` (src/dyld.c:1697).
+/// Port of C `ocerz_image_self_resolve` (src/dyld.c:1689).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`image_self_resolve_ex`].
 pub(super) unsafe fn image_self_resolve(img: *mut DynImage, sym: *const c_char) -> u64 {
-    todo!("port ocerz_image_self_resolve")
+    // SAFETY: per the contract.
+    unsafe { image_self_resolve_ex(img, sym, core::ptr::null_mut()) }
 }
 
-/// Port of C `ocerz_dyld_guest_export` (src/dyld.c:1702).
+/// Port of C `ocerz_dyld_guest_export` (src/dyld.c:1694): `sym` as the guest's own library `install_name` exports it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both names C strings, `found` writable.
 pub unsafe fn dyld_guest_export(install_name: *const c_char, sym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port ocerz_dyld_guest_export")
+    // SAFETY: per the contract.
+    unsafe {
+        *found = 0;
+        let d = dimg_find_by_install_name(install_name);
+        if !d.is_null() && (*d).is_virtual == 0 {
+            image_self_resolve_ex(d, sym, found)
+        } else {
+            0
+        }
+    }
 }
 
-/// Port of C `ocerz_dyld_generation` (src/dyld.c:1709).
+/// Port of C `ocerz_dyld_generation` (src/dyld.c:1701).
 pub fn dyld_generation() -> u32 {
-    todo!("port ocerz_dyld_generation")
+    G_DIMGS_N.load(Relaxed) as u32
 }
 
 /// C `static const DynImage * g_ord_img` (src/dyld.c:1717).
@@ -1657,61 +1830,163 @@ pub(super) static G_ORD_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_ord_cap` (src/dyld.c:1719).
 pub(super) static G_ORD_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `dimg_ordinal_name` (src/dyld.c:1721).
+/// Port of C `dimg_ordinal_name` (src/dyld.c:1712).
+///
+/// The dylib load commands' names of the image being bound, by ordinal, read once for all of its imports.
+/// apply_fixups and apply_classic_fixups drop it, so an image that comes to occupy a freed one's DynImage reads its own.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image; on the loading thread.
 pub(super) unsafe fn dimg_ordinal_name(img: *mut DynImage, ord: i32) -> *const c_char {
-    todo!("port dimg_ordinal_name")
+    if ord <= 0 {
+        return core::ptr::null();
+    }
+    // SAFETY: per the contract; the name table is the loading thread's.
+    unsafe {
+        if G_ORD_IMG.load(Relaxed) != img {
+            G_ORD_IMG.store(core::ptr::null_mut(), Relaxed);
+            G_ORD_N.store(0, Relaxed);
+            for (cmd, lc) in load_commands((*img).slice) {
+                if matches!(cmd, 0x0c | 0x8000_0018 | 0x8000_001f | 0x8000_0023) {
+                    let n = G_ORD_N.load(Relaxed);
+                    let mut cap = G_ORD_CAP.load(Relaxed);
+                    if n == cap {
+                        cap = if cap != 0 { cap * 2 } else { 64 };
+                        let grown = libc::realloc(
+                            G_ORD_NAME.load(Relaxed).cast(),
+                            cap as usize * size_of::<*const c_char>(),
+                        )
+                        .cast::<*const c_char>();
+                        if grown.is_null() {
+                            return core::ptr::null();
+                        }
+                        G_ORD_NAME.store(grown, Relaxed);
+                        G_ORD_CAP.store(cap, Relaxed);
+                    }
+                    *G_ORD_NAME.load(Relaxed).add(n as usize) = lc.add(rd32(lc.add(8)) as usize).cast();
+                    G_ORD_N.store(n + 1, Relaxed);
+                }
+            }
+            G_ORD_IMG.store(img, Relaxed);
+        }
+        if ord <= G_ORD_N.load(Relaxed) {
+            *G_ORD_NAME.load(Relaxed).add(ord as usize - 1)
+        } else {
+            core::ptr::null()
+        }
+    }
 }
 
-/// Port of C `disk_flat_resolve_ex` (src/dyld.c:1752).
+/// Port of C `disk_flat_resolve_ex` (src/dyld.c:1746): `name` in the first disk image that exports it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` a C string, `found` writable.
 pub(super) unsafe fn disk_flat_resolve_ex(name: *const c_char, found: *mut i32) -> u64 {
-    todo!("port disk_flat_resolve_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        for d in dimg_ptrs() {
+            if (*d).local != 0 {
+                continue;
+            }
+            let mut f = 0;
+            let v = image_self_resolve_ex(d, name, &raw mut f);
+            if f != 0 {
+                *found = 1;
+                return v;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `dimg_is_guest_system` (src/dyld.c:1774).
+/// Port of C `dimg_is_guest_system` (src/dyld.c:1766).
+///
+/// An image from a guest root (runtime/guest: the x86 libc++, libc++abi, libunwind and Swift, and runtime/guest-gnu:
+/// libstdc++, which stand in for the system's).  The real ones live in the shared cache, whose weak references dyld
+/// answers from the cache and the main executable's overrides only, never from another dylib: Unity 2019's UnityPlayer
+/// exports its own operator new, and libc++ bound to it allocated strings that a game's libsteam_api then freed with
+/// free().
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` null or a live image.
 pub(super) unsafe fn dimg_is_guest_system(d: *const DynImage) -> i32 {
-    todo!("port dimg_is_guest_system")
+    if d.is_null() {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let (cache_image, path) = unsafe { ((*d).cache_image, cbuf(&(*d).path)) };
+    if cache_image != 0 {
+        return 1;
+    }
+    for (env, dir) in [
+        (c"OCERZ_GUEST_ROOT", &b"/runtime/guest/"[..]),
+        (c"OCERZ_GUEST_GNU_ROOT", b"/runtime/guest-gnu/"),
+    ] {
+        let root = getenv(env).map_or(&b""[..], |r| r.to_bytes());
+        let inside = if root.is_empty() {
+            path.windows(dir.len()).any(|w| w == dir)
+        } else {
+            path.starts_with(root) && path.get(root.len()) == Some(&b'/')
+        };
+        if inside {
+            return 1;
+        }
+    }
+    0
 }
 
-/// Port of C `disk_flat_resolve` (src/dyld.c:1789).
+/// Port of C `disk_flat_resolve` (src/dyld.c:1780).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` a C string.
 pub(super) unsafe fn disk_flat_resolve(name: *const c_char) -> u64 {
-    todo!("port disk_flat_resolve")
+    let mut f = 0;
+    // SAFETY: per the contract.
+    unsafe { disk_flat_resolve_ex(name, &raw mut f) }
 }
 
-/// Port of C `virt_flat_resolve_ex` (src/dyld.c:1799).
+/// Port of C `virt_flat_resolve_ex` (src/dyld.c:1791): `name` in the first virtual library that exports it, `want`
+/// excluded.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` a C string, `want` null or a C string, `found` writable, `hit` null or writable.
 pub(super) unsafe fn virt_flat_resolve_ex(
     name: *const c_char,
     want: *const c_char,
     found: *mut i32,
     hit: *mut *const c_char,
 ) -> u64 {
-    todo!("port virt_flat_resolve_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        for d in dimg_ptrs() {
+            if (*d).is_virtual == 0 || (!want.is_null() && cbuf(&(*d).install_name) == cstr_bytes(want)) {
+                continue;
+            }
+            let mut f = 0;
+            let v = image_self_resolve_ex(d, name, &raw mut f);
+            if f != 0 {
+                *found = 1;
+                if !hit.is_null() {
+                    *hit = (*d).install_name.as_ptr();
+                }
+                return v;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `virt_ondemand_resolve_ex` (src/dyld.c:1818).
+/// Port of C `virt_ondemand_resolve_ex` (src/dyld.c:1810): loads the virtual library the API database says exports
+/// `name`, and resolves it there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`load_disk_dylib`]; `name` a C string, `found` writable, `hit` null or writable.
 pub(super) unsafe fn virt_ondemand_resolve_ex(
     cache: *mut Cache,
     img: *mut DynImage,
@@ -1719,7 +1994,35 @@ pub(super) unsafe fn virt_ondemand_resolve_ex(
     found: *mut i32,
     hit: *mut *const c_char,
 ) -> u64 {
-    todo!("port virt_ondemand_resolve_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut n = 0;
+        let names = crate::apidb::apidb_install_names(&raw mut n);
+        for i in 0..n.max(0) as usize {
+            let install = *names.add(i);
+            if !dimg_find_by_install_name(install).is_null() {
+                continue;
+            }
+            let lib = crate::apidb::apidb_library(install);
+            if lib.is_null() || crate::apidb::apidb_find(lib, name).is_null() {
+                continue;
+            }
+            let dep = load_disk_dylib(cache, install, img, core::ptr::null());
+            if dep.is_null() {
+                continue;
+            }
+            let mut f = 0;
+            let v = image_self_resolve_ex(dep, name, &raw mut f);
+            if f != 0 {
+                *found = 1;
+                if !hit.is_null() {
+                    *hit = (*dep).install_name.as_ptr();
+                }
+                return v;
+            }
+        }
+    }
+    0
 }
 
 /// C `NATIVE_MISS_MAX` (src/dyld.c:1846).
@@ -1761,34 +2064,95 @@ pub(super) static G_NATIVE_MISS_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_native_miss_dropped` (src/dyld.c:1850).
 pub(super) static G_NATIVE_MISS_DROPPED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `native_miss_add` (src/dyld.c:1852).
+/// Port of C `native_miss_add` (src/dyld.c:1845): records an import no library provides, for the report.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `lib` and `from` null or C strings, `sym` a C string; on the loading thread.
 pub(super) unsafe fn native_miss_add(lib: *const c_char, sym: *const c_char, from: *const c_char) {
-    todo!("port native_miss_add")
+    // SAFETY: per the contract; the table is the loading thread's.
+    unsafe {
+        let lib = match cstr_bytes(lib) {
+            b"" => &b"(flat)"[..],
+            l => l,
+        };
+        let sym = cstr_bytes(sym);
+        let table = &mut *G_NATIVE_MISS.get();
+        let n = G_NATIVE_MISS_N.load(Relaxed) as usize;
+        if table[..n].iter().any(|m| cbuf(&m.sym) == sym && cbuf(&m.lib) == lib) {
+            return;
+        }
+        if n as u64 >= NATIVE_MISS_MAX {
+            G_NATIVE_MISS_DROPPED.fetch_add(1, Relaxed);
+            return;
+        }
+        cbuf_set(&mut table[n].lib, lib);
+        cbuf_set(&mut table[n].sym, sym);
+        cbuf_set(&mut table[n].from, cstr_bytes(from));
+        G_NATIVE_MISS_N.store(n as i32 + 1, Relaxed);
+    }
 }
 
-/// Port of C `native_guest_runtime_for` (src/dyld.c:1878).
+/// Port of C `native_guest_runtime_for` (src/dyld.c:1869).
+///
+/// An import whose crossing is guest code of runtime/guest's: libSystem's unwinder calls belong to libunwind, and
+/// libobjc's exception calls are made of libc++abi's (objcbridge.rs).  The library is loaded while the import binds, so
+/// it is mapped, bound and initialized with the image that needs it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`load_disk_dylib`]; `img` and `dep` live, `name` a C string.
 pub(super) unsafe fn native_guest_runtime_for(
     cache: *mut Cache,
     img: *mut DynImage,
     dep: *const DynImage,
     name: *const c_char,
 ) {
-    todo!("port native_guest_runtime_for")
+    const OBJC_EH: [&[u8]; 6] = [
+        b"_objc_exception_throw",
+        b"_objc_exception_rethrow",
+        b"_objc_begin_catch",
+        b"_objc_end_catch",
+        b"_objc_terminate",
+        b"___objc_personality_v0",
+    ];
+    // SAFETY: per the contract.
+    unsafe {
+        if crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32 || (*dep).is_virtual == 0 {
+            return;
+        }
+        let install = cbuf(&(*dep).install_name);
+        let sym = cstr_bytes(name);
+        let want = if install == b"/usr/lib/libSystem.B.dylib" && is_unwind_symbol(sym) {
+            c"/usr/lib/libunwind.1.dylib"
+        } else if install == b"/usr/lib/libobjc.A.dylib" && OBJC_EH.contains(&sym) {
+            c"/usr/lib/libc++abi.dylib"
+        } else {
+            return;
+        };
+        let mut path = [0 as c_char; 1024];
+        if !dimg_find_by_install_name(want.as_ptr()).is_null()
+            || native_guest_path(want.as_ptr(), path.as_mut_ptr(), path.len()) == 0
+        {
+            return;
+        }
+        if load_disk_dylib(cache, want.as_ptr(), img, core::ptr::null()).is_null() {
+            ocerz_log!(
+                "dynamic: {} wanted {} for {} and it did not load\n",
+                String::from_utf8_lossy(cbuf(&(*img).path)),
+                want.to_string_lossy(),
+                String::from_utf8_lossy(sym)
+            );
+        }
+    }
 }
 
-/// Port of C `native_foundation_overlay_resolve` (src/dyld.c:1903).
+/// Port of C `native_foundation_overlay_resolve` (src/dyld.c:1896): with OCERZ_SWIFT_FOUNDATION_OVERLAY, binds Swift
+/// imports of Foundation in libswiftFoundation.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`native_guest_runtime_for`]; `found` writable.
 pub(super) unsafe fn native_foundation_overlay_resolve(
     cache: *mut Cache,
     img: *mut DynImage,
@@ -1796,66 +2160,234 @@ pub(super) unsafe fn native_foundation_overlay_resolve(
     name: *const c_char,
     found: *mut i32,
 ) -> u64 {
-    todo!("port native_foundation_overlay_resolve")
+    const FOUNDATION: &str = "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation";
+    const OVERLAY: &core::ffi::CStr = c"/usr/lib/swift/libswiftFoundation.dylib";
+    // SAFETY: per the contract.
+    unsafe {
+        if crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32
+            || (*dep).is_virtual == 0
+            || cbuf(&(*dep).install_name) != FOUNDATION.as_bytes()
+            || !cstr_bytes(name).starts_with(b"_$s")
+        {
+            return 0;
+        }
+        if !cached!(bool, env_set!(c"OCERZ_SWIFT_FOUNDATION_OVERLAY")) {
+            return 0;
+        }
+        *found = 0;
+        let mut d = dimg_find_by_install_name(OVERLAY.as_ptr());
+        if d.is_null() {
+            let mut path = [0 as c_char; 1024];
+            if native_guest_path(OVERLAY.as_ptr(), path.as_mut_ptr(), path.len()) == 0 {
+                return 0;
+            }
+            d = load_disk_dylib(cache, OVERLAY.as_ptr(), img, core::ptr::null());
+            if d.is_null() {
+                ocerz_log!(
+                    "dynamic: {} wanted {} for {} and it did not load\n",
+                    String::from_utf8_lossy(cbuf(&(*img).path)),
+                    OVERLAY.to_string_lossy(),
+                    String::from_utf8_lossy(cstr_bytes(name))
+                );
+                return 0;
+            }
+        }
+        if (*d).is_virtual != 0 {
+            return 0;
+        }
+        let value = image_self_resolve_ex(d, name, found);
+        if *found != 0 {
+            ocerz_log!(
+                "dynamic: {} in {} bound in {} instead\n",
+                String::from_utf8_lossy(cstr_bytes(name)),
+                FOUNDATION,
+                OVERLAY.to_string_lossy()
+            );
+        }
+        value
+    }
 }
 
-/// Port of C `stub_missing_enabled` (src/dyld.c:1951).
+/// Port of C `stub_missing_enabled` (src/dyld.c:1940).
+///
+/// OCERZ_STUB_MISSING=1 binds an import that no virtual library exports to a placeholder instead of refusing the load,
+/// which in native mode fails the whole image, or a dlopen of a game's own bundle, on the first one.  A game usually
+/// reaches few of the symbols it imports.  A class becomes an empty Objective-C class that answers every message with
+/// nil, a constant (k... or NS...Name, ...Key, ...Notification) a CFString of its own name, anything else a function
+/// returning 0, or -1 for OpenCL's status-returning calls.  Each is logged once, at bind time.  Names decide the kind,
+/// and a function that returns 0 can hide that it ran, so a stub the log shows a game calling wants a real bridge.
 pub(super) fn stub_missing_enabled() -> i32 {
-    todo!("port stub_missing_enabled")
+    cached!(i32, i32::from(getenv(c"OCERZ_STUB_MISSING").is_some()))
 }
 
-/// Port of C `missing_nil_imp` (src/dyld.c:1959).
+/// Port of C `missing_nil_imp` (src/dyld.c:1948): the method of a stubbed class, which answers nil.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn missing_nil_imp(self_: *mut c_void, sel: *mut c_void) -> *mut c_void {
-    todo!("port missing_nil_imp")
+/// None; an Objective-C method implementation.
+pub(super) unsafe extern "C" fn missing_nil_imp(_self: *mut c_void, _sel: *mut c_void) -> *mut c_void {
+    core::ptr::null_mut()
 }
 
-/// Port of C `missing_resolve_instance` (src/dyld.c:1965).
+/// Port of C `missing_resolve_instance` (src/dyld.c:1954): +resolveInstanceMethod: of a stubbed class.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn missing_resolve_instance(cls: *mut c_void, sel: *mut c_void, want: *mut c_void) -> i8 {
-    todo!("port missing_resolve_instance")
+/// Called by the Objective-C runtime.
+pub(super) unsafe extern "C" fn missing_resolve_instance(cls: *mut c_void, _sel: *mut c_void, want: *mut c_void) -> i8 {
+    // SAFETY: the runtime passes a class and a selector.
+    unsafe { add_nil_method(cls, want) };
+    1
 }
 
-/// Port of C `missing_resolve_class` (src/dyld.c:1972).
+/// Port of C `missing_resolve_class` (src/dyld.c:1961): +resolveClassMethod: of a stubbed class.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn missing_resolve_class(cls: *mut c_void, sel: *mut c_void, want: *mut c_void) -> i8 {
-    todo!("port missing_resolve_class")
+/// As [`missing_resolve_instance`].
+pub(super) unsafe extern "C" fn missing_resolve_class(cls: *mut c_void, _sel: *mut c_void, want: *mut c_void) -> i8 {
+    // SAFETY: the runtime passes a class and a selector.
+    unsafe { add_nil_method(host_fn::<GetClass>(c"object_getClass")(cls), want) };
+    1
 }
 
-/// Port of C `missing_null_class` (src/dyld.c:1980).
+/// Port of C `missing_null_class` (src/dyld.c:1969): the placeholder class (or metaclass) for a missing `cname`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cname` a C string; the Objective-C runtime loaded.
 pub(super) unsafe fn missing_null_class(cname: *const c_char, meta: i32) -> u64 {
-    todo!("port missing_null_class")
+    type ByName = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    type Alloc = unsafe extern "C" fn(*mut c_void, *const c_char, usize) -> *mut c_void;
+    type Register = unsafe extern "C" fn(*mut c_void);
+    type Sel = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    // SAFETY: the runtime's functions with their declared types.
+    unsafe {
+        let get: ByName = host_fn(c"objc_getClass");
+        let meta_of: GetClass = host_fn(c"object_getClass");
+        let mut name = b"OcerzMissing_".to_vec();
+        name.extend_from_slice(cstr_bytes(cname));
+        name.truncate(299);
+        name.push(0);
+        let mut cls = get(name.as_ptr().cast());
+        if cls.is_null() {
+            let alloc: Alloc = host_fn(c"objc_allocateClassPair");
+            let reg: Register = host_fn(c"objc_registerClassPair");
+            let sel: Sel = host_fn(c"sel_registerName");
+            let add: AddMethod = host_fn(c"class_addMethod");
+            cls = alloc(get(c"NSObject".as_ptr()), name.as_ptr().cast(), 0);
+            let m = meta_of(cls);
+            let instance: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 = missing_resolve_instance;
+            let class: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 = missing_resolve_class;
+            add(
+                m,
+                sel(c"resolveInstanceMethod:".as_ptr()),
+                instance as usize as *mut c_void,
+                c"c@::".as_ptr(),
+            );
+            add(
+                m,
+                sel(c"resolveClassMethod:".as_ptr()),
+                class as usize as *mut c_void,
+                c"c@::".as_ptr(),
+            );
+            reg(cls);
+        }
+        (if meta != 0 { meta_of(cls) } else { cls }) as u64
+    }
 }
 
-/// Port of C `removed_system_library` (src/dyld.c:2015).
+/// Port of C `removed_system_library` (src/dyld.c:2006).
+///
+/// A library Apple shipped for Intel Macs that no macOS on Apple silicon has at all: under /System/Library or
+/// /usr/lib, on no disk, in neither the host's shared cache nor a guest root, and in no database.  QTKit,
+/// VideoDecodeAcceleration and the 0.9.x libcrypto are.  Rosetta's x86_64 cache still holds them, so an Intel program
+/// links them freely, and in native mode no image for one can exist: refusing a program, or a dlopen of its plug-in,
+/// over it keeps all of it from running.  Its imports are stubbed instead, by default, the way OCERZ_STUB_MISSING=1
+/// stubs any (native_missing_stub), each named as it binds.  VLC 2.2's interface links QTKit for its capture panel
+/// alone.  OCERZ_NO_STUB_REMOVED=1 refuses them again.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` null or a C string.
 pub(super) unsafe fn removed_system_library(path: *const c_char) -> i32 {
-    todo!("port removed_system_library")
+    let off = cached!(bool, getenv(c"OCERZ_NO_STUB_REMOVED").is_some());
+    if off || crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32 || path.is_null() {
+        return 0;
+    }
+    // SAFETY: per the contract; stat(2) writes a local.
+    unsafe {
+        let p = cstr_bytes(path);
+        if !p.starts_with(b"/System/Library/") && !p.starts_with(b"/usr/lib/") {
+            return 0;
+        }
+        let mut st: libc::stat = core::mem::zeroed();
+        let mut guest = [0 as c_char; libc::PATH_MAX as usize];
+        i32::from(
+            libc::stat(path, &raw mut st) != 0
+                && host_cache_real_path(path).is_null()
+                && native_guest_path(path, guest.as_mut_ptr(), guest.len()) == 0
+                && crate::vdylib::vdylib_have(path) == 0,
+        )
+    }
 }
 
-/// Port of C `native_missing_stub` (src/dyld.c:2029).
+/// Port of C `native_missing_stub` (src/dyld.c:2018): the placeholder bound for a missing import `name` of `lib`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` and `lib` C strings; on the loading thread.
 pub(super) unsafe fn native_missing_stub(name: *const c_char, lib: *const c_char) -> u64 {
-    todo!("port native_missing_stub")
+    static RET0: AtomicU64 = AtomicU64::new(0);
+    // SAFETY: per the contract.
+    unsafe {
+        let n = cstr_bytes(name);
+        let at = |i: usize| n.get(i).copied().unwrap_or(0);
+        let contains = |s: &[u8]| n.windows(s.len()).any(|w| w == s);
+        let (v, kind) = if n.starts_with(b"_OBJC_CLASS_$_") || n.starts_with(b"_OBJC_METACLASS_$_") {
+            let meta = at(6) == b'M';
+            (
+                missing_null_class(name.add(if meta { 18 } else { 14 }), i32::from(meta)),
+                "class",
+            )
+        } else if (at(1) == b'k' && at(2).is_ascii_uppercase())
+            || (n.starts_with(b"_NS") && (contains(b"Name") || contains(b"Key") || contains(b"Notification")))
+        {
+            type CfStr = unsafe extern "C" fn(*const c_void, *const c_char, u32) -> *const c_void;
+            let cfstr: CfStr = host_fn(c"CFStringCreateWithCString");
+            let slot = libc::malloc(size_of::<*const c_void>()).cast::<*const c_void>();
+            *slot = cfstr(core::ptr::null(), name.add(1), 0x0800_0100);
+            (slot as u64, "constant")
+        } else {
+            // Two shared stubs: `xor eax, eax; ret`, and `mov eax, -1; ret` for OpenCL's cl_int-returning calls (-1 is
+            // CL_DEVICE_NOT_FOUND: no platform, so a game skips its compute path; 0 would say "succeeded" and leave
+            // every output uninitialized).  The handle-returning clCreate* keep 0, a NULL handle.
+            let cl_status = n.starts_with(b"_cl") && at(3).is_ascii_uppercase() && !n.starts_with(b"_clCreate");
+            let mut page = RET0.load(Relaxed);
+            if page == 0 {
+                page = crate::mem::ocerz_map_anywhere(0x1000, libc::PROT_READ | libc::PROT_WRITE);
+                if page != 0 {
+                    let p = crate::mem::g2h(page).cast::<u8>();
+                    core::ptr::copy_nonoverlapping([0x31u8, 0xc0, 0xc3].as_ptr(), p, 3); // xor eax, eax; ret
+                    core::ptr::copy_nonoverlapping([0xb8u8, 0xff, 0xff, 0xff, 0xff, 0xc3].as_ptr(), p.add(16), 6); // mov eax, -1; ret
+                    RET0.store(page, Relaxed);
+                }
+            }
+            let v = if cl_status && page != 0 { page + 16 } else { page };
+            (v, "function")
+        };
+        diag!(
+            "ocerz: native: stubbed {kind} {} (missing in {})
+",
+            String::from_utf8_lossy(n),
+            if lib.is_null() {
+                "(flat)".into()
+            } else {
+                String::from_utf8_lossy(cstr_bytes(lib))
+            }
+        );
+        v
+    }
 }
 
 /// Port of C `native_ivar_offset` (src/dyld.c:2074).
@@ -3086,3 +3618,50 @@ const N_TYPE: u8 = 0x0e;
 
 /// C `N_SECT` (mach-o/nlist.h).
 const N_SECT: u8 = 0x0e;
+
+/// Whether `sym` is one of the unwinder's entry points.
+fn is_unwind_symbol(sym: &[u8]) -> bool {
+    sym.starts_with(b"__Unwind_")
+        || sym.starts_with(b"_unw_")
+        || sym == b"___register_frame"
+        || sym == b"___deregister_frame"
+}
+
+/// A function of the host's Objective-C runtime, looked up by name.
+///
+/// # Safety
+///
+/// `F` must be the function's type, and the symbol must exist.
+unsafe fn host_fn<F: Copy>(name: &core::ffi::CStr) -> F {
+    // SAFETY: dlsym returns the function's address; F is a function pointer per the contract.
+    unsafe {
+        let p = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+        core::mem::transmute_copy(&p)
+    }
+}
+
+type AddMethod = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *const c_char) -> i32;
+
+type GetClass = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+
+/// Gives `cls` a method for `want` that answers nil.
+///
+/// # Safety
+///
+/// `cls` a class and `want` a selector.
+unsafe fn add_nil_method(cls: *mut c_void, want: *mut c_void) {
+    let imp: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = missing_nil_imp;
+    // SAFETY: per the contract.
+    unsafe { host_fn::<AddMethod>(c"class_addMethod")(cls, want, imp as usize as *mut c_void, c"@@:".as_ptr()) };
+}
+
+/// The loaded images.
+///
+/// # Safety
+///
+/// The list is only changed by the loading thread.
+pub(super) unsafe fn dimg_ptrs() -> impl Iterator<Item = *mut DynImage> {
+    let n = G_DIMGS_N.load(Relaxed).max(0) as usize;
+    let base = G_DIMGS.get().cast::<DynImage>();
+    (0..n).map(move |i| base.wrapping_add(i))
+}
