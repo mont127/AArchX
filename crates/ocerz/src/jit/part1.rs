@@ -1305,28 +1305,28 @@ pub(super) const TCR_RASCELL: i32 = 11;
 pub(super) const TCR_IMG: i32 = 12;
 
 /// C `TCS_FLAGS_MATERIALIZE` (src/jit.c).
-pub(super) const TCS_FLAGS_MATERIALIZE: i64 = 0;
+pub(super) const TCS_FLAGS_MATERIALIZE: u64 = 0;
 
 /// C `TCS_RAS_PUSH` (src/jit.c).
 pub(super) const TCS_RAS_PUSH: u64 = 1;
 
 /// C `TCS_EXEC_ONE` (src/jit.c).
-pub(super) const TCS_EXEC_ONE: i64 = 2;
+pub(super) const TCS_EXEC_ONE: u64 = 2;
 
 /// C `TCS_EXEC_ONE_AT` (src/jit.c).
-pub(super) const TCS_EXEC_ONE_AT: i64 = 3;
+pub(super) const TCS_EXEC_ONE_AT: u64 = 3;
 
 /// C `TCS_JGB_TRAP` (src/jit.c).
-pub(super) const TCS_JGB_TRAP: i64 = 4;
+pub(super) const TCS_JGB_TRAP: u64 = 4;
 
 /// C `TCS_RETIRE_COUNT` (src/jit.c).
-pub(super) const TCS_RETIRE_COUNT: i64 = 5;
+pub(super) const TCS_RETIRE_COUNT: u64 = 5;
 
 /// C `TCS_EXEC_RUN_AT` (src/jit.c).
-pub(super) const TCS_EXEC_RUN_AT: i64 = 6;
+pub(super) const TCS_EXEC_RUN_AT: u64 = 6;
 
 /// C `TCS_N` (src/jit.c).
-pub(super) const TCS_N: i64 = 7;
+pub(super) const TCS_N: u64 = 7;
 
 /// C `TcReloc` (jit.c:1292).
 #[repr(C)]
