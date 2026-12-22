@@ -344,3 +344,14 @@ impl Drop for RecursiveGuard {
         unsafe { libc::pthread_mutex_unlock(self.0) };
     }
 }
+
+/// The function at `p` as `F`, `None` for null.
+///
+/// # Safety
+///
+/// `F` the function pointer type the function has.
+pub unsafe fn fn_ptr<F: Copy>(p: *mut core::ffi::c_void) -> Option<F> {
+    const { assert!(size_of::<F>() == size_of::<*mut core::ffi::c_void>()) };
+    // SAFETY: per the contract.
+    (!p.is_null()).then(|| unsafe { core::mem::transmute_copy(&p) })
+}
