@@ -4765,13 +4765,137 @@ pub(super) unsafe fn emit_indirect_call(
     1
 }
 
-/// Port of C `emit_slowcall` (src/jit.c:21725).
+/// Port of C `emit_slowcall` (src/jit.c:21725): an instruction handed to the interpreter from translated code: the
+/// guest state written back, the call, and everything reloaded.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated, `exit_sites`/`n_exits` the block's; under the
+/// JIT lock.
 pub(super) unsafe fn emit_slowcall(b: *mut A64Buf, insn: *const X86Insn, exit_sites: *mut *mut u32, n_exits: *mut i32) {
-    todo!("port emit_slowcall")
+    use crate::decode::{OP_CALL, OP_POP, OP_PUSH, OP_RET};
+    let lazy_end = G_LAZY_END.load(Relaxed);
+    let mut lazy_pend = if lazy_end >= 0 { G_RSP_PEND.load(Relaxed) } else { 0 };
+    let rs = pin_slot(crate::cpu::RSP);
+    let lazy_hs = if rs >= 0 { pin_hreg(rs) } else { -1 };
+    let pe_insns = G_PE_INSNS.load(Relaxed).cast_const();
+    let cur = G_CUR_INSN_IDX.load(Relaxed);
+    // SAFETY: per the contract; the block's instructions and elision tables are live.
+    unsafe {
+        // the change RSP's pushes and pops between instructions `from` and the current one make
+        let rsp_delta = |from: i32| {
+            let mut delta = 0i64;
+            for m in from + 1..cur {
+                let op = u32::from((*pe_insns.add(m as usize)).op);
+                if op == OP_PUSH || op == OP_CALL {
+                    delta -= 8;
+                } else if op == OP_POP || op == OP_RET {
+                    delta += 8;
+                }
+            }
+            delta
+        };
+        if lazy_pend != 0 && lazy_hs >= 0 {
+            emit_add_simm(b, lazy_hs, lazy_hs, lazy_pend);
+        }
+
+        if !pe_insns.is_null() && G_N_PE_REAL.load(Relaxed) != 0 && rs >= 0 {
+            let hsp = pin_hreg(rs);
+            for p in &(&*G_PE_REAL.get())[..G_N_PE_REAL.load(Relaxed) as usize] {
+                if cur <= p.ci || cur >= p.rj {
+                    continue;
+                }
+                let delta = rsp_delta(p.ci);
+                a64_mov_imm64(b, JT1, p.ra);
+                a64_str(b, 8, JT1, hsp, (-delta) as u32);
+            }
+        }
+
+        l0_flush_all(b);
+        emit_materialize(b);
+        G_YMMH_ZERO.store(0, Relaxed);
+        emit_xmm_pin_spill_all(b);
+        emit_spill_pinned(b);
+        a64_mov_reg(b, 1, 0, 19);
+        a64_mov_reg(b, 1, 1, 20);
+        {
+            let blk = G_CUR_BLK.load(Relaxed);
+            let base = if blk.is_null() {
+                core::ptr::null()
+            } else {
+                (*blk).insns.cast_const()
+            };
+            let idx = if !base.is_null() && insn >= base && insn < base.wrapping_add((*blk).n_insns as usize) {
+                insn.offset_from(base)
+            } else {
+                -1
+            };
+            let keep = G_KEEP.load(Relaxed);
+            let keep_n = G_KEEP_N.load(Relaxed) as isize;
+            let run_last = G_SLOW_RUN_LAST.load(Relaxed) as isize;
+            let kept = idx >= 0 && !keep.is_null() && idx < keep_n;
+            if kept && run_last >= idx && run_last < keep_n {
+                for k in idx..=run_last {
+                    *keep.offset(k) = 1;
+                }
+                tc_imm64(b, 2, TCR_BLK, 0, blk as u64);
+                a64_ldr(b, 8, 3, 20, JIT_SCRATCH_OFF);
+                a64_mov_imm64(b, 4, run_last as u64);
+                let f = jit_exec_run_at as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const JitBlock, u64, u64) -> i32;
+                tc_imm64(b, 16, TCR_SYM, TCS_EXEC_RUN_AT, f as usize as u64);
+            } else if kept {
+                *keep.offset(idx) = 1;
+                tc_imm64(b, 2, TCR_BLK, 0, blk as u64);
+                a64_mov_imm64(b, 3, idx as u64);
+                let f = jit_exec_one_at as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const JitBlock, u64) -> i32;
+                tc_imm64(b, 16, TCR_SYM, TCS_EXEC_ONE_AT, f as usize as u64);
+            } else {
+                G_NO_COMPACT.store(1, Relaxed);
+                if idx >= 0 {
+                    tc_imm64(b, 2, TCR_INSN, idx as u64, insn as u64);
+                } else {
+                    G_TC_BAD.store(1, Relaxed);
+                    a64_mov_imm64(b, 2, insn as u64);
+                }
+                let f = crate::jit::jit_exec_one as unsafe extern "C" fn(*mut Vm, *mut Cpu, *const X86Insn) -> i32;
+                tc_imm64(b, 16, TCR_SYM, TCS_EXEC_ONE, f as usize as u64);
+            }
+        }
+        a64_blr(b, 16);
+        G_CALLOUT_SEQ.fetch_add(1, Relaxed);
+        emit_fill_pinned(b);
+        emit_xmm_pin_load_all(b);
+        yc_reload_all(b);
+        *exit_sites.add(*n_exits as usize) = a64_label(b);
+        a64_cbnz(b, 0, 0, 0);
+        *n_exits += 1;
+        emit_reload_jgb(b);
+        emit_reload_mem_base(b);
+        if !pe_insns.is_null() && G_N_PROMO_REAL.load(Relaxed) != 0 && rs >= 0 {
+            let hsp = pin_hreg(rs);
+            for p in &(&*G_PROMO_REAL.get())[..G_N_PROMO_REAL.load(Relaxed) as usize] {
+                if cur <= p.pi || cur >= p.qi {
+                    continue;
+                }
+                let delta = rsp_delta(p.pi);
+                a64_ldr(b, 8, i32::from(p.hreg), hsp, (-delta) as u32);
+            }
+        }
+        if lazy_end >= 0 && lazy_hs >= 0 {
+            let x = &*insn;
+            let op = u32::from(x.op);
+            let wide = x.opsize == 8 && x.mode32 == 0;
+            if op == OP_PUSH && wide {
+                lazy_pend -= 8;
+            } else if op == OP_POP && wide {
+                lazy_pend += 8;
+            }
+            G_RSP_PEND.store(lazy_pend, Relaxed);
+            if lazy_pend != 0 {
+                emit_add_simm(b, lazy_hs, lazy_hs, -lazy_pend);
+            }
+        }
+    }
 }
 
 /// C `int ocerz_jitstat`.
@@ -4862,27 +4986,121 @@ pub(super) const JSR_OVERFLOW: u32 = 2;
 /// C `JSR_ALLOC` (src/jit.c).
 pub(super) const JSR_ALLOC: u32 = 3;
 
-/// Port of C `js_note_fail` (src/jit.c:21824).
+/// Port of C `js_note_fail` (src/jit.c:21824): counts a failed translation of `rip`.
 pub(super) fn js_note_fail(rip: u64, reason: u32, nins: i32) {
-    todo!("port js_note_fail")
+    let mut x = rip;
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 29;
+    let h = x as usize & (JS_FTAB - 1);
+    // SAFETY: the diagnostics' table.
+    let tab = unsafe { js_ftab() };
+    for i in 0..8 {
+        let k = (h + i) & (JS_FTAB - 1);
+        if tab[k].n != 0 && tab[k].rip == rip {
+            tab[k].n += 1;
+            return;
+        }
+        if tab[k].n == 0 {
+            tab[k].rip = rip;
+            tab[k].n = 1;
+            tab[k].reason = reason;
+            tab[k].nins = nins;
+            let code = crate::mem::g2h(rip).cast::<[u8; 8]>();
+            // SAFETY: a fault reading the guest's bytes comes back here; the closure holds nothing to unwind.
+            if let Some(bytes) = unsafe { decode_guarded(|| code.read_unaligned()) } {
+                tab[k].bytes = bytes;
+            }
+            JS_FTAB_USED.fetch_add(1, Relaxed);
+            return;
+        }
+    }
+    JS_FTAB_FULL.fetch_add(1, Relaxed);
 }
 
-/// Port of C `js_cmp` (src/jit.c:21850).
+/// Port of C `js_cmp` (src/jit.c:21850): orders failures by count, most first.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `a` and `b` are `JsFail`s.
 pub(super) unsafe fn js_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port js_cmp")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { ((*a.cast::<JsFail>()).n, (*b.cast::<JsFail>()).n) };
+    match x.cmp(&y) {
+        core::cmp::Ordering::Less => 1,
+        core::cmp::Ordering::Greater => -1,
+        core::cmp::Ordering::Equal => 0,
+    }
 }
 
-/// Port of C `js_report` (src/jit.c:21857).
+/// Port of C `js_report` (src/jit.c:21857): the OCERZ_JITSTAT report.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid, `tag` a NUL-terminated string.
 pub(super) unsafe fn js_report(jit: *mut Jit, tag: *const c_char, with_ftab: i32) {
-    todo!("port js_report")
+    let now = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
+    let sec = now.wrapping_sub(JS_T0.load(Relaxed)) as f64 / 1e9;
+    let st = JS_STEPS.load(Relaxed);
+    let hi = JS_HITS.load(Relaxed);
+    let mi = JS_MISSES.load(Relaxed);
+    let pid = std::process::id();
+    // SAFETY: per the contract.
+    unsafe {
+        let used = (*jit).code_cur as usize - (*jit).code_base as usize;
+        let tag = core::ffi::CStr::from_ptr(tag).to_string_lossy();
+        let code_bytes = (*jit).code_bytes;
+        let left = ((*jit).code_end as usize - (*jit).code_cur as usize) / 4;
+        diag!(
+            "ocerz: JITSTAT[{pid}] {tag} t={sec:.1}s steps={st} hits={hi} ({:.4}%) misses={mi} ({:.0} lock/s)\n\
+             ocerz: JITSTAT[{pid}]   translate: calls={} ok={} fail={} (decode0={} overflow={} alloc={})\n\
+             ocerz: JITSTAT[{pid}]   decoded_insns_on_miss={}  code_used={used}/{code_bytes} bytes ({:.1}%) \
+             EXHAUSTED={}  failtab_used={} full={}\n",
+            if st != 0 { 100.0 * hi as f64 / st as f64 } else { 0.0 },
+            if sec > 0.0 { mi as f64 / sec } else { 0.0 },
+            JS_XLAT.load(Relaxed),
+            JS_XLAT_OK.load(Relaxed),
+            JS_XLAT_FAIL.load(Relaxed),
+            JS_FAIL_DECODE0.load(Relaxed),
+            JS_FAIL_OVERFLOW.load(Relaxed),
+            JS_FAIL_ALLOC.load(Relaxed),
+            JS_DECODED_INSNS.load(Relaxed),
+            100.0 * used as f64 / code_bytes as f64,
+            i32::from(left < 4096),
+            JS_FTAB_USED.load(Relaxed),
+            JS_FTAB_FULL.load(Relaxed)
+        );
+
+        if with_ftab == 0 {
+            return;
+        }
+
+        let mut snap: Vec<JsFail> = js_ftab().iter().filter(|f| f.n != 0).copied().collect();
+        snap.sort_by_key(|f| core::cmp::Reverse(f.n));
+        for (i, f) in snap.iter().take(25).enumerate() {
+            let y = f.bytes;
+            diag!(
+                "ocerz: JITSTAT[{pid}]   FAILRIP #{i:2} {:>18} retries={:<10} reason={} nins={} bytes={:02x} {:02x} \
+                 {:02x} {:02x} {:02x} {:02x} {:02x} {:02x}\n",
+                Hx(f.rip),
+                f.n,
+                match f.reason {
+                    JSR_DECODE0 => "decode-fail",
+                    JSR_OVERFLOW => "code-overflow",
+                    _ => "alloc-fail",
+                },
+                f.nins,
+                y[0],
+                y[1],
+                y[2],
+                y[3],
+                y[4],
+                y[5],
+                y[6],
+                y[7]
+            );
+        }
+    }
 }
 
 /// C `CHAIN_BATCH_MAX` (src/jit.c:21893).
@@ -4902,32 +5120,57 @@ pub(super) static G_CHAIN_BATCHING: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_wx_hold` (src/jit.c:21903).
 pub(super) static G_WX_HOLD: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `jit_wx` (src/jit.c:21904).
+/// Port of C `jit_wx` (src/jit.c:21904): write access to the arena for this thread, unless a run of loads holds it
+/// open (`G_WX_HOLD`, `tc_load_ahead`): each switch costs about as much as a record's parse, and a load made three.
 pub(super) fn jit_wx(protect: i32) {
-    todo!("port jit_wx")
+    if G_WX_HOLD.load(Relaxed) == 0 {
+        crate::a64emit::jit_write_protect(protect != 0);
+    }
 }
 
 /// Port of C `chain_batch_begin` (src/jit.c:21910).
 pub(super) fn chain_batch_begin() {
-    todo!("port chain_batch_begin")
+    G_CHAIN_NPATCHED.store(0, Relaxed);
+    G_CHAIN_BATCHING.store(1, Relaxed);
+    jit_wx(0);
 }
 
 /// Port of C `chain_sites_sync` (src/jit.c:21927).
 ///
+/// The words a chain install patched, made visible to instruction fetch with one barrier pair for all of them, as
+/// `stop_sites_sync` does, where a `sys_icache_invalidate` per word paid the barriers once for each: on Apple silicon a
+/// call over one word costs about what it costs over a whole block.  The install still finishes, under `jit_lock`,
+/// before translate returns, except for the older blocks a loaded record's arrival patches, whose words wait for the
+/// next sequence (see "kept translations", Loading).  OCERZ_NO_CHAIN_SYNC_BATCH=1 calls `sys_icache_invalidate` for
+/// each word.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sites` holds `n` addresses in the code arena.
 pub(super) unsafe fn chain_sites_sync(sites: *const *mut u32, n: i32) {
-    todo!("port chain_sites_sync")
+    // SAFETY: per the contract.
+    unsafe {
+        let sites = core::slice::from_raw_parts(sites, n.max(0) as usize);
+        sync_lines(|| sites.iter().map(|&s| s as usize));
+    }
 }
 
 /// Port of C `chain_sites_flush` (src/jit.c:21937).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`chain_sites_sync`].
 pub(super) unsafe fn chain_sites_flush(sites: *const *mut u32, n: i32) {
-    todo!("port chain_sites_flush")
+    // SAFETY: per the contract.
+    unsafe {
+        if env_set!(c"OCERZ_NO_CHAIN_SYNC_BATCH") {
+            for i in 0..n {
+                crate::a64emit::icache_invalidate(*sites.add(i as usize), 4);
+            }
+        } else if n != 0 {
+            chain_sites_sync(sites, n);
+        }
+    }
 }
 
 /// C `SiteBatch` (jit.c:21953).
@@ -4955,20 +5198,36 @@ impl Default for SiteBatch {
 
 /// Port of C `site_batch_flush` (src/jit.c:21955).
 ///
+/// The same batching for the stop, unstop and retire paths, which patch a run of words outside a chain install.  The
+/// signal handler cannot use `G_CHAIN_PATCHED`, which belongs to whoever holds `jit_lock`, so each caller keeps its
+/// own on the stack and flushes it before it returns.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `sb` valid, its sites in the code arena.
 pub(super) unsafe fn site_batch_flush(sb: *mut SiteBatch) {
-    todo!("port site_batch_flush")
+    // SAFETY: per the contract.
+    unsafe {
+        chain_sites_flush((*sb).site.as_ptr(), (*sb).n);
+        (*sb).n = 0;
+    }
 }
 
 /// Port of C `site_batch_store` (src/jit.c:21961).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`site_batch_flush`], `site` writable.
 pub(super) unsafe fn site_batch_store(sb: *mut SiteBatch, site: *mut u32, w: u32) {
-    todo!("port site_batch_store")
+    // SAFETY: per the contract; the word is patched under running code.
+    unsafe {
+        AtomicU32::from_ptr(site).store(w, core::sync::atomic::Ordering::Release);
+        if (*sb).n == CHAIN_BATCH_MAX as i32 {
+            site_batch_flush(sb);
+        }
+        (*sb).site[(*sb).n as usize] = site;
+        (*sb).n += 1;
+    }
 }
 
 /// C `static uint32_t *[64] g_chain_defer` (src/jit.c:21969).
@@ -4984,39 +5243,129 @@ pub(super) static G_CHAIN_COND: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `chain_batch_end` (src/jit.c:21973).
 pub(super) fn chain_batch_end() {
-    todo!("port chain_batch_end")
+    jit_wx(1);
+    // SAFETY: the batch's tables are only touched under the JIT lock.
+    unsafe {
+        let patched = &mut *G_CHAIN_PATCHED.get();
+        let defer = &*G_CHAIN_DEFER.get();
+        let mut n = G_CHAIN_NPATCHED.load(Relaxed) as usize;
+        let mut nd = G_CHAIN_NDEFER.load(Relaxed) as usize;
+        while nd != 0 && n < CHAIN_BATCH_MAX {
+            nd -= 1;
+            patched[n] = defer[nd];
+            n += 1;
+        }
+        G_CHAIN_NDEFER.store(nd as i32, Relaxed);
+        chain_sites_flush(patched.as_ptr(), n as i32);
+    }
+    G_CHAIN_NPATCHED.store(0, Relaxed);
+    G_CHAIN_BATCHING.store(0, Relaxed);
 }
 
 /// Port of C `chain_defer_flush` (src/jit.c:21983).
 pub(super) fn chain_defer_flush() {
-    todo!("port chain_defer_flush")
+    // SAFETY: the deferred sites are words in the code arena, touched under the JIT lock.
+    unsafe { chain_sites_flush((*G_CHAIN_DEFER.get()).as_ptr(), G_CHAIN_NDEFER.load(Relaxed)) };
+    G_CHAIN_NDEFER.store(0, Relaxed);
 }
 
-/// Port of C `chain_sync_with_defer` (src/jit.c:21989).
+/// Port of C `chain_sync_with_defer` (src/jit.c:21989): the new code and the deferred sites made visible with one
+/// barrier pair.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `code` is `bytes` bytes of the code arena; under the JIT lock.
 pub(super) unsafe fn chain_sync_with_defer(code: *const u32, bytes: usize) {
-    todo!("port chain_sync_with_defer")
+    let lo = code as usize & !63;
+    let hi = code as usize + bytes;
+    let nd = G_CHAIN_NDEFER.load(Relaxed) as usize;
+    // SAFETY: per the contract.
+    unsafe {
+        let defer = &(&*G_CHAIN_DEFER.get())[..nd];
+        sync_lines(|| (lo..hi).step_by(64).chain(defer.iter().map(|&s| s as usize)));
+    }
+    G_CHAIN_NDEFER.store(0, Relaxed);
 }
 
-/// Port of C `chain_cond_short` (src/jit.c:22005).
+/// Port of C `chain_cond_short` (src/jit.c:22005): a block's conditional branch retargeted straight to `dst` when it
+/// reaches.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cond_site` null or a branch word in the arena, `dst` null or a code address; under the JIT lock.
 pub(super) unsafe fn chain_cond_short(cond_site: *mut u32, dst: *mut c_void) {
-    todo!("port chain_cond_short")
+    if cond_site.is_null() || dst.is_null() {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        chaincheck(c"chain_cond_short".as_ptr(), dst);
+        let jit = G_XLAT_JIT.load(Relaxed);
+        if !jit.is_null() && (*jit).stop_requested != 0 {
+            return;
+        }
+        if G_FLUSH_REQ.load(core::sync::atomic::Ordering::SeqCst) != 0 {
+            return;
+        }
+        let w = *cond_site;
+        let off = dst.cast::<u32>().offset_from(cond_site);
+        let nw = if w & 0xff00_0010 == 0x5400_0000 || w & 0x7e00_0000 == 0x3400_0000 {
+            if off < -(1 << 18) || off >= (1 << 18) {
+                return;
+            }
+            (w & !(0x7ffff << 5)) | ((off as u32 & 0x7ffff) << 5)
+        } else if w & 0x7e00_0000 == 0x3600_0000 {
+            if off < -(1 << 13) || off >= (1 << 13) {
+                return;
+            }
+            (w & !(0x3fff << 5)) | ((off as u32 & 0x3fff) << 5)
+        } else {
+            return;
+        };
+        if G_CHAIN_BATCHING.load(Relaxed) != 0 {
+            *cond_site = nw;
+            G_CHAIN_COND.store(1, Relaxed);
+            let n = G_CHAIN_NPATCHED.load(Relaxed);
+            if (n as usize) < CHAIN_BATCH_MAX {
+                (&mut *G_CHAIN_PATCHED.get())[n as usize] = cond_site;
+                G_CHAIN_NPATCHED.store(n + 1, Relaxed);
+            } else {
+                crate::a64emit::icache_invalidate(cond_site, 4);
+            }
+        } else {
+            jit_wx(0);
+            *cond_site = nw;
+            jit_wx(1);
+            crate::a64emit::icache_invalidate(cond_site, 4);
+        }
+    }
 }
 
-/// Port of C `chaincheck` (src/jit.c:22033).
+/// Port of C `chaincheck` (src/jit.c:22033): under OCERZ_CHAINCHECK, reports a chain target outside the arena.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `what` a NUL-terminated string.
 pub(super) unsafe fn chaincheck(what: *const c_char, dst: *const c_void) {
-    todo!("port chaincheck")
+    let en = cached!(bool, getenv(c"OCERZ_CHAINCHECK").is_some());
+    let jit = G_XLAT_JIT.load(Relaxed);
+    if !en || dst.is_null() || jit.is_null() {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let (base, cur) = ((*jit).code_base, (*jit).code_cur);
+        if dst.cast::<u32>() < base.cast_const() || dst.cast::<u32>() >= cur.cast_const() {
+            diag!(
+                "ocerz: CHAINCHECK[{}] {} target {:p} OUTSIDE arena [{:p},{:p})\n",
+                std::process::id(),
+                core::ffi::CStr::from_ptr(what).to_string_lossy(),
+                dst,
+                base,
+                cur
+            );
+        }
+    }
 }
 
 /// C `VENEER_WINDOW_BYTES` (src/jit.c:22042).
@@ -5033,13 +5382,30 @@ pub(super) const VENEER_BYTES: usize = 16;
 /// C `ALIGN_ARM_BYTES` (src/jit.c:22046).
 pub(super) const ALIGN_ARM_BYTES: u64 = 512u64;
 
-/// Port of C `veneer_pool_check` (src/jit.c:22048).
+/// Port of C `veneer_pool_check` (src/jit.c:22048): reserves the next veneer pool when the arena has grown past its
+/// window.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `jit` valid; under the JIT lock.
 pub(super) unsafe fn veneer_pool_check(jit: *mut Jit) {
-    todo!("port veneer_pool_check")
+    // SAFETY: per the contract.
+    unsafe {
+        if (*jit).veneer_next_mark.is_null() {
+            (*jit).veneer_next_mark = (*jit).code_base.cast();
+        }
+        while (*jit).veneer_n < 16 && (*jit).code_cur.cast::<u8>() >= (*jit).veneer_next_mark {
+            if ((*jit).code_end as usize - (*jit).code_cur as usize) < VENEER_POOL_BYTES + 65536 {
+                return;
+            }
+            let n = (*jit).veneer_n as usize;
+            (*jit).veneer_pool[n] = (*jit).code_cur;
+            (*jit).veneer_used[n] = 0;
+            (*jit).veneer_n += 1;
+            (*jit).code_cur = (*jit).code_cur.cast::<u8>().add(VENEER_POOL_BYTES).cast();
+            (*jit).veneer_next_mark = (*jit).veneer_next_mark.wrapping_add(VENEER_WINDOW_BYTES);
+        }
+    }
 }
 
 /// A mov with no memory operand, or a byte move into or out of a high byte; `None` leaves it to the memory forms.
@@ -6619,5 +6985,50 @@ unsafe fn emit_indirect_call_ras_push(b: *mut A64Buf, retaddr: u64) {
         a64_add_imm(b, 0, JT2, JT2, 1);
         a64_str(b, 4, JT2, 20, RAS_TOP_OFF);
         a64_patch_bcond(full, a64_label(b));
+    }
+}
+
+/// The failed-translation table (OCERZ_JITSTAT).
+///
+/// # Safety
+///
+/// As the C static: written without a lock by the diagnostics, which tolerate a torn row.
+unsafe fn js_ftab() -> &'static mut [JsFail] {
+    // SAFETY: per the contract.
+    unsafe { &mut *JS_FTAB_VAR.get() }
+}
+
+/// `dc cvau` of the line holding `p`.
+///
+/// # Safety
+///
+/// `p` mapped.
+unsafe fn dc_cvau(p: usize) {
+    // SAFETY: per the contract.
+    unsafe { core::arch::asm!("dc cvau, {0}", in(reg) p, options(nostack)) };
+}
+
+/// `ic ivau` of the line holding `p`.
+///
+/// # Safety
+///
+/// `p` mapped.
+unsafe fn ic_ivau(p: usize) {
+    // SAFETY: per the contract.
+    unsafe { core::arch::asm!("ic ivau, {0}", in(reg) p, options(nostack)) };
+}
+
+/// The data cache clean of the words written, then the instruction cache's invalidation.
+///
+/// # Safety
+///
+/// Every address `lines` gives is mapped.
+unsafe fn sync_lines<I: Iterator<Item = usize>>(lines: impl Fn() -> I) {
+    // SAFETY: per the contract; barriers have no operands.
+    unsafe {
+        lines().for_each(|a| dc_cvau(a));
+        core::arch::asm!("dsb ish", options(nostack));
+        lines().for_each(|a| ic_ivau(a));
+        core::arch::asm!("dsb ish", "isb", options(nostack));
     }
 }
