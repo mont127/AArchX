@@ -306,3 +306,41 @@ pub fn strerror_text(e: i32) -> String {
     // SAFETY: strerror answers a NUL-terminated string that stays valid until the next call on this thread.
     unsafe { cs(libc::strerror(e)) }.into_owned()
 }
+
+/// A recursive pthread mutex, made on first use.
+pub struct RecursiveMutex(std::sync::OnceLock<usize>);
+
+/// Unlocks a [`RecursiveMutex`] when dropped.
+pub struct RecursiveGuard(*mut libc::pthread_mutex_t);
+
+impl RecursiveMutex {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        RecursiveMutex(std::sync::OnceLock::new())
+    }
+
+    pub fn lock(&self) -> RecursiveGuard {
+        let m = *self.0.get_or_init(|| {
+            // SAFETY: fresh storage and a local attribute.
+            unsafe {
+                let m = Box::into_raw(Box::new(core::mem::zeroed::<libc::pthread_mutex_t>()));
+                let mut a: libc::pthread_mutexattr_t = core::mem::zeroed();
+                libc::pthread_mutexattr_init(&mut a);
+                libc::pthread_mutexattr_settype(&mut a, libc::PTHREAD_MUTEX_RECURSIVE);
+                libc::pthread_mutex_init(m, &a);
+                libc::pthread_mutexattr_destroy(&mut a);
+                m as usize
+            }
+        }) as *mut libc::pthread_mutex_t;
+        // SAFETY: an initialized mutex.
+        unsafe { libc::pthread_mutex_lock(m) };
+        RecursiveGuard(m)
+    }
+}
+
+impl Drop for RecursiveGuard {
+    fn drop(&mut self) {
+        // SAFETY: held by this thread.
+        unsafe { libc::pthread_mutex_unlock(self.0) };
+    }
+}

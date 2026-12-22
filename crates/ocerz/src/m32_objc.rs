@@ -26,7 +26,7 @@ use crate::m32_objc_types::{encoding_notation, guest_encoding, last_variadic, no
 use crate::m32_objcrt::api::*;
 use crate::m32_objcrt::{Obj, ObjcSuper, class, msgsend, msgsend_super, sel, utf8};
 use crate::types::diag_write;
-use crate::util::{cs, cstr_bytes, getenv};
+use crate::util::{RecursiveGuard, RecursiveMutex, cs, cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{cached, env_set, m32_handlers, m32_msg, m32_msg_super, m32_table};
 use core::cell::{Cell, UnsafeCell};
@@ -68,34 +68,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The runtime's recursive lock: loading, pairing and the class and selector tables.
 struct Big;
 
-fn big_mutex() -> *mut libc::pthread_mutex_t {
-    static LOCK: LazyLock<usize> = LazyLock::new(|| {
-        // SAFETY: fresh storage and a local attribute.
-        unsafe {
-            let m = Box::into_raw(Box::new(core::mem::zeroed::<libc::pthread_mutex_t>()));
-            let mut a: libc::pthread_mutexattr_t = core::mem::zeroed();
-            libc::pthread_mutexattr_init(&mut a);
-            libc::pthread_mutexattr_settype(&mut a, libc::PTHREAD_MUTEX_RECURSIVE);
-            libc::pthread_mutex_init(m, &a);
-            libc::pthread_mutexattr_destroy(&mut a);
-            m as usize
-        }
-    });
-    *LOCK as *mut libc::pthread_mutex_t
-}
+static G_BIG: RecursiveMutex = RecursiveMutex::new();
 
 impl Big {
-    fn lock() -> Big {
-        // SAFETY: an initialized mutex.
-        unsafe { libc::pthread_mutex_lock(big_mutex()) };
-        Big
-    }
-}
-
-impl Drop for Big {
-    fn drop(&mut self) {
-        // SAFETY: held by this thread.
-        unsafe { libc::pthread_mutex_unlock(big_mutex()) };
+    fn lock() -> RecursiveGuard {
+        G_BIG.lock()
     }
 }
 

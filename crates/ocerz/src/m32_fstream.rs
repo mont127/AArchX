@@ -19,341 +19,529 @@
 //! overloads) keep GCC 15's code: nothing built for Apple's library calls them.  OCERZ_NO_M32_APPLE_FSTREAM=1 leaves
 //! the library as it is.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
-use crate::cpu::Cpu;
+use crate::cpu::{Cpu, RSP};
+use crate::diag;
+use crate::interp::STEP_OK;
+use crate::m32::{m32_arg, m32_h, m32_ok, m32_rd, m32_wr};
 use crate::m32_image::M32Image;
+use crate::m32_mem::m32_static_alloc;
+use crate::types::diag_write;
+use crate::util::{RecursiveMutex, cstr_bytes, getenv};
 use crate::vm::Vm;
+use core::ffi::c_char;
+use std::ffi::CString;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// C `IOS_EXCEPTIONS` (src/m32_fstream.c:32).
-const IOS_EXCEPTIONS: u64 = 0x10u64;
+const IOS_EXCEPTIONS: u32 = 0x10; // ios_base::_M_exception
+const IOS_STATE: u32 = 0x14; // ios_base::_M_streambuf_state
+const FAILBIT: u32 = 4;
+const BADBIT: u32 = 1;
+const OPENMODE_OUT: u32 = 16;
 
-/// C `IOS_STATE` (src/m32_fstream.c:33).
-const IOS_STATE: u64 = 0x14u64;
+const OP_C1: usize = 0;
+const OP_C2: usize = 1;
+const OP_C1_NAME: usize = 2;
+const OP_C2_NAME: usize = 3;
+const OP_D1: usize = 4;
+const OP_D2: usize = 5;
+const OP_D4: usize = 6;
+const OP_OPEN: usize = 7;
+const OP_CLOSE: usize = 8;
+const OP_IS_OPEN: usize = 9;
+const OP_IS_OPEN_CONST: usize = 10;
+const OP_RDBUF: usize = 11;
+const NOPS: usize = 12;
 
-/// C `FAILBIT` (src/m32_fstream.c:34).
-const FAILBIT: u64 = 4u64;
+/// The members answered here; "%" is the class.
+const OPS: [&str; NOPS] = [
+    "__ZN%C1Ev",
+    "__ZN%C2Ev",
+    "__ZN%C1EPKcSt13_Ios_Openmode",
+    "__ZN%C2EPKcSt13_Ios_Openmode",
+    "__ZN%D1Ev",
+    "__ZN%D2Ev",
+    "__ZN%D4Ev",
+    "__ZN%4openEPKcSt13_Ios_Openmode",
+    "__ZN%5closeEv",
+    "__ZN%7is_openEv",
+    "__ZNK%7is_openEv",
+    "__ZNK%5rdbufEv",
+];
 
-/// C `BADBIT` (src/m32_fstream.c:35).
-const BADBIT: u64 = 1u64;
+// the library calls a member makes; '@' is the character type
+const H_IOS_C2: usize = 0;
+const H_IOS_D2: usize = 1;
+const H_INIT: usize = 2;
+const H_BASE_C2: usize = 3;
+const H_BASE_D2: usize = 4;
+const H_FB_C1: usize = 5;
+const H_FB_D1: usize = 6;
+const H_FB_OPEN: usize = 7;
+const H_FB_CLOSE: usize = 8;
+const H_FB_IS_OPEN: usize = 9;
+const NHELP: usize = 10;
+const HELPERS: [&str; NHELP] = [
+    "__ZNSt9basic_iosI@St11char_traitsI@EEC2Ev",
+    "__ZNSt9basic_iosI@St11char_traitsI@EED2Ev",
+    "__ZNSt9basic_iosI@St11char_traitsI@EE4initEPSt15basic_streambufI@S1_E",
+    "",
+    "",
+    "__ZNSt13basic_filebufI@St11char_traitsI@EEC1Ev",
+    "__ZNSt13basic_filebufI@St11char_traitsI@EED1Ev",
+    "__ZNSt13basic_filebufI@St11char_traitsI@EE4openEPKcSt13_Ios_Openmode",
+    "__ZNSt13basic_filebufI@St11char_traitsI@EE5closeEv",
+    "__ZNKSt13basic_filebufI@St11char_traitsI@EE7is_openEv",
+];
 
-/// C `OPENMODE_OUT` (src/m32_fstream.c:36).
-const OPENMODE_OUT: u64 = 16u64;
-
-/// C `OP_C1` (src/m32_fstream.c).
-const OP_C1: i64 = 0;
-
-/// C `OP_C2` (src/m32_fstream.c).
-const OP_C2: i64 = 1;
-
-/// C `OP_C1_NAME` (src/m32_fstream.c).
-const OP_C1_NAME: i64 = 2;
-
-/// C `OP_C2_NAME` (src/m32_fstream.c).
-const OP_C2_NAME: i64 = 3;
-
-/// C `OP_D1` (src/m32_fstream.c).
-const OP_D1: i64 = 4;
-
-/// C `OP_D2` (src/m32_fstream.c).
-const OP_D2: i64 = 5;
-
-/// C `OP_D4` (src/m32_fstream.c).
-const OP_D4: i64 = 6;
-
-/// C `OP_OPEN` (src/m32_fstream.c).
-const OP_OPEN: i64 = 7;
-
-/// C `OP_CLOSE` (src/m32_fstream.c).
-const OP_CLOSE: i64 = 8;
-
-/// C `OP_IS_OPEN` (src/m32_fstream.c).
-const OP_IS_OPEN: i64 = 9;
-
-/// C `OP_IS_OPEN_CONST` (src/m32_fstream.c).
-const OP_IS_OPEN_CONST: i64 = 10;
-
-/// C `OP_RDBUF` (src/m32_fstream.c).
-const OP_RDBUF: i64 = 11;
-
-/// C `NOPS` (src/m32_fstream.c).
-const NOPS: i64 = 12;
-
-// TODO(port): initializer at src/m32_fstream.c:40
-/// C `static const char *const[12] g_ops` (src/m32_fstream.c:40).
-static G_OPS: crate::util::RacyCell<[*const c_char; 12]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 12]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `H_IOS_C2` (src/m32_fstream.c).
-const H_IOS_C2: i64 = 0;
-
-/// C `H_IOS_D2` (src/m32_fstream.c).
-const H_IOS_D2: i64 = 1;
-
-/// C `H_INIT` (src/m32_fstream.c).
-const H_INIT: i64 = 2;
-
-/// C `H_BASE_C2` (src/m32_fstream.c).
-const H_BASE_C2: i64 = 3;
-
-/// C `H_BASE_D2` (src/m32_fstream.c).
-const H_BASE_D2: i64 = 4;
-
-/// C `H_FB_C1` (src/m32_fstream.c).
-const H_FB_C1: i64 = 5;
-
-/// C `H_FB_D1` (src/m32_fstream.c).
-const H_FB_D1: i64 = 6;
-
-/// C `H_FB_OPEN` (src/m32_fstream.c).
-const H_FB_OPEN: i64 = 7;
-
-/// C `H_FB_CLOSE` (src/m32_fstream.c).
-const H_FB_CLOSE: i64 = 8;
-
-/// C `H_FB_IS_OPEN` (src/m32_fstream.c).
-const H_FB_IS_OPEN: i64 = 9;
-
-/// C `NHELP` (src/m32_fstream.c).
-const NHELP: i64 = 10;
-
-// TODO(port): initializer at src/m32_fstream.c:48
-/// C `static const char *const[10] g_helpers` (src/m32_fstream.c:48).
-static G_HELPERS: crate::util::RacyCell<[*const c_char; 10]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 10]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `FsClass` (m32_fstream.c:56).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct FsClass {
-    pub cls: *const c_char,
-    pub ch: c_char,
-    pub fstream: i32,
-    pub ios_gcc: u32,
-    pub base_c2: *const c_char,
-    pub base_d2: *const c_char,
-    pub tt: u32,
-    pub fn_: [u32; 10],
-    pub trap: [u32; 12],
+struct FsClass {
+    cls: &'static str,
+    ch: char,
+    /// An iostream base, its ostream at 8; else an ostream.
+    fstream: bool,
+    /// Where GCC 15 has the basic_ios; Apple's is 4 further.
+    ios_gcc: u32,
+    base_c2: &'static str,
+    base_d2: &'static str,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(FsClass, cls) == 0);
-    assert!(core::mem::offset_of!(FsClass, ch) == 8);
-    assert!(core::mem::offset_of!(FsClass, fstream) == 12);
-    assert!(core::mem::offset_of!(FsClass, ios_gcc) == 16);
-    assert!(core::mem::offset_of!(FsClass, base_c2) == 24);
-    assert!(core::mem::offset_of!(FsClass, base_d2) == 32);
-    assert!(core::mem::offset_of!(FsClass, tt) == 40);
-    assert!(core::mem::offset_of!(FsClass, fn_) == 44);
-    assert!(core::mem::offset_of!(FsClass, trap) == 84);
-    assert!(core::mem::size_of::<FsClass>() == 136);
-    assert!(core::mem::align_of::<FsClass>() == 8);
-};
-
-impl Default for FsClass {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+const fn class(
+    cls: &'static str,
+    ch: char,
+    fstream: bool,
+    ios_gcc: u32,
+    base_c2: &'static str,
+    base_d2: &'static str,
+) -> FsClass {
+    FsClass {
+        cls,
+        ch,
+        fstream,
+        ios_gcc,
+        base_c2,
+        base_d2,
     }
 }
 
-// TODO(port): initializer at src/m32_fstream.c:65
-/// C `static FsClass[4] g_cls` (src/m32_fstream.c:65).
-static G_CLS: crate::util::RacyCell<[FsClass; 4]> =
-    // SAFETY: all-zero bytes are a valid `[FsClass; 4]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+const NCLS: usize = 4;
+static CLS: [FsClass; NCLS] = [
+    class(
+        "St14basic_ofstreamIcSt11char_traitsIcEE",
+        'c',
+        false,
+        0x208,
+        "__ZNSoC2Ev",
+        "__ZNSoD2Ev",
+    ),
+    class(
+        "St14basic_ofstreamIwSt11char_traitsIwEE",
+        'w',
+        false,
+        0x20c,
+        "__ZNSt13basic_ostreamIwSt11char_traitsIwEEC2Ev",
+        "__ZNSt13basic_ostreamIwSt11char_traitsIwEED2Ev",
+    ),
+    class(
+        "St13basic_fstreamIcSt11char_traitsIcEE",
+        'c',
+        true,
+        0x210,
+        "__ZNSdC2Ev",
+        "__ZNSdD2Ev",
+    ),
+    class(
+        "St13basic_fstreamIwSt11char_traitsIwEE",
+        'w',
+        true,
+        0x214,
+        "__ZNSt14basic_iostreamIwSt11char_traitsIwEEC2Ev",
+        "__ZNSt14basic_iostreamIwSt11char_traitsIwEED2Ev",
+    ),
+];
 
-// TODO(port): C macro NCLS = ( ( int ) ( sizeof g_cls / sizeof g_cls [ 0 ] ) ) (src/m32_fstream.c:73)
-
-/// C `UNCHECKED` (src/m32_fstream.c).
-const UNCHECKED: i64 = 0;
-
-/// C `CHECKING` (src/m32_fstream.c).
-const CHECKING: i64 = 1;
-
-/// C `READY` (src/m32_fstream.c).
-const READY: i64 = 2;
-
-/// C `OFF` (src/m32_fstream.c).
-const OFF: i64 = 3;
-
-/// C `static int g_state` (src/m32_fstream.c:76).
-static G_STATE: AtomicI32 = AtomicI32::new(0);
-
-/// C `static pthread_mutex_t g_lock` (src/m32_fstream.c:77).
-static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// C `static uint32_t g_throw` (src/m32_fstream.c:78).
-static G_THROW: AtomicU32 = AtomicU32::new(0);
-
-/// C `static uint32_t g_throw_what` (src/m32_fstream.c:78).
-static G_THROW_WHAT: AtomicU32 = AtomicU32::new(0);
-
-/// Port of C `fb_off` (src/m32_fstream.c:80).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn fb_off(c: *const FsClass) -> u32 {
-    todo!("port fb_off")
+impl FsClass {
+    fn fb_off(&self) -> u32 {
+        if self.fstream { 16 } else { 8 }
+    }
+    fn ios_off(&self) -> u32 {
+        self.ios_gcc + 4
+    }
+    fn streambuf_off(&self) -> u32 {
+        if self.ch == 'w' { 0x7c } else { 0x78 } // basic_ios::_M_streambuf
+    }
+    fn vtt_ios(&self) -> u32 {
+        if self.fstream { 8 } else { 3 }
+    }
 }
 
-/// Port of C `ios_off` (src/m32_fstream.c:81).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn ios_off(c: *const FsClass) -> u32 {
-    todo!("port ios_off")
+#[derive(Clone, Copy, PartialEq)]
+enum Checked {
+    Unchecked,
+    Checking,
+    Ready,
+    Off,
 }
 
-/// Port of C `streambuf_off` (src/m32_fstream.c:82).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn streambuf_off(c: *const FsClass) -> u32 {
-    todo!("port streambuf_off")
+/// What [`check`] found, and the traps made.
+struct State {
+    checked: Checked,
+    tt: [u32; NCLS],
+    fns: [[u32; NHELP]; NCLS],
+    trap: [[u32; NOPS]; NCLS],
+    /// __throw_ios_failure(const char *), and "basic_ios::clear".
+    throw: u32,
+    throw_what: u32,
+    /// Vtable words already moved.
+    moved: Vec<u32>,
 }
 
-/// Port of C `vtt_ios` (src/m32_fstream.c:83).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vtt_ios(c: *const FsClass) -> i32 {
-    todo!("port vtt_ios")
+static G_STATE: Mutex<State> = Mutex::new(State {
+    checked: Checked::Unchecked,
+    tt: [0; NCLS],
+    fns: [[0; NHELP]; NCLS],
+    trap: [[0; NOPS]; NCLS],
+    throw: 0,
+    throw_what: 0,
+    moved: Vec::new(),
+});
+/// Held across the check, whose own lookups come back in.
+static G_LOCK: RecursiveMutex = RecursiveMutex::new();
+
+fn state() -> MutexGuard<'static, State> {
+    G_STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Port of C `helper` (src/m32_fstream.c:85).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn helper(img: *mut M32Image, pattern: *const c_char, ch: c_char) -> u32 {
-    todo!("port helper")
+/// `img` a loaded image.
+unsafe fn symbol(img: *mut M32Image, name: &str) -> u32 {
+    let name = CString::new(name).unwrap_or_default();
+    // SAFETY: per the contract.
+    unsafe { crate::m32_dyld::m32_image_symbol(img, name.as_ptr()) }
 }
 
-/// Port of C `check` (src/m32_fstream.c:96).
+/// Whether `img` is the libstdc++ this file knows: each class's vtable has GCC 15's offset, and every call is there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn check(img: *mut M32Image) -> *const c_char {
-    todo!("port check")
+/// `img` a loaded image.
+unsafe fn check(img: *mut M32Image) -> Result<(), &'static str> {
+    if getenv(c"OCERZ_NO_M32_APPLE_FSTREAM").is_some() {
+        return Err("OCERZ_NO_M32_APPLE_FSTREAM");
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        for (i, c) in CLS.iter().enumerate() {
+            let tv = symbol(img, &format!("__ZTV{}", c.cls));
+            let tt = symbol(img, &format!("__ZTT{}", c.cls));
+            state().tt[i] = tt;
+            if tv == 0 || tt == 0 || m32_rd(tv) != c.ios_gcc {
+                return Err("a vtable is not GCC 15's");
+            }
+            for (h, &pattern) in HELPERS.iter().enumerate() {
+                let f = match h {
+                    H_BASE_C2 => symbol(img, c.base_c2),
+                    H_BASE_D2 => symbol(img, c.base_d2),
+                    _ => symbol(img, &pattern.replace('@', &c.ch.to_string())),
+                };
+                state().fns[i][h] = f;
+                if f == 0 {
+                    return Err("a member it calls is missing");
+                }
+            }
+        }
+        let throw = symbol(img, "__ZSt19__throw_ios_failurePKc");
+        let what = c"basic_ios::clear".to_bytes_with_nul();
+        let g = m32_static_alloc(what.len() as u32, 4);
+        core::ptr::copy_nonoverlapping(what.as_ptr(), m32_h(g).cast::<u8>(), what.len());
+        let mut s = state();
+        (s.throw, s.throw_what) = (throw, g);
+    }
+    Ok(())
 }
 
-/// Port of C `ready` (src/m32_fstream.c:126).
+/// Whether `img` is checked and found to be the library this file knows, checking it the first time; G_LOCK held.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn ready(img: *mut M32Image) -> i32 {
-    todo!("port ready")
+/// `img` a loaded image.
+unsafe fn ready(img: *mut M32Image) -> bool {
+    let checked = state().checked;
+    if checked == Checked::Unchecked {
+        state().checked = Checked::Checking; // its lookups, back through m32_fstream_symbol, answer nothing meanwhile
+        // SAFETY: per the contract.
+        let why = unsafe { check(img) };
+        state().checked = if why.is_err() { Checked::Off } else { Checked::Ready };
+        if let Err(why) = why {
+            if why != "OCERZ_NO_M32_APPLE_FSTREAM" {
+                // SAFETY: the image's path.
+                let path = unsafe { cstr_bytes((*img).path.as_ptr()) };
+                diag!(
+                    "ocerz: m32: {}: file streams keep GCC's layout ({why})\n",
+                    String::from_utf8_lossy(path)
+                );
+            }
+        }
+    }
+    state().checked == Checked::Ready
 }
 
-/// Port of C `m32_fstream_symbol` (src/m32_fstream.c:139).
+/// Port of C `m32_fstream_symbol` (src/m32_fstream.c:190): the trap answering `name`, when `img` is the runtime's
+/// libstdc++ and `name` one of the members above; else 0.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a loaded image, `name` a C string.
 pub unsafe fn m32_fstream_symbol(img: *mut M32Image, name: *const c_char) -> u32 {
-    todo!("port m32_fstream_symbol")
+    // SAFETY: per the contract.
+    let text = unsafe { cstr_bytes(name) };
+    if !text.starts_with(b"__ZN") || !text.windows(8).any(|w| w == b"fstreamI") {
+        return 0;
+    }
+    let _held = G_LOCK.lock();
+    for (i, c) in CLS.iter().enumerate() {
+        // SAFETY: per the contract.
+        if !unsafe { ready(img) } {
+            break;
+        }
+        if !text.windows(c.cls.len()).any(|w| w == c.cls.as_bytes()) {
+            continue;
+        }
+        if let Some(op) = OPS.iter().position(|op| op.replace('%', c.cls).as_bytes() == text) {
+            let mut trap = state().trap[i][op];
+            if trap == 0 {
+                // SAFETY: per the contract.
+                trap = unsafe { crate::m32_bridge::m32_export_special(name, Some(sp_fstream)) };
+                state().trap[i][op] = trap;
+            }
+            return trap;
+        }
+    }
+    0
 }
 
-/// Port of C `move_offset` (src/m32_fstream.c:165).
-fn move_offset(at: u32, ios: u32) {
-    todo!("port move_offset")
+/// A vtable's offset word, moved by 4 away from 0 when it reaches the basic_ios (it is ios or ios - 8 from where it is
+/// read); each word once, as two VTT entries could share an address point.
+fn move_offset(at: u32, ios: u32, moved: &mut Vec<u32>) {
+    if moved.contains(&at) {
+        return;
+    }
+    let (w, lo, hi) = (m32_rd(at) as i32, ios as i32 - 8, ios as i32);
+    let w = if (lo..=hi).contains(&w) {
+        w + 4
+    } else if (-hi..=-lo).contains(&w) {
+        w - 4
+    } else {
+        return;
+    };
+    m32_wr(at, w as u32);
+    if moved.len() < 4 * 10 * 2 {
+        moved.push(at);
+    }
 }
 
-/// Port of C `m32_fstream_fixup` (src/m32_fstream.c:185).
+/// Port of C `m32_fstream_fixup` (src/m32_fstream.c:232): Apple's offsets in the vtables of the runtime's libstdc++, once
+/// it is bound and before it is protected.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a loaded image.
 pub unsafe fn m32_fstream_fixup(img: *mut M32Image) {
-    todo!("port m32_fstream_fixup")
+    // SAFETY: per the contract.
+    if unsafe { (*img).runtime_cxx } == 0 {
+        return;
+    }
+    let ok = {
+        let _held = G_LOCK.lock();
+        // SAFETY: per the contract.
+        unsafe { ready(img) }
+    };
+    if !ok {
+        return;
+    }
+    let mut s = state();
+    let tt = s.tt;
+    for (i, c) in CLS.iter().enumerate() {
+        for k in 0..if c.fstream { 10 } else { 4 } {
+            let point = m32_rd(tt[i] + 4 * k); // an address point: its words before it
+            move_offset(point - 12, c.ios_gcc, &mut s.moved); // virtual base offset, or the ios's vcall offset
+            move_offset(point - 8, c.ios_gcc, &mut s.moved); // offset to top
+        }
+    }
 }
 
-/// Port of C `call` (src/m32_fstream.c:204).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn call(vm: *mut Vm, fn_: u32, n: i32, a0: u32, a1: u32, a2: u32) -> u32 {
-    todo!("port call")
+/// The library's members of one class, for a call.
+struct Lib {
+    vm: *mut Vm,
+    c: &'static FsClass,
+    fns: [u32; NHELP],
+    tt: u32,
+    throw: u32,
+    throw_what: u32,
 }
 
-/// Port of C `ios_of` (src/m32_fstream.c:211).
-fn ios_of(self_: u32) -> u32 {
-    todo!("port ios_of")
+impl Lib {
+    /// # Safety
+    ///
+    /// This thread's vm.
+    unsafe fn call(&self, h: usize, args: &[u32]) -> u32 {
+        let none = core::ptr::null_mut();
+        let st0 = core::ptr::null_mut();
+        // SAFETY: per the contract.
+        unsafe { crate::m32_callback::m32_call(self.vm, self.fns[h], args.as_ptr(), args.len() as i32, none, st0) }
+    }
+
+    /// The vptrs of `this` from `vtt`: the complete class's VTT or the one a derived class passed.
+    fn set_vptrs(&self, this: u32, vtt: u32) {
+        let primary = m32_rd(vtt);
+        m32_wr(this, primary);
+        m32_wr(
+            this.wrapping_add(m32_rd(primary - 12)),
+            m32_rd(vtt + 4 * self.c.vtt_ios()),
+        );
+        if self.c.fstream {
+            m32_wr(this + 8, m32_rd(vtt + 36)); // the ostream inside the iostream
+        }
+    }
+
+    /// As GCC's constructors: the virtual base when complete, the stream base, the vptrs, the filebuf, init.
+    ///
+    /// # Safety
+    ///
+    /// `this` a stream being built.
+    unsafe fn construct(&self, this: u32, mut vtt: u32, complete: bool) {
+        // SAFETY: per the contract.
+        unsafe {
+            if complete {
+                vtt = self.tt;
+                self.call(H_IOS_C2, &[this + self.c.ios_off()]);
+            }
+            self.call(H_BASE_C2, &[this, vtt + 4]);
+            self.set_vptrs(this, vtt);
+            self.call(H_FB_C1, &[this + self.c.fb_off()]);
+            self.call(H_INIT, &[ios_of(this), this + self.c.fb_off()]);
+        }
+    }
+
+    /// As GCC's destructors: flags bit 1 destroys the virtual base too (D1); `vtt` is a derived class's for D2.
+    ///
+    /// # Safety
+    ///
+    /// `this` a stream.
+    unsafe fn destroy(&self, this: u32, flags: u32, mut vtt: u32) {
+        if flags != 0 {
+            vtt = self.tt;
+        }
+        self.set_vptrs(this, vtt);
+        // SAFETY: per the contract.
+        unsafe {
+            self.call(H_FB_D1, &[this + self.c.fb_off()]);
+            self.call(H_BASE_D2, &[this, vtt + 4]);
+            if flags & 2 != 0 {
+                self.call(H_IOS_D2, &[this + self.c.ios_off()]);
+            }
+        }
+    }
+
+    /// basic_ios::clear(state) on `ios`, then the return from the trapped call, or the throw clear makes in its place.
+    ///
+    /// # Safety
+    ///
+    /// `cpu` at the trapped call.
+    unsafe fn clear_and_return(&self, cpu: *mut Cpu, ios: u32, mut st: u32) -> i32 {
+        if m32_rd(ios + self.c.streambuf_off()) == 0 {
+            st |= BADBIT;
+        }
+        m32_wr(ios + IOS_STATE, st);
+        // SAFETY: per the contract.
+        unsafe {
+            if m32_rd(ios + IOS_EXCEPTIONS) & st == 0 || self.throw == 0 {
+                return m32_ok(cpu, 0);
+            }
+            let c = &mut *cpu;
+            m32_wr(c.gpr[RSP as usize] as u32 + 4, self.throw_what); // the call's own first argument slot
+            c.rip = self.throw.into();
+        }
+        STEP_OK as i32
+    }
+
+    /// # Safety
+    ///
+    /// `cpu` at the trapped call on stream `this`.
+    unsafe fn open_and_return(&self, cpu: *mut Cpu, this: u32, name: u32, mode: u32) -> i32 {
+        let mode = mode | if self.c.fstream { 0 } else { OPENMODE_OUT };
+        // SAFETY: per the contract.
+        unsafe {
+            let ok = self.call(H_FB_OPEN, &[this + self.c.fb_off(), name, mode]);
+            let ios = ios_of(this);
+            self.clear_and_return(cpu, ios, if ok != 0 { 0 } else { m32_rd(ios + IOS_STATE) | FAILBIT })
+        }
+    }
 }
 
-/// Port of C `set_vptrs` (src/m32_fstream.c:214).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn set_vptrs(c: *const FsClass, self_: u32, vtt: u32) {
-    todo!("port set_vptrs")
+/// Where `this`'s basic_ios is, by its vtable (the library's, or the construction vtable of a class built on it).
+fn ios_of(this: u32) -> u32 {
+    this.wrapping_add(m32_rd(m32_rd(this) - 12))
 }
 
-/// Port of C `construct` (src/m32_fstream.c:224).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn construct(vm: *mut Vm, c: *const FsClass, self_: u32, vtt: u32, complete: i32) {
-    todo!("port construct")
-}
-
-/// Port of C `destroy` (src/m32_fstream.c:237).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn destroy(vm: *mut Vm, c: *const FsClass, self_: u32, flags: u32, vtt: u32) {
-    todo!("port destroy")
-}
-
-// TODO(port): C function-like macro `RET` at src/m32_fstream.c:248
-
-/// Port of C `clear_and_return` (src/m32_fstream.c:251).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn clear_and_return(cpu: *mut Cpu, c: *const FsClass, ios: u32, state: u32) -> i32 {
-    todo!("port clear_and_return")
-}
-
-/// Port of C `open_and_return` (src/m32_fstream.c:263).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn open_and_return(vm: *mut Vm, cpu: *mut Cpu, c: *const FsClass, self_: u32, name: u32, mode: u32) -> i32 {
-    todo!("port open_and_return")
-}
-
-/// Port of C `sp_fstream` (src/m32_fstream.c:271).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_fstream(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_fstream")
+unsafe extern "C" fn sp_fstream(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    // SAFETY: the special's arguments.
+    unsafe {
+        let trap = (*cpu).rip as u32;
+        let found = {
+            let s = state();
+            let at = s
+                .trap
+                .iter()
+                .enumerate()
+                .find_map(|(i, t)| t.iter().position(|&x| x == trap).map(|op| (i, op)));
+            at.map(|(i, op)| {
+                let lib = Lib {
+                    vm,
+                    c: &CLS[i],
+                    fns: s.fns[i],
+                    tt: s.tt[i],
+                    throw: s.throw,
+                    throw_what: s.throw_what,
+                };
+                (lib, op)
+            })
+        };
+        let Some((lib, op)) = found else { return m32_ok(cpu, 0) };
+        let (this, a1) = (m32_arg(cpu, 0), m32_arg(cpu, 1));
+        let fb = this + lib.c.fb_off();
+        match op {
+            OP_C1 => lib.construct(this, 0, true),
+            OP_C2 => lib.construct(this, a1, false),
+            OP_C1_NAME => {
+                lib.construct(this, 0, true);
+                let mode = m32_arg(cpu, 2);
+                return lib.open_and_return(cpu, this, a1, mode);
+            }
+            OP_C2_NAME => {
+                lib.construct(this, a1, false);
+                let (name, mode) = (m32_arg(cpu, 2), m32_arg(cpu, 3));
+                return lib.open_and_return(cpu, this, name, mode);
+            }
+            OP_D1 => lib.destroy(this, 2, 0),
+            OP_D2 => lib.destroy(this, 0, a1),
+            OP_D4 => lib.destroy(this, a1, m32_arg(cpu, 2)),
+            OP_OPEN => {
+                let mode = m32_arg(cpu, 2);
+                return lib.open_and_return(cpu, this, a1, mode);
+            }
+            OP_CLOSE => {
+                if lib.call(H_FB_CLOSE, &[fb]) == 0 {
+                    let ios = ios_of(this);
+                    return lib.clear_and_return(cpu, ios, m32_rd(ios + IOS_STATE) | FAILBIT);
+                }
+            }
+            OP_IS_OPEN | OP_IS_OPEN_CONST => {
+                let v = lib.call(H_FB_IS_OPEN, &[fb]) & 0xff;
+                return m32_ok(cpu, v);
+            }
+            OP_RDBUF => return m32_ok(cpu, fb),
+            _ => {}
+        }
+        m32_ok(cpu, 0)
+    }
 }
