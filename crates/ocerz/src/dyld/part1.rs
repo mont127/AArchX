@@ -2390,27 +2390,102 @@ pub(super) unsafe fn native_missing_stub(name: *const c_char, lib: *const c_char
     }
 }
 
-/// Port of C `native_ivar_offset` (src/dyld.c:2074).
+/// Port of C `native_ivar_offset` (src/dyld.c:2075).
+///
+/// An _OBJC_IVAR_$_<class>.<ivar> import is the offset a guest subclass reads a superclass's field at, which the
+/// databases omit (tools/sdkgen, objc-ivar).  In native mode the object is the native class's, so the offset is the
+/// native runtime's, ivar_getOffset, in a cell of its own: x86_64 reads the variable as 64 bits where arm64 declares it
+/// 32, so the host's own symbol would give the guest the next variable's bits as well.  VLC's interface reads
+/// NSWindow's _styleMask this way.  An ivar the native class does not have stays a miss.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` a C string, `found` writable.
 pub(super) unsafe fn native_ivar_offset(name: *const c_char, found: *mut i32) -> u64 {
-    todo!("port native_ivar_offset")
+    const PREFIX: &[u8] = b"_OBJC_IVAR_$_";
+    type ByName = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    type Ivar = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
+    type Offset = unsafe extern "C" fn(*mut c_void) -> isize;
+    // SAFETY: per the contract; the runtime's functions with their declared types.
+    unsafe {
+        let n = cstr_bytes(name);
+        let Some(rest) = n.strip_prefix(PREFIX) else { return 0 };
+        let Some(dot) = rest.iter().position(|&c| c == b'.') else {
+            return 0;
+        };
+        if crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32
+            || getenv(c"OCERZ_NO_NATIVE_IVAR").is_some()
+            || dot == 0
+            || dot >= 256
+        {
+            return 0;
+        }
+        let mut cname = [0 as c_char; 256];
+        cbuf_set(&mut cname, &rest[..dot]);
+        let get: Option<ByName> = host_fn(c"objc_getClass");
+        let ivar: Option<Ivar> = host_fn(c"class_getInstanceVariable");
+        let offset: Option<Offset> = host_fn(c"ivar_getOffset");
+        let cls = get.map_or(core::ptr::null_mut(), |f| f(cname.as_ptr()));
+        let iv = match ivar {
+            Some(f) if !cls.is_null() => f(cls, name.add(PREFIX.len() + dot + 1)),
+            _ => core::ptr::null_mut(),
+        };
+        let Some(offset) = offset else { return 0 };
+        if iv.is_null() {
+            return 0;
+        }
+        let cell = libc::malloc(size_of::<u64>()).cast::<u64>();
+        if cell.is_null() {
+            return 0;
+        }
+        *cell = offset(iv) as u64;
+        *found = 1;
+        ocerz_log!("dynamic: {} is native offset {}\n", String::from_utf8_lossy(n), *cell);
+        crate::mem::h2g(cell.cast())
+    }
 }
 
-/// Port of C `flat_walk_first` (src/dyld.c:2112).
+/// Port of C `flat_walk_first` (src/dyld.c:2117).
+///
+/// A flat lookup the way dyld makes one: the images the guest has loaded, the first that exports the name.
+/// ocerz_cache_resolve_ex asks every image of the shared cache instead, about 2,000 export tries for a name it does not
+/// find, and a flat lookup made that walk before it looked at the loaded disk images: perl -MPOSIX's POSIX.bundle and
+/// Fcntl.bundle import a hundred Perl_* names flat, every one of them from libperl, a disk image, and the walks were
+/// 23 ms of a 70 ms launch.  So the cache images the guest has loaded are asked first, in load order
+/// (ocerz_dyldapi_loaded_images), then the disk images, and only a name none of them exports goes to the walk, as
+/// before.  OCERZ_NO_FLAT_LOADED=1 walks the cache first again.
 pub(super) fn flat_walk_first() -> i32 {
-    todo!("port flat_walk_first")
+    cached!(i32, i32::from(getenv(c"OCERZ_NO_FLAT_LOADED").is_some()))
 }
 
-/// Port of C `cache_flat_loaded_ex` (src/dyld.c:2120).
+/// Port of C `cache_flat_loaded_ex` (src/dyld.c:2125).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` null or valid, `name` a C string, `found` writable.
 pub(super) unsafe fn cache_flat_loaded_ex(cache: *mut Cache, name: *const c_char, found: *mut i32) -> u64 {
-    todo!("port cache_flat_loaded_ex")
+    // SAFETY: per the contract.
+    unsafe {
+        *found = 0;
+        let mut mh = core::ptr::null();
+        let n = if flat_walk_first() != 0 || cache.is_null() {
+            0
+        } else {
+            crate::dyldapi::dyldapi_loaded_images(&raw mut mh)
+        };
+        for i in 0..n.max(0) as usize {
+            let at = *mh.add(i);
+            let v = if at != 0 {
+                crate::cache::cache_resolve_in_mh(cache, at, name, found)
+            } else {
+                0
+            };
+            if *found != 0 {
+                return v;
+            }
+        }
+    }
+    0
 }
 
 /// C `int ocerz_native_check`.
@@ -2460,20 +2535,43 @@ pub(super) static G_CHECK_N: AtomicI32 = AtomicI32::new(0);
 /// C `static int g_check_cap` (src/dyld.c:2161).
 pub(super) static G_CHECK_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `native_check_kind` (src/dyld.c:2165).
+/// Port of C `native_check_kind` (src/dyld.c:2169).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `e` a database record.
 pub(super) unsafe fn native_check_kind(e: *const ApiEntry) -> *const c_char {
-    todo!("port native_check_kind")
+    use crate::apidb::ApiKind;
+    // SAFETY: per the contract.
+    let kind = match unsafe { (*e).kind } {
+        ApiKind::Fn | ApiKind::Data => c"bridged",
+        ApiKind::Var | ApiKind::Special => c"ocerz",
+        ApiKind::Stub => c"stub",
+        #[allow(unreachable_patterns)]
+        _ => c"ocerz",
+    };
+    kind.as_ptr()
 }
 
-/// Port of C `native_check_note` (src/dyld.c:2177).
+/// Port of C `native_check_note` (src/dyld.c:2181): records how -check saw an import answered.
+///
+/// -check (cli.rs) asks whether a program can run in native mode without running it: the program and every library it
+/// loads at launch are loaded and bound as for a run, each import is noted here with how it was answered, and the run
+/// stops after the main image's fixups ([`native_check_report`]) with nothing of the program's executed.  An import
+/// crosses to the Mac's framework (a fn or data record), is answered by ocerz itself (special and var records,
+/// Objective-C ivar offsets), binds in the program's own code or a guest library, binds to a stub that stops the
+/// program with a named message if it is ever called, binds to a placeholder (OCERZ_STUB_MISSING, or a library macOS
+/// removed), or is missing, which makes native mode refuse to start the program.  A weak import nothing exports is left
+/// NULL as on a Mac without it, and a lazy flat-namespace import nothing loaded at launch defines binds when it is
+/// first called (flat_flush).  The record kind comes from the API database of the library the import names when that
+/// library is a virtual one, and otherwise from the image the bound address lies in.  Imports are kept once per library
+/// and name, with a count of the images that asked for them.  What the check cannot see: libraries the program dlopens
+/// later, and the Objective-C messages it sends, which cross by selector at run time.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` live, `name` a C string, `tgt` null or a C string; on the loading thread.
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn native_check_note(
     img: *const DynImage,
     name: *const c_char,
@@ -2484,46 +2582,287 @@ pub(super) unsafe fn native_check_note(
     placeholder: i32,
     value: u64,
 ) {
-    todo!("port native_check_note")
+    // SAFETY: per the contract; the table is the loading thread's.
+    unsafe {
+        let target = cstr_bytes(tgt);
+        let lib: *const c_char = if libord == -1 {
+            c"(main executable)".as_ptr()
+        } else if !target.is_empty() {
+            tgt
+        } else {
+            c"(flat)".as_ptr()
+        };
+        let mut kind = c"ocerz".as_ptr();
+        let mut reason = c"".as_ptr();
+        if found == 0 {
+            kind = if G_CHECK_LAZY.load(Relaxed) != 0 {
+                c"lazy".as_ptr()
+            } else if weak != 0 {
+                c"absent-weak".as_ptr()
+            } else {
+                c"missing".as_ptr()
+            };
+            // A library native mode has nothing for at all, rather than one missing a name: Swift's runtime and
+            // overlays, SwiftUI and Combine, which no API database can describe, and libraries macOS dropped.
+            if !target.is_empty()
+                && crate::vdylib::vdylib_have(tgt) == 0
+                && dimg_find_by_install_name(tgt).is_null()
+                && dimg_find_by_path(tgt).is_null()
+            {
+                reason = c"no-library".as_ptr();
+            }
+        } else if placeholder != 0 {
+            kind = c"placeholder".as_ptr();
+        } else if cstr_bytes(name) == b"dyld_stub_binder" {
+            // bridge.c's special, reached only by a lazy flat import nothing defined at launch
+            kind = c"ocerz".as_ptr();
+        } else {
+            // Where the import bound decides first: libSystem's unwinder names bind in the guest's libunwind
+            // (ocerz_image_self_resolve_ex) though libSystem's database stubs them.  A specials' trampoline page and a
+            // data export's native address lie in no image, and the library the import names says what they are.
+            let main: *const DynImage = if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+                G_MAIN_DIMG.get()
+            } else {
+                G_MAIN_LOADING.load(Relaxed)
+            };
+            let covers = |d: *const DynImage| ndl_covers((*d).load_base, value, 1, core::ptr::null_mut()) != 0;
+            let inside = if !main.is_null() && covers(main) {
+                main
+            } else {
+                dimg_ptrs()
+                    .map(<*mut DynImage>::cast_const)
+                    .find(|&d| covers(d))
+                    .unwrap_or(core::ptr::null())
+            };
+            let apilib = if !inside.is_null() {
+                if (*inside).is_virtual != 0 {
+                    (*inside).install_name.as_ptr()
+                } else {
+                    core::ptr::null()
+                }
+            } else if !tgt.is_null() && crate::vdylib::vdylib_have(tgt) != 0 {
+                tgt
+            } else {
+                core::ptr::null()
+            };
+            let api = if apilib.is_null() {
+                core::ptr::null()
+            } else {
+                crate::apidb::apidb_library(apilib)
+            };
+            let e = if api.is_null() {
+                core::ptr::null()
+            } else {
+                crate::apidb::apidb_find(api, name)
+            };
+            if !e.is_null() {
+                kind = native_check_kind(e);
+                if (*e).kind == crate::apidb::ApiKind::Stub && !(*e).reason.is_null() {
+                    reason = (*e).reason;
+                }
+            } else if !inside.is_null() {
+                kind = c"guest".as_ptr();
+            }
+        }
+        let n = G_CHECK_N.load(Relaxed) as usize;
+        let table = G_CHECK.load(Relaxed);
+        for i in 0..n {
+            let c = &mut *table.add(i);
+            if libc::strcmp(c.sym, name) == 0 && libc::strcmp(c.lib, lib) == 0 {
+                c.refs += 1;
+                return;
+            }
+        }
+        if n as i32 == G_CHECK_CAP.load(Relaxed) {
+            let cap = if n != 0 { n * 2 } else { 1024 };
+            let grown =
+                libc::realloc(G_CHECK.load(Relaxed).cast(), cap * size_of::<NativeCheck>()).cast::<NativeCheck>();
+            if grown.is_null() {
+                return;
+            }
+            G_CHECK.store(grown, Relaxed);
+            G_CHECK_CAP.store(cap as i32, Relaxed);
+        }
+        G_CHECK.load(Relaxed).add(n).write(NativeCheck {
+            lib: libc::strdup(lib),
+            sym: libc::strdup(name),
+            from: libc::strdup((*img).path.as_ptr()),
+            kind,
+            reason,
+            refs: 1,
+        });
+        G_CHECK_N.store(n as i32 + 1, Relaxed);
+    }
 }
 
-/// Port of C `native_check_order` (src/dyld.c:2236).
+/// Port of C `native_check_order` (src/dyld.c:2241): by kind, library and name.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to a `NativeCheck`.
 pub(super) unsafe fn native_check_order(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port native_check_order")
+    // SAFETY: per the contract.
+    unsafe {
+        let (x, y) = (&*a.cast::<NativeCheck>(), &*b.cast::<NativeCheck>());
+        let mut c = libc::strcmp(x.kind, y.kind);
+        if c == 0 {
+            c = libc::strcmp(x.lib, y.lib);
+        }
+        if c != 0 { c } else { libc::strcmp(x.sym, y.sym) }
+    }
 }
 
-/// Port of C `native_check_report` (src/dyld.c:2249).
+/// Port of C `native_check_report` (src/dyld.c:2255).
+///
+/// The report, on stdout: a summary and every import that keeps the program from running or may stop it, or with
+/// OCERZ_CHECK_ALL=1 every import as tab-separated kind, library, name, reason and first importer (what
+/// tools/native-coverage.sh reads).  Exit status: 0 when everything binds to something that runs, 1 when some imports
+/// bind to stubs or placeholders, 71 when native mode would refuse to start the program.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string; after loading.
 pub(super) unsafe fn native_check_report(path: *const c_char) -> i32 {
-    todo!("port native_check_report")
+    const KINDS: [&[u8]; 8] = [
+        b"bridged",
+        b"ocerz",
+        b"guest",
+        b"stub",
+        b"placeholder",
+        b"missing",
+        b"absent-weak",
+        b"lazy",
+    ];
+    let mut count = [0usize; 8];
+    // SAFETY: per the contract; the table's strings are live.
+    unsafe {
+        let n = G_CHECK_N.load(Relaxed) as usize;
+        let table = G_CHECK.load(Relaxed);
+        if n != 0 {
+            libc::qsort(table.cast(), n, size_of::<NativeCheck>(), Some(native_check_sort));
+        }
+        let checks: &[NativeCheck] = if n == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(table, n)
+        };
+        let text = |p: *const c_char| String::from_utf8_lossy(cstr_bytes(p));
+        for c in checks {
+            if let Some(k) = KINDS.iter().position(|&k| cstr_bytes(c.kind) == k) {
+                count[k] += 1;
+            }
+        }
+        let images = G_DIMGS_N.load(Relaxed) + 1;
+        let mut out = String::new();
+        if env_set!(c"OCERZ_CHECK_ALL") {
+            for c in checks {
+                out += &format!(
+                    "{}\t{}\t{}\t{}\t{}\n",
+                    text(c.kind),
+                    text(c.lib),
+                    text(c.sym),
+                    text(c.reason),
+                    text(c.from)
+                );
+            }
+        } else {
+            out += &format!(
+                "{}: {n} imports, from the program and {} librar{} it loads at launch\n",
+                text(path),
+                images - 1,
+                if images - 1 == 1 { "y" } else { "ies" }
+            );
+            out += &format!("  {:6} cross to the Mac's own frameworks\n", count[0]);
+            out += &format!("  {:6} are answered by ocerz\n", count[1]);
+            out += &format!("  {:6} bind in the program's own code or guest libraries\n", count[2]);
+            out += &format!(
+                "  {:6} bind to stubs, which stop the program if it calls one\n",
+                count[3]
+            );
+            if count[4] != 0 {
+                out += &format!("  {:6} bind to placeholders that return 0 or nil\n", count[4]);
+            }
+            out += &format!(
+                "  {:6} are missing, so native mode will not start the program\n",
+                count[5]
+            );
+            if count[6] != 0 {
+                out += &format!(
+                    "  {:6} weak imports this Mac does not have stay NULL, as they would without ocerz\n",
+                    count[6]
+                );
+            }
+            if count[7] != 0 {
+                out += &format!(
+                    "  {:6} lazy imports nothing loaded at launch defines bind when first called, as under dyld\n",
+                    count[7]
+                );
+            }
+            for c in checks {
+                let kind = cstr_bytes(c.kind);
+                if kind != b"stub" && kind != b"placeholder" && kind != b"missing" {
+                    continue;
+                }
+                let reason = text(c.reason);
+                let (open, close) = if reason.is_empty() { ("", "") } else { (" (", ")") };
+                out += &format!(
+                    "{:<11} {} in {}{open}{reason}{close}\n",
+                    text(c.kind),
+                    text(c.sym),
+                    text(c.lib)
+                );
+            }
+        }
+        libc::write(1, out.as_ptr().cast(), out.len());
+    }
+    if count[5] != 0 || G_NATIVE_MISS_DROPPED.load(Relaxed) != 0 {
+        71
+    } else {
+        i32::from(count[3] != 0 || count[4] != 0)
+    }
 }
 
-/// Port of C `reexported_half_resolve` (src/dyld.c:2295).
+/// Port of C `reexported_half_resolve` (src/dyld.c:2300).
+///
+/// A cache library that re-exports a synthesized one re-exports its Swift half with it.  libswiftFoundation is the
+/// case: a program built for a macOS from before Foundation took its overlay in names that library for Data, and all
+/// the cache's copy still holds of it is the re-export of Foundation.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`resolve_import`]; `dep` live, `found` writable.
 pub(super) unsafe fn reexported_half_resolve(
     cache: *mut Cache,
     dep: *mut DynImage,
     name: *const c_char,
     found: *mut i32,
 ) -> u64 {
-    todo!("port reexported_half_resolve")
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands((*dep).slice) {
+            if cmd != 0x8000_001f {
+                continue;
+            }
+            let install = lc.add(rd32(lc.add(8)) as usize).cast();
+            let half = cacheguest_half(cache, dimg_find_by_install_name(install));
+            let value = if half.is_null() {
+                0
+            } else {
+                image_self_resolve_ex(half, name, found)
+            };
+            if *found != 0 {
+                return value;
+            }
+        }
+    }
+    0
 }
 
-/// Port of C `resolve_import` (src/dyld.c:2311).
+/// Port of C `resolve_import` (src/dyld.c:2317): the address one import of `img` binds to, 0 when nothing exports it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cache` null or valid, `img` a mapped image, `name` a C string; on the loading thread.
 pub(super) unsafe fn resolve_import(
     cache: *mut Cache,
     img: *mut DynImage,
@@ -2531,7 +2870,204 @@ pub(super) unsafe fn resolve_import(
     libord: i32,
     weak: i32,
 ) -> u64 {
-    todo!("port resolve_import")
+    const FLAT: i32 = BIND_ORDINAL_FLAT_LOOKUP as i32;
+    const WEAK_LOOKUP: i32 = -3;
+    let native = || crate::globals::MODE.load(Relaxed) == crate::mode::MODE_NATIVE as i32;
+    let mut value = 0;
+    let mut found = 0;
+    let mut virtual_dep = false;
+    let mut tgt: *const c_char = core::ptr::null();
+    // SAFETY: per the contract.
+    unsafe {
+        let f = &raw mut found;
+        if libord > 0 {
+            tgt = dimg_ordinal_name(img, libord);
+            if !tgt.is_null() {
+                let mut dep = dimg_find_by_install_name(tgt);
+                if dep.is_null() {
+                    dep = dimg_find_by_path(tgt);
+                }
+                if dep.is_null() && *tgt as u8 == b'@' {
+                    let mut ex = [0 as c_char; 1024];
+                    if expand_at_prefix(img, tgt, ex.as_mut_ptr(), ex.len()) != 0 {
+                        dep = dimg_find_by_path(ex.as_ptr());
+                        if dep.is_null() {
+                            dep = dimg_find_by_install_name(ex.as_ptr());
+                        }
+                    }
+                }
+                if !dep.is_null() && (*dep).is_virtual != 0 && is_swift_name(name) != 0 {
+                    let half = cacheguest_half(cache, dep);
+                    if !half.is_null() {
+                        value = image_self_resolve_ex(half, name, f);
+                    }
+                }
+                if !dep.is_null() && *f == 0 {
+                    native_guest_runtime_for(cache, img, dep, name);
+                    let mut overlay_found = 0;
+                    let overlay = native_foundation_overlay_resolve(cache, img, dep, name, &raw mut overlay_found);
+                    if overlay_found != 0 {
+                        value = overlay;
+                        *f = 1;
+                    } else {
+                        value = image_self_resolve_ex(dep, name, f);
+                    }
+                    virtual_dep = native() && crate::vdylib::vdylib_have(tgt) != 0;
+                }
+                if !dep.is_null() && *f == 0 && (*dep).cache_image != 0 && is_swift_name(name) != 0 {
+                    value = reexported_half_resolve(cache, dep, name, f);
+                }
+                if *f == 0 && dep.is_null() && *tgt as u8 != b'@' {
+                    value = crate::cache::cache_resolve_in_image(cache, tgt, name, f);
+                }
+            }
+        }
+        let weak_all_cache = cached!(bool, getenv(c"OCERZ_WEAK_ALL_CACHE").is_some());
+        // A weak-def lookup takes the first image in load order that has weak definitions and exports the symbol, and
+        // the main executable comes first (dyld-1378, Loader::resolveSymbol).  A program's own operator new, or its own
+        // copy of a template, is the one its weak binds get, not the shared cache's.  OCERZ_NO_WEAK_MAIN_FIRST=1 asks
+        // the cache first again.
+        let weak_main_first = cached!(bool, getenv(c"OCERZ_NO_WEAK_MAIN_FIRST").is_none());
+        if *f == 0 && libord == WEAK_LOOKUP && weak_main_first {
+            let first: *mut DynImage = if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+                G_MAIN_DIMG.get()
+            } else {
+                G_MAIN_LOADING.load(Relaxed)
+            };
+            // MH_WEAK_DEFINES
+            if !first.is_null() && rd32((*first).slice.add(24)) & 0x8000 != 0 {
+                value = image_self_resolve_ex(first, name, f);
+            }
+        }
+        // A main-executable ordinal means the main executable first, as dyld does: a bundle's import of Sleep is its
+        // launcher's (Feral's), not the legacy CoreServices Sleep the flat search below would find.
+        if *f == 0 && libord == -1 {
+            value = main_image_resolve_ex(name, f);
+        }
+        if *f == 0 && libord == WEAK_LOOKUP {
+            let loaded: Option<unsafe extern "C" fn(u64) -> i32> =
+                if weak_all_cache { None } else { Some(cache_image_loaded) };
+            value = crate::cache::cache_resolve_weak_ex(cache, name, f, loaded);
+        } else if *f == 0 {
+            if libord == FLAT {
+                value = cache_flat_loaded_ex(cache, name, f);
+            }
+            if *f == 0 && libord == FLAT && flat_walk_first() == 0 {
+                value = disk_flat_resolve_ex(name, f);
+            }
+            if *f == 0 {
+                value = crate::cache::cache_resolve_ex(cache, name, f);
+            }
+        }
+        if *f == 0 && (libord == WEAK_LOOKUP || libord == 0 || libord == FLAT) {
+            value = image_self_resolve_ex(img, name, f);
+        }
+        let shown_target = || {
+            if tgt.is_null() {
+                "(flat)".into()
+            } else {
+                String::from_utf8_lossy(cstr_bytes(tgt))
+            }
+        };
+        let log_elsewhere = |hit: *const c_char| {
+            let hit = if hit.is_null() {
+                "?".into()
+            } else {
+                String::from_utf8_lossy(cstr_bytes(hit))
+            };
+            ocerz_log!(
+                "dynamic: {} in {} bound in {} instead\n",
+                String::from_utf8_lossy(cstr_bytes(name)),
+                shown_target(),
+                hit
+            );
+        };
+        if *f == 0 && virtual_dep {
+            let mut hit = core::ptr::null();
+            value = virt_flat_resolve_ex(name, tgt, f, &raw mut hit);
+            if *f != 0 {
+                log_elsewhere(hit);
+            }
+        }
+        if *f == 0 && libord == WEAK_LOOKUP && native() && dimg_is_guest_system(img) != 0 {
+            value = main_image_resolve_ex(name, f);
+            for d in dimg_ptrs() {
+                if *f != 0 {
+                    break;
+                }
+                if dimg_is_guest_system(d) != 0 {
+                    value = image_self_resolve_ex(d, name, f);
+                }
+            }
+        }
+        if *f == 0 && !virtual_dep {
+            value = disk_flat_resolve_ex(name, f);
+        }
+        if *f == 0 && (libord == -1 || libord == FLAT || libord == WEAK_LOOKUP) {
+            value = main_image_resolve_ex(name, f);
+        }
+        if *f == 0 && native() {
+            let mut hit = core::ptr::null();
+            value = virt_ondemand_resolve_ex(cache, img, name, f, &raw mut hit);
+            if *f != 0 {
+                log_elsewhere(hit);
+            }
+        }
+        if *f == 0 && native() {
+            value = native_ivar_offset(name, f);
+        }
+        // A weak import is stubbed too, except a weak class, which stays NULL as it would on a macOS without it: the
+        // game tests [NSTouchBar class] and skips the feature, where a placeholder would send it into it.
+        let stub = *f == 0 && native() && (stub_missing_enabled() != 0 || removed_system_library(tgt) != 0);
+        let main_name = c"(main executable)".as_ptr();
+        if stub && weak != 0 && cstr_bytes(name).starts_with(b"_OBJC_") {
+            diag!(
+                "ocerz: native: weak class {} left NULL (missing in {})\n",
+                String::from_utf8_lossy(cstr_bytes(name)),
+                shown_target()
+            );
+        } else if stub {
+            value = native_missing_stub(name, if libord == -1 { main_name } else { tgt });
+            *f = 1;
+        }
+        if NATIVE_CHECK.load(Relaxed) != 0 {
+            native_check_note(img, name, tgt, libord, weak, *f, i32::from(stub), value);
+        }
+        if *f == 0 && weak == 0 {
+            let image = || String::from_utf8_lossy(dimg_name(&*img));
+            if native() {
+                native_miss_add(if libord == -1 { main_name } else { tgt }, name, (*img).path.as_ptr());
+            } else if libord == FLAT {
+                G_DYNLOOKUP_MISS.fetch_add(1, Relaxed);
+                if getenv(c"OCERZ_DYNLOOKUPLOG").is_some() {
+                    diag!(
+                        "ocerz: dynamic-lookup miss: {}, wanted by {}\n",
+                        String::from_utf8_lossy(cstr_bytes(name)),
+                        image()
+                    );
+                }
+            } else {
+                static SHOWN: AtomicU64 = AtomicU64::new(0);
+                let all = cached!(bool, getenv(c"OCERZ_ALLMISS").is_some());
+                let shown = SHOWN.fetch_add(1, Relaxed);
+                if all || shown < MISS_LIST_MAX {
+                    let from = match cstr_bytes(tgt) {
+                        b"" => "the flat namespace".into(),
+                        t => String::from_utf8_lossy(t),
+                    };
+                    ocerz_fatal!(
+                        "unresolved import: {}, wanted by {} from {}\n",
+                        String::from_utf8_lossy(cstr_bytes(name)),
+                        image(),
+                        from
+                    );
+                } else if shown == MISS_LIST_MAX {
+                    ocerz_fatal!("unresolved import: further ones are not listed; OCERZ_ALLMISS=1 lists them all\n");
+                }
+            }
+        }
+    }
+    value
 }
 
 /// C `SEG_FLAG_READ_ONLY` (src/dyld.c:2485).
@@ -2545,36 +3081,114 @@ pub(super) static G_RO_PENDING: crate::util::RacyCell<[*mut DynImage; 2048]> =
 /// C `static int g_ro_pending_n` (src/dyld.c:2488).
 pub(super) static G_RO_PENDING_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `apply_seg_prots` (src/dyld.c:2490).
+/// Port of C `apply_seg_prots` (src/dyld.c:2491).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image.
 pub(super) unsafe fn apply_seg_prots(img: *mut DynImage) {
-    todo!("port apply_seg_prots")
+    const PROT_WRITE_BIT: u32 = 2;
+    // SAFETY: per the contract.
+    unsafe {
+        for (cmd, lc) in load_commands((*img).slice) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            let (vmaddr, vmsize) = (rd64(lc.add(24)), rd64(lc.add(32)));
+            let initprot = rd32(lc.add(60));
+            let flags = rd32(lc.add(68));
+            if vmsize == 0 || (vmaddr == 0 && initprot == 0) {
+                continue;
+            }
+            let want = if u64::from(flags) & SEG_FLAG_READ_ONLY != 0 {
+                libc::PROT_READ
+            } else if initprot & PROT_WRITE_BIT != 0 {
+                continue;
+            } else {
+                (if initprot & 1 != 0 { libc::PROT_READ } else { 0 })
+                    | (if initprot & VM_PROT_EXECUTE != 0 {
+                        libc::PROT_EXEC
+                    } else {
+                        0
+                    })
+            };
+            if want > 0 {
+                crate::mem::protect(vmaddr.wrapping_add((*img).slide), vmsize, want);
+            }
+        }
+    }
 }
 
-/// Port of C `protect_ro_segments` (src/dyld.c:2521).
+/// Port of C `protect_ro_segments` (src/dyld.c:2525).
+///
+/// The protections an image's segments are meant to have, applied once its fixups and ocerz's own writes into it are
+/// done.  A segment is mapped writable while it is being bound, and dyld then puts each one at its initprot; a segment
+/// carrying SG_READ_ONLY, which is what __DATA_CONST is, ends up read-only rather than at the read-write initprot it
+/// declares.  ocerz used to do this for __TEXT alone, so everything else stayed writable and said so: mach_vm_region
+/// reported read-write for __DATA_CONST and __LINKEDIT where the same query on a real system reports read-only.  That
+/// is not a cosmetic difference.  Electron asks mach_vm_region about a region it expects to be read-only and executes
+/// an int3 when the answer is anything else, which is why Discord's renderers died on startup.
+///
+/// The word read here is initprot at offset 60, not maxprot at 56.  The two agree in everything a modern linker emits,
+/// so the distinction only shows up in an older image whose __TEXT is writable in maxprot and not in initprot - which
+/// would previously have been left unprotected.
+///
+/// This runs after canonicalize_objc_selrefs, because the selector references it rewrites live in __DATA_CONST, and
+/// after the fixups for the same reason.  Native mode has a third writer to wait for: there the objc bridge builds the
+/// image's classes itself, and ocerz_objcbridge_define_image writes them into the same read-only segment long after the
+/// image is loaded.  So native mode queues each image and protects the batch once the bridge has defined it -
+/// protecting at load time bus-errored ocerz itself, inside its own loader, before the guest ran a single instruction.
+/// OCERZ_NO_TEXT_RO=1 leaves every segment as it was mapped.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` a mapped image; on the loading thread.
 pub(super) unsafe fn protect_ro_segments(img: *mut DynImage) {
-    todo!("port protect_ro_segments")
+    // SAFETY: per the contract; the pending list is the loading thread's.
+    unsafe {
+        if cached!(bool, getenv(c"OCERZ_NO_TEXT_RO").is_some()) || (*img).slice.is_null() {
+            return;
+        }
+        let n = G_RO_PENDING_N.load(Relaxed) as usize;
+        let pending = &mut *G_RO_PENDING.get();
+        if pending[..n].contains(&img) {
+            return;
+        }
+        if n < pending.len() {
+            pending[n] = img;
+            G_RO_PENDING_N.store(n as i32 + 1, Relaxed);
+            return;
+        }
+        apply_seg_prots(img);
+    }
 }
 
-/// Port of C `protect_ro_flush` (src/dyld.c:2537).
+/// Port of C `protect_ro_flush` (src/dyld.c:2539).
 pub(super) fn protect_ro_flush() {
-    todo!("port protect_ro_flush")
+    let n = G_RO_PENDING_N.swap(0, Relaxed) as usize;
+    for i in 0..n {
+        // SAFETY: entries below the count are live images; on the loading thread.
+        unsafe { apply_seg_prots((&*G_RO_PENDING.get())[i]) };
+    }
 }
 
-/// Port of C `protect_ro_drop` (src/dyld.c:2545).
+/// Port of C `protect_ro_drop` (src/dyld.c:2547).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// On the loading thread.
 pub(super) unsafe fn protect_ro_drop(img: *const DynImage) {
-    todo!("port protect_ro_drop")
+    let count = G_RO_PENDING_N.load(Relaxed) as usize;
+    // SAFETY: per the contract.
+    let pending = unsafe { &mut *G_RO_PENDING.get() };
+    let mut n = 0;
+    for i in 0..count {
+        if pending[i].cast_const() != img {
+            pending[n] = pending[i];
+            n += 1;
+        }
+    }
+    G_RO_PENDING_N.store(n as i32, Relaxed);
 }
 
 /// C `static int g_flat_defer` (src/dyld.c:2554).
@@ -3664,4 +4278,15 @@ pub(super) unsafe fn dimg_ptrs() -> impl Iterator<Item = *mut DynImage> {
     let n = G_DIMGS_N.load(Relaxed).max(0) as usize;
     let base = G_DIMGS.get().cast::<DynImage>();
     (0..n).map(move |i| base.wrapping_add(i))
+}
+
+/// qsort(3) form of [`native_check_order`].
+unsafe extern "C" fn native_check_sort(a: *const c_void, b: *const c_void) -> i32 {
+    // SAFETY: qsort passes elements of the table.
+    unsafe { native_check_order(a, b) }
+}
+
+/// The form of [`crate::dyldapi::dyldapi_cache_image_loaded`] the cache's weak resolver takes.
+unsafe extern "C" fn cache_image_loaded(mh: u64) -> i32 {
+    crate::dyldapi::dyldapi_cache_image_loaded(mh)
 }
