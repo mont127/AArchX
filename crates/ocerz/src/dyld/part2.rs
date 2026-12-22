@@ -15,6 +15,7 @@ use core::sync::atomic::{
 };
 
 use crate::cache::Cache;
+use crate::macho::SegmentCommand64;
 use crate::types::OK;
 use crate::vm::Vm;
 
@@ -2388,14 +2389,15 @@ pub(super) static G_NATIVE_INIT_ARGS: crate::util::RacyCell<[u64; 5]> =
     // SAFETY: all-zero bytes are a valid `[u64; 5]`, as for the C static.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `native_publish` (src/dyld.c:6016).
+/// Port of C `native_publish` (src/dyld.c:6011): the images loaded so far become visible to the guest's queries.
 pub(super) fn native_publish() {
-    todo!("port native_publish")
+    dimgs_pub().store(G_DIMGS_N.load(Relaxed), Release);
+    dimg_changed();
 }
 
-/// Port of C `ndl_pub` (src/dyld.c:6022).
+/// Port of C `ndl_pub` (src/dyld.c:6017).
 pub(super) fn ndl_pub() -> i32 {
-    todo!("port ndl_pub")
+    dimgs_pub().load(Acquire)
 }
 
 /// C `NdlErr` (dyld.c:6027).
@@ -2428,46 +2430,97 @@ pub(super) static G_NDL_ERR_KEY: AtomicU64 = AtomicU64::new(0);
 pub(super) static G_NDL_ERR_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
-/// Port of C `ndl_err_release` (src/dyld.c:6035).
+/// Port of C `ndl_err_release` (src/dyld.c:6030): a thread's dlerror record at its exit.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn ndl_err_release(p: *mut c_void) {
-    todo!("port ndl_err_release")
+/// `p` null or the record.
+pub(super) unsafe extern "C" fn ndl_err_release(p: *mut c_void) {
+    let e = p.cast::<NdlErr>();
+    if e.is_null() {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        if (*e).buf != 0 {
+            crate::mem::unmap((*e).buf, NDL_ERR_BYTES);
+        }
+        libc::free(p);
+    }
 }
 
-/// Port of C `ndl_err_init` (src/dyld.c:6045).
+/// Port of C `ndl_err_init` (src/dyld.c:6040).
 pub(super) fn ndl_err_init() {
-    todo!("port ndl_err_init")
+    let mut key: libc::pthread_key_t = 0;
+    // SAFETY: the destructor takes the record the key holds.
+    unsafe { libc::pthread_key_create(&raw mut key, Some(ndl_err_release)) };
+    G_NDL_ERR_KEY.store(key as u64, Release);
 }
 
-/// Port of C `ndl_err_self` (src/dyld.c:6050).
+/// Port of C `ndl_err_self` (src/dyld.c:6045): the calling thread's dlerror record, made when `make` is set.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// None beyond the guest being set up.
 pub(super) unsafe fn ndl_err_self(make: i32) -> *mut NdlErr {
-    todo!("port ndl_err_self")
+    let none = core::ptr::null_mut();
+    // SAFETY: the key is made once; the record is the calling thread's.
+    unsafe {
+        libc::pthread_once(G_NDL_ERR_ONCE.get(), Some(ndl_err_once));
+        let key = G_NDL_ERR_KEY.load(Acquire) as libc::pthread_key_t;
+        let e = libc::pthread_getspecific(key).cast::<NdlErr>();
+        if !e.is_null() || make == 0 {
+            return e;
+        }
+        let e = libc::calloc(1, size_of::<NdlErr>()).cast::<NdlErr>();
+        if e.is_null() {
+            return none;
+        }
+        (*e).buf = crate::mem::ocerz_map_anywhere(NDL_ERR_BYTES, libc::PROT_READ | libc::PROT_WRITE);
+        if (*e).buf == 0 || libc::pthread_setspecific(key, e.cast()) != 0 {
+            if (*e).buf != 0 {
+                crate::mem::unmap((*e).buf, NDL_ERR_BYTES);
+            }
+            libc::free(e.cast());
+            return none;
+        }
+        e
+    }
 }
 
-/// Port of C `ndl_err_clear` (src/dyld.c:6069).
+/// Port of C `ndl_err_clear` (src/dyld.c:6062).
 pub(super) fn ndl_err_clear() {
-    todo!("port ndl_err_clear")
+    // SAFETY: the calling thread's record.
+    unsafe {
+        let e = ndl_err_self(0);
+        if !e.is_null() {
+            (*e).pending = 0;
+        }
+    }
 }
 
-/// Port of C `ndl_err` (src/dyld.c:6076).
+/// Port of C `ndl_err` (src/dyld.c:6070): records the next dlerror's message.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `fmt` the formatted message, a C string.
 pub(super) unsafe fn ndl_err(fmt: *const c_char) {
-    todo!("port ndl_err")
+    // SAFETY: per the contract.
+    let msg = unsafe { cstr_bytes(fmt) };
+    ndl_err_bytes(msg);
 }
 
-/// Port of C `ocerz_dyld_native_dlerror` (src/dyld.c:6093).
+/// Port of C `ocerz_dyld_native_dlerror` (src/dyld.c:6086).
 pub fn dyld_native_dlerror() -> u64 {
-    todo!("port ocerz_dyld_native_dlerror")
+    // SAFETY: the calling thread's record.
+    unsafe {
+        let e = ndl_err_self(0);
+        if e.is_null() || (*e).pending == 0 {
+            return 0;
+        }
+        (*e).pending = 0;
+        (*e).buf
+    }
 }
 
 /// C `NdlImage` (dyld.c:6102).
@@ -2497,27 +2550,86 @@ impl Default for NdlImage {
     }
 }
 
-/// Port of C `ocerz_dyld_image_count` (src/dyld.c:6109).
+/// Port of C `ocerz_dyld_image_count` (src/dyld.c:6102).
 pub fn dyld_image_count() -> u32 {
-    todo!("port ocerz_dyld_image_count")
+    if MAIN_MH.load(Relaxed) != 0 {
+        1 + ndl_pub() as u32
+    } else {
+        0
+    }
 }
 
-/// Port of C `ndl_image` (src/dyld.c:6114).
+/// Port of C `ndl_image` (src/dyld.c:6107): the image at `index` in dyld's order, the program first.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `out` writable.
 pub(super) unsafe fn ndl_image(index: u32, out: *mut NdlImage) -> i32 {
-    todo!("port ndl_image")
+    // SAFETY: per the contract; published images are live.
+    unsafe {
+        out.write(ndl_image_none());
+        let main_mh = MAIN_MH.load(Relaxed);
+        if main_mh == 0 {
+            return 0;
+        }
+        if index == 0 {
+            (*out).mh = main_mh;
+            (*out).slide = image_slide_d(main_mh);
+            let path = crate::dyldapi::G_MAIN_PATH.load(Relaxed);
+            (*out).name = if path != 0 {
+                path
+            } else {
+                crate::mem::h2g(G_MAIN_HOSTPATH.get().cast())
+            };
+            (*out).d = if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+                G_MAIN_DIMG.get()
+            } else {
+                core::ptr::null_mut()
+            };
+            return 1;
+        }
+        if index - 1 >= ndl_pub() as u32 {
+            return 0;
+        }
+        let d = G_DIMGS.get().cast::<DynImage>().add(index as usize - 1);
+        (*out).mh = (*d).load_base;
+        (*out).slide = (*d).slide as i64;
+        (*out).name = crate::mem::h2g((*d).path.as_ptr().cast());
+        (*out).d = d;
+    }
+    1
 }
 
-/// Port of C `ndl_covers` (src/dyld.c:6136).
+/// Port of C `ndl_covers` (src/dyld.c:6129): whether a segment of the image at `mh` holds `addr`; `readonly` says
+/// whether `len` bytes there are never written.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` 0 or a mapped image; `readonly` null or writable.
 pub(super) unsafe fn ndl_covers(mh: u64, addr: u64, len: u64, readonly: *mut i32) -> i32 {
-    todo!("port ndl_covers")
+    // SAFETY: per the contract.
+    unsafe {
+        let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+        if mh == 0 || rd32(h) != crate::macho::MH_MAGIC_64 {
+            return 0;
+        }
+        let slide = image_slide_d(mh) as u64;
+        for (cmd, lc) in load_commands(h) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            let (vmaddr, vmsize) = (rd64(lc.add(24)), rd64(lc.add(32)));
+            let initprot = rd32(lc.add(60));
+            let lo = vmaddr.wrapping_add(slide);
+            if vmsize != 0 && !(vmaddr == 0 && initprot == 0) && addr >= lo && addr - lo < vmsize {
+                if !readonly.is_null() {
+                    *readonly = i32::from(initprot & 2 == 0 && len <= vmsize - (addr - lo));
+                }
+                return 1;
+            }
+        }
+    }
+    0
 }
 
 /// C `NdlSeg` (dyld.c:6163).
@@ -2585,114 +2697,374 @@ pub(super) static G_NDL_SEGS: crate::util::RacyCell<GNdlSegsT> =
 pub(super) static G_NDL_SEGS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_seg_cmp` (src/dyld.c:6179).
+/// Port of C `ndl_seg_cmp` (src/dyld.c:6168).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to an `NdlSeg`.
 pub(super) unsafe fn ndl_seg_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port ndl_seg_cmp")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { ((*a.cast::<NdlSeg>()).lo, (*b.cast::<NdlSeg>()).lo) };
+    x.cmp(&y) as i32
 }
 
-/// Port of C `ndl_segs_add` (src/dyld.c:6185).
+/// Port of C `ndl_segs_add` (src/dyld.c:6174).
+///
+/// # Safety
+///
+/// `G_NDL_SEGS_LOCK` held (the C function is static and only called so).
 pub(super) fn ndl_segs_add(index: u32, mh: u64) -> i32 {
-    todo!("port ndl_segs_add")
+    // SAFETY: the callers hold the lock; `mh` is a published image.
+    unsafe {
+        let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+        if mh == 0 || rd32(h) != crate::macho::MH_MAGIC_64 {
+            return 1;
+        }
+        let slide = image_slide_d(mh) as u64;
+        let segs = ndl_segs();
+        for (cmd, lc) in load_commands(h) {
+            if cmd != LC_SEGMENT_64 {
+                continue;
+            }
+            let (vmaddr, vmsize) = (rd64(lc.add(24)), rd64(lc.add(32)));
+            if vmsize == 0 || (vmaddr == 0 && rd32(lc.add(60)) == 0) {
+                continue;
+            }
+            if segs.n == segs.cap {
+                let cap = if segs.cap != 0 { segs.cap * 2 } else { 256 };
+                let grown = libc::realloc(segs.v.cast(), cap as usize * size_of::<NdlSeg>()).cast::<NdlSeg>();
+                if grown.is_null() {
+                    return 0;
+                }
+                segs.v = grown;
+                segs.cap = cap;
+            }
+            segs.v.add(segs.n as usize).write(NdlSeg {
+                lo: vmaddr.wrapping_add(slide),
+                size: vmsize,
+                last_max: 0,
+                index,
+            });
+            segs.n += 1;
+        }
+    }
+    1
 }
 
-/// Port of C `ndl_segs_sync` (src/dyld.c:6216).
+/// Port of C `ndl_segs_sync` (src/dyld.c:6205): images are only ever appended once published, so the index grows with
+/// the image count.
 pub(super) fn ndl_segs_sync(n: u32) -> i32 {
-    todo!("port ndl_segs_sync")
+    // SAFETY: the callers hold the lock.
+    unsafe {
+        let segs = ndl_segs();
+        let main_mh = MAIN_MH.load(Relaxed);
+        if segs.main_mh != main_mh || n < segs.images {
+            segs.n = 0;
+            segs.images = 0;
+            segs.main_mh = main_mh;
+        }
+        if segs.images == n {
+            return 1;
+        }
+        let before = segs.n;
+        let first = segs.images;
+        for i in first..n {
+            let mut im = ndl_image_none();
+            if ndl_image(i, &raw mut im) != 0 && ndl_segs_add(i, im.mh) == 0 {
+                ndl_segs().n = before;
+                return 0;
+            }
+        }
+        let segs = ndl_segs();
+        if segs.n > 1 {
+            libc::qsort(segs.v.cast(), segs.n as usize, size_of::<NdlSeg>(), Some(ndl_seg_order));
+        }
+        let mut m = 0;
+        for j in 0..segs.n as usize {
+            let s = &mut *segs.v.add(j);
+            m = s.lo.saturating_add(s.size - 1).max(m);
+            s.last_max = m;
+        }
+        segs.images = n;
+    }
+    1
 }
 
-/// Port of C `ndl_segs_find` (src/dyld.c:6246).
+/// Port of C `ndl_segs_find` (src/dyld.c:6234): the lowest image index with a segment holding `addr`, or `u32::MAX`.
 pub(super) fn ndl_segs_find(addr: u64) -> u32 {
-    todo!("port ndl_segs_find")
+    // SAFETY: the callers hold the lock.
+    let segs = unsafe { ndl_segs() };
+    let list: &[NdlSeg] = if segs.n == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(segs.v, segs.n as usize) }
+    };
+    let lo = list.partition_point(|s| s.lo <= addr);
+    let mut best = u32::MAX;
+    for s in list[..lo].iter().rev() {
+        if s.last_max < addr {
+            break;
+        }
+        if addr - s.lo < s.size && s.index < best {
+            best = s.index;
+        }
+    }
+    best
 }
 
-/// Port of C `ndl_containing` (src/dyld.c:6263).
+/// Port of C `ndl_containing` (src/dyld.c:6251): the image holding `addr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `out` writable, `index_out` null or writable.
 pub(super) unsafe fn ndl_containing(addr: u64, out: *mut NdlImage, index_out: *mut u32) -> i32 {
-    todo!("port ndl_containing")
+    let n = dyld_image_count();
+    let (indexed, mut hit) = {
+        let _g = locked(&G_NDL_SEGS_LOCK);
+        let indexed = ndl_segs_sync(n) != 0;
+        (indexed, if indexed { ndl_segs_find(addr) } else { u32::MAX })
+    };
+    // SAFETY: per the contract.
+    unsafe {
+        let mut i = 0;
+        while !indexed && hit == u32::MAX && i < n {
+            if ndl_image(i, out) != 0 && ndl_covers((*out).mh, addr, 1, core::ptr::null_mut()) != 0 {
+                hit = i;
+            }
+            i += 1;
+        }
+        if hit != u32::MAX && ndl_image(hit, out) != 0 {
+            if !index_out.is_null() {
+                *index_out = hit;
+            }
+            return 1;
+        }
+        out.write(ndl_image_none());
+    }
+    0
 }
 
-/// Port of C `ocerz_dyld_image_at` (src/dyld.c:6282).
+/// Port of C `ocerz_dyld_image_at` (src/dyld.c:6270).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The out pointers null or writable.
 pub unsafe fn dyld_image_at(index: u32, mh: *mut u64, slide: *mut u64, name: *mut u64) -> i32 {
-    todo!("port ocerz_dyld_image_at")
+    let mut im = ndl_image_none();
+    // SAFETY: per the contract.
+    unsafe {
+        let ok = ndl_image(index, &raw mut im);
+        if !mh.is_null() {
+            *mh = im.mh;
+        }
+        if !slide.is_null() {
+            *slide = im.slide as u64;
+        }
+        if !name.is_null() {
+            *name = im.name;
+        }
+        ok
+    }
 }
 
-/// Port of C `ocerz_dyld_unwind_sections` (src/dyld.c:6295).
+/// Port of C `ocerz_dyld_unwind_sections` (src/dyld.c:6283): the guest's `_dyld_find_unwind_sections`.
 pub fn dyld_unwind_sections(addr: u64, sections: u64) -> i32 {
-    todo!("port ocerz_dyld_unwind_sections")
+    if sections == 0 {
+        return 0;
+    }
+    let mut result = [0u64; 5];
+    let store = |result: &[u64; 5]| {
+        // SAFETY: the guest's structure.
+        unsafe { core::ptr::copy_nonoverlapping(result.as_ptr(), crate::mem::g2h(sections).cast::<u64>(), 5) };
+    };
+    let mut im = ndl_image_none();
+    // SAFETY: `im` is a local; the image's load commands are mapped.
+    unsafe {
+        if ndl_containing(addr, &raw mut im, core::ptr::null_mut()) == 0 || (!im.d.is_null() && (*im.d).is_virtual != 0)
+        {
+            store(&result);
+            return 0;
+        }
+        result[0] = im.mh;
+        for (lc, seg) in segments(crate::mem::g2h(im.mh).cast()) {
+            let count = (seg.cmdsize as usize - size_of::<SegmentCommand64>()) / 80;
+            for j in 0..(seg.nsects as usize).min(count) {
+                let sec = lc.add(72 + j * 80);
+                let name = core::slice::from_raw_parts(sec, 16);
+                let segname = core::slice::from_raw_parts(sec.add(16), 16);
+                if !segname.starts_with(b"__TEXT\0") {
+                    continue;
+                }
+                let slot = if name.starts_with(b"__eh_frame") {
+                    1
+                } else if name.starts_with(b"__unwind_info") {
+                    3
+                } else {
+                    continue;
+                };
+                let size = rd64(sec.add(40));
+                if size != 0 {
+                    result[slot] = rd64(sec.add(32)).wrapping_add(im.slide as u64);
+                    result[slot + 1] = size;
+                }
+            }
+        }
+    }
+    store(&result);
+    1
 }
 
-/// Port of C `ocerz_dyld_image_containing` (src/dyld.c:6337).
+/// Port of C `ocerz_dyld_image_containing` (src/dyld.c:6328).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// The out pointers null or writable.
 pub unsafe fn dyld_image_containing(addr: u64, mh: *mut u64, name: *mut u64) -> i32 {
-    todo!("port ocerz_dyld_image_containing")
+    let mut im = ndl_image_none();
+    // SAFETY: per the contract.
+    unsafe {
+        let ok = ndl_containing(addr, &raw mut im, core::ptr::null_mut());
+        if !mh.is_null() {
+            *mh = im.mh;
+        }
+        if !name.is_null() {
+            *name = im.name;
+        }
+        ok
+    }
 }
 
-/// Port of C `ocerz_dyld_image_slide` (src/dyld.c:6348).
+/// Port of C `ocerz_dyld_image_slide` (src/dyld.c:6339).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `slide` writable.
 pub unsafe fn dyld_image_slide(mh: u64, slide: *mut u64) -> i32 {
-    todo!("port ocerz_dyld_image_slide")
+    // SAFETY: per the contract.
+    unsafe {
+        for i in 0..dyld_image_count() {
+            let mut im = ndl_image_none();
+            if ndl_image(i, &raw mut im) != 0 && im.mh == mh {
+                *slide = im.slide as u64;
+                return 1;
+            }
+        }
+        *slide = 0;
+    }
+    0
 }
 
-/// Port of C `ndl_dimg_for_mh` (src/dyld.c:6362).
+/// Port of C `ndl_dimg_for_mh` (src/dyld.c:6353).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// None; published images are live.
 pub(super) unsafe fn ndl_dimg_for_mh(mh: u64) -> *mut DynImage {
-    todo!("port ndl_dimg_for_mh")
+    let none = core::ptr::null_mut();
+    if mh == 0 {
+        return none;
+    }
+    if mh == MAIN_MH.load(Relaxed) {
+        return if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+            G_MAIN_DIMG.get()
+        } else {
+            none
+        };
+    }
+    // SAFETY: published images are live.
+    published().find(|&d| unsafe { (*d).load_base } == mh).unwrap_or(none)
 }
 
-/// Port of C `ndl_stub_only` (src/dyld.c:6382).
+/// Port of C `ndl_stub_only` (src/dyld.c:6373).
+///
+/// A name a synthesized library can only stub is not there as far as dlsym is concerned: a program that looks up an
+/// optional function by name takes its own fallback when dlsym answers NULL, where calling the stub ends the process.
+/// msync in Wine looks up mach_msg2_trap that way, and MacNdCheese's winemac.so IOAVServiceCreateWithService.  Binding
+/// at load time is unchanged, so a program that links a stubbed name still loads and stops only if it calls it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` live, `usym` a C string.
 pub(super) unsafe fn ndl_stub_only(d: *const DynImage, usym: *const c_char) -> i32 {
-    todo!("port ndl_stub_only")
+    // SAFETY: per the contract.
+    unsafe { cacheguest_native_stub(d, usym) }
 }
 
-/// Port of C `ndl_lookup_in` (src/dyld.c:6391).
+/// Port of C `ndl_lookup_in` (src/dyld.c:6382): `usym` in one image, its exports then its symbol table.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` live, `usym` a C string, `found` writable.
 pub(super) unsafe fn ndl_lookup_in(d: *mut DynImage, usym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port ndl_lookup_in")
+    // SAFETY: per the contract.
+    unsafe {
+        let v = image_self_resolve_ex(d, usym, found);
+        if *found != 0 {
+            if ndl_stub_only(d, usym) != 0 {
+                *found = 0;
+                return 0;
+            }
+            return v;
+        }
+        let v = image_symtab_resolve(d, usym);
+        *found = i32::from(v != 0);
+        v
+    }
 }
 
-/// Port of C `ndl_dep_of` (src/dyld.c:6405).
+/// Port of C `ndl_dep_of` (src/dyld.c:6396): the published image a load command of `img` names.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `img` live, `name` a C string.
 pub(super) unsafe fn ndl_dep_of(img: *mut DynImage, name: *const c_char, pub_: i32) -> *mut DynImage {
-    todo!("port ndl_dep_of")
+    // SAFETY: per the contract.
+    unsafe {
+        let n = cstr_bytes(name);
+        let mut ex = [0 as c_char; 1024];
+        let alt = (n.first() == Some(&b'@') && expand_at_prefix(img, name, ex.as_mut_ptr(), ex.len()) != 0)
+            .then(|| cbuf(&ex));
+        for i in 0..pub_.max(0) as usize {
+            let d = G_DIMGS.get().cast::<DynImage>().add(i);
+            let (install, path) = (cbuf(&(*d).install_name), cbuf(&(*d).path));
+            if install == n || cbuf(&(*d).id_name) == n || path == n || alt.is_some_and(|a| path == a || install == a) {
+                return d;
+            }
+        }
+    }
+    core::ptr::null_mut()
 }
 
-/// Port of C `ndl_closure` (src/dyld.c:6422).
+/// Port of C `ndl_closure` (src/dyld.c:6413): `root` and what it links, breadth first.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `root` live; `queue` holds 2049 entries.
 pub(super) unsafe fn ndl_closure(root: *mut DynImage, queue: *mut *mut DynImage) -> i32 {
-    todo!("port ndl_closure")
+    let pub_ = ndl_pub();
+    // SAFETY: per the contract.
+    unsafe {
+        *queue = root;
+        let mut qn = 1;
+        let mut qi = 0;
+        while qi < qn {
+            let d = *queue.add(qi);
+            qi += 1;
+            for (cmd, lc) in load_commands((*d).slice) {
+                let noff = rd32(lc.add(8));
+                if !matches!(cmd, 0x0c | 0x8000_0018 | 0x8000_001f | 0x8000_0023) || noff >= rd32(lc.add(4)) {
+                    continue;
+                }
+                let dep = ndl_dep_of(d, lc.add(noff as usize).cast(), pub_);
+                let seen = dep.is_null() || (0..qn).any(|k| *queue.add(k) == dep);
+                if !seen && qn < (*G_DIMGS.get()).len() + 1 {
+                    *queue.add(qn) = dep;
+                    qn += 1;
+                }
+            }
+        }
+        qn as i32
+    }
 }
 
 /// C `NdlDeps` (dyld.c:6454).
@@ -2729,13 +3101,56 @@ pub(super) static G_NDL_DEPS: crate::util::RacyCell<[NdlDeps; 2048]> =
 pub(super) static G_NDL_DEPS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_search_deps` (src/dyld.c:6463).
+/// Port of C `ndl_search_deps` (src/dyld.c:6452).
+///
+/// A handle's dependency closure, in the order dlsym searches it, is kept for the image list's state it was walked in:
+/// naming each dependency compares it with every loaded image, which a dlsym that misses its root would otherwise do
+/// again for every name.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `root` live, `usym` a C string, `found` writable.
 pub(super) unsafe fn ndl_search_deps(root: *mut DynImage, usym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port ndl_search_deps")
+    // SAFETY: per the contract.
+    unsafe {
+        let v = ndl_lookup_in(root, usym, found);
+        if *found != 0 {
+            return v;
+        }
+        let max = (*G_DIMGS.get()).len();
+        let mut queue = vec![core::ptr::null_mut::<DynImage>(); max + 1];
+        let q = queue.as_mut_ptr();
+        let idx = root.offset_from(G_DIMGS.get().cast::<DynImage>());
+        let qn;
+        if idx < 0 || idx as usize >= max {
+            qn = ndl_closure(root, q);
+        } else {
+            let _g = locked(&G_NDL_DEPS_LOCK);
+            let c = &mut (*G_NDL_DEPS.get())[idx as usize];
+            let gen_ = dimg_gen();
+            if !c.v.is_null() && c.gen_ == gen_ {
+                qn = c.n;
+                core::ptr::copy_nonoverlapping(c.v, q, qn as usize);
+            } else {
+                qn = ndl_closure(root, q);
+                let keep = libc::realloc(c.v.cast(), qn as usize * size_of::<*mut DynImage>()).cast::<*mut DynImage>();
+                if !keep.is_null() {
+                    core::ptr::copy_nonoverlapping(q, keep, qn as usize);
+                    c.v = keep;
+                    c.n = qn;
+                    c.gen_ = gen_;
+                }
+            }
+        }
+        for &d in &queue[1..qn as usize] {
+            let v = ndl_lookup_in(d, usym, found);
+            if *found != 0 {
+                return v;
+            }
+        }
+        *found = 0;
+    }
+    0
 }
 
 /// C `NDL_MEMO_SLOTS` (src/dyld.c:6506).
@@ -2779,81 +3194,267 @@ pub(super) static G_NDL_MEMO: crate::util::RacyCell<[NdlMemo; 16384]> =
 pub(super) static G_NDL_MEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_memo_hash` (src/dyld.c:6518).
+/// Port of C `ndl_memo_hash` (src/dyld.c:6501).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `s` a C string.
 pub(super) unsafe fn ndl_memo_hash(handle: u64, s: *const c_char) -> u32 {
-    todo!("port ndl_memo_hash")
+    let seed = 2_166_136_261u32 ^ (handle >> 12) as u32 ^ (handle >> 32) as u32 ^ handle as u32;
+    // SAFETY: per the contract.
+    let h = unsafe { cstr_bytes(s) }
+        .iter()
+        .fold(seed, |h, &c| (h ^ u32::from(c)).wrapping_mul(16_777_619));
+    h & (NDL_MEMO_SLOTS as u32 - 1)
 }
 
-/// Port of C `ndl_memo_get` (src/dyld.c:6526).
+/// Port of C `ndl_memo_get` (src/dyld.c:6509).
+///
+/// dlsym's answer for a handle and name is kept for the image list's state it was found in (dimg_gen), not found
+/// included: each lookup through a disk image's handle or RTLD_DEFAULT otherwise searches image after image again, and
+/// Wine looks its OpenGL entry points up by name.  RTLD_NEXT and RTLD_SELF depend on the caller and are not kept.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `usym` a C string, the out pointers writable.
 pub(super) unsafe fn ndl_memo_get(handle: u64, usym: *const c_char, gen_: u64, v: *mut u64, found: *mut i32) -> i32 {
-    todo!("port ndl_memo_get")
+    // SAFETY: per the contract; the table is changed under its lock.
+    unsafe {
+        let mut i = ndl_memo_hash(handle, usym) as usize;
+        let _g = locked(&G_NDL_MEMO_LOCK);
+        let memo = &*G_NDL_MEMO.get();
+        for _ in 0..16 {
+            let m = &memo[i];
+            if m.name.is_null() {
+                break;
+            }
+            if m.handle == handle && libc::strcmp(m.name, usym) == 0 {
+                if m.gen_ != gen_ {
+                    return 0;
+                }
+                *v = m.val;
+                *found = m.found;
+                return 1;
+            }
+            i = (i + 1) & (NDL_MEMO_SLOTS as usize - 1);
+        }
+    }
+    0
 }
 
-/// Port of C `ndl_memo_put` (src/dyld.c:6546).
+/// Port of C `ndl_memo_put` (src/dyld.c:6529).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `usym` a C string.
 pub(super) unsafe fn ndl_memo_put(handle: u64, usym: *const c_char, gen_: u64, v: u64, found: i32) {
-    todo!("port ndl_memo_put")
+    if gen_ != dimg_gen() {
+        return;
+    }
+    // SAFETY: per the contract; the table is changed under its lock.
+    unsafe {
+        let mut i = ndl_memo_hash(handle, usym) as usize;
+        let _g = locked(&G_NDL_MEMO_LOCK);
+        let memo = &mut *G_NDL_MEMO.get();
+        for _ in 0..16 {
+            let m = &mut memo[i];
+            let same = !m.name.is_null() && m.handle == handle && libc::strcmp(m.name, usym) == 0;
+            if !m.name.is_null() && !same && m.gen_ == gen_ {
+                i = (i + 1) & (NDL_MEMO_SLOTS as usize - 1);
+                continue;
+            }
+            if !same {
+                let name = libc::strdup(usym);
+                if name.is_null() {
+                    break;
+                }
+                libc::free(m.name.cast());
+                m.name = name;
+                m.handle = handle;
+            }
+            m.gen_ = gen_;
+            m.val = v;
+            m.found = found;
+            break;
+        }
+    }
 }
 
-/// Port of C `ndl_search_from` (src/dyld.c:6573).
+/// Port of C `ndl_search_from` (src/dyld.c:6556): `usym` in the images from `start` on, skipping others' local ones.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `usym` a C string, `found` writable.
 pub(super) unsafe fn ndl_search_from(start: u32, own: u32, usym: *const c_char, found: *mut i32) -> u64 {
-    todo!("port ndl_search_from")
+    // SAFETY: per the contract.
+    unsafe {
+        for i in start..dyld_image_count() {
+            let mut im = ndl_image_none();
+            if ndl_image(i, &raw mut im) == 0 || im.d.is_null() || ((*im.d).local != 0 && i != own) {
+                continue;
+            }
+            let v = ndl_lookup_in(im.d, usym, found);
+            if *found != 0 {
+                return v;
+            }
+        }
+        *found = 0;
+    }
+    0
 }
 
-/// Port of C `ocerz_dyld_native_image_export` (src/dyld.c:6588).
+/// Port of C `ocerz_dyld_native_image_export` (src/dyld.c:6571).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both C strings.
 pub unsafe fn dyld_native_image_export(install_name: *const c_char, usym: *const c_char) -> u64 {
-    todo!("port ocerz_dyld_native_image_export")
+    // SAFETY: per the contract.
+    unsafe {
+        let d = dimg_find_by_install_name(install_name);
+        let mut found = 0;
+        let v = if d.is_null() {
+            0
+        } else {
+            ndl_lookup_in(d, usym, &raw mut found)
+        };
+        if found != 0 { v } else { 0 }
+    }
 }
 
-/// Port of C `ndl_handle_text` (src/dyld.c:6596).
+/// Port of C `ndl_handle_text` (src/dyld.c:6579).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `out` writable for `n` bytes.
 pub(super) unsafe fn ndl_handle_text(handle: u64, out: *mut c_char, n: usize) {
-    todo!("port ndl_handle_text")
+    // SAFETY: per the contract.
+    unsafe { put_path(out, n, &[handle_text(handle).as_bytes()]) };
 }
 
-/// Port of C `ocerz_dyld_native_dlsym` (src/dyld.c:6614).
+/// Port of C `ocerz_dyld_native_dlsym` (src/dyld.c:6597): OCERZ_DLOPENLOG also names each dlsym and its answer: what a
+/// game looks up at run time.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `name` null or a C string.
 pub unsafe fn dyld_native_dlsym(handle: u64, name: *const c_char, caller: u64) -> u64 {
-    todo!("port ocerz_dyld_native_dlsym")
+    // SAFETY: per the contract.
+    let v = unsafe { native_dlsym_inner(handle, name, caller) };
+    if cached!(bool, getenv(c"OCERZ_DLOPENLOG").is_some()) {
+        let shown = if name.is_null() {
+            "(null)".into()
+        } else {
+            // SAFETY: per the contract.
+            String::from_utf8_lossy(unsafe { cstr_bytes(name) }).into_owned()
+        };
+        diag!("ocerz: DLSYM {} \"{shown}\" -> {}\n", Hx(handle), Hx(v));
+    }
+    v
 }
 
-/// Port of C `native_dlsym_inner` (src/dyld.c:6626).
+/// Port of C `native_dlsym_inner` (src/dyld.c:6607).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`dyld_native_dlsym`].
 pub(super) unsafe fn native_dlsym_inner(handle: u64, name: *const c_char, caller: u64) -> u64 {
-    todo!("port native_dlsym_inner")
+    let sh = handle as i64;
+    ndl_err_clear();
+    let htext = handle_text(handle);
+    // SAFETY: per the contract.
+    unsafe {
+        let bytes = if name.is_null() {
+            &b"(null)"[..]
+        } else {
+            cstr_bytes(name)
+        };
+        let shown = String::from_utf8_lossy(bytes).into_owned();
+        let not_found = || ndl_err_bytes(format!("dlsym({htext}, {shown}): symbol not found").as_bytes());
+        if name.is_null() || bytes.len() + 1 >= 1024 {
+            not_found();
+            return 0;
+        }
+        let mut buf = [0 as c_char; 1024];
+        put_path(buf.as_mut_ptr(), buf.len(), &[b"_", bytes]);
+        let usym = buf.as_ptr();
+        let mut found = 0;
+        let f = &raw mut found;
+        let mut v = 0;
+        let mut memo = sh != NDL_NEXT && sh != NDL_SELF;
+        let gen_ = dimg_gen();
+        if memo && ndl_memo_get(handle, usym, gen_, &raw mut v, f) != 0 {
+            memo = false;
+        } else if sh == NDL_DEFAULT {
+            v = ndl_search_from(0, u32::MAX, usym, f);
+            // RTLD_DEFAULT reaches frameworks the program never linked, because AppKit and the rest loaded them already
+            // (Unity 2018 finds MTLCopyAllDevices so).  Such a library's virtual image is loaded on demand, as for an
+            // import no linked library exports.
+            if *f == 0 {
+                v = ondemand_locked(usym, f);
+            }
+        } else if sh == NDL_MAIN_ONLY {
+            if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
+                v = ndl_lookup_in(G_MAIN_DIMG.get(), usym, f);
+            }
+        } else if sh == NDL_NEXT || sh == NDL_SELF {
+            let mut im = ndl_image_none();
+            let (mut ci, mut start, mut own) = (0, 0, u32::MAX);
+            if ndl_containing(caller, &raw mut im, &raw mut ci) != 0 {
+                start = if sh == NDL_NEXT { ci + 1 } else { ci };
+                own = if sh == NDL_SELF { ci } else { u32::MAX };
+            }
+            v = ndl_search_from(start, own, usym, f);
+        } else {
+            let d = ndl_dimg_for_mh(handle & !1);
+            if d.is_null() {
+                ndl_err_bytes(format!("dlsym({htext}, {shown}): invalid handle").as_bytes());
+                return 0;
+            }
+            v = if handle & 1 != 0 {
+                ndl_lookup_in(d, usym, f)
+            } else {
+                ndl_search_deps(d, usym, f)
+            };
+            // A virtual system library records no dependents, yet a real one's handle also reaches the libraries it
+            // depends on (dlsym(3)), all of them system libraries, so those are searched, loaded or not (Rewired asks
+            // CoreText for CoreFoundation's CFStringGetTypeID).
+            let has_db = |d: *const DynImage| !crate::apidb::apidb_library((*d).install_name.as_ptr()).is_null();
+            if *f == 0 && handle & 1 == 0 && native() && has_db(d) {
+                for other in published() {
+                    if *f != 0 {
+                        break;
+                    }
+                    if other != d && has_db(other) {
+                        v = ndl_lookup_in(other, usym, f);
+                    }
+                }
+                if *f == 0 {
+                    v = ondemand_locked(usym, f);
+                }
+            }
+        }
+        if memo {
+            ndl_memo_put(handle, usym, gen_, v, found);
+        }
+        if found == 0 {
+            not_found();
+            return 0;
+        }
+        v
+    }
 }
 
-/// Port of C `ocerz_dyld_native_dlclose` (src/dyld.c:6696).
+/// Port of C `ocerz_dyld_native_dlclose` (src/dyld.c:6686).
 pub fn dyld_native_dlclose(handle: u64) -> i32 {
-    todo!("port ocerz_dyld_native_dlclose")
+    ndl_err_clear();
+    let sh = handle as i64;
+    // SAFETY: published images are live.
+    if sh == NDL_DEFAULT || sh == NDL_MAIN_ONLY || unsafe { !ndl_dimg_for_mh(handle & !1).is_null() } {
+        return 0;
+    }
+    ndl_err_bytes(format!("dlclose({}): invalid handle", Hx(handle)).as_bytes());
+    -1
 }
 
 /// C `NdlSym` (dyld.c:6705).
@@ -2917,40 +3518,108 @@ pub(super) static G_NDL_SYMS: crate::util::RacyCell<[/* _Atomic NdlSyms * */ Ato
 pub(super) static G_NDL_SYMS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_syms_add` (src/dyld.c:6721).
+/// Port of C `ndl_syms_add` (src/dyld.c:6708): collects the exports inside the image for [`ndl_trie_nearest`].
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn ndl_syms_add(ctx: *mut c_void, name: *const c_char, value: u64, flags: u64) -> i32 {
-    todo!("port ndl_syms_add")
+/// `ctx` the image's `NdlSyms`, `name` a C string.
+pub(super) unsafe extern "C" fn ndl_syms_add(ctx: *mut c_void, name: *const c_char, value: u64, flags: u64) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let s = &mut *ctx.cast::<NdlSyms>();
+        if flags & 0x08 != 0 || flags & 0x03 == 0x02 || value < s.lo || value >= s.hi {
+            return 0;
+        }
+        if s.n == s.cap {
+            let cap = if s.cap != 0 { s.cap * 2 } else { 256 };
+            let grown = libc::realloc(s.v.cast(), cap as usize * size_of::<NdlSym>()).cast::<NdlSym>();
+            if grown.is_null() {
+                return 1;
+            }
+            s.v = grown;
+            s.cap = cap;
+        }
+        let copy = libc::strdup(name);
+        if copy.is_null() {
+            return 1;
+        }
+        s.v.add(s.n as usize).write(NdlSym {
+            addr: value,
+            name: copy,
+        });
+        s.n += 1;
+    }
+    0
 }
 
-/// Port of C `ndl_sym_cmp` (src/dyld.c:6743).
+/// Port of C `ndl_sym_cmp` (src/dyld.c:6731).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to an `NdlSym`.
 pub(super) unsafe fn ndl_sym_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port ndl_sym_cmp")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { ((*a.cast::<NdlSym>()).addr, (*b.cast::<NdlSym>()).addr) };
+    x.cmp(&y) as i32
 }
 
-/// Port of C `ndl_syms_of` (src/dyld.c:6749).
+/// Port of C `ndl_syms_of` (src/dyld.c:6737): the image's exports sorted by address, built once.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` live.
 pub(super) unsafe fn ndl_syms_of(d: *mut DynImage) -> *mut NdlSyms {
-    todo!("port ndl_syms_of")
+    let none = core::ptr::null_mut();
+    // SAFETY: per the contract; the table is published with a release store.
+    unsafe {
+        let idx = d.offset_from(G_DIMGS.get().cast::<DynImage>());
+        if idx < 0 || idx as usize >= (*G_DIMGS.get()).len() {
+            return none;
+        }
+        let slot = &(*G_NDL_SYMS.get())[idx as usize];
+        let s = slot.load(Acquire) as *mut NdlSyms;
+        if !s.is_null() {
+            return s;
+        }
+        let _g = locked(&G_NDL_SYMS_LOCK);
+        let mut s = slot.load(Relaxed) as *mut NdlSyms;
+        if s.is_null() {
+            s = libc::calloc(1, size_of::<NdlSyms>()).cast();
+            if !s.is_null() {
+                (*s).lo = (*d).map_base;
+                (*s).hi = (*d).map_base + (*d).map_size;
+                dyld_trie_each((*d).slice, (*d).load_base, Some(ndl_syms_add), s.cast());
+                if (*s).n > 1 {
+                    libc::qsort((*s).v.cast(), (*s).n as usize, size_of::<NdlSym>(), Some(ndl_sym_order));
+                }
+                slot.store(s as u64, Release);
+            }
+        }
+        s
+    }
 }
 
-/// Port of C `ndl_trie_nearest` (src/dyld.c:6774).
+/// Port of C `ndl_trie_nearest` (src/dyld.c:6764): the export nearest below `addr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `d` live, the out pointers writable.
 pub(super) unsafe fn ndl_trie_nearest(d: *mut DynImage, addr: u64, sname: *mut u64, saddr: *mut u64) -> i32 {
-    todo!("port ndl_trie_nearest")
+    // SAFETY: per the contract.
+    unsafe {
+        let s = ndl_syms_of(d);
+        if s.is_null() || (*s).n == 0 {
+            return 0;
+        }
+        let list = core::slice::from_raw_parts((*s).v, (*s).n as usize);
+        let Some(at) = list.partition_point(|x| x.addr <= addr).checked_sub(1) else {
+            return 0;
+        };
+        let nm = list[at].name;
+        *sname = crate::mem::h2g(if *nm as u8 == b'_' { nm.add(1) } else { nm }.cast());
+        *saddr = list[at].addr;
+    }
+    1
 }
 
 /// C `NdlNearSym` (dyld.c:6793).
@@ -3012,29 +3681,95 @@ pub(super) static G_NDL_NEAR: crate::util::RacyCell<[/* _Atomic NdlNear * */ Ato
 pub(super) static G_NDL_NEAR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_near_cmp` (src/dyld.c:6810).
+/// Port of C `ndl_near_cmp` (src/dyld.c:6806).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Both point to an `NdlNearSym`.
 pub(super) unsafe fn ndl_near_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port ndl_near_cmp")
+    // SAFETY: per the contract.
+    let (x, y) = unsafe { (&*a.cast::<NdlNearSym>(), &*b.cast::<NdlNearSym>()) };
+    (x.addr, x.order).cmp(&(y.addr, y.order)) as i32
 }
 
-/// Port of C `ndl_near_build` (src/dyld.c:6818).
+/// Port of C `ndl_near_build` (src/dyld.c:6814): an image's defined N_SECT nlist entries sorted by address, one per
+/// address (the first in symtab order, as the linear scan picked); n == 0 when the image has no usable LC_SYMTAB.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` a mapped image.
 pub(super) unsafe fn ndl_near_build(mh: u64, slide: i64) -> *mut NdlNear {
-    todo!("port ndl_near_build")
+    // SAFETY: per the contract; the symbol table is checked to lie in __LINKEDIT.
+    unsafe {
+        let s = libc::calloc(1, size_of::<NdlNear>()).cast::<NdlNear>();
+        if s.is_null() {
+            return s;
+        }
+        let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
+        let (mut symoff, mut nsyms, mut stroff, mut strsize) = (0u64, 0u32, 0u64, 0u64);
+        let mut linkedit = None;
+        for (cmd, lc) in load_commands(h) {
+            if cmd == crate::macho::LC_SYMTAB {
+                symoff = rd32(lc.add(8)).into();
+                nsyms = rd32(lc.add(12));
+                stroff = rd32(lc.add(16)).into();
+                strsize = rd32(lc.add(20)).into();
+            } else if cmd == LC_SEGMENT_64 && core::slice::from_raw_parts(lc.add(8), 16).starts_with(b"__LINKEDIT\0") {
+                linkedit = Some((rd64(lc.add(24)), rd64(lc.add(40)), rd64(lc.add(48))));
+            }
+        }
+        let Some((le_vmaddr, le_fileoff, le_filesize)) = linkedit else {
+            return s;
+        };
+        if nsyms == 0
+            || symoff < le_fileoff
+            || stroff < le_fileoff
+            || symoff + u64::from(nsyms) * 16 > le_fileoff + le_filesize
+            || stroff + strsize > le_fileoff + le_filesize
+        {
+            return s;
+        }
+        let le = le_vmaddr.wrapping_add(slide as u64);
+        let symtab = le + (symoff - le_fileoff);
+        (*s).strtab = le + (stroff - le_fileoff);
+        (*s).v = libc::malloc(nsyms as usize * size_of::<NdlNearSym>()).cast();
+        if (*s).v.is_null() {
+            libc::free(s.cast());
+            return core::ptr::null_mut();
+        }
+        for i in 0..nsyms {
+            let e = crate::mem::g2h(symtab + u64::from(i) * 16).cast::<u8>();
+            let strx = rd32(e);
+            let kind = *e.add(4);
+            if kind & 0xe0 != 0 || kind & 0x0e != 0x0e || strx == 0 || u64::from(strx) >= strsize {
+                continue;
+            }
+            (*s).v.add((*s).n as usize).write(NdlNearSym {
+                addr: rd64(e.add(8)).wrapping_add(slide as u64),
+                strx,
+                order: i,
+            });
+            (*s).n += 1;
+        }
+        let list = core::slice::from_raw_parts_mut((*s).v, (*s).n as usize);
+        list.sort_by_key(|x| (x.addr, x.order));
+        let mut kept = 0;
+        for i in 0..list.len() {
+            if kept == 0 || list[i].addr != list[kept - 1].addr {
+                list[kept] = list[i];
+                kept += 1;
+            }
+        }
+        (*s).n = kept as u32;
+        s
+    }
 }
 
-/// Port of C `ndl_symtab_nearest` (src/dyld.c:6876).
+/// Port of C `ndl_symtab_nearest` (src/dyld.c:6866): the symbol nearest below `addr` in the image at `index`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `mh` a mapped image, the out pointers writable.
 pub(super) unsafe fn ndl_symtab_nearest(
     index: u32,
     mh: u64,
@@ -3043,17 +3778,82 @@ pub(super) unsafe fn ndl_symtab_nearest(
     sname: *mut u64,
     saddr: *mut u64,
 ) -> i32 {
-    todo!("port ndl_symtab_nearest")
+    // SAFETY: per the contract; each table is published with a release store.
+    unsafe {
+        let slot = &(*G_NDL_NEAR.get())[index as usize];
+        let mut s = slot.load(Acquire) as *mut NdlNear;
+        if s.is_null() {
+            let _g = locked(&G_NDL_NEAR_LOCK);
+            s = slot.load(Relaxed) as *mut NdlNear;
+            if s.is_null() {
+                s = ndl_near_build(mh, slide);
+                if !s.is_null() {
+                    slot.store(s as u64, Release);
+                }
+            }
+        }
+        if s.is_null() || (*s).n == 0 {
+            return 0;
+        }
+        let list = core::slice::from_raw_parts((*s).v, (*s).n as usize);
+        let Some(at) = list.partition_point(|x| x.addr <= addr).checked_sub(1) else {
+            return 0;
+        };
+        let mut namep = (*s).strtab + u64::from(list[at].strx);
+        if *crate::mem::g2h(namep).cast::<u8>() == b'_' {
+            namep += 1;
+        }
+        *sname = namep;
+        *saddr = list[at].addr;
+    }
+    1
 }
 
-/// Port of C `ndl_host_dladdr` (src/dyld.c:6905).
+/// Port of C `ndl_host_dladdr` (src/dyld.c:6893): dladdr of an address in the host's own images.
 pub(super) fn ndl_host_dladdr(addr: u64, info: u64) -> i32 {
-    todo!("port ndl_host_dladdr")
+    let h = crate::mem::g2h(addr);
+    // SAFETY: dladdr only looks the address up; `di` is a local.
+    unsafe {
+        let mut di: libc::Dl_info = core::mem::zeroed();
+        if crate::mem::host_in_guest_reservation(h) != 0 || libc::dladdr(h, &raw mut di) == 0 {
+            return 0;
+        }
+        let at = |p: *const c_void| if p.is_null() { 0 } else { crate::mem::h2g(p) };
+        store_dl_info(
+            info,
+            [
+                at(di.dli_fname.cast()),
+                at(di.dli_fbase),
+                at(di.dli_sname.cast()),
+                at(di.dli_saddr),
+            ],
+        );
+    }
+    1
 }
 
-/// Port of C `ocerz_dyld_native_dladdr` (src/dyld.c:6918).
+/// Port of C `ocerz_dyld_native_dladdr` (src/dyld.c:6905).
 pub fn dyld_native_dladdr(addr: u64, info: u64) -> i32 {
-    todo!("port ocerz_dyld_native_dladdr")
+    if info == 0 {
+        return 0;
+    }
+    let mut im = ndl_image_none();
+    let mut index = 0;
+    // SAFETY: locals; the image found is mapped.
+    unsafe {
+        if ndl_containing(addr, &raw mut im, &raw mut index) == 0 {
+            return ndl_host_dladdr(addr, info);
+        }
+        let (mut sname, mut saddr) = (0, 0);
+        if ndl_symtab_nearest(index, im.mh, im.slide, addr, &raw mut sname, &raw mut saddr) == 0
+            && !im.d.is_null()
+            && im.d != G_MAIN_DIMG.get()
+        {
+            ndl_trie_nearest(im.d, addr, &raw mut sname, &raw mut saddr);
+        }
+        store_dl_info(info, [im.name, im.mh, sname, saddr]);
+    }
+    1
 }
 
 /// C `NDL_NONE` (src/dyld.c).
@@ -4037,5 +4837,111 @@ unsafe fn defined_external(e: *const u8, strsize: u32) -> Option<u32> {
         let strx = rd32(e);
         let ntype = *e.add(4);
         (strx != 0 && strx < strsize && ntype & 0x0e == 0x0e && ntype & 0x01 != 0).then_some(strx)
+    }
+}
+
+/// The count of published images.
+fn dimgs_pub() -> &'static AtomicI32 {
+    // SAFETY: an atomic.
+    unsafe { &*G_DIMGS_PUB.get() }
+}
+
+/// The published images.
+pub(super) fn published() -> impl Iterator<Item = *mut DynImage> {
+    let n = ndl_pub().max(0) as usize;
+    let base = G_DIMGS.get().cast::<DynImage>();
+    (0..n).map(move |i| base.wrapping_add(i))
+}
+
+/// pthread_once(3) form of [`ndl_err_init`].
+extern "C" fn ndl_err_once() {
+    ndl_err_init();
+}
+
+/// [`ndl_err`] of a message already formatted.
+pub(super) fn ndl_err_bytes(msg: &[u8]) {
+    let msg = &msg[..msg.len().min(NDL_ERR_BYTES as usize - 1)];
+    if getenv(c"OCERZ_DLPATH").is_some() {
+        diag!("ocerz: DLERR {}\n", String::from_utf8_lossy(msg));
+    }
+    // SAFETY: the record's buffer holds NDL_ERR_BYTES.
+    unsafe {
+        let e = ndl_err_self(1);
+        if e.is_null() {
+            return;
+        }
+        let p = crate::mem::g2h((*e).buf).cast::<u8>();
+        core::ptr::copy_nonoverlapping(msg.as_ptr(), p, msg.len());
+        *p.add(msg.len()) = 0;
+        (*e).pending = 1;
+    }
+}
+
+/// An image query's empty answer.
+pub(super) fn ndl_image_none() -> NdlImage {
+    NdlImage {
+        mh: 0,
+        slide: 0,
+        name: 0,
+        d: core::ptr::null_mut(),
+    }
+}
+
+/// qsort(3) form of [`ndl_seg_cmp`].
+unsafe extern "C" fn ndl_seg_order(a: *const c_void, b: *const c_void) -> i32 {
+    // SAFETY: qsort passes elements of the table.
+    unsafe { ndl_seg_cmp(a, b) }
+}
+
+/// The segment index, under its lock.
+///
+/// # Safety
+///
+/// `G_NDL_SEGS_LOCK` held.
+unsafe fn ndl_segs<'a>() -> &'a mut GNdlSegsT {
+    // SAFETY: per the contract.
+    unsafe { &mut *G_NDL_SEGS.get() }
+}
+
+/// How dlsym's messages name a handle.
+fn handle_text(handle: u64) -> String {
+    match handle as i64 {
+        NDL_DEFAULT => "RTLD_DEFAULT".into(),
+        NDL_NEXT => "RTLD_NEXT".into(),
+        NDL_SELF => "RTLD_SELF".into(),
+        NDL_MAIN_ONLY => "RTLD_MAIN_ONLY".into(),
+        _ => format!("{}", Hx(handle)),
+    }
+}
+
+/// `usym` in the virtual library the database says exports it, loaded on demand under the load lock.
+///
+/// # Safety
+///
+/// `usym` a C string, `found` writable.
+unsafe fn ondemand_locked(usym: *const c_char, found: *mut i32) -> u64 {
+    let cache = G_RUN_CACHE.load(Relaxed);
+    if !native() || cache.is_null() || G_MAIN_DIMG_VALID.load(Relaxed) == 0 {
+        return 0;
+    }
+    // SAFETY: the main image is valid; the load lock is held around the loader.
+    unsafe {
+        libc::pthread_mutex_lock(G_LOAD_LOCK.get());
+        let v = virt_ondemand_resolve_ex(cache, G_MAIN_DIMG.get(), usym, found, core::ptr::null_mut());
+        libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
+        v
+    }
+}
+
+/// qsort(3) form of [`ndl_sym_cmp`].
+unsafe extern "C" fn ndl_sym_order(a: *const c_void, b: *const c_void) -> i32 {
+    // SAFETY: qsort passes elements of the table.
+    unsafe { ndl_sym_cmp(a, b) }
+}
+
+/// Stores a `Dl_info` at the guest address `info`.
+fn store_dl_info(info: u64, words: [u64; 4]) {
+    for (i, w) in words.into_iter().enumerate() {
+        crate::mem::ocerz_st(info + i as u64 * 8, 8, w);
     }
 }

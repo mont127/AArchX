@@ -6001,7 +6001,7 @@ unsafe fn dylib_path(lc: *const u8) -> Option<*const c_char> {
 /// # Safety
 ///
 /// As [`load_commands`].
-unsafe fn segments(h: *const u8) -> impl Iterator<Item = (*const u8, SegmentCommand64)> {
+pub(super) unsafe fn segments(h: *const u8) -> impl Iterator<Item = (*const u8, SegmentCommand64)> {
     // SAFETY: per the contract.
     unsafe {
         load_commands(h)
