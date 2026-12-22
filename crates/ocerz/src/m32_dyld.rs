@@ -73,22 +73,59 @@ unsafe fn read_all(path: *const c_char, len: *mut usize) -> *mut u8 {
     todo!("port read_all")
 }
 
-/// Port of C `slices` (src/m32_dyld.c:99).
+/// Which of the i386 (1) and x86_64 (2) architectures a Mach-O file holds.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string.
 unsafe fn slices(path: *const c_char) -> i32 {
-    todo!("port slices")
+    const MH_MAGIC: u32 = 0xfeed_face;
+    const FAT_MAGIC: u32 = 0xcafe_babe;
+    const FAT_MAGIC_64: u32 = 0xcafe_babf;
+    const CPU_TYPE_I386: u32 = 7;
+    const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+    let mut head = [0u8; 4096];
+    // SAFETY: per the contract; the read stays within the buffer.
+    let n = unsafe {
+        let fd = libc::open(path, libc::O_RDONLY);
+        if fd < 0 {
+            return 0;
+        }
+        let n = libc::read(fd, head.as_mut_ptr().cast(), head.len());
+        libc::close(fd);
+        n
+    };
+    if n < 28 {
+        return 0;
+    }
+    let word = |at: usize| [head[at], head[at + 1], head[at + 2], head[at + 3]];
+    let be = |at: usize| u32::from_be_bytes(word(at));
+    // a fat file's slices can lie beyond the first page; its arch table cannot
+    if u32::from_le_bytes(word(0)) == MH_MAGIC {
+        return i32::from(u32::from_le_bytes(word(4)) == CPU_TYPE_I386);
+    }
+    let mut found = 0;
+    if be(0) == FAT_MAGIC || be(0) == FAT_MAGIC_64 {
+        let stride = if be(0) == FAT_MAGIC_64 { 32 } else { 20 };
+        for i in 0..be(4) as usize {
+            if 8 + (i + 1) * stride > n as usize {
+                break;
+            }
+            let cpu = be(8 + i * stride);
+            found |= i32::from(cpu == CPU_TYPE_I386) | i32::from(cpu == CPU_TYPE_X86_64) << 1;
+        }
+    }
+    found
 }
 
-/// Port of C `m32_is_i386` (src/m32_dyld.c:124).
+/// An i386-only program: one with an x86_64 slice runs through the x86_64 path.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `path` a C string.
 pub unsafe fn m32_is_i386(path: *const c_char) -> i32 {
-    todo!("port m32_is_i386")
+    // SAFETY: per the contract.
+    i32::from(unsafe { slices(path) } == 1)
 }
 
 /// Port of C `uleb` (src/m32_dyld.c:126).
