@@ -285,10 +285,10 @@ impl Default for JitLayout {
 }
 
 /// C `CONT_TAG` (src/jit.c:971).
-pub(super) const CONT_TAG: i64 = -5i64;
+pub(super) const CONT_TAG: i32 = -5;
 
 /// C `CONT_PROMOTE` (src/jit.c:972).
-pub(super) const CONT_PROMOTE: u64 = 4096u64;
+pub(super) const CONT_PROMOTE: i32 = 4096;
 
 /// Port of C `cont_promote_n` (src/jit.c:973): OCERZ_CONT_PROMOTE, the runs of a placed continuation after which
 /// it is translated on its own.
@@ -1308,7 +1308,7 @@ pub(super) const TCR_IMG: i32 = 12;
 pub(super) const TCS_FLAGS_MATERIALIZE: i64 = 0;
 
 /// C `TCS_RAS_PUSH` (src/jit.c).
-pub(super) const TCS_RAS_PUSH: i64 = 1;
+pub(super) const TCS_RAS_PUSH: u64 = 1;
 
 /// C `TCS_EXEC_ONE` (src/jit.c).
 pub(super) const TCS_EXEC_ONE: i64 = 2;
@@ -1377,7 +1377,7 @@ pub(super) static G_TC_ENTRY: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 /// C `RASLIT_MAX` (src/jit.c:1299).
-pub(super) const RASLIT_MAX: u64 = 96u64;
+pub(super) const RASLIT_MAX: i32 = 96;
 
 /// C `static RasLit[96] g_raslit` (src/jit.c:1300).
 pub(super) static G_RASLIT: crate::util::RacyCell<[RasLit; 96]> =
@@ -1957,7 +1957,7 @@ impl Default for ColdExit {
 }
 
 /// C `COLD_EXIT_MAX` (src/jit.c:1568).
-pub(super) const COLD_EXIT_MAX: u64 = 24u64;
+pub(super) const COLD_EXIT_MAX: i32 = 24;
 
 /// C `static ColdExit[24] g_cold_exit` (src/jit.c:1569).
 pub(super) static G_COLD_EXIT: crate::util::RacyCell<[ColdExit; 24]> =

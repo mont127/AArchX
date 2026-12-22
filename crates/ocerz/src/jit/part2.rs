@@ -8903,7 +8903,7 @@ unsafe fn emit_rip_const(b: *mut A64Buf, c: u64) {
     let n = G_N_RASLIT.load(Relaxed);
     // SAFETY: per the contract.
     unsafe {
-        if !nolit && (n as u64) < RASLIT_MAX && (img || (c >> 32 != 0 && (c >> 16) & 0xffff != 0)) {
+        if !nolit && n < RASLIT_MAX && (img || (c >> 32 != 0 && (c >> 16) & 0xffff != 0)) {
             let lit = &mut (*G_RASLIT.get())[n as usize];
             lit.site = a64_label(b);
             lit.retaddr = c;

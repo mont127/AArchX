@@ -2327,7 +2327,7 @@ pub(super) unsafe fn emit_sse_movmskp(b: *mut A64Buf, insn: *const X86Insn) -> i
     // SAFETY: per the contract.
     unsafe {
         let x = &*insn;
-        if x.nops != 2 || G_N_RASLIT.load(Relaxed) as u64 >= RASLIT_MAX {
+        if x.nops != 2 || G_N_RASLIT.load(Relaxed) >= RASLIT_MAX {
             return 0;
         }
         let (d, s) = (&x.ops[0], &x.ops[1]);
@@ -2592,7 +2592,7 @@ pub(super) unsafe fn emit_sse_aes(
         if x.nops != if kga { 3 } else { 2 } {
             return 0;
         }
-        if kga && (u32::from(x.ops[2].kind) != OPK_IMM || G_N_RASLIT.load(Relaxed) as u64 + 2 > RASLIT_MAX) {
+        if kga && (u32::from(x.ops[2].kind) != OPK_IMM || G_N_RASLIT.load(Relaxed) + 2 > RASLIT_MAX) {
             return 0;
         }
         let (d, s) = (&x.ops[0], &x.ops[1]);
@@ -3224,7 +3224,7 @@ pub(super) unsafe fn emit_sse_pshufd(
                 a64_v_ext(b, vd, VX0, VX0, 8);
             }
             _ => {
-                if G_N_RASLIT.load(Relaxed) as u64 >= RASLIT_MAX {
+                if G_N_RASLIT.load(Relaxed) >= RASLIT_MAX {
                     return 0;
                 }
                 let (lo, hi) = shuffle_bytes(sel);
@@ -5153,7 +5153,7 @@ pub(super) unsafe fn emit_pmovmskb(b: *mut A64Buf, insn: *const X86Insn) -> i32 
         if u32::from(s.kind) != OPK_XMM || xmm_is_pinned(sr) == 0 {
             return 0;
         }
-        if G_N_RASLIT.load(Relaxed) as u64 >= RASLIT_MAX {
+        if G_N_RASLIT.load(Relaxed) >= RASLIT_MAX {
             return 0;
         }
         let dreg = u32::from(d.reg);
@@ -5588,7 +5588,7 @@ pub(super) unsafe fn emit_vex_perm(
         if u32::from(d.kind) != OPK_XMM || xmm_is_pinned(dr) == 0 || env_set!(c"OCERZ_NO_VEX_PERM") {
             return 0;
         }
-        if G_N_RASLIT.load(Relaxed) as u64 + 2 > RASLIT_MAX {
+        if G_N_RASLIT.load(Relaxed) + 2 > RASLIT_MAX {
             return 0;
         }
         let nds = u64::from(x.vex) & VEX_NDS != 0;
@@ -5885,7 +5885,7 @@ pub(super) unsafe fn emit_vex_pmovmskb(b: *mut A64Buf, insn: *const X86Insn, l: 
         if u32::from(s.kind) != OPK_XMM || xmm_is_pinned(sr) == 0 {
             return 0;
         }
-        if G_N_RASLIT.load(Relaxed) as u64 >= RASLIT_MAX {
+        if G_N_RASLIT.load(Relaxed) >= RASLIT_MAX {
             return 0;
         }
         let dreg = u32::from(d.reg);
