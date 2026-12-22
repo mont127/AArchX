@@ -1249,13 +1249,8 @@ unsafe fn region(cpu: *mut Cpu, wide: bool) -> i32 {
 // UpTime, frozen without this, and the startup movies with it).  CoreServices' AbsoluteTime is the same count; UpTime
 // and the conversions return their 8-byte structs in EDX:EAX, as i386 Darwin returns small structs.
 
-unsafe extern "C" {
-    fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
-}
-
 fn now_ns() -> u64 {
-    // SAFETY: a clock that always exists.
-    unsafe { clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) }
+    crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW)
 }
 
 /// bootstrap_look_up and bootstrap_check_in take the service as a name_t, a char[128] typedef the generator cannot
