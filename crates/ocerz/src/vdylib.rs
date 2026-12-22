@@ -309,294 +309,255 @@
 //! as dyld does.  Its name is the one symbol with no leading underscore, because
 //! dyld defines it in assembly rather than in C.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::ffi::{CStr, c_char, c_void};
+use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64};
+use std::ffi::{CString, OsStr};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
-use crate::apidb::ApiEntry;
-use crate::apidb::ApiKind;
-use crate::apidb::ApiLibrary;
-use crate::cpu::Cpu;
+use crate::apidb::{ApiEntry, ApiKind, ApiLibrary};
+use crate::bridge::BridgeFn;
+use crate::cpu::{Cpu, RSP};
+use crate::dyldapi::{BRIDGE_OFF, DYLDAPI_LO};
+use crate::interp::{STEP_EXIT, STEP_FATAL, STEP_OK};
+use crate::mem::{g2h, ld, ocerz_map_anywhere, ocerz_st};
+use crate::types::{Hx, OK};
+use crate::util::{cbuf, cstr_bytes, getenv};
 use crate::vm::Vm;
+use crate::{diag, ocerz_fatal, ocerz_log};
 
 /// C `OCERZ_VDYLIB_TRAMP_BLOCK_INVOKE`.
 pub const VDYLIB_TRAMP_BLOCK_INVOKE: u32 = 0;
-
 /// C `OCERZ_VDYLIB_TRAMP_NATIVE_IMP`.
 pub const VDYLIB_TRAMP_NATIVE_IMP: u32 = 1;
-
 /// C `OCERZ_VDYLIB_TRAMP_NATIVE_FN`.
 pub const VDYLIB_TRAMP_NATIVE_FN: u32 = 2;
-
 /// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_FALSE`.
 pub const VDYLIB_TRAMP_OBJC_EH_FALSE: u32 = 3;
-
 /// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_DO_CATCH`.
 pub const VDYLIB_TRAMP_OBJC_EH_DO_CATCH: u32 = 4;
-
 /// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_DESTROY`.
 pub const VDYLIB_TRAMP_OBJC_EH_DESTROY: u32 = 5;
-
 /// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_TERMINATE`.
 pub const VDYLIB_TRAMP_OBJC_EH_TERMINATE: u32 = 6;
 
 /// C `OCERZ_BRIDGE_UNIMPL_EXIT`.
-pub const BRIDGE_UNIMPL_EXIT: u64 = 72u64;
+pub const BRIDGE_UNIMPL_EXIT: u64 = 72;
 
-/// C typedef `OcerzVdylibHostSym`.
+/// Looks a host symbol up in the host library of an install name.
 pub type VdylibHostSym = Option<unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void>;
 
-/// C `VD_PAGE` (src/vdylib.c:342).
-const VD_PAGE: u64 = 4096u64;
+const VD_PAGE: u64 = 4096;
+const VD_STUB_STRIDE: u64 = 16;
+const VD_SLOT_BYTES: u64 = 8;
+const VD_ULEB_WIDTH: usize = 5;
+const VD_ULEB_ABS_WIDTH: usize = 10;
+const VD_INDEX_BITS: u32 = 20;
+const VD_INDEX_MASK: u32 = (1 << VD_INDEX_BITS) - 1;
+const VD_LIBS_MAX: usize = 1 << (32 - VD_INDEX_BITS);
+const VD_INTERNAL_ORD: u32 = VD_LIBS_MAX as u32 - 1;
+const VD_TRAMP_SLOTS: u64 = 0x800;
+const VD_LEAF_LIBRARY: &[u8] = b"/usr/lib/libSystem.B.dylib";
+const VD_LEAF_WRITE_MAX: u64 = 16384;
 
-/// C `VD_STUB_STRIDE` (src/vdylib.c:343).
-const VD_STUB_STRIDE: u64 = 16u64;
-
-/// C `VD_STUB_BYTES` (src/vdylib.c:344).
-const VD_STUB_BYTES: u64 = 12u64;
-
-/// C `VD_SLOT_BYTES` (src/vdylib.c:345).
-const VD_SLOT_BYTES: u64 = 8u64;
-
-/// C `VD_ULEB_WIDTH` (src/vdylib.c:346).
-const VD_ULEB_WIDTH: u64 = 5u64;
-
-/// C `VD_ULEB_ABS_WIDTH` (src/vdylib.c:347).
-const VD_ULEB_ABS_WIDTH: u64 = 10u64;
-
-/// C `VD_INDEX_BITS` (src/vdylib.c:349).
-const VD_INDEX_BITS: u64 = 20u64;
-
-/// C `VD_INDEX_MASK` (src/vdylib.c:350).
-const VD_INDEX_MASK: u64 = (1u64 << VD_INDEX_BITS) - 1u64;
-
-/// C `VD_LIBS_MAX` (src/vdylib.c:351).
-const VD_LIBS_MAX: u64 = 1u64 << (32u64 - VD_INDEX_BITS);
-
-// TODO(port): C macro VD_NONE = ( ( const struct OcerzBridgeFn * ) ( uintptr_t ) 1 ) (src/vdylib.c:353)
-
-/// C `VD_INTERNAL_ORD` (src/vdylib.c:354).
-const VD_INTERNAL_ORD: u64 = VD_LIBS_MAX - 1u64;
-
-/// C `VD_TRAMP_SLOTS` (src/vdylib.c:355).
-const VD_TRAMP_SLOTS: u64 = 0x800u64;
-
-/// C `VD_LEAF_LIBRARY` (src/vdylib.c:356).
-const VD_LEAF_LIBRARY: &core::ffi::CStr = c"/usr/lib/libSystem.B.dylib";
-
-/// C `VD_LEAF_WRITE_MAX` (src/vdylib.c:357).
-const VD_LEAF_WRITE_MAX: u64 = 16384u64;
-
-/// C `VdInternal` (vdylib.c:359).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdInternal {
-    pub name: *const c_char,
-    pub handler: Option<unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32>,
+/// The "not implemented" answer in a library's cache of descriptors.
+fn vd_none() -> *mut BridgeFn {
+    core::ptr::without_provenance_mut(1)
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(VdInternal, name) == 0);
-    assert!(core::mem::offset_of!(VdInternal, handler) == 8);
-    assert!(core::mem::size_of::<VdInternal>() == 16);
-    assert!(core::mem::align_of::<VdInternal>() == 8);
-};
+type Handler = unsafe fn(*mut Vm, *mut Cpu) -> i32;
 
-impl Default for VdInternal {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+/// ocerz's own trampolines, numbered as the `VDYLIB_TRAMP_*` constants.
+const VD_INTERNAL: [(&CStr, Handler); 7] = [
+    (c"(native block invoke)", crate::blocks::block_invoke_trap),
+    (c"(native IMP)", crate::objcbridge::objc_imp_trap),
+    (c"(native function)", crate::bridge::bridge_thunk_trap),
+    (c"(Objective-C exception type false)", crate::objcbridge::objc_eh_false),
+    (
+        c"(Objective-C exception type match)",
+        crate::objcbridge::objc_eh_do_catch,
+    ),
+    (
+        c"(Objective-C exception destructor)",
+        crate::objcbridge::objc_eh_destroy,
+    ),
+    (
+        c"(Objective-C uncaught exception)",
+        crate::objcbridge::objc_eh_terminate,
+    ),
+];
+
+/// [`crate::bridge::bridge_host_symbol`] with the C calling convention.
+unsafe extern "C" fn host_symbol(install_name: *const c_char, host_sym: *const c_char) -> *mut c_void {
+    // SAFETY: per the contract.
+    unsafe { crate::bridge::bridge_host_symbol(install_name, host_sym) }
+}
+
+// ---- the fillers of a library's own variables ----
+
+type LateFill = unsafe fn(u64, u32, *const c_char, *const c_char, VdylibHostSym);
+
+#[derive(Clone, Copy)]
+enum Filler {
+    /// Fills the slot's bytes when the image is built.
+    Fill(fn(&mut [u8])),
+    /// Writes the guest slot once the image is loaded.
+    Late(LateFill),
+}
+
+fn vd_fill_stack_guard(slot: &mut [u8]) {
+    let mut live = false;
+    while !live && slot.len() > 1 {
+        // SAFETY: the slot's bytes past the first.
+        unsafe { libc::arc4random_buf(slot[1..].as_mut_ptr().cast(), slot.len() - 1) };
+        live = slot[1..].iter().any(|&b| b != 0);
+    }
+    if let Some(first) = slot.first_mut() {
+        *first = 0;
     }
 }
 
-// TODO(port): initializer at src/vdylib.c:364
-/// C `static const VdInternal[7] g_vd_internal` (src/vdylib.c:364).
-static G_VD_INTERNAL: crate::util::RacyCell<[VdInternal; 7]> =
-    // SAFETY: all-zero bytes are a valid `[VdInternal; 7]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-// TODO(port): C macro VD_NINTERNAL = ( ( uint32_t ) ( sizeof g_vd_internal / sizeof g_vd_internal [ 0 ] ) ) (src/vdylib.c:374)
-
-/// C `static _Atomic(uint64_t) g_vd_tramp_page` (src/vdylib.c:376).
-static G_VD_TRAMP_PAGE: crate::util::RacyCell<AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static pthread_mutex_t g_vd_tramp_lock` (src/vdylib.c:377).
-static G_VD_TRAMP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// C `VdFiller` (vdylib.c:379).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdFiller {
-    pub name: *const c_char,
-    pub fill: Option<unsafe extern "C" fn(*mut u8, u32)>,
-    pub late: Option<unsafe extern "C" fn(u64, u32, *const c_char, *const c_char, VdylibHostSym)>,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(VdFiller, name) == 0);
-    assert!(core::mem::offset_of!(VdFiller, fill) == 8);
-    assert!(core::mem::offset_of!(VdFiller, late) == 16);
-    assert!(core::mem::size_of::<VdFiller>() == 24);
-    assert!(core::mem::align_of::<VdFiller>() == 8);
-};
-
-impl Default for VdFiller {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+fn vd_fill_value(slot: &mut [u8], value: u64) {
+    for (i, b) in slot.iter_mut().enumerate() {
+        *b = if i < 8 { (value >> (8 * i)) as u8 } else { 0 };
     }
 }
 
-/// Port of C `vd_fill_stack_guard` (src/vdylib.c:386).
+fn vd_fill_page_size(slot: &mut [u8]) {
+    vd_fill_value(slot, crate::mem::GUEST_PAGE_SIZE);
+}
+
+fn vd_fill_page_mask(slot: &mut [u8]) {
+    vd_fill_value(slot, crate::mem::GUEST_PAGE_SIZE - 1);
+}
+
+fn vd_fill_page_shift(slot: &mut [u8]) {
+    vd_fill_value(slot, 12);
+}
+
+fn vd_fill_fe_env(slot: &mut [u8], mxcsr: u32) {
+    slot.fill(0);
+    if slot.len() >= 8 {
+        slot[0] = 0x7f;
+        slot[1] = 0x03;
+        slot[4..8].copy_from_slice(&mxcsr.to_le_bytes());
+    }
+}
+
+fn vd_fill_fe_dfl_env(slot: &mut [u8]) {
+    vd_fill_fe_env(slot, 0x1f80);
+}
+
+fn vd_fill_fe_dfl_daz_env(slot: &mut [u8]) {
+    vd_fill_fe_env(slot, 0x9fc0);
+}
+
+fn vd_fill_zero(slot: &mut [u8]) {
+    slot.fill(0);
+}
+
+const VD_GSS_OID_X86: u64 = 12;
+
+/// The x86 copies of the host's GSS object identifiers.
+struct Gss {
+    page: u64,
+    used: u64,
+    /// (host address, guest copy)
+    oids: Vec<(usize, u64)>,
+}
+
+static G_VD_GSS: Mutex<Gss> = Mutex::new(Gss {
+    page: 0,
+    used: 0,
+    oids: Vec::new(),
+});
+
+fn vd_gss_alloc_locked(gss: &mut Gss, size: u64) -> u64 {
+    let size = (size + 15) & !15;
+    if gss.page == 0 || gss.used + size > crate::mem::GUEST_PAGE_SIZE {
+        gss.page = ocerz_map_anywhere(crate::mem::GUEST_PAGE_SIZE, libc::PROT_READ | libc::PROT_WRITE);
+        gss.used = 0;
+        if gss.page == 0 {
+            return 0;
+        }
+    }
+    let at = gss.page + gss.used;
+    gss.used += size;
+    at
+}
+
+/// Writes the x86 layout of the gss_OID_desc at `host` to guest `to`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_stack_guard(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_stack_guard")
+/// `host` a gss_OID_desc.
+unsafe fn vd_gss_write_oid(to: u64, host: *const u8) {
+    // SAFETY: per the contract.
+    let (length, elements) = unsafe {
+        (
+            host.cast::<u32>().read_unaligned(),
+            host.add(8).cast::<u64>().read_unaligned(),
+        )
+    };
+    // SAFETY: the address is only converted.
+    let g = if elements != 0 {
+        unsafe { crate::mem::h2g(elements as *const c_void) }
+    } else {
+        0
+    };
+    ocerz_st(to, 4, length.into());
+    ocerz_st(to + 4, 8, g);
 }
 
-/// Port of C `vd_fill_value` (src/vdylib.c:397).
+/// # Safety
+///
+/// `host` null or a gss_OID_desc.
+unsafe fn vd_gss_oid_locked(gss: &mut Gss, host: *const c_void) -> u64 {
+    if host.is_null() {
+        return 0;
+    }
+    if let Some(&(_, at)) = gss.oids.iter().find(|&&(h, _)| h == host as usize) {
+        return at;
+    }
+    let at = vd_gss_alloc_locked(gss, VD_GSS_OID_X86);
+    if at == 0 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe { vd_gss_write_oid(at, host.cast()) };
+    if gss.oids.len() < 256 {
+        gss.oids.push((host as usize, at));
+    }
+    at
+}
+
+/// The host variable an export stands for, or null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_value(slot: *mut u8, size: u32, value: u64) {
-    todo!("port vd_fill_value")
-}
-
-/// Port of C `vd_fill_page_size` (src/vdylib.c:403).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_page_size(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_page_size")
-}
-
-/// Port of C `vd_fill_page_mask` (src/vdylib.c:408).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_page_mask(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_page_mask")
-}
-
-/// Port of C `vd_fill_page_shift` (src/vdylib.c:413).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_page_shift(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_page_shift")
-}
-
-/// Port of C `vd_fill_fe_env` (src/vdylib.c:418).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_fe_env(slot: *mut u8, size: u32, mxcsr: u32) {
-    todo!("port vd_fill_fe_env")
-}
-
-/// Port of C `vd_fill_fe_dfl_env` (src/vdylib.c:428).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_fe_dfl_env(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_fe_dfl_env")
-}
-
-/// Port of C `vd_fill_fe_dfl_daz_env` (src/vdylib.c:433).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_fe_dfl_daz_env(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_fe_dfl_daz_env")
-}
-
-/// C `VD_GSS_OID_X86` (src/vdylib.c:438).
-const VD_GSS_OID_X86: u64 = 12u64;
-
-/// C `static pthread_mutex_t g_vd_gss_lock` (src/vdylib.c:440).
-static G_VD_GSS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// C `static uint64_t g_vd_gss_page` (src/vdylib.c:441).
-static G_VD_GSS_PAGE: AtomicU64 = AtomicU64::new(0);
-
-/// C `static uint64_t g_vd_gss_used` (src/vdylib.c:441).
-static G_VD_GSS_USED: AtomicU64 = AtomicU64::new(0);
-
-/// C `static const void *[256] g_vd_gss_host` (src/vdylib.c:442).
-static G_VD_GSS_HOST: crate::util::RacyCell<[*const c_void; 256]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_void; 256]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static uint64_t[256] g_vd_gss_guest` (src/vdylib.c:443).
-static G_VD_GSS_GUEST: crate::util::RacyCell<[u64; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 256]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static int g_vd_gss_n` (src/vdylib.c:444).
-static G_VD_GSS_N: AtomicI32 = AtomicI32::new(0);
-
-/// Port of C `vd_gss_alloc_locked` (src/vdylib.c:446).
-fn vd_gss_alloc_locked(size: u32) -> u64 {
-    todo!("port vd_gss_alloc_locked")
-}
-
-/// Port of C `vd_gss_write_oid` (src/vdylib.c:460).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_gss_write_oid(to: *mut u8, host: *const u8) {
-    todo!("port vd_gss_write_oid")
-}
-
-/// Port of C `vd_gss_oid_locked` (src/vdylib.c:471).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_gss_oid_locked(host: *const c_void) -> u64 {
-    todo!("port vd_gss_oid_locked")
-}
-
-/// Port of C `vd_gss_host_var` (src/vdylib.c:489).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// The names C strings.
 unsafe fn vd_gss_host_var(
     install_name: *const c_char,
     export_name: *const c_char,
     host_sym: VdylibHostSym,
 ) -> *const c_void {
-    todo!("port vd_gss_host_var")
+    // SAFETY: per the contract; the export name starts with its underscore.
+    unsafe {
+        let at = host_sym.map_or(core::ptr::null_mut(), |f| f(install_name, export_name.add(1)));
+        if at.is_null() {
+            ocerz_log!(
+                "vdylib: {} has no {} on this host; its x86 copy is zero\n",
+                crate::util::cs(install_name),
+                crate::util::cs(export_name)
+            );
+        }
+        at
+    }
 }
 
-/// Port of C `vd_fill_gss_oid_desc` (src/vdylib.c:498).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
 unsafe fn vd_fill_gss_oid_desc(
     slot: u64,
     size: u32,
@@ -604,14 +565,15 @@ unsafe fn vd_fill_gss_oid_desc(
     export_name: *const c_char,
     host_sym: VdylibHostSym,
 ) {
-    todo!("port vd_fill_gss_oid_desc")
+    // SAFETY: the names are C strings and the host variable a gss_OID_desc.
+    unsafe {
+        let host = vd_gss_host_var(install_name, export_name, host_sym);
+        if !host.is_null() && u64::from(size) >= VD_GSS_OID_X86 {
+            vd_gss_write_oid(slot, host.cast());
+        }
+    }
 }
 
-/// Port of C `vd_fill_gss_oid_ptr` (src/vdylib.c:506).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
 unsafe fn vd_fill_gss_oid_ptr(
     slot: u64,
     size: u32,
@@ -619,14 +581,21 @@ unsafe fn vd_fill_gss_oid_ptr(
     export_name: *const c_char,
     host_sym: VdylibHostSym,
 ) {
-    todo!("port vd_fill_gss_oid_ptr")
+    // SAFETY: the names are C strings and the host variable a gss_OID.
+    let g = unsafe {
+        let host = vd_gss_host_var(install_name, export_name, host_sym).cast::<*const c_void>();
+        let mut gss = G_VD_GSS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if host.is_null() {
+            0
+        } else {
+            vd_gss_oid_locked(&mut gss, *host)
+        }
+    };
+    if size >= 8 {
+        ocerz_st(slot, 8, g);
+    }
 }
 
-/// Port of C `vd_fill_gss_oid_set_ptr` (src/vdylib.c:519).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
 unsafe fn vd_fill_gss_oid_set_ptr(
     slot: u64,
     size: u32,
@@ -634,756 +603,1336 @@ unsafe fn vd_fill_gss_oid_set_ptr(
     export_name: *const c_char,
     host_sym: VdylibHostSym,
 ) {
-    todo!("port vd_fill_gss_oid_set_ptr")
-}
-
-/// Port of C `vd_fill_zero` (src/vdylib.c:545).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_fill_zero(slot: *mut u8, size: u32) {
-    todo!("port vd_fill_zero")
-}
-
-// TODO(port): initializer at src/vdylib.c:550
-/// C `static const VdFiller[12] g_vd_fillers` (src/vdylib.c:550).
-static G_VD_FILLERS: crate::util::RacyCell<[VdFiller; 12]> =
-    // SAFETY: all-zero bytes are a valid `[VdFiller; 12]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `vd_filler` (src/vdylib.c:565).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_filler(name: *const c_char) -> *const VdFiller {
-    todo!("port vd_filler")
-}
-
-/// C `VD_LEGACY_MAX` (src/vdylib.c:573).
-const VD_LEGACY_MAX: u64 = 8u64;
-
-/// C `struct (unnamed at /Users/maitr/AArchX/src/vdylib.c:575:14)` (vdylib.c:575).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct GVdLegacyT {
-    pub lib: *const c_char,
-    pub export_name: *const c_char,
-    pub host: *const c_char,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(GVdLegacyT, lib) == 0);
-    assert!(core::mem::offset_of!(GVdLegacyT, export_name) == 8);
-    assert!(core::mem::offset_of!(GVdLegacyT, host) == 16);
-    assert!(core::mem::size_of::<GVdLegacyT>() == 24);
-    assert!(core::mem::align_of::<GVdLegacyT>() == 8);
-};
-
-impl Default for GVdLegacyT {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    let mut g = 0;
+    // SAFETY: the names are C strings and the host variable a gss_OID_set of `count` descriptors.
+    unsafe {
+        let host = vd_gss_host_var(install_name, export_name, host_sym).cast::<*const u8>();
+        let set = if host.is_null() { core::ptr::null() } else { *host };
+        let mut gss = G_VD_GSS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !set.is_null() {
+            let count = set.cast::<u64>().read_unaligned();
+            let elements = set.add(8).cast::<*const u8>().read_unaligned();
+            let array = if count != 0 && !elements.is_null() && count < 64 {
+                vd_gss_alloc_locked(&mut gss, count * VD_GSS_OID_X86)
+            } else {
+                0
+            };
+            if array != 0 {
+                for k in 0..count {
+                    vd_gss_write_oid(array + k * VD_GSS_OID_X86, elements.add(k as usize * 16));
+                }
+            }
+            g = vd_gss_alloc_locked(&mut gss, 16);
+            if g != 0 {
+                ocerz_st(g, 8, if array != 0 { count } else { 0 });
+                ocerz_st(g + 8, 8, array);
+            }
+        }
+    }
+    if size >= 8 {
+        ocerz_st(slot, 8, g);
     }
 }
 
-// TODO(port): initializer at src/vdylib.c:579
-/// C `static const struct (unnamed struct at /Users/maitr/AArchX/src/vdylib.c:575:14)[2] g_vd_legacy` (src/vdylib.c:579).
-static G_VD_LEGACY: crate::util::RacyCell<[GVdLegacyT; 2]> =
-    // SAFETY: all-zero bytes are a valid `[GVdLegacyT; 2]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `VdLib` (vdylib.c:586).
-#[repr(C)]
-#[derive(Debug)]
-pub struct VdLib {
-    pub api: *const ApiLibrary,
-    pub ordinal: u32,
-    pub fn_: *mut AtomicU64,
-    pub native_missed: *mut AtomicU8,
+fn vd_filler(name: &[u8]) -> Option<Filler> {
+    Some(match name {
+        b"stack_guard" => Filler::Fill(vd_fill_stack_guard),
+        b"zero" => Filler::Fill(vd_fill_zero),
+        b"page_size" => Filler::Fill(vd_fill_page_size),
+        b"page_mask" => Filler::Fill(vd_fill_page_mask),
+        b"page_shift" => Filler::Fill(vd_fill_page_shift),
+        b"fe_dfl_env" => Filler::Fill(vd_fill_fe_dfl_env),
+        b"fe_dfl_daz_env" => Filler::Fill(vd_fill_fe_dfl_daz_env),
+        b"objc_ehtype_vtable" => Filler::Late(crate::objcbridge::objc_fill_ehtype_vtable),
+        b"objc_ehtype" => Filler::Late(crate::objcbridge::objc_fill_ehtype),
+        b"gss_oid_desc" => Filler::Late(vd_fill_gss_oid_desc),
+        b"gss_oid_ptr" => Filler::Late(vd_fill_gss_oid_ptr),
+        b"gss_oid_set_ptr" => Filler::Late(vd_fill_gss_oid_set_ptr),
+        _ => return None,
+    })
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(VdLib, api) == 0);
-    assert!(core::mem::offset_of!(VdLib, ordinal) == 8);
-    assert!(core::mem::offset_of!(VdLib, fn_) == 16);
-    assert!(core::mem::offset_of!(VdLib, native_missed) == 24);
-    assert!(core::mem::size_of::<VdLib>() == 32);
-    assert!(core::mem::align_of::<VdLib>() == 8);
-};
+/// Data exports no header declares: (library, export, host symbol).
+const VD_LEGACY: [(&[u8], &CStr, &CStr); 2] = [
+    (
+        b"/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation",
+        c"_kCLLocationAccuracyBest",
+        c"kCLLocationAccuracyBest",
+    ),
+    (
+        b"/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation",
+        c"_kCLLocationAccuracyHundredMeters",
+        c"kCLLocationAccuracyHundredMeters",
+    ),
+];
+const VD_LEGACY_MAX: usize = 8;
 
-impl Default for VdLib {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+// ---- the registered libraries ----
+
+/// A synthesized library: its database and what its exports have resolved to.
+struct VdLib {
+    api: &'static ApiLibrary,
+    ordinal: u32,
+    /// The descriptor of each export: null before it is looked up, [`vd_none`] when there is none.
+    descriptors: Box<[AtomicPtr<BridgeFn>]>,
+    native_missed: Box<[AtomicBool]>,
+}
+
+impl VdLib {
+    fn entries(&self) -> &'static [ApiEntry] {
+        // SAFETY: a parsed library's entries live for ever.
+        unsafe { entries(self.api) }
+    }
+
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+        // SAFETY: a parsed library's install name is a C string.
+        unsafe { crate::util::cs(self.api.install_name) }
     }
 }
 
-/// C `static _Atomic(VdLib *)[4096] g_vd_libs` (src/vdylib.c:593).
-static G_VD_LIBS: crate::util::RacyCell<[/* _Atomic VdLib * */ AtomicU64; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[/* _Atomic VdLib * */ AtomicU64; 4096]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+/// # Safety
+///
+/// `api` a parsed library.
+unsafe fn entries(api: &ApiLibrary) -> &'static [ApiEntry] {
+    if api.nentries <= 0 {
+        return &[];
+    }
+    // SAFETY: per the contract.
+    unsafe { core::slice::from_raw_parts(api.entries, api.nentries as usize) }
+}
 
-/// C `static pthread_mutex_t g_vd_lock` (src/vdylib.c:594).
+/// A C string of a parsed library.
+fn text(p: *const c_char) -> &'static [u8] {
+    // SAFETY: a parsed library's strings live for ever.
+    unsafe { cstr_bytes(p) }
+}
+
+static G_VD_LIBS: [AtomicPtr<VdLib>; VD_LIBS_MAX] = [const { AtomicPtr::new(core::ptr::null_mut()) }; VD_LIBS_MAX];
 static G_VD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ocerz_vdylib_postfork_child` (src/vdylib.c:596).
+/// Port of C `ocerz_vdylib_postfork_child` (src/vdylib.c:600).
 pub fn vdylib_postfork_child() {
     // SAFETY: the forking thread is the only one in the child.
     unsafe { *G_VD_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
 }
 
-/// C `static char ** g_vd_files` (src/vdylib.c:601).
-static G_VD_FILES: core::sync::atomic::AtomicPtr<*mut c_char> =
-    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+/// The database files of the version directory, sorted by name.
+fn vd_files() -> &'static [Vec<u8>] {
+    static FILES: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        // SAFETY: a C string or null.
+        let dir = unsafe { cstr_bytes(crate::apidb::apidb_dir()) };
+        if dir.is_empty() {
+            return Vec::new();
+        }
+        let mut files: Vec<Vec<u8>> = std::fs::read_dir(OsStr::from_bytes(dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().as_bytes().to_vec())
+            .filter(|n| n.first() != Some(&b'.') && n.len() > 4 && n.ends_with(b".api"))
+            .collect();
+        files.sort_unstable();
+        files
+    })
+}
 
-/// C `static int g_vd_nfiles` (src/vdylib.c:602).
-static G_VD_NFILES: AtomicI32 = AtomicI32::new(0);
+/// The position of the library's database file, which numbers its export ids.
+fn vd_ordinal(api: &ApiLibrary) -> Option<usize> {
+    let path = text(api.path);
+    let base = path.rsplit(|&c| c == b'/').next().unwrap_or(path);
+    vd_files().binary_search_by(|f| f.as_slice().cmp(base)).ok()
+}
 
-/// C `static _Atomic(int) g_vd_listed` (src/vdylib.c:603).
-static G_VD_LISTED: crate::util::RacyCell<AtomicI32> =
-    // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `vd_name_cmp` (src/vdylib.c:605).
+/// The library synthesized for `install_name`, registered the first time.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_name_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port vd_name_cmp")
+/// `install_name` a C string.
+unsafe fn vd_lib(install_name: *const c_char) -> Option<&'static VdLib> {
+    // SAFETY: per the contract; a parsed library lives for ever.
+    let api = unsafe { crate::apidb::apidb_library(install_name).as_ref() }?;
+    // SAFETY: a C string.
+    let shown = unsafe { crate::util::cs(install_name) };
+    let Some(ord) = vd_ordinal(api).filter(|&o| o < VD_INTERNAL_ORD as usize) else {
+        // SAFETY: C strings or null.
+        unsafe {
+            let dir = crate::apidb::apidb_dir();
+            ocerz_fatal!(
+                "virtual {}: {} is not one of the first {} files of {}\n",
+                shown,
+                crate::util::cs(api.path),
+                VD_INTERNAL_ORD,
+                if dir.is_null() {
+                    "(none)".into()
+                } else {
+                    crate::util::cs(dir)
+                }
+            );
+        }
+        return None;
+    };
+    if api.nentries as u64 > u64::from(VD_INDEX_MASK) + 1 {
+        ocerz_fatal!(
+            "virtual {} declares {} exports, and an export id has room for {}\n",
+            shown,
+            api.nentries,
+            VD_INDEX_MASK + 1
+        );
+        return None;
+    }
+    let slot = &G_VD_LIBS[ord];
+    // SAFETY: published libraries are never freed.
+    if let Some(lib) = unsafe { slot.load(Acquire).as_ref() } {
+        return Some(lib);
+    }
+    // SAFETY: a static mutex; the library is published under it.
+    unsafe {
+        libc::pthread_mutex_lock(G_VD_LOCK.get());
+        let mut lib = slot.load(Acquire);
+        if lib.is_null() {
+            let n = (api.nentries.max(0) as usize).max(1);
+            lib = Box::into_raw(Box::new(VdLib {
+                api,
+                ordinal: ord as u32,
+                descriptors: (0..n).map(|_| AtomicPtr::new(core::ptr::null_mut())).collect(),
+                native_missed: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            }));
+            slot.store(lib, Release);
+        }
+        libc::pthread_mutex_unlock(G_VD_LOCK.get());
+        lib.as_ref()
+    }
 }
 
-/// Port of C `vd_list_files_locked` (src/vdylib.c:610).
-fn vd_list_files_locked() {
-    todo!("port vd_list_files_locked")
-}
-
-/// Port of C `vd_ordinal` (src/vdylib.c:643).
+/// Port of C `ocerz_vdylib_have` (src/vdylib.c:692).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_ordinal(api: *const ApiLibrary) -> i32 {
-    todo!("port vd_ordinal")
-}
-
-/// Port of C `vd_lib` (src/vdylib.c:657).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_lib(install_name: *const c_char) -> *mut VdLib {
-    todo!("port vd_lib")
-}
-
-/// Port of C `ocerz_vdylib_have` (src/vdylib.c:702).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `install_name` null or a C string.
 pub unsafe fn vdylib_have(install_name: *const c_char) -> i32 {
-    todo!("port ocerz_vdylib_have")
+    // SAFETY: per the contract.
+    i32::from(!unsafe { crate::apidb::apidb_library(install_name) }.is_null())
 }
 
-/// Port of C `vd_has_stub` (src/vdylib.c:707).
-fn vd_has_stub(kind: ApiKind) -> i32 {
-    todo!("port vd_has_stub")
+fn vd_has_stub(kind: ApiKind) -> bool {
+    matches!(kind, ApiKind::Fn | ApiKind::Special | ApiKind::Stub)
 }
 
-/// Port of C `vd_lib_of_id` (src/vdylib.c:712).
+/// The library and entry an export id of a stub names.
+fn vd_lib_of_id(id: u64) -> Option<(&'static VdLib, &'static ApiEntry)> {
+    let id = u32::try_from(id).ok()?;
+    let slot = &G_VD_LIBS[(id >> VD_INDEX_BITS) as usize];
+    // SAFETY: published libraries are never freed.
+    let lib = unsafe { slot.load(Acquire).as_ref() }?;
+    let e = lib.entries().get((id & VD_INDEX_MASK) as usize)?;
+    vd_has_stub(e.kind).then_some((lib, e))
+}
+
+fn vd_internal_of_id(id: u64) -> Option<(&'static CStr, Handler)> {
+    let id = u32::try_from(id).ok()?;
+    if id >> VD_INDEX_BITS != VD_INTERNAL_ORD {
+        return None;
+    }
+    VD_INTERNAL.get((id & VD_INDEX_MASK) as usize).copied()
+}
+
+/// Port of C `ocerz_vdylib_export_name` (src/vdylib.c:723).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_lib_of_id(id: u64, entry_out: *mut *const ApiEntry) -> *mut VdLib {
-    todo!("port vd_lib_of_id")
-}
-
-/// Port of C `vd_internal_of_id` (src/vdylib.c:725).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_internal_of_id(id: u64) -> *const VdInternal {
-    todo!("port vd_internal_of_id")
-}
-
-/// Port of C `ocerz_vdylib_export_name` (src/vdylib.c:733).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `lib_out`, `sym_out` null or writable.
 pub unsafe fn vdylib_export_name(id: u64, lib_out: *mut *const c_char, sym_out: *mut *const c_char) -> i32 {
-    todo!("port ocerz_vdylib_export_name")
+    let found = vd_internal_of_id(id)
+        .map(|(name, _)| (c"ocerz".as_ptr(), name.as_ptr()))
+        .or_else(|| vd_lib_of_id(id).map(|(lib, e)| (lib.api.install_name, e.export_name)));
+    let Some((lib, sym)) = found else { return 0 };
+    // SAFETY: per the contract.
+    unsafe {
+        if !lib_out.is_null() {
+            *lib_out = lib;
+        }
+        if !sym_out.is_null() {
+            *sym_out = sym;
+        }
+    }
+    1
 }
 
-/// Port of C `wr32` (src/vdylib.c:754).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn wr32(p: *mut u8, v: u32) {
-    todo!("port wr32")
+// ---- building an image ----
+
+fn put32(b: &mut [u8], at: usize, v: u32) {
+    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-/// Port of C `wr64` (src/vdylib.c:762).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn wr64(p: *mut u8, v: u64) {
-    todo!("port wr64")
+fn put64(b: &mut [u8], at: usize, v: u64) {
+    b[at..at + 8].copy_from_slice(&v.to_le_bytes());
 }
 
-/// Port of C `vd_round_up` (src/vdylib.c:768).
-fn vd_round_up(v: u64, align: u64) -> u64 {
-    todo!("port vd_round_up")
+fn put(b: &mut [u8], at: usize, bytes: &[u8]) {
+    b[at..at + bytes.len()].copy_from_slice(bytes);
 }
 
-/// Port of C `vd_uleb_fixed` (src/vdylib.c:773).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_uleb_fixed(p: *mut u8, v: u64, width: u32) {
-    todo!("port vd_uleb_fixed")
+fn round_up(v: u64, align: u64) -> u64 {
+    (v + align - 1) & !(align - 1)
 }
 
-/// Port of C `vd_term_width` (src/vdylib.c:780).
-fn vd_term_width(absolute: i32) -> u32 {
-    todo!("port vd_term_width")
-}
-
-/// C `VdSym` (vdylib.c:785).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdSym {
-    pub name: *const c_char,
-    pub addr: u64,
-    pub absolute: i32,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(VdSym, name) == 0);
-    assert!(core::mem::offset_of!(VdSym, addr) == 8);
-    assert!(core::mem::offset_of!(VdSym, absolute) == 16);
-    assert!(core::mem::size_of::<VdSym>() == 24);
-    assert!(core::mem::align_of::<VdSym>() == 8);
-};
-
-impl Default for VdSym {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+/// A ULEB128 of exactly `p.len()` bytes.
+fn vd_uleb_fixed(p: &mut [u8], v: u64) {
+    let width = p.len();
+    for (i, b) in p.iter_mut().enumerate() {
+        let group = v.checked_shr(7 * i as u32).unwrap_or(0) as u8 & 0x7f;
+        *b = if i + 1 < width { group | 0x80 } else { group };
     }
 }
 
-/// C `VdNode` (vdylib.c:791).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdNode {
-    pub edge: *const c_char,
-    pub elen: usize,
-    pub first_child: i32,
-    pub next_sibling: i32,
-    pub terminal: i32,
-    pub absolute: i32,
-    pub addr: u64,
-    pub off: u64,
-    pub size: u64,
+fn vd_term_width(absolute: bool) -> usize {
+    if absolute { VD_ULEB_ABS_WIDTH } else { VD_ULEB_WIDTH }
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(VdNode, edge) == 0);
-    assert!(core::mem::offset_of!(VdNode, elen) == 8);
-    assert!(core::mem::offset_of!(VdNode, first_child) == 16);
-    assert!(core::mem::offset_of!(VdNode, next_sibling) == 20);
-    assert!(core::mem::offset_of!(VdNode, terminal) == 24);
-    assert!(core::mem::offset_of!(VdNode, absolute) == 28);
-    assert!(core::mem::offset_of!(VdNode, addr) == 32);
-    assert!(core::mem::offset_of!(VdNode, off) == 40);
-    assert!(core::mem::offset_of!(VdNode, size) == 48);
-    assert!(core::mem::size_of::<VdNode>() == 56);
-    assert!(core::mem::align_of::<VdNode>() == 8);
-};
+/// One export to be laid out in the trie.
+struct VdSym {
+    name: &'static [u8],
+    addr: u64,
+    absolute: bool,
+}
 
-impl Default for VdNode {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+#[derive(Default)]
+struct VdNode {
+    /// The export ending here: (address, absolute).
+    terminal: Option<(u64, bool)>,
+    children: Vec<(&'static [u8], usize)>,
+    off: usize,
+}
+
+/// The trie of the sorted, distinct `syms[lo..hi]`, which share `depth` characters; nodes in preorder.
+fn vd_trie_build(nodes: &mut Vec<VdNode>, syms: &[VdSym], lo: usize, hi: usize, depth: usize) -> Option<usize> {
+    let me = nodes.len();
+    nodes.push(VdNode::default());
+    let mut i = lo;
+    if i < hi && syms[lo].name.len() == depth {
+        nodes[me].terminal = Some((syms[lo].addr, syms[lo].absolute));
+        i = lo + 1;
+    }
+    while i < hi {
+        let mut j = i + 1;
+        while j < hi && syms[j].name.get(depth) == syms[i].name.get(depth) {
+            j += 1;
+        }
+        let (a, b) = (syms[i].name, syms[j - 1].name);
+        let lcp = depth + a[depth..].iter().zip(&b[depth..]).take_while(|(x, y)| x == y).count();
+        if lcp == depth {
+            return None;
+        }
+        let kid = vd_trie_build(nodes, syms, i, j, lcp)?;
+        nodes[me].children.push((&a[depth..lcp], kid));
+        i = j;
+    }
+    Some(me)
+}
+
+/// Places the nodes; the trie's size, `None` when a node has more than 255 children.
+fn vd_trie_layout(nodes: &mut [VdNode]) -> Option<usize> {
+    let mut off = 0;
+    for n in nodes {
+        if n.children.len() > 255 {
+            return None;
+        }
+        n.off = off;
+        off += 2
+            + n.terminal.map_or(0, |(_, abs)| 1 + vd_term_width(abs))
+            + n.children
+                .iter()
+                .map(|(edge, _)| edge.len() + 1 + VD_ULEB_WIDTH)
+                .sum::<usize>();
+    }
+    Some(off)
+}
+
+fn vd_trie_emit(nodes: &[VdNode], out: &mut [u8]) {
+    for n in nodes {
+        let mut p = n.off;
+        if let Some((addr, absolute)) = n.terminal {
+            let w = vd_term_width(absolute);
+            out[p] = 1 + w as u8;
+            // EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE
+            out[p + 1] = if absolute { 2 } else { 0 };
+            vd_uleb_fixed(&mut out[p + 2..p + 2 + w], addr);
+            p += 2 + w;
+        } else {
+            out[p] = 0;
+            p += 1;
+        }
+        out[p] = n.children.len() as u8;
+        p += 1;
+        for &(edge, child) in &n.children {
+            put(out, p, edge);
+            p += edge.len();
+            out[p] = 0;
+            p += 1;
+            vd_uleb_fixed(&mut out[p..p + VD_ULEB_WIDTH], nodes[child].off as u64);
+            p += VD_ULEB_WIDTH;
+        }
     }
 }
 
-/// C `VdTrie` (vdylib.c:803).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdTrie {
-    pub node: *mut VdNode,
-    pub n: i32,
-    pub cap: i32,
-    pub overflow: i32,
-    pub sym: *const VdSym,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(VdTrie, node) == 0);
-    assert!(core::mem::offset_of!(VdTrie, n) == 8);
-    assert!(core::mem::offset_of!(VdTrie, cap) == 12);
-    assert!(core::mem::offset_of!(VdTrie, overflow) == 16);
-    assert!(core::mem::offset_of!(VdTrie, sym) == 24);
-    assert!(core::mem::size_of::<VdTrie>() == 32);
-    assert!(core::mem::align_of::<VdTrie>() == 8);
-};
-
-impl Default for VdTrie {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// Port of C `vd_sym_cmp` (src/vdylib.c:811).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_sym_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    todo!("port vd_sym_cmp")
-}
-
-/// Port of C `vd_node_new` (src/vdylib.c:818).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_node_new(t: *mut VdTrie) -> i32 {
-    todo!("port vd_node_new")
-}
-
-/// Port of C `vd_trie_build` (src/vdylib.c:832).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_trie_build(t: *mut VdTrie, lo: i32, hi: i32, depth: usize) -> i32 {
-    todo!("port vd_trie_build")
-}
-
-/// Port of C `vd_trie_layout` (src/vdylib.c:876).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_trie_layout(t: *mut VdTrie) -> u64 {
-    todo!("port vd_trie_layout")
-}
-
-/// Port of C `vd_trie_emit` (src/vdylib.c:902).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_trie_emit(t: *const VdTrie, out: *mut u8) {
-    todo!("port vd_trie_emit")
-}
-
-/// Port of C `vd_write_segment` (src/vdylib.c:930).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_write_segment(
-    p: *mut u8,
-    cmdsize: u32,
-    name: *const c_char,
+struct Segment {
+    name: &'static str,
     vmaddr: u64,
-    vmsize: u64,
-    fileoff: u64,
-    filesize: u64,
+    size: u64,
     prot: u32,
-    nsects: u32,
-) {
-    todo!("port vd_write_segment")
 }
 
-/// Port of C `vd_write_section` (src/vdylib.c:947).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_write_section(
-    p: *mut u8,
-    sect: *const c_char,
-    seg: *const c_char,
+struct Section {
+    sect: &'static str,
     addr: u64,
     size: u64,
-    off: u32,
     align: u32,
     flags: u32,
-) {
-    todo!("port vd_write_section")
 }
 
-/// Port of C `vd_keeps_r11` (src/vdylib.c:965).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_keeps_r11(e: *const ApiEntry) -> i32 {
-    todo!("port vd_keeps_r11")
+/// An LC_SEGMENT_64 with its one section at `at`, the segment's file offset being its address.
+fn vd_write_segment(b: &mut [u8], at: usize, seg: Segment, sec: Section) {
+    put32(b, at, crate::macho::LC_SEGMENT_64);
+    put32(b, at + 4, 72 + 80);
+    put(b, at + 8, seg.name.as_bytes());
+    put64(b, at + 24, seg.vmaddr);
+    put64(b, at + 32, seg.size);
+    put64(b, at + 40, seg.vmaddr);
+    put64(b, at + 48, seg.size);
+    put32(b, at + 56, seg.prot);
+    put32(b, at + 60, seg.prot);
+    put32(b, at + 64, 1);
+    let s = at + 72;
+    put(b, s, sec.sect.as_bytes());
+    put(b, s + 16, seg.name.as_bytes());
+    put64(b, s + 32, sec.addr);
+    put64(b, s + 40, sec.size);
+    put32(b, s + 48, sec.addr as u32);
+    put32(b, s + 52, sec.align);
+    put32(b, s + 64, sec.flags);
 }
 
-/// C `VdKeptHdr` (vdylib.c:993).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdKeptHdr {
-    pub magic: [c_char; 8],
-    pub src_size: u64,
-    pub src_mtime_s: u64,
-    pub src_mtime_ns: u64,
-    pub src_ino: u64,
-    pub src_dev: u64,
-    pub cache_uuid: [u8; 16],
-    pub cache_base: u64,
-    pub cache_len: u64,
-    pub ordinal: u32,
-    pub nvar: u32,
-    pub nout: u32,
-    pub looked: u32,
-    pub total: u64,
-    pub image_at: u64,
+/// Whether the export's stub keeps r11.
+fn vd_keeps_r11(e: &ApiEntry) -> bool {
+    e.kind == ApiKind::Special && matches!(text(e.handler), b"tlv_bootstrap" | b"chkstk")
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(VdKeptHdr, magic) == 0);
-    assert!(core::mem::offset_of!(VdKeptHdr, src_size) == 8);
-    assert!(core::mem::offset_of!(VdKeptHdr, src_mtime_s) == 16);
-    assert!(core::mem::offset_of!(VdKeptHdr, src_mtime_ns) == 24);
-    assert!(core::mem::offset_of!(VdKeptHdr, src_ino) == 32);
-    assert!(core::mem::offset_of!(VdKeptHdr, src_dev) == 40);
-    assert!(core::mem::offset_of!(VdKeptHdr, cache_uuid) == 48);
-    assert!(core::mem::offset_of!(VdKeptHdr, cache_base) == 64);
-    assert!(core::mem::offset_of!(VdKeptHdr, cache_len) == 72);
-    assert!(core::mem::offset_of!(VdKeptHdr, ordinal) == 80);
-    assert!(core::mem::offset_of!(VdKeptHdr, nvar) == 84);
-    assert!(core::mem::offset_of!(VdKeptHdr, nout) == 88);
-    assert!(core::mem::offset_of!(VdKeptHdr, looked) == 92);
-    assert!(core::mem::offset_of!(VdKeptHdr, total) == 96);
-    assert!(core::mem::offset_of!(VdKeptHdr, image_at) == 104);
-    assert!(core::mem::size_of::<VdKeptHdr>() == 112);
-    assert!(core::mem::align_of::<VdKeptHdr>() == 8);
-};
+/// A host value an image holds that is outside the shared cache: the entry, or `VD_KEPT_LEGACY` and the legacy row.
+type KeptOut = (u32, u64);
 
-impl Default for VdKeptHdr {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+const VD_KEPT_LEGACY: u32 = 0x8000_0000;
+const VD_KEPT_MAGIC: [u8; 8] = *b"oczvdy1\0";
+/// The size of the header of a kept image, and of the part that identifies it.
+const VD_KEPT_HDR: usize = 112;
+const VD_KEPT_IDENTITY: usize = 84;
+
+/// The arm64 shared cache's range.
+fn shared_cache() -> (u64, u64) {
+    unsafe extern "C" {
+        fn _dyld_get_shared_cache_range(length: *mut usize) -> *const c_void;
+    }
+    let mut len = 0;
+    // SAFETY: a local.
+    let base = unsafe { _dyld_get_shared_cache_range(&raw mut len) };
+    (base as u64, len as u64)
+}
+
+fn vd_kept_name(install_name: &[u8], make: bool) -> Option<PathBuf> {
+    let mut dir = [0 as c_char; libc::PATH_MAX as usize];
+    // SAFETY: a C string and a local buffer.
+    let on =
+        unsafe { crate::tcache::tcache_side_dir(c"vdylib".as_ptr(), i32::from(make), dir.as_mut_ptr(), dir.len()) };
+    if on == 0 {
+        return None;
+    }
+    let leaf = install_name.rsplit(|&c| c == b'/').next().unwrap_or(install_name);
+    let h = install_name.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &c| {
+        (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3)
+    });
+    let name = [cbuf(&dir), b"/", leaf, format!(".{h:016x}.bin").as_bytes()].concat();
+    (name.len() < libc::PATH_MAX as usize).then(|| PathBuf::from(OsStr::from_bytes(&name)))
+}
+
+/// Everything up to nvar: what a kept image has to match to be used.
+fn vd_kept_identity(lib: &VdLib) -> Option<[u8; VD_KEPT_HDR]> {
+    unsafe extern "C" {
+        fn _dyld_get_shared_cache_uuid(uuid: *mut u8) -> bool;
+    }
+    let mut h = [0; VD_KEPT_HDR];
+    let (base, len) = shared_cache();
+    let mut uuid = [0; 16];
+    // SAFETY: sixteen bytes.
+    if base == 0 || len == 0 || !unsafe { _dyld_get_shared_cache_uuid(uuid.as_mut_ptr()) } {
+        return None;
+    }
+    let st = std::fs::metadata(OsStr::from_bytes(text(lib.api.path))).ok()?;
+    put(&mut h, 0, &VD_KEPT_MAGIC);
+    put64(&mut h, 8, st.size());
+    put64(&mut h, 16, st.mtime() as u64);
+    put64(&mut h, 24, st.mtime_nsec() as u64);
+    put64(&mut h, 32, st.ino());
+    put64(&mut h, 40, st.dev());
+    put(&mut h, 48, &uuid);
+    put64(&mut h, 64, base);
+    put64(&mut h, 72, len);
+    put32(&mut h, 80, lib.ordinal);
+    Some(h)
+}
+
+// A build looks every data export up in the host library, sorts every name and lays out a trie: Foundation's 1548
+// lookups alone took 2 ms, and the builds were about half of what a native launch spent before the guest ran.  Nothing
+// in an image changes from one launch to the next but its var slots and its host addresses, and the host addresses are
+// the arm64 shared cache's, which stays in one place until the Mac restarts.  So an image built with
+// ocerz_bridge_host_symbol is written, var slots zeroed, beside the translation cache's store
+// (<store>/vdylib/<leaf>.<hash of the install name>.bin), under the identity of its database file, its ordinal and the
+// shared cache's UUID and address, with the var slots' entries and offsets.  A later launch that finds the same identity
+// reads the image back and runs only the fillers, so ___stack_chk_guard is still drawn per process.  A host value
+// outside the shared cache, an absolute symbol like libobjc's isa masks or anything else, is written down with the entry
+// it came from, looked up again on load, and the image is built afresh if it differs.  A build opens the host library at
+// its first lookup, which runs that library's initializers there and then; a kept image whose build looked anything up
+// opens it at the same point.  With the translation cache off (the tests) nothing is kept.
+fn vd_keep_image(lib: &VdLib, image: &[u8], var_addr: &[u64], outv: &[KeptOut], looked: bool) {
+    let (Some(mut h), Some(name)) = (vd_kept_identity(lib), vd_kept_name(text(lib.api.install_name), true)) else {
+        return;
+    };
+    let entries = lib.entries();
+    let vars: Vec<usize> = (0..entries.len())
+        .filter(|&k| entries[k].kind == ApiKind::Var)
+        .collect();
+    let image_at = round_up((VD_KEPT_HDR + vars.len() * 8 + outv.len() * 16) as u64, 16) as usize;
+    put32(&mut h, 84, vars.len() as u32);
+    put32(&mut h, 88, outv.len() as u32);
+    put32(&mut h, 92, u32::from(looked));
+    put64(&mut h, 96, image.len() as u64);
+    put64(&mut h, 104, image_at as u64);
+    let mut out = vec![0u8; image_at + image.len()];
+    put(&mut out, 0, &h);
+    for (j, &k) in vars.iter().enumerate() {
+        put32(&mut out, VD_KEPT_HDR + j * 8, k as u32);
+        put32(&mut out, VD_KEPT_HDR + j * 8 + 4, var_addr[k] as u32);
+    }
+    for (j, &(which, value)) in outv.iter().enumerate() {
+        let at = VD_KEPT_HDR + vars.len() * 8 + j * 16;
+        put32(&mut out, at, which);
+        put64(&mut out, at + 8, value);
+    }
+    put(&mut out, image_at, image);
+    // no process's canary on disk
+    for &k in &vars {
+        let at = image_at + var_addr[k] as usize;
+        out[at..at + entries[k].bytes as usize].fill(0);
+    }
+    let mut tmp = name.clone().into_os_string();
+    tmp.push(format!(".{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let wrote = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&tmp)
+        .map(|mut f| std::io::Write::write_all(&mut f, &out).is_ok());
+    if let Ok(wrote) = wrote {
+        if !wrote || std::fs::rename(&tmp, &name).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 
-/// C `VdKeptVar` (vdylib.c:1003).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdKeptVar {
-    pub entry: u32,
-    pub off: u32,
+fn get32(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(VdKeptVar, entry) == 0);
-    assert!(core::mem::offset_of!(VdKeptVar, off) == 4);
-    assert!(core::mem::size_of::<VdKeptVar>() == 8);
-    assert!(core::mem::align_of::<VdKeptVar>() == 4);
-};
+fn get64(b: &[u8], at: usize) -> u64 {
+    u64::from(get32(b, at)) | u64::from(get32(b, at + 4)) << 32
+}
 
-impl Default for VdKeptVar {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+/// The kept image of `lib`, its fillers run.
+///
+/// # Safety
+///
+/// Native mode: the host library may be opened.
+unsafe fn vd_kept_image(lib: &VdLib) -> Option<Vec<u8>> {
+    let install_name = text(lib.api.install_name);
+    let file = std::fs::read(vd_kept_name(install_name, false)?).ok()?;
+    let want = vd_kept_identity(lib)?;
+    let entries = lib.entries();
+    if file.len() < VD_KEPT_HDR || file[..VD_KEPT_IDENTITY] != want[..VD_KEPT_IDENTITY] {
+        return None;
+    }
+    let (nvar, nout) = (get32(&file, 84) as usize, get32(&file, 88) as usize);
+    let looked = get32(&file, 92) != 0;
+    let (total, image_at) = (get64(&file, 96), get64(&file, 104));
+    if nvar > entries.len()
+        || nout > entries.len() + VD_LEGACY_MAX
+        || total == 0
+        || total > u64::from(u32::MAX)
+        || image_at < (VD_KEPT_HDR + nvar * 8 + nout * 16) as u64
+        || image_at.checked_add(total) != Some(file.len() as u64)
+    {
+        return None;
+    }
+    let mut image = file[image_at as usize..].to_vec();
+    let mut vars = Vec::with_capacity(nvar);
+    for j in 0..nvar {
+        let k = get32(&file, VD_KEPT_HDR + j * 8) as usize;
+        let off = get32(&file, VD_KEPT_HDR + j * 8 + 4) as usize;
+        let e = entries.get(k).filter(|e| e.kind == ApiKind::Var)?;
+        let filler = vd_filler(text(e.filler))?;
+        if off as u64 + u64::from(e.bytes) > total {
+            return None;
+        }
+        vars.push((filler, off, e.bytes as usize));
+    }
+    for j in 0..nout {
+        let at = VD_KEPT_HDR + nvar * 8 + j * 16;
+        let (which, value) = (get32(&file, at), get64(&file, at + 8));
+        let w = (which & !VD_KEPT_LEGACY) as usize;
+        let host = if which & VD_KEPT_LEGACY == 0 {
+            entries.get(w).filter(|e| e.kind == ApiKind::Data).map(|e| e.host)
+        } else {
+            VD_LEGACY
+                .get(w)
+                .filter(|row| row.0 == install_name)
+                .map(|row| row.2.as_ptr())
+        };
+        // SAFETY: C strings.
+        let now = host.map(|h| unsafe { crate::bridge::bridge_host_symbol(lib.api.install_name, h) } as u64);
+        if now != Some(value) {
+            ocerz_log!(
+                "vdylib: the kept image of {} is stale: {} is not where it was\n",
+                lib.name(),
+                // SAFETY: a C string.
+                host.map_or("an entry".into(), |h| unsafe { crate::util::cs(h) })
+            );
+            return None;
+        }
+    }
+    for (filler, off, len) in vars {
+        if let Filler::Fill(fill) = filler {
+            fill(&mut image[off..off + len]);
+        }
+    }
+    if looked {
+        // SAFETY: a C string.
+        unsafe { crate::bridge::bridge_host_library(lib.api.install_name) };
+    }
+    ocerz_log!("vdylib: {} from its kept image, {} bytes\n", lib.name(), total);
+    Some(image)
+}
+
+/// The image of `lib`, its data exports looked up with `host_sym`.
+///
+/// # Safety
+///
+/// `host_sym` as [`VdylibHostSym`] says.
+unsafe fn vd_build(lib: &VdLib, host_sym: VdylibHostSym, keep: bool) -> Option<Vec<u8>> {
+    let host_sym = host_sym.unwrap_or(host_symbol);
+    let api = lib.api;
+    let name = lib.name();
+    let entries = lib.entries();
+    let n = entries.iter().filter(|e| vd_has_stub(e.kind)).count() as u64;
+    let nv = entries.iter().filter(|e| e.kind == ApiKind::Var).count();
+
+    let install_name = text(api.install_name);
+    let name_len = install_name.len() + 1;
+    let id_cmdsize = round_up(24 + name_len as u64, 8) as u32;
+    let (seg_cmdsize, trie_cmdsize) = (72 + 80, 16);
+    let sizeofcmds = 2 * seg_cmdsize + id_cmdsize + trie_cmdsize;
+    let hdr_size = 32;
+
+    let stubs_off = round_up(u64::from(hdr_size + sizeofcmds), VD_STUB_STRIDE);
+    let stubs_size = n * VD_STUB_STRIDE;
+    let text_size = round_up(stubs_off + stubs_size, VD_PAGE);
+    let slots_off = text_size;
+    let vars_off = round_up(slots_off + n * VD_SLOT_BYTES, VD_SLOT_BYTES);
+
+    let (cache_lo, cache_len) = if keep { shared_cache() } else { (0, 0) };
+    let keep = keep && cache_lo != 0;
+    let outside_cache = |a: u64| a < cache_lo || a >= cache_lo + cache_len;
+    let mut outv: Vec<KeptOut> = Vec::new();
+
+    let mut var_addr = vec![0u64; entries.len()];
+    let mut syms: Vec<VdSym> = Vec::with_capacity(entries.len() + VD_LEGACY.len());
+    let (mut missed, mut looked) = (0, 0);
+    let mut vars_end = vars_off;
+    let mut stub_index = 0;
+    for (k, e) in entries.iter().enumerate() {
+        let export = text(e.export_name);
+        if vd_has_stub(e.kind) {
+            syms.push(VdSym {
+                name: export,
+                addr: stubs_off + stub_index * VD_STUB_STRIDE,
+                absolute: false,
+            });
+            stub_index += 1;
+        } else if e.kind == ApiKind::Var {
+            if vd_filler(text(e.filler)).is_none() {
+                ocerz_fatal!(
+                    "virtual {}: {} asks for the filler {}, which ocerz does not have\n",
+                    name,
+                    String::from_utf8_lossy(export),
+                    String::from_utf8_lossy(text(e.filler))
+                );
+                return None;
+            }
+            if e.bytes == 0 {
+                ocerz_fatal!(
+                    "virtual {}: {} is a data slot of no bytes\n",
+                    name,
+                    String::from_utf8_lossy(export)
+                );
+                return None;
+            }
+            var_addr[k] = vars_end;
+            vars_end += round_up(e.bytes.into(), VD_SLOT_BYTES);
+            syms.push(VdSym {
+                name: export,
+                addr: var_addr[k],
+                absolute: false,
+            });
+        } else if e.kind == ApiKind::Data {
+            looked += 1;
+            // SAFETY: per the contract.
+            let host = unsafe { host_sym(api.install_name, e.host) } as u64;
+            if host == 0 {
+                if !lib.native_missed[k].swap(true, Relaxed) {
+                    ocerz_log!(
+                        "vdylib: host {} has no {}, so virtual {} does not export {}\n",
+                        name,
+                        String::from_utf8_lossy(text(e.host)),
+                        name,
+                        String::from_utf8_lossy(export)
+                    );
+                }
+                missed += 1;
+                continue;
+            }
+            syms.push(VdSym {
+                name: export,
+                addr: host,
+                absolute: true,
+            });
+            if keep && outside_cache(host) {
+                outv.push((k as u32, host));
+            }
+        }
+    }
+    for (li, &(row_lib, export, host_name)) in VD_LEGACY.iter().enumerate() {
+        if row_lib != install_name {
+            continue;
+        }
+        looked += 1;
+        // SAFETY: per the contract.
+        let host = unsafe { host_sym(api.install_name, host_name.as_ptr()) } as u64;
+        if host == 0 {
+            ocerz_log!(
+                "vdylib: host {} has no {}, so virtual {} does not export {}\n",
+                name,
+                host_name.to_string_lossy(),
+                name,
+                export.to_string_lossy()
+            );
+            continue;
+        }
+        syms.push(VdSym {
+            name: export.to_bytes(),
+            addr: host,
+            absolute: true,
+        });
+        if keep && outside_cache(host) {
+            outv.push((VD_KEPT_LEGACY | li as u32, host));
+        }
+    }
+
+    let data_used = vars_end - slots_off;
+    let data_size = round_up(data_used.max(1), VD_PAGE);
+    let trie_off = slots_off + data_size;
+
+    syms.sort_unstable_by(|a, b| a.name.cmp(b.name));
+    if let Some(w) = syms.windows(2).find(|w| w[0].name == w[1].name) {
+        ocerz_fatal!(
+            "virtual {} exports {} twice\n",
+            name,
+            String::from_utf8_lossy(w[1].name)
+        );
+        return None;
+    }
+    let mut nodes = Vec::with_capacity(2 * syms.len() + 2);
+    if vd_trie_build(&mut nodes, &syms, 0, syms.len(), 0).is_none() {
+        ocerz_fatal!("virtual {} cannot be laid out as an export trie\n", name);
+        return None;
+    }
+    let Some(trie_size) = vd_trie_layout(&mut nodes) else {
+        ocerz_fatal!("virtual {} has a trie node with more than 255 children\n", name);
+        return None;
+    };
+    let total = trie_off + trie_size as u64;
+    if total > u64::from(u32::MAX) {
+        ocerz_fatal!(
+            "virtual {} would be {} bytes, past what 32-bit file offsets reach\n",
+            name,
+            total
+        );
+        return None;
+    }
+    let mut b = vec![0u8; total as usize];
+
+    // MH_MAGIC_64, CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, MH_DYLIB, four commands,
+    // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL
+    for (i, v) in [crate::macho::MH_MAGIC_64, 0x0100_0007, 3, 6, 4, sizeofcmds, 0x85, 0]
+        .into_iter()
+        .enumerate()
+    {
+        put32(&mut b, 4 * i, v);
+    }
+    let mut lc = hdr_size as usize;
+    vd_write_segment(
+        &mut b,
+        lc,
+        // VM_PROT_READ | VM_PROT_EXECUTE
+        Segment {
+            name: "__TEXT",
+            vmaddr: 0,
+            size: text_size,
+            prot: 5,
+        },
+        // S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+        Section {
+            sect: "__text",
+            addr: stubs_off,
+            size: stubs_size,
+            align: 4,
+            flags: 0x8000_0400,
+        },
+    );
+    lc += seg_cmdsize as usize;
+    vd_write_segment(
+        &mut b,
+        lc,
+        // VM_PROT_READ | VM_PROT_WRITE
+        Segment {
+            name: "__DATA",
+            vmaddr: slots_off,
+            size: data_size,
+            prot: 3,
+        },
+        Section {
+            sect: "__data",
+            addr: slots_off,
+            size: data_used,
+            align: 3,
+            flags: 0,
+        },
+    );
+    lc += seg_cmdsize as usize;
+    put32(&mut b, lc, crate::macho::LC_ID_DYLIB);
+    put32(&mut b, lc + 4, id_cmdsize);
+    put32(&mut b, lc + 8, 24);
+    put32(&mut b, lc + 12, 1);
+    put32(&mut b, lc + 16, 0x10000);
+    put32(&mut b, lc + 20, 0x10000);
+    put(&mut b, lc + 24, install_name);
+    lc += id_cmdsize as usize;
+    put32(&mut b, lc, crate::macho::LC_DYLD_EXPORTS_TRIE);
+    put32(&mut b, lc + 4, trie_cmdsize);
+    put32(&mut b, lc + 8, trie_off as u32);
+    put32(&mut b, lc + 12, trie_size as u32);
+    vd_trie_emit(&nodes, &mut b[trie_off as usize..]);
+
+    let base = lib.ordinal << VD_INDEX_BITS;
+    let mut stub_index = 0;
+    for (k, e) in entries.iter().enumerate() {
+        if e.kind == ApiKind::Var {
+            let at = var_addr[k] as usize;
+            let slot = &mut b[at..at + e.bytes as usize];
+            match vd_filler(text(e.filler)) {
+                Some(Filler::Fill(fill)) => fill(slot),
+                _ => slot.fill(0),
+            }
+            continue;
+        }
+        if !vd_has_stub(e.kind) {
+            continue;
+        }
+        let stub_addr = stubs_off + stub_index * VD_STUB_STRIDE;
+        let slot_addr = slots_off + stub_index * VD_SLOT_BYTES;
+        stub_index += 1;
+        let mut s = [0xccu8; VD_STUB_STRIDE as usize];
+        let mut at = 0;
+        if vd_keeps_r11(e) {
+            // push r11
+            s[..2].copy_from_slice(&[0x41, 0x53]);
+            at = 2;
+        }
+        // mov r11d, id; jmp qword [rip + slot]
+        s[at..at + 2].copy_from_slice(&[0x41, 0xbb]);
+        put32(&mut s, at + 2, base | k as u32);
+        s[at + 6..at + 8].copy_from_slice(&[0xff, 0x25]);
+        at += 8;
+        let rel = slot_addr as i64 - (stub_addr as i64 + at as i64 + 4);
+        put32(&mut s, at, rel as i32 as u32);
+        put(&mut b, stub_addr as usize, &s);
+        put64(&mut b, slot_addr as usize, DYLDAPI_LO + BRIDGE_OFF);
+    }
+
+    let m = syms.len();
+    ocerz_log!(
+        "vdylib: built {} from {} with {} exports ({} functions, {} data, {} native, {} native missing), {} bytes \
+         (text {} data {} trie {} at {})\n",
+        name,
+        String::from_utf8_lossy(text(api.path)),
+        m,
+        n,
+        nv,
+        m as i64 - n as i64 - nv as i64,
+        missed,
+        total,
+        text_size,
+        data_size,
+        trie_size,
+        trie_off
+    );
+    if keep {
+        vd_keep_image(lib, &b, &var_addr, &outv, looked != 0);
+    }
+    Some(b)
+}
+
+/// The image as a malloc'd buffer.
+///
+/// # Safety
+///
+/// `len_out` null or writable.
+unsafe fn vd_give(image: Option<Vec<u8>>, len_out: *mut usize) -> *mut u8 {
+    let Some(image) = image else {
+        return core::ptr::null_mut();
+    };
+    // SAFETY: a new allocation of the image's length; per the contract.
+    unsafe {
+        let p = libc::malloc(image.len()).cast::<u8>();
+        if p.is_null() {
+            ocerz_fatal!("out of memory building a virtual library\n");
+            return p;
+        }
+        core::ptr::copy_nonoverlapping(image.as_ptr(), p, image.len());
+        if !len_out.is_null() {
+            *len_out = image.len();
+        }
+        p
     }
 }
 
-/// C `VdKeptOut` (vdylib.c:1009).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VdKeptOut {
-    pub which: u32,
-    pub pad: u32,
-    pub value: u64,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(VdKeptOut, which) == 0);
-    assert!(core::mem::offset_of!(VdKeptOut, pad) == 4);
-    assert!(core::mem::offset_of!(VdKeptOut, value) == 8);
-    assert!(core::mem::size_of::<VdKeptOut>() == 16);
-    assert!(core::mem::align_of::<VdKeptOut>() == 8);
-};
-
-impl Default for VdKeptOut {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `VD_KEPT_LEGACY` (src/vdylib.c:1014).
-const VD_KEPT_LEGACY: u64 = 0x80000000u64;
-
-// TODO(port): initializer at src/vdylib.c:1016
-/// C `static const char[8] vd_kept_magic` (src/vdylib.c:1016).
-static VD_KEPT_MAGIC: crate::util::RacyCell<[c_char; 8]> =
-    // SAFETY: all-zero bytes are a valid `[c_char; 8]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `vd_kept_name` (src/vdylib.c:1021).
+/// Port of C `ocerz_vdylib_image_with` (src/vdylib.c:1388).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_kept_name(install_name: *const c_char, make: i32, out: *mut c_char, n: usize) -> i32 {
-    todo!("port vd_kept_name")
-}
-
-/// Port of C `vd_kept_identity` (src/vdylib.c:1036).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_kept_identity(lib: *const VdLib, h: *mut VdKeptHdr) -> i32 {
-    todo!("port vd_kept_identity")
-}
-
-/// Port of C `vd_keep_image` (src/vdylib.c:1056).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_keep_image(
-    lib: *const VdLib,
-    buf: *const u8,
-    total: u64,
-    var_addr: *const u64,
-    outv: *const VdKeptOut,
-    nout: u32,
-    looked: i32,
-) {
-    todo!("port vd_keep_image")
-}
-
-/// Port of C `vd_kept_image` (src/vdylib.c:1099).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_kept_image(install_name: *const c_char, len_out: *mut usize) -> *mut u8 {
-    todo!("port vd_kept_image")
-}
-
-/// Port of C `vd_build` (src/vdylib.c:1171).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_build(install_name: *const c_char, host_sym: VdylibHostSym, len_out: *mut usize, keep: i32) -> *mut u8 {
-    todo!("port vd_build")
-}
-
-/// Port of C `ocerz_vdylib_image_with` (src/vdylib.c:1423).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `install_name` a C string, `len_out` null or writable.
 pub unsafe fn vdylib_image_with(install_name: *const c_char, host_sym: VdylibHostSym, len_out: *mut usize) -> *mut u8 {
-    todo!("port ocerz_vdylib_image_with")
-}
-
-/// Port of C `ocerz_vdylib_image` (src/vdylib.c:1429).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn vdylib_image(install_name: *const c_char, len_out: *mut usize) -> *mut u8 {
-    todo!("port ocerz_vdylib_image")
-}
-
-/// Port of C `vd_errno_enter` (src/vdylib.c:1435).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_errno_enter(cpu: *const Cpu) {
-    todo!("port vd_errno_enter")
-}
-
-/// Port of C `vd_errno_leave` (src/vdylib.c:1441).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_errno_leave(cpu: *const Cpu) {
-    todo!("port vd_errno_leave")
-}
-
-/// C `static int g_vd_counting` (src/vdylib.c:1448).
-static G_VD_COUNTING: AtomicI32 = AtomicI32::new(0);
-
-/// C `static _Atomic(uint64_t) g_vd_in_block` (src/vdylib.c:1449).
-static G_VD_IN_BLOCK: crate::util::RacyCell<AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static _Atomic(uint64_t) g_vd_trapped` (src/vdylib.c:1449).
-static G_VD_TRAPPED: crate::util::RacyCell<AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `ocerz_vdylib_ways` (src/vdylib.c:1451).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn vdylib_ways(in_block: *mut u64, trapped: *mut u64) {
-    todo!("port ocerz_vdylib_ways")
-}
-
-/// Port of C `vd_dispatch` (src/vdylib.c:1457).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port vd_dispatch")
-}
-
-/// Port of C `vd_dispatch_host_fpcr` (src/vdylib.c:1521).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn vd_dispatch_host_fpcr(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port vd_dispatch_host_fpcr")
-}
-
-/// Port of C `ocerz_vdylib_dispatch` (src/vdylib.c:1526).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn vdylib_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_vdylib_dispatch")
-}
-
-/// Port of C `ocerz_vdylib_xmm_contract` (src/vdylib.c:1533).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-pub unsafe fn vdylib_xmm_contract(id: u64, in_: *mut u16, out: *mut u16) -> i32 {
-    todo!("port ocerz_vdylib_xmm_contract")
-}
-
-/// C `struct (unnamed at /Users/maitr/AArchX/src/vdylib.c:1559:14)` (vdylib.c:1559).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct GVdLeafT {
-    pub export_name: *const c_char,
-    pub host: *const c_char,
-    pub sig: *const c_char,
-    pub routine: Option<unsafe extern "C" fn()>,
-    pub rdx_limit: u64,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(GVdLeafT, export_name) == 0);
-    assert!(core::mem::offset_of!(GVdLeafT, host) == 8);
-    assert!(core::mem::offset_of!(GVdLeafT, sig) == 16);
-    assert!(core::mem::offset_of!(GVdLeafT, routine) == 24);
-    assert!(core::mem::offset_of!(GVdLeafT, rdx_limit) == 32);
-    assert!(core::mem::size_of::<GVdLeafT>() == 40);
-    assert!(core::mem::align_of::<GVdLeafT>() == 8);
-};
-
-impl Default for GVdLeafT {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    // SAFETY: per the contract.
+    unsafe {
+        let image = vd_lib(install_name).and_then(|lib| vd_build(lib, host_sym, false));
+        vd_give(image, len_out)
     }
 }
 
-// TODO(port): initializer at src/vdylib.c:1565
-/// C `static const struct (unnamed struct at /Users/maitr/AArchX/src/vdylib.c:1559:14)[11] g_vd_leaf` (src/vdylib.c:1565).
-static G_VD_LEAF: crate::util::RacyCell<[GVdLeafT; 11]> =
-    // SAFETY: all-zero bytes are a valid `[GVdLeafT; 11]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `ocerz_vdylib_leaf` (src/vdylib.c:1579).
+/// Port of C `ocerz_vdylib_image` (src/vdylib.c:1394): the synthesized library for `install_name`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `install_name` a C string, `len_out` null or writable.
+pub unsafe fn vdylib_image(install_name: *const c_char, len_out: *mut usize) -> *mut u8 {
+    // SAFETY: per the contract.
+    unsafe {
+        let image =
+            vd_lib(install_name).and_then(|lib| vd_kept_image(lib).or_else(|| vd_build(lib, Some(host_symbol), true)));
+        vd_give(image, len_out)
+    }
+}
+
+// ---- dispatch ----
+
+/// # Safety
+///
+/// `cpu` this thread's.
+unsafe fn vd_errno_enter(cpu: *const Cpu) {
+    // SAFETY: per the contract.
+    unsafe {
+        if (*cpu).gs_base != 0 {
+            *libc::__error() = ld((*cpu).gs_base + crate::dyld::ERRNO_SLOT, 4) as i32;
+        }
+    }
+}
+
+/// # Safety
+///
+/// `cpu` this thread's.
+unsafe fn vd_errno_leave(cpu: *const Cpu) {
+    // SAFETY: per the contract.
+    unsafe {
+        if (*cpu).gs_base != 0 {
+            ocerz_st(
+                (*cpu).gs_base + crate::dyld::ERRNO_SLOT,
+                4,
+                u64::from(*libc::__error() as u32),
+            );
+        }
+    }
+}
+
+/// The two ways into a crossing, counted for OCERZ_BRIDGESTAT only: from inside a translated block, and by the trap.
+static G_VD_COUNTING: AtomicU8 = AtomicU8::new(0);
+static G_VD_IN_BLOCK: AtomicU64 = AtomicU64::new(0);
+static G_VD_TRAPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Port of C `ocerz_vdylib_ways` (src/vdylib.c:1420).
+///
+/// # Safety
+///
+/// Both writable.
+pub unsafe fn vdylib_ways(in_block: *mut u64, trapped: *mut u64) {
+    // SAFETY: per the contract.
+    unsafe {
+        *in_block = G_VD_IN_BLOCK.load(Relaxed);
+        *trapped = G_VD_TRAPPED.load(Relaxed);
+    }
+}
+
+extern "C" fn bridge_report_at_exit() {
+    crate::bridge::bridge_report();
+}
+
+/// # Safety
+///
+/// `vm`, `cpu` at a stub's trap.
+unsafe fn vd_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    static HOOKED: OnceLock<()> = OnceLock::new();
+    HOOKED.get_or_init(|| {
+        if getenv(c"OCERZ_BRIDGESTAT").is_some() {
+            G_VD_COUNTING.store(1, Relaxed);
+            // SAFETY: a plain function.
+            unsafe { libc::atexit(bridge_report_at_exit) };
+        }
+    });
+    // SAFETY: per the contract.
+    unsafe {
+        let id = (*cpu).gpr[11] & 0xffff_ffff;
+        let afp = crate::cpu::AFP_CROSSING.load(Relaxed) != 0;
+        if let Some((_, handler)) = vd_internal_of_id(id) {
+            if afp {
+                crate::cpu::afp_native_clear();
+            }
+            vd_errno_enter(cpu);
+            let rc = handler(vm, cpu);
+            vd_errno_leave(cpu);
+            return rc;
+        }
+        let Some((lib, e)) = vd_lib_of_id(id) else {
+            diag!(
+                "ocerz: bridge: export id {} is not one a synthesized library minted\n",
+                Hx(id)
+            );
+            libc::exit(BRIDGE_UNIMPL_EXIT as i32);
+        };
+        let k = (e as *const ApiEntry).offset_from(lib.api.entries) as usize;
+        let slot = &lib.descriptors[k];
+        let mut func = slot.load(Acquire);
+        if func.is_null() {
+            func = crate::bridge::bridge_lookup(lib.api.install_name, e.export_name).cast_mut();
+            if func.is_null() {
+                func = vd_none();
+            }
+            slot.store(func, Release);
+        }
+        if func != vd_none() {
+            // Host code runs with FPCR.AH clear (cpu.rs), except libm's: the bit changes only the NaNs it hands back,
+            // to the ones x86's libm would, and a loop of sin calls between additions would otherwise write FPCR twice
+            // a round, which doubled its time.
+            if afp && crate::bridge::bridge_fn_keeps_ah(func) == 0 {
+                crate::cpu::afp_native_clear();
+            }
+            vd_errno_enter(cpu);
+            let rc = crate::bridge::bridge_invoke(vm, cpu, func);
+            vd_errno_leave(cpu);
+            return rc;
+        }
+
+        let caller = ld((*cpu).gpr[RSP as usize], 8);
+        let mut base = 0;
+        let image = crate::dyld::dyld_name_for_addr(caller, &raw mut base);
+        diag!(
+            "ocerz: bridge: {} {} not implemented\n",
+            lib.name(),
+            String::from_utf8_lossy(text(e.export_name))
+        );
+        diag!(
+            "ocerz:   called from {}, {}+{}, in '{}'\n",
+            Hx(caller),
+            if image.is_null() {
+                "an unknown image".into()
+            } else {
+                crate::util::cs(image)
+            },
+            Hx(caller.wrapping_sub(base)),
+            String::from_utf8_lossy(cbuf(&*crate::globals::CMDLINE_SUMMARY.get()))
+        );
+        libc::exit(BRIDGE_UNIMPL_EXIT as i32);
+    }
+}
+
+/// Port of C `ocerz_vdylib_dispatch` (src/vdylib.c:1509).
+///
+/// # Safety
+///
+/// `vm`, `cpu` at a stub's trap.
+pub unsafe fn vdylib_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
+    if G_VD_COUNTING.load(Relaxed) != 0 {
+        G_VD_TRAPPED.fetch_add(1, Relaxed);
+    }
+    // SAFETY: per the contract.
+    unsafe { vd_dispatch(vm, cpu) }
+}
+
+/// Port of C `ocerz_vdylib_xmm_contract` (src/vdylib.c:1516).
+///
+/// # Safety
+///
+/// `in_`, `out` null or writable.
+pub unsafe fn vdylib_xmm_contract(id: u64, in_: *mut u16, out: *mut u16) -> i32 {
+    if in_.is_null() || out.is_null() {
+        return 0;
+    }
+    let all = || {
+        // SAFETY: per the contract.
+        unsafe {
+            *in_ = 0xff;
+            *out = 0x3;
+        }
+        1
+    };
+    if vd_internal_of_id(id).is_some() {
+        return all();
+    }
+    let Some((_, e)) = vd_lib_of_id(id) else { return 0 };
+    if e.kind == ApiKind::Fn {
+        let mut sig = crate::abi::AbiSig::default();
+        // SAFETY: a C string and a signature to fill; per the contract.
+        unsafe {
+            if e.sig.is_null() || crate::abi::abi_parse(e.sig, &raw mut sig) != OK {
+                return 0;
+            }
+            crate::abi::abi_xmm_contract(&raw const sig, in_, out);
+        }
+        return 1;
+    }
+    if e.kind == ApiKind::Special && !e.handler.is_null() && !matches!(text(e.handler), b"tlv_bootstrap" | b"chkstk") {
+        return all();
+    }
+    0
+}
+
+/// The exports of libSystem that have a routine of their own in asm/leaf.s: (export, host, signature, routine, the
+/// largest rdx it may write).
+fn vd_leaves() -> [(&'static str, &'static str, &'static str, unsafe extern "C" fn(), u64); 11] {
+    use crate::leaf::*;
+    let w = VD_LEAF_WRITE_MAX;
+    [
+        ("_strlen", "strlen", "L(p)", ocerz_leaf_strlen, 0),
+        ("_strnlen", "strnlen", "L(pL)", ocerz_leaf_strnlen, 0),
+        ("_strcmp", "strcmp", "i(pp)", ocerz_leaf_strcmp, 0),
+        ("_strncmp", "strncmp", "i(ppL)", ocerz_leaf_strncmp, 0),
+        ("_memcmp", "memcmp", "i(ppL)", ocerz_leaf_memcmp, 0),
+        ("_bcmp", "bcmp", "i(ppL)", ocerz_leaf_memcmp, 0),
+        ("_strchr", "strchr", "p(pi)", ocerz_leaf_strchr, 0),
+        ("_memchr", "memchr", "p(piL)", ocerz_leaf_memchr, 0),
+        ("_memcpy", "memcpy", "p(ppL)", ocerz_leaf_memmove, w),
+        ("_memmove", "memmove", "p(ppL)", ocerz_leaf_memmove, w),
+        ("_memset", "memset", "p(piL)", ocerz_leaf_memset, w),
+    ]
+}
+
+/// Port of C `ocerz_vdylib_leaf` (src/vdylib.c:1581).
+///
+/// # Safety
+///
+/// `rdx_limit` null or writable.
 pub unsafe fn vdylib_leaf(id: u64, rdx_limit: *mut u64) -> *const c_void {
-    todo!("port ocerz_vdylib_leaf")
+    let none = core::ptr::null();
+    let Some((lib, e)) = vd_lib_of_id(id) else { return none };
+    if rdx_limit.is_null()
+        || e.kind != ApiKind::Fn
+        || e.host.is_null()
+        || e.sig.is_null()
+        || e.nstructs != 0
+        || e.ninplace != 0
+        || text(lib.api.install_name) != VD_LEAF_LIBRARY
+    {
+        return none;
+    }
+    for (export, host, sig, routine, limit) in vd_leaves() {
+        if text(e.export_name) == export.as_bytes() {
+            if text(e.host) != host.as_bytes() || text(e.sig) != sig.as_bytes() {
+                return none;
+            }
+            // SAFETY: per the contract.
+            unsafe { *rdx_limit = limit };
+            return routine as *const c_void;
+        }
+    }
+    none
 }
 
-/// Port of C `ocerz_vdylib_trap_only` (src/vdylib.c:1596).
+/// Whether export `e` is the special one answered by `handler`.
+fn is_special(e: &ApiEntry, handler: &[u8]) -> bool {
+    e.kind == ApiKind::Special && !e.handler.is_null() && text(e.handler) == handler
+}
+
+/// Port of C `ocerz_vdylib_trap_only` (src/vdylib.c:1593).
 pub fn vdylib_trap_only(id: u64) -> i32 {
-    todo!("port ocerz_vdylib_trap_only")
+    i32::from(vd_lib_of_id(id).is_some_and(|(_, e)| is_special(e, b"fork")))
 }
 
-/// Port of C `ocerz_vdylib_fastcall_answer` (src/vdylib.c:1603).
+/// Port of C `ocerz_vdylib_fastcall_answer` (src/vdylib.c:1599).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` this thread's.
 pub unsafe fn vdylib_fastcall_answer(vm: *mut Vm, cpu: *mut Cpu, rc: i32, rsp0: u64, epoch: u64) -> i32 {
-    todo!("port ocerz_vdylib_fastcall_answer")
+    // SAFETY: per the contract; the flags other threads set are read as they stand.
+    unsafe {
+        let rsp = (*cpu).gpr[RSP as usize];
+        if rc == STEP_OK as i32
+            && rsp.wrapping_sub(rsp0).wrapping_sub(8) <= 8
+            && (*cpu).rip == ld(rsp - 8, 8)
+            && (&raw const (*cpu).interrupt).read_volatile() == 0
+            && (&raw const (*cpu).terminated).read_volatile() == 0
+            && (&raw const (*vm).exited).read_volatile() == 0
+            && (&raw const (*cpu).suspend_count).read_volatile() == 0
+            && (*cpu).interp_once == 0
+            && crate::jit::jit_retire_epoch() == epoch
+        {
+            return 0;
+        }
+    }
+    if rc == STEP_EXIT as i32 || rc == STEP_FATAL as i32 {
+        return rc + 1;
+    }
+    STEP_OK as i32 + 1
 }
 
-/// Port of C `ocerz_vdylib_fastcall` (src/vdylib.c:1615).
+/// Port of C `ocerz_vdylib_fastcall` (src/vdylib.c:1612): a crossing made from inside a translated block.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` this thread's, at a stub.
 pub unsafe extern "C" fn vdylib_fastcall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_vdylib_fastcall")
+    if G_VD_COUNTING.load(Relaxed) != 0 {
+        G_VD_IN_BLOCK.fetch_add(1, Relaxed);
+    }
+    let epoch = crate::jit::jit_retire_epoch();
+    // SAFETY: per the contract.
+    unsafe {
+        let rsp0 = (*cpu).gpr[RSP as usize];
+        (*cpu).rip = DYLDAPI_LO + BRIDGE_OFF;
+        if (*cpu).cc_op != crate::flags::CC_NONE {
+            crate::flags::ocerz_flags_materialize(cpu);
+        }
+        let rc = vd_dispatch(vm, cpu);
+        vdylib_fastcall_answer(vm, cpu, rc, rsp0, epoch)
+    }
 }
 
-/// Port of C `ocerz_vdylib_is_handler` (src/vdylib.c:1628).
+/// Port of C `ocerz_vdylib_is_handler` (src/vdylib.c:1626).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `handler` a C string.
 pub unsafe fn vdylib_is_handler(id: u64, handler: *const c_char) -> i32 {
-    todo!("port ocerz_vdylib_is_handler")
+    // SAFETY: per the contract.
+    let handler = unsafe { cstr_bytes(handler) };
+    i32::from(vd_lib_of_id(id).is_some_and(|(_, e)| is_special(e, handler)))
 }
 
-/// Port of C `ocerz_vdylib_late_fill` (src/vdylib.c:1634).
+/// Port of C `ocerz_vdylib_late_fill` (src/vdylib.c:1633): runs the fillers that need the loaded image.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `install_name` a C string, `slot_of` callable with `ctx`.
 pub unsafe fn vdylib_late_fill(
     install_name: *const c_char,
     slot_of: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> u64>,
     ctx: *mut c_void,
 ) {
-    todo!("port ocerz_vdylib_late_fill")
+    // SAFETY: per the contract.
+    unsafe {
+        let (Some(lib), Some(slot_of)) = (vd_lib(install_name), slot_of) else {
+            return;
+        };
+        for e in lib.entries() {
+            if e.kind != ApiKind::Var {
+                continue;
+            }
+            let Some(Filler::Late(late)) = vd_filler(text(e.filler)) else {
+                continue;
+            };
+            let slot = slot_of(ctx, e.export_name);
+            if slot != 0 {
+                late(slot, e.bytes, lib.api.install_name, e.export_name, Some(host_symbol));
+            }
+        }
+    }
 }
 
-/// Port of C `ocerz_vdylib_trampoline` (src/vdylib.c:1654).
+static G_VD_TRAMP_PAGE: AtomicU64 = AtomicU64::new(0);
+static G_VD_TRAMP_LOCK: Mutex<()> = Mutex::new(());
+
+/// A page of ocerz's own trampolines.
+fn vd_tramp_page() -> u64 {
+    let size = crate::mem::GUEST_PAGE_SIZE;
+    let made = ocerz_map_anywhere(size, libc::PROT_READ | libc::PROT_WRITE);
+    if made == 0 {
+        return 0;
+    }
+    // SAFETY: a fresh guest page, not yet published.
+    let buf = unsafe { core::slice::from_raw_parts_mut(g2h(made).cast::<u8>(), size as usize) };
+    buf.fill(0xcc);
+    for k in 0..VD_INTERNAL.len() {
+        let at = k * VD_STUB_STRIDE as usize;
+        let slot = VD_TRAMP_SLOTS + k as u64 * VD_SLOT_BYTES;
+        // mov r11d, id; jmp qword [rip + slot]
+        buf[at..at + 2].copy_from_slice(&[0x41, 0xbb]);
+        put32(buf, at + 2, (VD_INTERNAL_ORD << VD_INDEX_BITS) | k as u32);
+        buf[at + 6..at + 8].copy_from_slice(&[0xff, 0x25]);
+        put32(buf, at + 8, (slot as i64 - (at as i64 + 12)) as i32 as u32);
+        put64(buf, slot as usize, DYLDAPI_LO + BRIDGE_OFF);
+    }
+    if crate::mem::protect(made, size, libc::PROT_READ | libc::PROT_EXEC) == OK {
+        made
+    } else {
+        crate::mem::unmap(made, size);
+        0
+    }
+}
+
+/// Port of C `ocerz_vdylib_trampoline` (src/vdylib.c:1655): the guest address of trampoline `which`, or 0.
 pub fn vdylib_trampoline(which: u32) -> u64 {
-    todo!("port ocerz_vdylib_trampoline")
+    if which as usize >= VD_INTERNAL.len() {
+        return 0;
+    }
+    let mut page = G_VD_TRAMP_PAGE.load(Acquire);
+    if page == 0 {
+        let _guard = G_VD_TRAMP_LOCK.lock();
+        page = G_VD_TRAMP_PAGE.load(Acquire);
+        if page == 0 {
+            page = vd_tramp_page();
+            if page == 0 {
+                diag!("ocerz: vdylib: no read-only guest page could be set up for ocerz's own trampolines\n");
+                return 0;
+            }
+            G_VD_TRAMP_PAGE.store(page, Release);
+        }
+    }
+    page + u64::from(which) * VD_STUB_STRIDE
 }
