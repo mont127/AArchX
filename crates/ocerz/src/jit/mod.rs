@@ -920,7 +920,7 @@ impl Default for JitAotStats {
 
 /// Port of C `ocerz_jit_retire_epoch` (include/ocerz/jit.h).
 pub fn jit_retire_epoch() -> u64 {
-    todo!("port ocerz_jit_retire_epoch")
+    JIT_RETIRE_COUNT.load(core::sync::atomic::Ordering::Acquire)
 }
 
 mod part1;
