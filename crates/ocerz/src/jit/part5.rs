@@ -3035,110 +3035,577 @@ pub(super) const STACK_RUN_MAX: usize = 16;
 
 /// Port of C `stack_pair_reg` (src/jit.c:24037).
 ///
+/// A run of pushes, or of pops, of 64-bit registers: every access is relative to rsp as it was before the run, as stp,
+/// ldp and single stores or loads at offsets, and rsp moves once, after them.  Each push or pop on its own moves rsp
+/// with a pre- or post-indexed access, and each of those waits for the last one's write-back, so fib's four pushes and
+/// four pops a call made a chain of eight; grouped, its calls take a third less time.
+/// - rsp moves only after the accesses, so a fault restarts the run at its first instruction with nothing but loaded
+///   registers changed, and loading those again gives the same values;
+/// - a pop run stops before a register it already loads, since an ldp with equal destinations is unpredictable and the
+///   later pop has to win;
+/// - a push run is at most 16 deep, so its stores stay inside the 128-byte red zone below rsp until rsp covers them;
+/// - the call-frame forms and the push/pop renames keep their instructions.
+///
+/// A push run may take one mov of rsp into a register, the push rbp / mov rbp, rsp / push prologue; the register is
+/// written after the stores, from rsp less the pushes before the mov, and the run ends before a push of it.  In the
+/// Wine layout the accesses go through rsp plus the stack delta.  OCERZ_NO_STACK_RUN=1 goes back to pairs in the Wine
+/// layout only, and OCERZ_NO_STACK_PAIR=1 turns both off.
+///
+/// Both runs pair from the top, the rsp the push run started from, because that is the end an epilogue's pops share
+/// with its prologue's pushes: the pops finish at the first register pushed, while where they start depends on whether
+/// an alignment slot is popped or added away.  So a pop run of odd length loads its first register alone and pairs the
+/// rest.  Pairing pops from rsp up, as they were, left fib's ldp of rbx and r14 straddling the stur of rbx and half the
+/// stp of r14 and rbp: no single store covers that load, so it cannot be forwarded, and every return waited for both
+/// stores to reach the cache before rbx came back.  That wait was the whole critical path of the call kernel:
+/// fibn(42)-fibn(38) takes 12% less time on an M4 Pro (0.60 to 0.53 s on a busy machine, 0.57 to 0.51 on a quiet one),
+/// where shaving the three rsp and rbp adjusts or the return path's null check off the same frame measured nothing.
+/// Pairing the pushes from the bottom instead fixed fib's shape by 9% rather than 13% and made the frame that pops one
+/// slot fewer than it pushed straddle instead.  An 8-byte load out of a 16-byte store forwards late as well (fib with
+/// its pops split into single loads took 11% longer), so matching the pairs matters more than how many accesses there
+/// are.  OCERZ_NO_STACK_RUN_MIRROR=1 pairs pop runs from rsp again.
+///
+/// A frame that ends in leave reads its slots another way: leave loads rbp alone, and the pops before it stop below
+/// rbp's slot, or gcc's mov rbx, \[rbp-16\] restores read the slots one by one.  Paired from the top, push rbp / mov
+/// rbp, rsp / push r14 / push rbx put rbp in the upper half of r14's stp, so leave read half a store and the ldp of
+/// rbx and r14 straddled that stp and rbx's stur.  So when the code from a push rbp / mov rbp, rsp run to the first
+/// ret, decoded straight on for at most 128 instructions, holds a leave, rbp is stored alone, and so is every
+/// caller-saved register (the alignment push of rax that an add rsp, 8 skips), and the rest pair from the top between
+/// them.  The pops need nothing new: one that stops before a leave pairs from the top of what it pops, which is where
+/// the pushes after rbp's paired from.  A recursive fib with gcc's epilogues took 22% less time (lea rsp, \[rbp-16\];
+/// pop; pop; leave) and 21% less (two mov restores; leave), going from 1.18 and 1.20 times Rosetta to 0.92 and 0.88.
+/// A frame that pops rbp keeps its pairs: rbp alone there moves rbx into r14's pair, and that fib took 6% longer, so on
+/// the critical path a 16-byte forward costs more than an 8-byte one.  The scan added nothing measurable to
+/// translating 3,000 blocks of the shared cache.  OCERZ_NO_STACK_RUN_LEAVE=1 pairs these frames as any other.
+///
+/// Returns the host register of a 64-bit push or pop (`op`) of a pinned register, -1 otherwise.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn stack_pair_reg(in_: *const X86Insn, op: i32) -> i32 {
-    todo!("port stack_pair_reg")
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    let o = &x.ops[0];
+    if i32::from(x.op) != op
+        || x.mode32 != 0
+        || x.opsize != 8
+        || u32::from(x.seg) != crate::cpu::SEG_NONE
+        || x.nops != 1
+    {
+        return -1;
+    }
+    if u32::from(o.kind) != crate::decode::OPK_REG
+        || o.high8 != 0
+        || o.size != 8
+        || u32::from(o.reg & 15) == crate::cpu::RSP
+    {
+        return -1;
+    }
+    let s = pin_slot(u32::from(o.reg));
+    if s < 0 { -1 } else { pin_hreg(s) }
 }
 
-/// Port of C `stack_run_rsp_mov` (src/jit.c:24045).
+/// Port of C `stack_run_rsp_mov` (src/jit.c:24045): the host register a mov of rsp writes, -1 when it is not one.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn stack_run_rsp_mov(in_: *const X86Insn) -> i32 {
-    todo!("port stack_run_rsp_mov")
+    use crate::cpu::{RSP, SEG_NONE};
+    use crate::decode::{OP_MOV, OPK_REG};
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    let (d, s) = (&x.ops[0], &x.ops[1]);
+    if u32::from(x.op) != OP_MOV || x.mode32 != 0 || x.opsize != 8 || u32::from(x.seg) != SEG_NONE || x.nops != 2 {
+        return -1;
+    }
+    if u32::from(d.kind) != OPK_REG || d.high8 != 0 || d.size != 8 || u32::from(d.reg & 15) == RSP {
+        return -1;
+    }
+    if u32::from(s.kind) != OPK_REG || s.high8 != 0 || s.size != 8 || u32::from(s.reg & 15) != RSP {
+        return -1;
+    }
+    let ds = pin_slot(u32::from(d.reg));
+    if ds < 0 { -1 } else { pin_hreg(ds) }
 }
 
-/// Port of C `frame_leaves` (src/jit.c:24054).
+/// Port of C `frame_leaves` (src/jit.c:24054): whether the code from `rip` reaches a leave before a ret.
 pub(super) fn frame_leaves(rip: u64) -> i32 {
-    todo!("port frame_leaves")
+    // set outside the guarded closure: a fault part way keeps what was found
+    let leaves = AtomicI32::new(0);
+    // SAFETY: a fault while decoding comes back here; the closure holds nothing to unwind.
+    unsafe {
+        decode_guarded(|| {
+            let mut insn = X86Insn::default();
+            let mut pc = rip;
+            for _ in 0..128 {
+                if jit_decode(pc, &raw mut insn, 0) != crate::types::OK || u32::from(insn.op) == crate::decode::OP_RET {
+                    break;
+                }
+                if u32::from(insn.op) == crate::decode::OP_LEAVE {
+                    leaves.store(1, Relaxed);
+                    break;
+                }
+                pc += u64::from(insn.len);
+            }
+        });
+    }
+    leaves.load(Relaxed)
 }
 
-/// Port of C `stack_run_alone` (src/jit.c:24076).
+/// Port of C `stack_run_alone` (src/jit.c:24076): a register a frame with a leave stores alone.
 pub(super) fn stack_run_alone(g: i32) -> i32 {
-    todo!("port stack_run_alone")
+    use crate::cpu::{R8, R11, RAX, RBP, RCX, RDX};
+    let g = g as u32;
+    i32::from(g == RBP || g == RAX || g == RCX || g == RDX || (R8..=R11).contains(&g))
 }
 
-/// Port of C `emit_stack_run` (src/jit.c:24081).
+/// Port of C `emit_stack_run` (src/jit.c:24081): the run of pushes or pops starting at instruction `i`; returns how
+/// many it covers, 0 when there is no run.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insns` the block's `n` instructions; under the JIT lock.
 pub(super) unsafe fn emit_stack_run(b: *mut A64Buf, insns: *const X86Insn, i: i32, n: i32) -> i32 {
-    todo!("port emit_stack_run")
+    use crate::cpu::{RBP, RSP};
+    use crate::decode::{OP_POP, OP_PUSH};
+    let runs = cached!(bool, getenv(c"OCERZ_NO_STACK_RUN").is_none());
+    if stack_plain_access_ok() == 0 || env_set!(c"OCERZ_NO_STACK_PAIR") {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let op = u32::from((*insns.add(i as usize)).op);
+        if op != OP_PUSH && op != OP_POP {
+            return 0;
+        }
+        let push = op == OP_PUSH;
+        let Some(direct) = stack_run_direct(runs) else { return 0 };
+        if push && mem_native_store_ok() == 0 {
+            return 0;
+        }
+        let max = if runs { STACK_RUN_MAX } else { 2 };
+        let mut regs = [0i32; STACK_RUN_MAX];
+        let mut gregs = [0i32; STACK_RUN_MAX];
+        let mut k = 0;
+        let mut last = i;
+        // where the mov of rsp sits in the run: after how many pushes, into which register, which instruction
+        let (mut mov_at, mut mov_hd, mut mov_idx) = (None, -1, -1);
+        let mut j = i;
+        while j < n && k < max {
+            if (j > i && (&*G_MOV_SKIP.get())[j as usize] != 0)
+                || (&*G_IC_KIND.get())[j as usize] != 0
+                || (&*G_PROMO_REG.get())[j as usize] != 0
+            {
+                break;
+            }
+            let at = insns.add(j as usize);
+            if push && runs && k > 0 && mov_at.is_none() {
+                let hd = stack_run_rsp_mov(at);
+                if hd >= 0 {
+                    mov_at = Some(k as i32);
+                    mov_hd = hd;
+                    mov_idx = j;
+                    j += 1;
+                    continue;
+                }
+            }
+            let r = stack_pair_reg(at, op as i32);
+            if r < 0 || r == mov_hd || (!push && regs[..k].contains(&r)) {
+                break;
+            }
+            gregs[k] = i32::from((*at).ops[0].reg & 15);
+            regs[k] = r;
+            k += 1;
+            last = j;
+            j += 1;
+        }
+        if mov_idx > last {
+            mov_at = None;
+        }
+        if k < 2 {
+            return 0;
+        }
+        let nomirror = cached!(bool, getenv(c"OCERZ_NO_STACK_RUN_MIRROR").is_some());
+        let noleave = cached!(bool, getenv(c"OCERZ_NO_STACK_RUN_LEAVE").is_some());
+        let end = &*insns.add(last as usize);
+        let seg = !noleave
+            && push
+            && mov_at == Some(1)
+            && gregs[0] == RBP as i32
+            && mov_hd == regs[0]
+            && frame_leaves(end.rip + u64::from(end.len)) != 0;
+        let mut alone = [false; STACK_RUN_MAX];
+        // lo[j]: j and j + 1 are one pair
+        let mut lo = [false; STACK_RUN_MAX];
+        if seg {
+            for j in 0..k {
+                alone[j] = stack_run_alone(gregs[j]) != 0;
+            }
+        }
+        if push || nomirror {
+            let mut j = 0;
+            while j + 1 < k {
+                if !alone[j] && !alone[j + 1] {
+                    lo[j] = true;
+                    j += 1;
+                }
+                j += 1;
+            }
+        } else {
+            let mut j = k as i32 - 1;
+            while j > 0 {
+                lo[j as usize - 1] = true;
+                j -= 2;
+            }
+        }
+        let hs = pin_hreg(pin_slot(RSP));
+        let count = k as i32;
+        if G_LAZY_END.load(Relaxed) >= 0 {
+            let at = G_RSP_PEND.load(Relaxed);
+            let mut j = 0;
+            while j < k {
+                let ji = j as i32;
+                if push {
+                    if lo[j] {
+                        a64_stp_off(b, regs[j + 1], regs[j], hs, at - 8 * (ji + 2));
+                    } else {
+                        a64_stur(b, 8, regs[j], hs, at - 8 * (ji + 1));
+                    }
+                } else if lo[j] {
+                    a64_ldp_off(b, regs[j], regs[j + 1], hs, at + 8 * ji);
+                } else {
+                    a64_ldur(b, 8, regs[j], hs, at + 8 * ji);
+                }
+                j += 1 + usize::from(lo[j]);
+            }
+            if let Some(mov_at) = mov_at {
+                emit_add_simm(b, mov_hd, hs, at - 8 * mov_at);
+                if jgb_zero() == 0 {
+                    a64_sub_reg(b, 1, mov_hd, mov_hd, JGB, 0);
+                }
+            }
+            G_RSP_PEND.fetch_add(if push { -8 * count } else { 8 * count }, Relaxed);
+            mov_skip_range(i, last);
+            return count;
+        }
+        let mut base = hs;
+        if !direct {
+            a64_add_reg(b, 1, JTA, hs, JGB, 0);
+            base = JTA;
+        }
+        let mut j = 0;
+        while j < k {
+            let ji = j as i32;
+            if push {
+                if lo[j] {
+                    a64_stp_off(b, regs[j + 1], regs[j], base, -8 * (ji + 2));
+                } else {
+                    a64_stur(b, 8, regs[j], base, -8 * (ji + 1));
+                }
+            } else if lo[j] {
+                a64_ldp_off(b, regs[j], regs[j + 1], base, 8 * ji);
+            } else {
+                a64_ldr(b, 8, regs[j], base, 8 * ji as u32);
+            }
+            j += 1 + usize::from(lo[j]);
+        }
+        if push {
+            if let Some(mov_at) = mov_at {
+                a64_sub_imm(b, 1, mov_hd, hs, 8 * mov_at as u32);
+                if direct && jgb_zero() == 0 {
+                    a64_sub_reg(b, 1, mov_hd, mov_hd, JGB, 0);
+                }
+            }
+            a64_sub_imm(b, 1, hs, hs, 8 * count as u32);
+        } else {
+            a64_add_imm(b, 1, hs, hs, 8 * count as u32);
+        }
+        mov_skip_range(i, last);
+        count
+    }
 }
 
-/// Port of C `emit_add_rsp_pops` (src/jit.c:24196).
+/// Port of C `emit_add_rsp_pops` (src/jit.c:24196): add rsp, N right before a run of pops, as an epilogue drops its
+/// locals and restores the registers it saved: the pops load N bytes above rsp, paired as a run of pops pairs them
+/// (from the top), and rsp moves once, after them, by N plus the pops.  That was an add, the loads and a second add,
+/// each load waiting for the first add.  A fault in a load restarts at the add with only loaded registers changed.
+/// Only when nothing reads the add's flags, and only where [`emit_stack_run`] itself would pair the pops.
+/// OCERZ_NO_EPI_FOLD=1 turns it off.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_stack_run`].
 pub(super) unsafe fn emit_add_rsp_pops(b: *mut A64Buf, insns: *const X86Insn, i: i32, n: i32) -> i32 {
-    todo!("port emit_add_rsp_pops")
+    use crate::cpu::{RSP, SEG_NONE};
+    use crate::decode::{OP_ADD, OP_POP, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    unsafe {
+        let a = &*insns.add(i as usize);
+        let (d, v) = (&a.ops[0], &a.ops[1]);
+        if u32::from(a.op) != OP_ADD || a.mode32 != 0 || a.opsize != 8 || u32::from(a.seg) != SEG_NONE || a.nops != 2 {
+            return 0;
+        }
+        if u32::from(d.kind) != OPK_REG || d.high8 != 0 || d.size != 8 || u32::from(d.reg) != RSP {
+            return 0;
+        }
+        if u32::from(v.kind) != OPK_IMM {
+            return 0;
+        }
+        let imm = v.imm as i64;
+        if imm <= 0 || imm > 240 || imm & 7 != 0 {
+            return 0;
+        }
+        if env_set!(c"OCERZ_NO_EPI_FOLD") || getenv(c"OCERZ_NO_STACK_RUN").is_some() || env_set!(c"OCERZ_NO_STACK_PAIR")
+        {
+            return 0;
+        }
+        if stack_plain_access_ok() == 0
+            || G_LAZY_END.load(Relaxed) >= 0
+            || G_RSP_LAG.load(Relaxed) != 0
+            || (&*G_IC_KIND.get())[i as usize] != 0
+            || (&*G_PROMO_REG.get())[i as usize] != 0
+        {
+            return 0;
+        }
+        let Some(direct) = stack_run_direct(true) else { return 0 };
+        let mut regs = [0i32; STACK_RUN_MAX];
+        let mut k = 0;
+        let mut last = i;
+        let mut j = i + 1;
+        while j < n && k < STACK_RUN_MAX {
+            if stack_run_taken(j) {
+                break;
+            }
+            let r = stack_pair_reg(insns.add(j as usize), OP_POP as i32);
+            if r < 0 || regs[..k].contains(&r) {
+                break;
+            }
+            regs[k] = r;
+            k += 1;
+            last = j;
+            j += 1;
+        }
+        if k < 1 {
+            return 0;
+        }
+        let mut lo = [false; STACK_RUN_MAX];
+        if getenv(c"OCERZ_NO_STACK_RUN_MIRROR").is_some() {
+            let mut j = 0;
+            while j + 1 < k {
+                lo[j] = true;
+                j += 2;
+            }
+        } else {
+            let mut j = k as i32 - 1;
+            while j > 0 {
+                lo[j as usize - 1] = true;
+                j -= 2;
+            }
+        }
+        let hs = pin_hreg(pin_slot(RSP));
+        let mut base = hs;
+        if !direct {
+            a64_add_reg(b, 1, JTA, hs, JGB, 0);
+            base = JTA;
+        }
+        let mut j = 0;
+        while j < k {
+            let off = imm as i32 + 8 * j as i32;
+            if lo[j] {
+                a64_ldp_off(b, regs[j], regs[j + 1], base, off);
+            } else {
+                a64_ldr(b, 8, regs[j], base, off as u32);
+            }
+            j += 1 + usize::from(lo[j]);
+        }
+        a64_add_imm(b, 1, hs, hs, (imm + 8 * k as i64) as u32);
+        mov_skip_range(i, last);
+    }
+    1
 }
 
 /// Port of C `low_splice_ok` (src/jit.c:24245).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn low_splice_ok(insn: *const X86Insn) -> i32 {
-    todo!("port low_splice_ok")
+    let off = cached!(bool, getenv(c"OCERZ_NO_LOW_SPLICE").is_some());
+    // SAFETY: per the contract.
+    let mode32 = unsafe { (*insn).mode32 };
+    i32::from(
+        !off && mode32 == 0
+            && G_PIN_CLASS.load(Relaxed) == 3
+            && pin_slot(crate::cpu::RSP) >= 0
+            && rsp_is_ptr() != 0
+            && mem_native_store_ok() != 0,
+    )
 }
 
 /// Port of C `rsp_run_member` (src/jit.c:24252).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `n` instructions.
 pub(super) unsafe fn rsp_run_member(insns: *const X86Insn, j: i32, n: i32, fast3: i32) -> i32 {
-    todo!("port rsp_run_member")
+    if j >= n {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    let pop = unsafe { u32::from((*insns.add(j as usize)).op) } == crate::decode::OP_POP;
+    // SAFETY: the translator's tables, under the JIT lock.
+    let (promo, ic) = unsafe { ((&*G_PROMO_REG.get())[j as usize], (&*G_IC_KIND.get())[j as usize]) };
+    i32::from((promo != 0 && pop) || (ic == 3 && fast3 != 0))
 }
 
-/// Port of C `lazy_rsp_mov` (src/jit.c:24259).
+/// Port of C `lazy_rsp_mov` (src/jit.c:24259): a mov of rsp into a 64-bit register.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn lazy_rsp_mov(in_: *const X86Insn) -> i32 {
-    todo!("port lazy_rsp_mov")
+    use crate::cpu::{RSP, SEG_NONE};
+    use crate::decode::{OP_MOV, OPK_REG};
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    let (d, s) = (&x.ops[0], &x.ops[1]);
+    i32::from(
+        u32::from(x.op) == OP_MOV
+            && x.mode32 == 0
+            && x.nops == 2
+            && u32::from(x.seg) == SEG_NONE
+            && u32::from(d.kind) == OPK_REG
+            && d.high8 == 0
+            && d.size == 8
+            && u32::from(d.reg) != RSP
+            && u32::from(s.kind) == OPK_REG
+            && s.high8 == 0
+            && s.size == 8
+            && u32::from(s.reg) == RSP,
+    )
 }
 
 /// Port of C `lazy_names_rsp` (src/jit.c:24266).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn lazy_names_rsp(in_: *const X86Insn) -> i32 {
-    todo!("port lazy_names_rsp")
+    use crate::cpu::RSP;
+    use crate::decode::{OPK_MEM, OPK_REG};
+    // SAFETY: per the contract.
+    let x = unsafe { &*in_ };
+    i32::from(x.ops.iter().take(usize::from(x.nops)).any(|o| {
+        (u32::from(o.kind) == OPK_REG && u32::from(o.reg) == RSP)
+            || (u32::from(o.kind) == OPK_MEM && (u32::from(o.base) == RSP || u32::from(o.index) == RSP))
+    }))
 }
 
-/// Port of C `lazy_rsp_scan` (src/jit.c:24282).
+/// Port of C `lazy_rsp_scan` (src/jit.c:24282): a spliced call region whose rsp can stay behind: its accesses are the
+/// region's own pushes and pops, every other rsp read is a mov of it into a 64-bit register, nested calls are spliced
+/// with their pushes elided too, and the deepest offset fits an unscaled access.  A region inside one that stays behind
+/// rides on it.  OCERZ_NO_LAZY_RSP=1 moves rsp at every step again.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds the block's `n` instructions; under the JIT lock.
 pub(super) unsafe fn lazy_rsp_scan(insns: *const X86Insn, n: i32) {
-    todo!("port lazy_rsp_scan")
+    use crate::cpu::{RSP, SEG_NONE};
+    use crate::decode::{OP_POP, OP_PUSH, OPK_IMM, OPK_REG};
+    // SAFETY: per the contract.
+    unsafe {
+        let root = &mut *G_LAZY_ROOT.get();
+        root[..n as usize].fill(0);
+        if env_set!(c"OCERZ_NO_LAZY_RSP") || stack_inline_enabled() == 0 {
+            return;
+        }
+        let kinds = &*G_IC_KIND.get();
+        let elided = &*G_IC_PUSHELIDE.get();
+        let pair_rj = &*G_IC_PAIR_RJ.get();
+        let mut ci = 0;
+        while ci < n {
+            let c = ci as usize;
+            if kinds[c] != 1 || elided[c] == 0 || (*insns.add(c)).mode32 != 0 {
+                ci += 1;
+                continue;
+            }
+            let rj = pair_rj[c];
+            if rj <= ci || rj >= n {
+                ci += 1;
+                continue;
+            }
+            let (mut pend, mut lo, mut ok) = (-8, -8, true);
+            let mut m = ci + 1;
+            while m < rj && ok {
+                let at = insns.add(m as usize);
+                let x = &*at;
+                let kind = kinds[m as usize];
+                let op = u32::from(x.op);
+                if kind == 1 {
+                    if elided[m as usize] == 0 {
+                        ok = false;
+                    }
+                    pend -= 8;
+                } else if kind == 3 {
+                    pend += 8;
+                } else if kind != 0 {
+                    ok = false;
+                } else if op == OP_PUSH || op == OP_POP {
+                    let o = &x.ops[0];
+                    if x.nops != 1 || x.opsize != 8 || u32::from(x.seg) != SEG_NONE || x.mode32 != 0 {
+                        ok = false;
+                    } else if u32::from(o.kind) == OPK_REG {
+                        if o.high8 != 0 || o.size != 8 || u32::from(o.reg) == RSP {
+                            ok = false;
+                        }
+                    } else if op != OP_PUSH || u32::from(o.kind) != OPK_IMM || o.size != 8 {
+                        ok = false;
+                    }
+                    pend += if op == OP_PUSH { -8 } else { 8 };
+                } else if lazy_rsp_mov(at) == 0 && lazy_names_rsp(at) != 0 {
+                    ok = false;
+                }
+                lo = lo.min(pend);
+                m += 1;
+            }
+            if ok && lo >= -240 {
+                root[c] = 1;
+                ci = rj;
+            }
+            ci += 1;
+        }
+    }
 }
 
-/// Port of C `lazy_rsp_start_ok` (src/jit.c:24309).
+/// Port of C `lazy_rsp_start_ok` (src/jit.c:24309): rsp's register is a host pointer the accesses use as it is, and
+/// every elided call inside can be recorded.
 pub(super) fn lazy_rsp_start_ok(ci: i32) -> i32 {
-    todo!("port lazy_rsp_start_ok")
+    // SAFETY: the translator's tables, under the JIT lock.
+    let (root, kinds, pair_rj) = unsafe { (&*G_LAZY_ROOT.get(), &*G_IC_KIND.get(), &*G_IC_PAIR_RJ.get()) };
+    if root[ci as usize] == 0 || G_LAZY_END.load(Relaxed) >= 0 || G_RSP_LAG.load(Relaxed) != 0 {
+        return 0;
+    }
+    if rsp_is_ptr() == 0 || (G_LOWSTACK.load(Relaxed) != 0 && G_LOWPTR.load(Relaxed) == 0) || mem_native_store_ok() == 0
+    {
+        return 0;
+    }
+    let calls = (ci..=pair_rj[ci as usize]).filter(|&m| kinds[m as usize] == 1).count() as i32;
+    i32::from(G_N_PE_REAL.load(Relaxed) + calls <= PE_MAX)
 }
 
 /// Port of C `inline_calls_off` (src/jit.c:24317).
 pub(super) fn inline_calls_off() -> i32 {
-    todo!("port inline_calls_off")
+    i32::from(cached!(bool, getenv(c"OCERZ_NO_INLINE_CALL").is_some()))
 }
 
-/// Port of C `splice_callee` (src/jit.c:24323).
+/// Port of C `splice_callee` (src/jit.c:24323): appends the straight-line callee at `target` (and the callees it calls,
+/// two deep) to `scratch`, marking the calls and returns; 0, with nothing added, when it is not one that can be
+/// spliced.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `scratch` holds `JIT_MAX_BLOCK_INSNS` instructions, `*vn` of them used; under the JIT lock, the decode guarded.
 pub(super) unsafe fn splice_callee(
     target: u64,
     ret_rip: u64,
@@ -3147,58 +3614,256 @@ pub(super) unsafe fn splice_callee(
     vn: *mut i32,
     depth: i32,
 ) -> i32 {
-    todo!("port splice_callee")
+    use crate::decode::*;
+    if inline_calls_off() != 0 || target == self_rip || depth > 2 {
+        return 0;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let start = *vn;
+        let mut pc = target;
+        for _ in 0..24 {
+            if *vn + 2 >= JIT_MAX_BLOCK_INSNS as i32 {
+                break;
+            }
+            let at = scratch.add(*vn as usize);
+            if jit_decode(pc, at, 0) != crate::types::OK {
+                break;
+            }
+            let x = &*at;
+            let op = u32::from(x.op);
+            if op == OP_RET {
+                if x.nops != 0 {
+                    break;
+                }
+                (&mut *G_IC_KIND.get())[*vn as usize] = 2;
+                (&mut *G_IC_EXPECT.get())[*vn as usize] = ret_rip;
+                *vn += 1;
+                return 1;
+            }
+            let next = pc + u64::from(x.len);
+            if op == OP_CALL && u32::from(x.ops[0].kind) == OPK_IMM && x.mode32 == 0 {
+                let here = *vn as usize;
+                (&mut *G_IC_KIND.get())[here] = 1;
+                *vn += 1;
+                if splice_callee(x.ops[0].imm, next, self_rip, scratch, vn, depth + 1) == 0 {
+                    (&mut *G_IC_KIND.get())[here] = 0;
+                    break;
+                }
+                pc = next;
+                continue;
+            }
+            if is_terminator(op) != 0
+                || matches!(op, OP_JCC | OP_SYSCALL | OP_FXSAVE | OP_FXRSTOR | OP_XSAVE | OP_XRSTOR)
+            {
+                break;
+            }
+            *vn += 1;
+            pc = next;
+        }
+        for k in start..*vn {
+            (&mut *G_IC_KIND.get())[k as usize] = 0;
+        }
+        *vn = start;
+    }
+    0
 }
 
 /// Port of C `ret_flags_live` (src/jit.c:24370).
 pub(super) fn ret_flags_live() -> i32 {
-    todo!("port ret_flags_live")
+    i32::from(cached!(bool, getenv(c"OCERZ_RET_FLAGS_LIVE").is_some()))
 }
 
-/// Port of C `ret_flags_live_at` (src/jit.c:24376).
+/// Port of C `ret_flags_live_at` (src/jit.c:24376): OCERZ_RETFL_LO/HI limit it to a range of rets, for bisection.
 pub(super) fn ret_flags_live_at(rip: u64) -> i32 {
-    todo!("port ret_flags_live_at")
+    let range = cached!(Option<(u64, u64)>, {
+        let parse = |name| {
+            // SAFETY: getenv's string is NUL-terminated.
+            getenv(name).map(|v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) })
+        };
+        parse(c"OCERZ_RETFL_LO").zip(parse(c"OCERZ_RETFL_HI"))
+    });
+    match range {
+        Some((lo, hi)) => i32::from(rip >= lo && rip < hi),
+        None => ret_flags_live(),
+    }
 }
 
 /// Port of C `jmp_reg_flags_dead` (src/jit.c:24403).
 ///
+/// Flags at a jump-table jmp: movsxd rax, \[table+idx*4\]; add rax, table; jmp rax.  The add's flags come from working
+/// out the target, so nothing at any of its targets can mean them, and SQLite's VM switch stored the add's record
+/// before every opcode it dispatched.  Only that shape: a target worked out some other way may come with flags it
+/// reads.  `objc_msgSend` ends in xor r11, r10; jmp r11 (the cached IMP is kept xored with the class), and what it
+/// jumps to reads them: with them dead, Hearts of Iron IV's first forwarded message took the struct-return path and
+/// treated its selector as the receiver.  Flags from a compare or test before such a jmp, or from any writer of some
+/// other register, stay live, as they may be an answer.  OCERZ_NO_JMPREG_FLAGS_DEAD=1 keeps them all live.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `n >= 1` instructions.
 pub(super) unsafe fn jmp_reg_flags_dead(insns: *const X86Insn, n: i32) -> i32 {
-    todo!("port jmp_reg_flags_dead")
+    use crate::decode::{OP_ADD, OP_JMP, OP_MOVSXD, OPK_MEM, OPK_REG};
+    let off = cached!(bool, getenv(c"OCERZ_NO_JMPREG_FLAGS_DEAD").is_some());
+    // SAFETY: per the contract.
+    unsafe {
+        let t = &*insns.add(n as usize - 1);
+        let to = &t.ops[0];
+        if off || u32::from(t.op) != OP_JMP || u32::from(to.kind) != OPK_REG || to.high8 != 0 || t.mode32 != 0 {
+            return 0;
+        }
+        let reg = u32::from(to.reg);
+        for k in (0..n - 1).rev() {
+            let at = insns.add(k as usize);
+            let (mut def, mut uses) = (0, 0);
+            crate::flags_live::flags_defuse(at, &raw mut def, &raw mut uses);
+            if def & JIT_ARITH_FLAGS == 0 {
+                continue;
+            }
+            if u32::from((*at).op) != OP_ADD
+                || def & JIT_ARITH_FLAGS != JIT_ARITH_FLAGS
+                || (*at).ops[0].size != 8
+                || insn_writes_reg(at, reg) == 0
+            {
+                return 0;
+            }
+            for j in (0..k).rev() {
+                let prev = insns.add(j as usize);
+                if insn_writes_reg(prev, reg) != 0 {
+                    return i32::from(u32::from((*prev).op) == OP_MOVSXD && u32::from((*prev).ops[1].kind) == OPK_MEM);
+                }
+            }
+            return 0;
+        }
+    }
+    0
 }
 
-/// Port of C `ret_flag_producer` (src/jit.c:24427).
+/// Port of C `ret_flag_producer` (src/jit.c:24427): whether an instruction that writes the flags may be returning an
+/// answer in them ([`ret_seam_live`]).
 pub(super) fn ret_flag_producer(op: u32) -> i32 {
-    todo!("port ret_flag_producer")
+    use crate::decode::*;
+    i32::from(matches!(
+        op,
+        OP_CMP | OP_TEST | OP_BT | OP_BTS | OP_BTR | OP_BTC | OP_CMPXCHG
+    ))
 }
 
-/// Port of C `xlive_resolve` (src/jit.c:24444).
+/// Port of C `xlive_resolve` (src/jit.c:24444): settles `XLIVE_RETDEP` in liveness reaching the instruction at `upto`:
+/// the last flag writer before it decides, as at a ret.  With no writer before it the mark stays, for the block before
+/// to settle.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `upto` instructions.
 pub(super) unsafe fn xlive_resolve(live: u64, insns: *const X86Insn, upto: i32) -> u64 {
-    todo!("port xlive_resolve")
+    if live & XLIVE_RETDEP == 0 {
+        return live;
+    }
+    // SAFETY: per the contract.
+    match unsafe { last_flag_writer(insns, upto) } {
+        Some(op) => {
+            (live & !XLIVE_RETDEP)
+                | if ret_flag_producer(op) != 0 {
+                    crate::flags_live::FL_ALL
+                } else {
+                    0
+                }
+        }
+        None => live,
+    }
 }
 
-/// Port of C `ret_seam_live` (src/jit.c:24457).
+/// Port of C `ret_seam_live` (src/jit.c:24457): the flags a ret hands its caller.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insns` holds `n` instructions.
 pub(super) unsafe fn ret_seam_live(insns: *const X86Insn, n: i32) -> u64 {
-    todo!("port ret_seam_live")
+    // SAFETY: per the contract.
+    match unsafe { last_flag_writer(insns, n - 1) } {
+        Some(op) if ret_flag_producer(op) == 0 => 0,
+        _ => crate::flags_live::FL_ALL,
+    }
 }
 
-/// Port of C `compact_block` (src/jit.c:24478).
+/// Port of C `compact_block` (src/jit.c:24478): once translated, a block keeps only the instructions its slow paths and
+/// fault recipes need, and a short reference for each of the rest.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `blk` the block just translated; under the JIT lock.
 pub(super) unsafe fn compact_block(blk: *mut JitBlock) {
-    todo!("port compact_block")
+    // SAFETY: per the contract.
+    unsafe {
+        let n = (*blk).n_insns;
+        let keep = G_KEEP.load(Relaxed);
+        if (*blk).code.is_none()
+            || (*blk).insns.is_null()
+            || G_NO_COMPACT.load(Relaxed) != 0
+            || G_CUR_BLK.load(Relaxed) != blk
+            || G_KEEP_N.load(Relaxed) != n
+            || keep.is_null()
+            || env_set!(c"OCERZ_NO_COMPACT")
+        {
+            return;
+        }
+        let n = n as usize;
+        let keep = core::slice::from_raw_parts_mut(keep, n);
+        if !(*blk).fault_flags.is_null() {
+            for i in 0..n {
+                let r = &*(*blk).fault_flags.add(i);
+                if r.kind == JFF_NONE {
+                    continue;
+                }
+                let p = usize::from(r.producer);
+                if p < n {
+                    keep[p] = 1;
+                }
+                if r.kind == JFF_ADD_INC_RESULT_SRC && p + 1 < n {
+                    keep[p + 1] = 1;
+                }
+            }
+        }
+        let nk = keep.iter().filter(|&&k| k != 0).count();
+        if nk > 65535 {
+            return;
+        }
+        let refs = libc::malloc(n * size_of::<JitInsnRef>()).cast::<JitInsnRef>();
+        let kept = if nk != 0 {
+            libc::malloc(nk * size_of::<X86Insn>()).cast::<X86Insn>()
+        } else {
+            core::ptr::null_mut()
+        };
+        if refs.is_null() || (nk != 0 && kept.is_null()) {
+            libc::free(refs.cast());
+            libc::free(kept.cast());
+            return;
+        }
+        let mut k = 0;
+        for i in 0..n {
+            let x = (*blk).insns.add(i);
+            let r = refs.add(i);
+            r.write(core::mem::zeroed());
+            (*r).rip = (*x).rip;
+            (*r).op = (*x).op;
+            (*r).len = (*x).len;
+            if keep[i] != 0 {
+                kept.add(k).write(*x);
+                k += 1;
+                (*r).keep = k as u16;
+            }
+        }
+        (*blk).iref = refs;
+        (*blk).kept = kept;
+        (*blk).n_kept = nk as u16;
+        libc::free((*blk).insns.cast());
+        (*blk).insns = core::ptr::null_mut();
+    }
+    G_PE_INSNS.store(core::ptr::null_mut(), Relaxed);
+    G_CUR_INSNS.store(core::ptr::null_mut(), Relaxed);
+    G_CUR_INSNS_N.store(0, Relaxed);
+    G_CUR_BLK.store(core::ptr::null_mut(), Relaxed);
 }
 
 /// C `static uint32_t g_tc_pool_off` (src/jit.c:24510).
@@ -4874,4 +5539,54 @@ unsafe fn fpbmap_note(b: *mut A64Buf, lo: *const u32, entry: *const u32, idx: i3
         m.idx = idx;
     }
     G_N_FPBMAP.store(n + 1, Relaxed);
+}
+
+/// Whether the accesses of a run of pushes and pops can go through the stack as it is: `Some(direct)`, `direct` when
+/// rsp's register needs no stack delta added.
+fn stack_run_direct(runs: bool) -> Option<bool> {
+    if G_LOWSTACK.load(Relaxed) != 0 {
+        return Some(G_LOWPTR.load(Relaxed) != 0);
+    }
+    if !runs
+        || G_PIN_CLASS.load(Relaxed) != 3
+        || pin_slot(crate::cpu::RSP) < 0
+        || jgb_usable() == 0
+        || stack_guard_needed() != 0
+    {
+        return None;
+    }
+    Some(stack_identity() != 0 || rsp_is_ptr() != 0)
+}
+
+/// Marks instructions `from + 1 ..= to` as emitted with the one at `from`.
+fn mov_skip_range(from: i32, to: i32) {
+    // SAFETY: the translator's tables, under the JIT lock.
+    let skip = unsafe { &mut *G_MOV_SKIP.get() };
+    for m in from + 1..=to {
+        skip[m as usize] = 1;
+    }
+}
+
+/// Whether instruction `j` is already spoken for: emitted elsewhere, a call-region form, or a renamed push or pop.
+fn stack_run_taken(j: i32) -> bool {
+    let j = j as usize;
+    // SAFETY: the translator's tables, under the JIT lock.
+    unsafe { (&*G_MOV_SKIP.get())[j] != 0 || (&*G_IC_KIND.get())[j] != 0 || (&*G_PROMO_REG.get())[j] != 0 }
+}
+
+/// The last instruction before `upto` that writes the flags.
+///
+/// # Safety
+///
+/// `insns` holds `upto` instructions.
+unsafe fn last_flag_writer(insns: *const X86Insn, upto: i32) -> Option<u32> {
+    (0..upto).rev().find_map(|k| {
+        let (mut def, mut uses) = (0, 0);
+        // SAFETY: per the contract.
+        unsafe {
+            let at = insns.add(k as usize);
+            crate::flags_live::flags_defuse(at, &raw mut def, &raw mut uses);
+            (def & JIT_ARITH_FLAGS != 0).then(|| u32::from((*at).op))
+        }
+    })
 }

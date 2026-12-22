@@ -1130,7 +1130,7 @@ pub(super) static G_NANOOL: crate::util::RacyCell<[NanOolPend; 64]> =
 pub(super) static G_N_NANOOL: AtomicI32 = AtomicI32::new(0);
 
 /// C `PE_MAX` (src/jit.c:1238).
-pub(super) const PE_MAX: u64 = 48u64;
+pub(super) const PE_MAX: i32 = 48;
 
 /// C `static struct JitPushElide[48] g_pe_real` (src/jit.c:1239).
 pub(super) static G_PE_REAL: crate::util::RacyCell<[JitPushElide; 48]> =
