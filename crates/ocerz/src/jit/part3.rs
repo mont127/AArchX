@@ -7201,29 +7201,67 @@ pub(super) unsafe fn emit_vex(
     }
 }
 
-/// Port of C `rmw_src_to` (src/jit.c:15675).
+/// Port of C `rmw_src_to` (src/jit.c:15675): a read-modify-write's source operand in a register: `*out` is `into`
+/// or the pinned host register itself.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `s` an operand, `out` writable; under the JIT lock.
 pub(super) unsafe fn rmw_src_to(b: *mut A64Buf, s: *const X86Operand, size: i32, into: i32, out: *mut i32) -> i32 {
-    todo!("port rmw_src_to")
+    // SAFETY: per the contract.
+    unsafe {
+        let op = &*s;
+        if u32::from(op.kind) == crate::decode::OPK_IMM {
+            let mut v = crate::flags::sext(op.imm as u64, i32::from(op.size)) as u64;
+            if size < 8 {
+                v &= (1u64 << (size * 8)) - 1;
+            }
+            a64_mov_imm64(b, into, v);
+            *out = into;
+            return 1;
+        }
+        if u32::from(op.kind) != crate::decode::OPK_REG {
+            return 0;
+        }
+        let Some(r) = pinned_reg(op) else { return 0 };
+        if size == 1 {
+            a64_uxtb(b, into, r);
+            *out = into;
+        } else if size == 2 {
+            a64_uxth(b, into, r);
+            *out = into;
+        } else {
+            *out = r;
+        }
+    }
+    1
 }
 
 /// Port of C `rmw_write_reg` (src/jit.c:15691).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `d` a pinned register operand; under the JIT lock.
 pub(super) unsafe fn rmw_write_reg(b: *mut A64Buf, d: *const X86Operand, size: i32, val: i32) {
-    todo!("port rmw_write_reg")
+    // SAFETY: per the contract.
+    unsafe {
+        let rd = pin_hreg(pin_slot(u32::from((*d).reg)));
+        if size == 8 {
+            a64_mov_reg(b, 1, rd, val);
+        } else if size == 4 {
+            a64_mov_reg(b, 0, rd, val);
+        } else {
+            a64_bfi(b, 1, rd, val, 0, size * 8);
+        }
+    }
 }
 
-/// Port of C `emit_rmw_mem` (src/jit.c:15698).
+/// Port of C `emit_rmw_mem` (src/jit.c:15698): read-modify-write on memory, atomic when x86 makes it so.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated, `exit_sites`/`n_exits` the block's; under
+/// the JIT lock.
 pub(super) unsafe fn emit_rmw_mem(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -7231,44 +7269,530 @@ pub(super) unsafe fn emit_rmw_mem(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_rmw_mem")
+    use crate::cpu::{RAX, RSP, SEG_FS, SEG_GS, SEG_NONE};
+    use crate::decode::*;
+    use crate::flags::{CC_ADD, CC_DEC, CC_INC, CC_LOGIC, CC_SUB, cc_pack};
+    let dis = cached!(bool, getenv(c"OCERZ_NO_INLINE_RMW").is_some());
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        if dis || G_DEFER.load(Relaxed) == 0 || (x.addrsize != 8 && !(x.addrsize == 4 && x.mode32 != 0)) {
+            return 0;
+        }
+        let seg = u32::from(x.seg);
+        if seg != SEG_NONE && seg != SEG_GS && seg != SEG_FS {
+            return 0;
+        }
+        let op = u32::from(x.op);
+        let is_reg = |o: &X86Operand| u32::from(o.kind) == OPK_REG;
+        let plain_reg = |o: &X86Operand| is_reg(o) && o.high8 == 0 && pin_slot(u32::from(o.reg)) >= 0;
+        let m: &X86Operand;
+        let mut s: Option<&X86Operand> = None;
+        let mut r: Option<&X86Operand> = None;
+        if op == OP_XCHG {
+            if x.nops != 2 {
+                return 0;
+            }
+            let reg;
+            if u32::from(x.ops[0].kind) == OPK_MEM {
+                (m, reg) = (&x.ops[0], &x.ops[1]);
+            } else if u32::from(x.ops[1].kind) == OPK_MEM {
+                (m, reg) = (&x.ops[1], &x.ops[0]);
+            } else {
+                return 0;
+            }
+            if !plain_reg(reg) || reg.size != m.size {
+                return 0;
+            }
+            (s, r) = (Some(reg), Some(reg));
+        } else {
+            if x.nops < 1 || u32::from(x.ops[0].kind) != OPK_MEM {
+                return 0;
+            }
+            m = &x.ops[0];
+            if x.nops == 2 {
+                let src = &x.ops[1];
+                if src.size != m.size {
+                    return 0;
+                }
+                s = Some(src);
+                if op == OP_XADD {
+                    if !plain_reg(src) {
+                        return 0;
+                    }
+                    r = Some(src);
+                }
+            } else if !matches!(op, OP_INC | OP_DEC | OP_NEG | OP_NOT) {
+                return 0;
+            }
+        }
+        let size = i32::from(m.size);
+        if !matches!(size, 1 | 2 | 4 | 8) {
+            return 0;
+        }
+        if rsp_is_ptr() != 0
+            && (u32::from(m.index) == RSP
+                || r.is_some_and(|r| u32::from(r.reg) == RSP)
+                || s.is_some_and(|s| is_reg(s) && u32::from(s.reg) == RSP))
+        {
+            return 0;
+        }
+        let cmpxchg = op == OP_CMPXCHG;
+        if cmpxchg
+            && (pin_slot(RAX) < 0 || !s.is_some_and(|s| is_reg(s) && s.high8 == 0 && val_slot(u32::from(s.reg)) >= 0))
+        {
+            return 0;
+        }
+        // adc and sbb into memory with their flags dead: the carry in, then the load, the sum and the store.  i386
+        // code adds 64-bit values to memory as add then adc (DarkPlaces' texture averaging, 11% of its benchmark
+        // demo), and every adc went to the slow path one instruction at a time.  With their flags live, or locked,
+        // they still do.
+        let carry_op = op == OP_ADC || op == OP_SBB;
+        if carry_op {
+            let src_ok = s.is_some_and(|s| (is_reg(s) && s.high8 == 0) || u32::from(s.kind) == OPK_IMM);
+            if need != 0 || x.lock != 0 || !src_ok || env_set!(c"OCERZ_NO_ADC_MEM") {
+                return 0;
+            }
+        }
+        if mem_native_store_ok() == 0 {
+            return 0;
+        }
+        let atomic = matches!(op, OP_XCHG | OP_XADD | OP_CMPXCHG) || x.lock != 0;
+        let is_cmp = op == OP_CMP || op == OP_TEST;
+        let plain_mem = G_PLAIN_MEM.load(Relaxed) != 0;
+        if !plain_mem && atomic && op == OP_NEG {
+            return 0;
+        }
+        let sf = i32::from(size == 8);
+        let ordered = !plain_mem;
+
+        let incdec_cf = (op == OP_INC || op == OP_DEC) && need != 0 && incdec_cf_live() != 0;
+        if incdec_cf || carry_op {
+            // CF in, first: the predicate may call out
+            emit_cc_predicate(b, CC_B);
+            a64_cset(b, JT1, A64_NE as i32);
+            a64_str(b, 8, JT1, 20, JIT_SCRATCH_OFF);
+        }
+        let mut ra = 0;
+        let mut disp = 0u32;
+        let plainacc = mem_plain_access_ok(m);
+        if seg != SEG_NONE || emit_mem_ea_plain(b, insn, m, size, &raw mut ra, &raw mut disp) == 0 {
+            if emit_mem_ea(b, insn, m, JTA) == 0 {
+                return 0;
+            }
+            emit_commpage_guard(b, insn, JTA, exit_sites, n_exits);
+            emit_add_const(b, JTA, crate::mem::GUEST_BASE.load(Relaxed).wrapping_sub(ea_fold()));
+            ra = JTA;
+            disp = 0;
+        } else if (plainacc == 0 || (ordered && atomic)) && disp != 0 {
+            let sd = disp as i32;
+            if sd > 0 && sd <= 4095 {
+                a64_add_imm(b, 1, JTA, ra, sd as u32);
+            } else if sd < 0 && sd >= -4095 {
+                a64_sub_imm(b, 1, JTA, ra, sd.unsigned_abs());
+            } else {
+                a64_mov_imm64(b, JTU, i64::from(sd) as u64);
+                a64_add_reg(b, 1, JTA, ra, JTU, 0);
+            }
+            ra = JTA;
+            disp = 0;
+        }
+        // the source register; -1 where the op has none
+        let mut rs = -1;
+        if let Some(src) = s {
+            if cmpxchg {
+                rs = pin_hreg(pin_slot(u32::from(src.reg)));
+                if size == 1 {
+                    a64_uxtb(b, JT1, rs);
+                    rs = JT1;
+                } else if size == 2 {
+                    a64_uxth(b, JT1, rs);
+                    rs = JT1;
+                }
+            } else if rmw_src_to(b, src, size, JT1, &raw mut rs) == 0 {
+                return 0;
+            }
+        }
+        let hax = if pin_slot(RAX) >= 0 {
+            pin_hreg(pin_slot(RAX))
+        } else {
+            -1
+        };
+        let zext = |b: *mut A64Buf, rd: i32, rn: i32| {
+            if size == 1 {
+                a64_uxtb(b, rd, rn);
+            } else if size == 2 {
+                a64_uxth(b, rd, rn);
+            }
+        };
+
+        let mut align_bne = core::ptr::null_mut();
+        if ordered && atomic {
+            if size > 1 {
+                a64_try_ands_imm(b, 1, A64_ZR as i32, ra, (size - 1) as u64);
+                align_bne = a64_label(b);
+                a64_bcond(b, A64_NE as i32, 0);
+            }
+            match op {
+                OP_ADD | OP_XADD => a64_ldop_al(b, size, 0, rs, JT0, ra),
+                OP_SUB => {
+                    a64_neg_reg(b, sf, JT2, rs);
+                    zext(b, JT2, JT2);
+                    a64_ldop_al(b, size, 0, JT2, JT0, ra);
+                }
+                OP_OR => a64_ldop_al(b, size, 3, rs, JT0, ra),
+                OP_XOR => a64_ldop_al(b, size, 2, rs, JT0, ra),
+                OP_AND => {
+                    a64_mvn_reg(b, sf, JT2, rs);
+                    a64_ldop_al(b, size, 1, JT2, JT0, ra);
+                }
+                OP_INC => {
+                    a64_mov_imm64(b, JT2, 1);
+                    a64_ldop_al(b, size, 0, JT2, JT0, ra);
+                }
+                OP_DEC => {
+                    a64_mov_imm64(b, JT2, u64::MAX >> (64 - size * 8));
+                    a64_ldop_al(b, size, 0, JT2, JT0, ra);
+                }
+                OP_NOT => {
+                    a64_mov_imm64(b, JT2, u64::MAX);
+                    a64_ldop_al(b, size, 2, JT2, JT0, ra);
+                }
+                OP_XCHG => a64_swpal(b, size, rs, JT0, ra),
+                OP_CMPXCHG => {
+                    if size == 8 {
+                        a64_mov_reg(b, 1, JT0, hax);
+                    } else if size == 4 {
+                        a64_mov_reg(b, 0, JT0, hax);
+                    } else if size == 2 {
+                        a64_uxth(b, JT0, hax);
+                    } else {
+                        a64_uxtb(b, JT0, hax);
+                    }
+                    a64_casal(b, size, JT0, rs, ra);
+                }
+                _ => return 0,
+            }
+        } else {
+            emit_gpr_ld_at(b, size, JT0, ra, disp as i32, plainacc);
+        }
+
+        match op {
+            OP_ADD | OP_XADD => a64_add_reg(b, sf, JT2, JT0, rs, 0),
+            OP_SUB => a64_sub_reg(b, sf, JT2, JT0, rs, 0),
+            OP_ADC | OP_SBB => {
+                a64_ldr(b, 8, JTU, 20, JIT_SCRATCH_OFF);
+                if op == OP_ADC {
+                    a64_add_reg(b, sf, JT2, JT0, rs, 0);
+                    a64_add_reg(b, sf, JT2, JT2, JTU, 0);
+                } else {
+                    a64_sub_reg(b, sf, JT2, JT0, rs, 0);
+                    a64_sub_reg(b, sf, JT2, JT2, JTU, 0);
+                }
+            }
+            OP_AND => a64_and_reg(b, sf, JT2, JT0, rs, 0),
+            OP_TEST => {
+                if need != 0 {
+                    a64_and_reg(b, sf, JT2, JT0, rs, 0);
+                }
+            }
+            OP_OR => a64_orr_reg(b, sf, JT2, JT0, rs, 0),
+            OP_XOR => a64_eor_reg(b, sf, JT2, JT0, rs, 0),
+            OP_INC => a64_add_imm(b, sf, JT2, JT0, 1),
+            OP_DEC => a64_sub_imm(b, sf, JT2, JT0, 1),
+            OP_NEG => a64_neg_reg(b, sf, JT2, JT0),
+            OP_NOT => a64_mvn_reg(b, sf, JT2, JT0),
+            OP_XCHG => a64_mov_reg(b, 1, JT2, rs),
+            OP_CMPXCHG => {
+                let mut acc = JTU;
+                if size == 8 {
+                    acc = hax;
+                } else if size == 4 {
+                    a64_mov_reg(b, 0, JTU, hax);
+                } else if size == 2 {
+                    a64_uxth(b, JTU, hax);
+                } else {
+                    a64_uxtb(b, JTU, hax);
+                }
+                a64_subs_reg(b, sf, A64_ZR as i32, JT0, acc, 0);
+                a64_csel(b, 1, JT2, rs, JT0, A64_EQ as i32);
+                if need != 0 {
+                    emit_defer_flags(b, cc_pack(CC_SUB, size, 0), JT0, acc);
+                }
+                if size == 8 {
+                    a64_csel(b, 1, hax, hax, JT0, A64_EQ as i32);
+                } else if size == 4 {
+                    a64_csel(b, 1, hax, acc, JT0, A64_EQ as i32);
+                } else {
+                    a64_csel(b, 1, JT1, acc, JT0, A64_EQ as i32);
+                    a64_bfi(b, 1, hax, JT1, 0, size * 8);
+                }
+            }
+            OP_CMP => {}
+            _ => return 0,
+        }
+        if op != OP_CMP && (op != OP_TEST || need != 0) {
+            if size < 4 {
+                zext(b, JT2, JT2);
+            } else if size == 4 && matches!(op, OP_NEG | OP_NOT | OP_SUB | OP_ADD | OP_XADD | OP_INC | OP_DEC) {
+                a64_mov_reg(b, 0, JT2, JT2);
+            }
+        }
+
+        if !is_cmp && !(ordered && atomic) {
+            emit_gpr_st_at(b, size, JT2, ra, disp as i32, plainacc);
+        }
+        if need != 0 && !cmpxchg {
+            match op {
+                OP_ADD | OP_XADD | OP_SUB | OP_CMP => {
+                    let cc = cc_pack(if op == OP_ADD || op == OP_XADD { CC_ADD } else { CC_SUB }, size, 0);
+                    if rs == JT1 {
+                        emit_defer_flags(b, cc, JT0, JT1);
+                    } else if size == 8 {
+                        emit_defer_flags(b, cc, JT0, rs);
+                    } else {
+                        a64_mov_reg(b, 0, JT1, rs);
+                        emit_defer_flags(b, cc, JT0, JT1);
+                    }
+                }
+                OP_AND | OP_OR | OP_XOR | OP_TEST => emit_defer_flags(b, cc_pack(CC_LOGIC, size, 0), JT2, JT2),
+                OP_INC | OP_DEC => {
+                    if incdec_cf {
+                        a64_ldr(b, 8, JT1, 20, JIT_SCRATCH_OFF);
+                    } else {
+                        a64_mov_imm64(b, JT1, 0);
+                    }
+                    let kind = if op == OP_INC { CC_INC } else { CC_DEC };
+                    emit_defer_flags(b, cc_pack(kind, size, 0), JT1, JT2);
+                }
+                OP_NEG => {
+                    a64_mov_imm64(b, JT1, 0);
+                    emit_defer_flags(b, cc_pack(CC_SUB, size, 0), JT1, JT0);
+                }
+                _ => {}
+            }
+        }
+        if op == OP_XCHG || op == OP_XADD {
+            if let Some(r) = r {
+                rmw_write_reg(b, r, size, JT0);
+            }
+        }
+        if G_NZCV_WANT.load(Relaxed) != 0 && is_cmp && size >= 4 {
+            if op == OP_CMP {
+                a64_subs_reg(b, sf, A64_ZR as i32, JT0, rs, 0);
+            } else {
+                a64_ands_reg(b, sf, A64_ZR as i32, JT0, rs, 0);
+            }
+            G_NZCV_KIND.store(if op == OP_CMP { CC_SUB } else { CC_LOGIC }, Relaxed);
+            G_NZCV_FROM.store(G_CUR_INSN_IDX.load(Relaxed), Relaxed);
+        }
+        if !align_bne.is_null() {
+            emit_align_arm(b, insn, align_bne, exit_sites, n_exits);
+        }
+    }
+    1
 }
 
-/// Port of C `emit_xchg_reg32` (src/jit.c:15887).
+/// Port of C `emit_xchg_reg32` (src/jit.c:15887): xchg between registers.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
 pub(super) unsafe fn emit_xchg_reg32(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
-    todo!("port emit_xchg_reg32")
+    // SAFETY: per the contract.
+    unsafe {
+        let ins = &*insn;
+        let (x, y) = (&ins.ops[0], &ins.ops[1]);
+        let size = i32::from(x.size);
+        let (xr, yr) = (u32::from(x.reg), u32::from(y.reg));
+        if ins.nops != 2
+            || u32::from(y.kind) != crate::decode::OPK_REG
+            || i32::from(y.size) != size
+            || val_slot(xr) < 0
+            || val_slot(yr) < 0
+        {
+            return 0;
+        }
+        let (rx, ry) = (pin_hreg(pin_slot(xr)), pin_hreg(pin_slot(yr)));
+        if size == 4 {
+            if rx == ry {
+                a64_mov_reg(b, 0, rx, rx);
+                return 1;
+            }
+            a64_mov_reg(b, 0, JT0, rx);
+            a64_mov_reg(b, 0, rx, ry);
+            a64_mov_reg(b, 0, ry, JT0);
+            return 1;
+        }
+        if size != 1 && size != 2 {
+            return 0;
+        }
+        let lx = if x.high8 != 0 { 8 } else { 0 };
+        let ly = if y.high8 != 0 { 8 } else { 0 };
+        let w = size * 8;
+        a64_ubfx(b, 1, JT0, rx, lx, w);
+        a64_ubfx(b, 1, JT1, ry, ly, w);
+        a64_bfi(b, 1, rx, JT1, lx, w);
+        a64_bfi(b, 1, ry, JT0, ly, w);
+    }
+    1
 }
 
 /// Port of C `emit_cmpxchg8b` (src/jit.c:15914).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_rmw_mem`].
 pub(super) unsafe fn emit_cmpxchg8b(
     b: *mut A64Buf,
     insn: *const X86Insn,
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_cmpxchg8b")
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let m = &x.ops[0];
+        if x.mode32 == 0
+            || x.opsize != 8
+            || x.nops != 1
+            || u32::from(m.kind) != crate::decode::OPK_MEM
+            || x.addrsize != 4
+        {
+            return 0;
+        }
+        if G_DEFER.load(Relaxed) == 0 || mem_native_store_ok() == 0 {
+            return 0;
+        }
+        let Some([hax, hdx, hbx, hcx]) = abcd_regs() else {
+            return 0;
+        };
+        emit_materialize(b);
+        if emit_mem_ea(b, insn, m, JTA) == 0 {
+            return 0;
+        }
+        emit_commpage_guard(b, insn, JTA, exit_sites, n_exits);
+        emit_add_const(b, JTA, crate::mem::GUEST_BASE.load(Relaxed).wrapping_sub(ea_fold()));
+        a64_mov_reg(b, 0, JT2, hax);
+        a64_bfi(b, 1, JT2, hdx, 32, 32);
+        a64_mov_reg(b, 0, JT1, hbx);
+        a64_bfi(b, 1, JT1, hcx, 32, 32);
+        let mut align_bne = core::ptr::null_mut();
+        if G_PLAIN_MEM.load(Relaxed) == 0 {
+            a64_try_ands_imm(b, 1, A64_ZR as i32, JTA, 7);
+            align_bne = a64_label(b);
+            a64_bcond(b, A64_NE as i32, 0);
+            a64_mov_reg(b, 1, JT0, JT2);
+            a64_casal(b, 8, JT0, JT1, JTA);
+        } else {
+            let plainacc = mem_plain_access_ok(m);
+            emit_gpr_ld_at(b, 8, JT0, JTA, 0, plainacc);
+            a64_subs_reg(b, 1, A64_ZR as i32, JT0, JT2, 0);
+            a64_csel(b, 1, JT1, JT1, JT0, A64_EQ as i32);
+            emit_gpr_st_at(b, 8, JT1, JTA, 0, plainacc);
+        }
+        a64_subs_reg(b, 1, A64_ZR as i32, JT0, JT2, 0);
+        a64_mov_reg(b, 0, JTT, JT0);
+        a64_csel(b, 1, hax, hax, JTT, A64_EQ as i32);
+        a64_lsr_imm(b, 1, JTT, JT0, 32);
+        a64_csel(b, 1, hdx, hdx, JTT, A64_EQ as i32);
+        emit_store_zf_eq(b);
+        if !align_bne.is_null() {
+            emit_align_arm(b, insn, align_bne, exit_sites, n_exits);
+        }
+    }
+    1
 }
 
 /// Port of C `emit_cmpxchg16b` (src/jit.c:15981).
 ///
+/// RDX:RAX against the 16 bytes at m, RCX:RBX stored on a match, ZF saying which, RDX:RAX taking the old value on a
+/// mismatch.  Ordered, a caspal of x10:x11 against x14:x15 (CASP wants even-numbered pairs, and x15 is JTA, so the
+/// address moves to JT0 first); plain, a load pair, the compare and a store pair of whichever value stays, which x86
+/// writes back on a mismatch too.  An operand not 16-byte aligned leaves for the slow path in both, as the
+/// interpreter's own 128-bit compare-exchange is what it gets.  It used to be interpreted always: 15 ns against
+/// Rosetta's 3, and allocators' lock-free lists take one per operation.  ZF is all it writes, so with no flag read
+/// after it nothing is written, and with ZF the only one (a retry loop's jne) it is deferred as a logic result that
+/// is zero on a match; otherwise the flags are materialized and ZF stored into them.  What is read after comes from
+/// `G_CUR_LIVE_AFTER`: flags_defuse has no entry for cmpxchg8b/16b, so their need is always 0.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`emit_rmw_mem`].
 pub(super) unsafe fn emit_cmpxchg16b(
     b: *mut A64Buf,
     insn: *const X86Insn,
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port emit_cmpxchg16b")
+    use crate::cpu::{RSP, SEG_FS, SEG_GS, SEG_NONE, ZF};
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let m = &x.ops[0];
+        if x.mode32 != 0
+            || x.opsize != 16
+            || x.nops != 1
+            || u32::from(m.kind) != crate::decode::OPK_MEM
+            || x.addrsize != 8
+        {
+            return 0;
+        }
+        let seg = u32::from(x.seg);
+        if seg != SEG_NONE && seg != SEG_GS && seg != SEG_FS {
+            return 0;
+        }
+        if G_DEFER.load(Relaxed) == 0 || mem_native_store_ok() == 0 || env_set!(c"OCERZ_NO_CMPXCHG16B") {
+            return 0;
+        }
+        let Some([hax, hdx, hbx, hcx]) = abcd_regs() else {
+            return 0;
+        };
+        if rsp_is_ptr() != 0 && u32::from(m.index) == RSP {
+            return 0;
+        }
+        let zf = ZF as u64;
+        let live = G_CUR_LIVE_AFTER.load(Relaxed);
+        let zf_lazy = !env_set!(c"OCERZ_NO_CAS16_LAZY_ZF") && live & (JIT_ARITH_FLAGS & !zf) == 0;
+        if !zf_lazy {
+            emit_materialize(b);
+        }
+        if emit_mem_ea(b, insn, m, JTA) == 0 {
+            return 0;
+        }
+        emit_commpage_guard(b, insn, JTA, exit_sites, n_exits);
+        emit_add_const(b, JTA, crate::mem::GUEST_BASE.load(Relaxed).wrapping_sub(ea_fold()));
+        a64_try_ands_imm(b, 1, A64_ZR as i32, JTA, 15);
+        let align_bne = a64_label(b);
+        a64_bcond(b, A64_NE as i32, 0);
+        if G_PLAIN_MEM.load(Relaxed) == 0 {
+            a64_mov_reg(b, 1, JT0, JTA);
+            a64_mov_reg(b, 1, JT1, hax);
+            a64_mov_reg(b, 1, JT2, hdx);
+            a64_mov_reg(b, 1, JTU, hbx);
+            a64_mov_reg(b, 1, JTA, hcx);
+            a64_caspal(b, JT1, JTU, JT0);
+            a64_subs_reg(b, 1, A64_ZR as i32, JT1, hax, 0);
+            a64_ccmp_reg(b, 1, JT2, hdx, 0, A64_EQ as i32);
+        } else {
+            a64_ldp_off(b, JT1, JT2, JTA, 0);
+            a64_subs_reg(b, 1, A64_ZR as i32, JT1, hax, 0);
+            a64_ccmp_reg(b, 1, JT2, hdx, 0, A64_EQ as i32);
+            a64_csel(b, 1, JT0, hbx, JT1, A64_EQ as i32);
+            a64_csel(b, 1, JTU, hcx, JT2, A64_EQ as i32);
+            a64_stp_off(b, JT0, JTU, JTA, 0);
+        }
+        a64_csel(b, 1, hax, hax, JT1, A64_EQ as i32);
+        a64_csel(b, 1, hdx, hdx, JT2, A64_EQ as i32);
+        if zf_lazy && live & zf != 0 {
+            a64_cset(b, JTT, A64_NE as i32);
+            emit_defer_flags(b, crate::flags::cc_pack(crate::flags::CC_LOGIC, 8, 0), JTT, JTT);
+        } else if !zf_lazy {
+            emit_store_zf_eq(b);
+        }
+        emit_align_arm(b, insn, align_bne, exit_sites, n_exits);
+    }
+    1
 }
 
 // TODO(port): C macro X87_CTL_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , fcw ) ) (src/jit.c:16045)
@@ -8782,4 +9306,53 @@ unsafe fn emit_vzeroupper(b: *mut A64Buf) {
         }
     }
     G_YMMH_ZERO.store(0xffff, Relaxed);
+}
+
+/// C `offsetof(OcerzCPU, jit_scratch)`.
+pub(super) const JIT_SCRATCH_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, jit_scratch) as u32;
+
+/// The arm a misaligned atomic goes to: the interpreter's, here unless the block keeps it for later.
+///
+/// # Safety
+///
+/// As [`emit_slow_arm`].
+unsafe fn emit_align_arm(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    mut site: *mut u32,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) {
+    // SAFETY: per the contract.
+    unsafe {
+        if oolslow_add(insn, &raw mut site, 1, a64_label(b)) == 0 {
+            let done = a64_label(b);
+            a64_b(b, 0);
+            patch_any_branch(site, a64_label(b));
+            emit_slowcall(b, insn, exit_sites, n_exits);
+            a64_patch_b(done, a64_label(b));
+        }
+    }
+}
+
+/// The pinned host registers of RAX, RDX, RBX and RCX, when all four are pinned.
+fn abcd_regs() -> Option<[i32; 4]> {
+    use crate::cpu::{RAX, RBX, RCX, RDX};
+    let slots = [pin_slot(RAX), pin_slot(RDX), pin_slot(RBX), pin_slot(RCX)];
+    slots.iter().all(|&s| s >= 0).then(|| slots.map(pin_hreg))
+}
+
+/// ZF from EQ stored into rflags, through JTT and JTU.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn emit_store_zf_eq(b: *mut A64Buf) {
+    // SAFETY: per the contract.
+    unsafe {
+        a64_cset(b, JTT, A64_EQ as i32);
+        a64_ldr(b, 8, JTU, 20, RF_OFF);
+        a64_bfi(b, 1, JTU, JTT, 6, 1);
+        a64_str(b, 8, JTU, 20, RF_OFF);
+    }
 }
