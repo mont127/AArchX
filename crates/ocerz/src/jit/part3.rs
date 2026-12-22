@@ -7795,22 +7795,8 @@ pub(super) unsafe fn emit_cmpxchg16b(
     1
 }
 
-// TODO(port): C macro X87_CTL_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , fcw ) ) (src/jit.c:16045)
-
-// TODO(port): C macro X87_FPR_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , fpr ) ) (src/jit.c:16046)
-
-// TODO(port): C macro X87_XM_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , fpr_xm ) ) (src/jit.c:16047)
-
-// TODO(port): C macro X87_XE_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , fpr_xe ) ) (src/jit.c:16048)
-
-// TODO(port): C macro X87_MXCSR_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , mxcsr ) ) (src/jit.c:16049)
-
-// TODO(port): C macro X87_TOP0_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , jit_x87_top0 ) ) (src/jit.c:16050)
-
-// TODO(port): C macro JIT_SCRATCH_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , jit_scratch ) ) (src/jit.c:16051)
-
 /// C `XS_XOK` (src/jit.c:16065).
-pub(super) const XS_XOK: u64 = 48u64;
+pub(super) const XS_XOK: i32 = 48;
 
 /// C `XS_PC` (src/jit.c:16066).
 pub(super) const XS_PC: u64 = 0x300u64;
@@ -7825,70 +7811,70 @@ pub(super) const XS_C1: u64 = 1u64 << 25u64;
 pub(super) const XS_C3: u64 = 1u64 << 30u64;
 
 /// C `X87S` (src/jit.c).
-pub(super) const X87S: i64 = 10;
+pub(super) const X87S: i32 = 10;
 
 /// C `X87P` (src/jit.c).
-pub(super) const X87P: i64 = 11;
+pub(super) const X87P: i32 = 11;
 
 /// C `X87Q` (src/jit.c).
-pub(super) const X87Q: i64 = 12;
+pub(super) const X87Q: i32 = 12;
 
 /// C `X87R_OK` (src/jit.c).
-pub(super) const X87R_OK: i64 = 1;
+pub(super) const X87R_OK: i32 = 1;
 
 /// C `X87R_FCW` (src/jit.c).
-pub(super) const X87R_FCW: i64 = 2;
+pub(super) const X87R_FCW: i32 = 2;
 
 /// C `X87R_MXCSR` (src/jit.c).
-pub(super) const X87R_MXCSR: i64 = 4;
+pub(super) const X87R_MXCSR: i32 = 4;
 
 /// C `X87R_END` (src/jit.c).
-pub(super) const X87R_END: i64 = 8;
+pub(super) const X87R_END: i32 = 8;
 
 /// C `X87R_RC` (src/jit.c).
-pub(super) const X87R_RC: i64 = 16;
+pub(super) const X87R_RC: i32 = 16;
 
 /// C `XF_PE` (src/jit.c).
-pub(super) const XF_PE: i64 = 0;
+pub(super) const XF_PE: i32 = 0;
 
 /// C `XF_PC24` (src/jit.c).
-pub(super) const XF_PC24: i64 = 1;
+pub(super) const XF_PC24: i32 = 1;
 
 /// C `XF_ZERO` (src/jit.c).
-pub(super) const XF_ZERO: i64 = 2;
+pub(super) const XF_ZERO: i32 = 2;
 
 /// C `XF_ST32` (src/jit.c).
-pub(super) const XF_ST32: i64 = 3;
+pub(super) const XF_ST32: i32 = 3;
 
 /// C `XF_SETPE` (src/jit.c).
-pub(super) const XF_SETPE: i64 = 4;
+pub(super) const XF_SETPE: i32 = 4;
 
 /// C `XF_TOP0` (src/jit.c).
-pub(super) const XF_TOP0: i64 = 5;
+pub(super) const XF_TOP0: i32 = 5;
 
 /// C `XK_ADD` (src/jit.c).
-pub(super) const XK_ADD: i64 = 0;
+pub(super) const XK_ADD: i32 = 0;
 
 /// C `XK_SUB` (src/jit.c).
-pub(super) const XK_SUB: i64 = 1;
+pub(super) const XK_SUB: i32 = 1;
 
 /// C `XK_MUL` (src/jit.c).
-pub(super) const XK_MUL: i64 = 2;
+pub(super) const XK_MUL: i32 = 2;
 
 /// C `XK_DIV` (src/jit.c).
-pub(super) const XK_DIV: i64 = 3;
+pub(super) const XK_DIV: i32 = 3;
 
 /// C `XK_SQRT` (src/jit.c).
-pub(super) const XK_SQRT: i64 = 4;
+pub(super) const XK_SQRT: i32 = 4;
 
 /// C `X87_RUN_MAX` (src/jit.c:16075).
-pub(super) const X87_RUN_MAX: u64 = 64u64;
+pub(super) const X87_RUN_MAX: i32 = 64;
 
 /// C `X87_SITE_MAX` (src/jit.c:16076).
-pub(super) const X87_SITE_MAX: u64 = 2048u64;
+pub(super) const X87_SITE_MAX: i32 = 2048;
 
 /// C `X87_FRAG_MAX` (src/jit.c:16077).
-pub(super) const X87_FRAG_MAX: u64 = 512u64;
+pub(super) const X87_FRAG_MAX: i32 = 512;
 
 /// C `X87Run` (jit.c:16078).
 #[repr(C)]
@@ -8066,187 +8052,417 @@ pub(super) static G_X87_LV: AtomicU8 = AtomicU8::new(0);
 
 /// Port of C `x87_reset` (src/jit.c:16120).
 pub(super) fn x87_reset() {
-    todo!("port x87_reset")
+    G_X87_LIVE.store(0, Relaxed);
+    G_X87_DELTA.store(0, Relaxed);
+    G_N_X87_RUN.store(0, Relaxed);
+    G_X87_CUR.store(-1, Relaxed);
+    G_N_X87_SITE.store(0, Relaxed);
+    G_N_X87_FRAG.store(0, Relaxed);
+    G_X87_FRAG_OPEN.store(0, Relaxed);
+    G_X87_NZCV.store(-1, Relaxed);
 }
 
-/// Port of C `x87_mem_ok` (src/jit.c:16132).
+/// Port of C `x87_mem_ok` (src/jit.c:16132): a memory operand of one of the sizes `s1`, `s2` or `s3` (0: none).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` and `o` valid.
 pub(super) unsafe fn x87_mem_ok(in_: *const X86Insn, o: *const X86Operand, s1: i32, s2: i32, s3: i32) -> i32 {
-    todo!("port x87_mem_ok")
+    // SAFETY: per the contract.
+    let (x, o) = unsafe { (&*in_, &*o) };
+    if u32::from(o.kind) != crate::decode::OPK_MEM || u32::from(x.seg) != crate::cpu::SEG_NONE {
+        return 0;
+    }
+    if x.addrsize != if x.mode32 != 0 { 4 } else { 8 } {
+        return 0;
+    }
+    let size = i32::from(o.size);
+    i32::from(size == s1 || size == s2 || size == s3)
 }
 
-/// Port of C `x87_run_flags` (src/jit.c:16140).
+/// Port of C `x87_run_flags` (src/jit.c:16140): what a translated instruction needs from its run: 0 when it is not
+/// translated.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `in_` valid.
 pub(super) unsafe fn x87_run_flags(in_: *const X86Insn) -> i32 {
-    todo!("port x87_run_flags")
+    use crate::decode::*;
+    let off = cached!(bool, getenv(c"OCERZ_NO_JIT_X87").is_some());
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*in_;
+        if off || x.vex != 0 {
+            return 0;
+        }
+        let o = &x.ops[0];
+        let st1 = x.nops == 1 && u32::from(o.kind) == OPK_ST;
+        let st2 = x.nops == 2 && u32::from(o.kind) == OPK_ST && u32::from(x.ops[1].kind) == OPK_ST;
+        let m1 = x.nops == 1;
+        let arith = X87R_OK | X87R_FCW | X87R_MXCSR;
+        let mem = |s1: i32, s2: i32, s3: i32| m1 && x87_mem_ok(in_, o, s1, s2, s3) != 0;
+        let when = |ok: bool, flags: i32| if ok { flags } else { 0 };
+        match u32::from(x.op) {
+            OP_FLD => when(st1 || mem(4, 8, 0), X87R_OK),
+            OP_FST | OP_FSTP => {
+                if st1 || mem(8, 0, 0) {
+                    X87R_OK
+                } else {
+                    when(mem(4, 0, 0), arith)
+                }
+            }
+            OP_FILD => {
+                if mem(2, 4, 0) {
+                    X87R_OK
+                } else {
+                    when(mem(8, 0, 0), X87R_OK | X87R_MXCSR)
+                }
+            }
+            // fist(p) reads RC as it converts, so a run of them needs no round-to-nearest guard
+            OP_FIST | OP_FISTP => when(
+                mem(2, 4, 8),
+                X87R_OK
+                    | if env_set!(c"OCERZ_NO_FIST_RC") {
+                        X87R_FCW
+                    } else {
+                        X87R_RC
+                    },
+            ),
+            OP_FISTTP => when(mem(2, 4, 8), X87R_OK),
+            OP_FLDZ | OP_FLD1 | OP_FLDPI | OP_FLDL2E | OP_FLDL2T | OP_FLDLG2 | OP_FLDLN2 | OP_FCHS | OP_FABS
+            | OP_FNCLEX | OP_FWAIT | OP_FINCSTP | OP_FDECSTP | OP_FCOMPP | OP_FUCOMPP | OP_FTST => {
+                when(x.nops == 0, X87R_OK)
+            }
+            OP_FADD | OP_FSUB | OP_FSUBR | OP_FMUL | OP_FDIV | OP_FDIVR => when(st2 || mem(4, 8, 0), arith),
+            OP_FADDP | OP_FSUBP | OP_FSUBRP | OP_FMULP | OP_FDIVP | OP_FDIVRP => when(st2, arith),
+            OP_FIADD | OP_FISUB | OP_FISUBR | OP_FIMUL | OP_FIDIV | OP_FIDIVR => when(mem(2, 4, 0), arith),
+            OP_FSQRT => when(x.nops == 0, arith),
+            OP_FRNDINT => when(x.nops == 0, X87R_OK | X87R_FCW),
+            OP_FXCH | OP_FFREE | OP_FFREEP | OP_FUCOM | OP_FUCOMP => when(st1, X87R_OK),
+            OP_FCOM | OP_FCOMP => when(st1 || mem(4, 8, 0), X87R_OK),
+            OP_FICOM | OP_FICOMP => when(mem(2, 4, 0), X87R_OK),
+            OP_FCOMI | OP_FCOMIP | OP_FUCOMI | OP_FUCOMIP | OP_FCMOVCC => when(st2 && o.reg == 0, X87R_OK),
+            OP_FNSTSW => {
+                if m1 && u32::from(o.kind) == OPK_REG {
+                    when(
+                        u32::from(o.reg) == crate::cpu::RAX && o.size == 2 && o.high8 == 0,
+                        X87R_OK,
+                    )
+                } else {
+                    when(mem(2, 0, 0), X87R_OK)
+                }
+            }
+            OP_FNSTCW => when(mem(2, 0, 0), X87R_OK),
+            OP_FLDCW => when(mem(2, 0, 0), X87R_OK | X87R_END),
+            OP_FNINIT => when(x.nops == 0, X87R_OK | X87R_END),
+            _ => 0,
+        }
+    }
 }
 
 /// Port of C `x87_inline_ok` (src/jit.c:16207).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `insn` valid.
 pub(super) unsafe fn x87_inline_ok(insn: *const X86Insn) -> i32 {
-    todo!("port x87_inline_ok")
+    // SAFETY: per the contract.
+    unsafe { i32::from(x87_run_flags(insn) != 0) }
 }
 
-/// Port of C `x87_slow_at` (src/jit.c:16213).
+/// Port of C `x87_slow_at` (src/jit.c:16213): a branch to the interpreter for the rest of the run, from instruction
+/// idx on.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock, with room in the site table.
 pub(super) unsafe fn x87_slow_at(b: *mut A64Buf, cond: i32, run: i32, idx: i32) {
-    todo!("port x87_slow_at")
+    let n = G_N_X87_SITE.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        (&mut *G_X87_SITE.get())[n as usize] = Gx87SiteT {
+            site: a64_label(b),
+            run: run as i16,
+            idx: idx as i16,
+        };
+        a64_bcond(b, cond, 0);
+    }
+    G_N_X87_SITE.store(n + 1, Relaxed);
 }
 
 /// Port of C `x87_slow_if` (src/jit.c:16221).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_slow_at`].
 pub(super) unsafe fn x87_slow_if(b: *mut A64Buf, cond: i32) {
-    todo!("port x87_slow_if")
+    // SAFETY: per the contract.
+    unsafe { x87_slow_at(b, cond, G_X87_CUR.load(Relaxed), G_CUR_INSN_IDX.load(Relaxed)) }
 }
 
-/// Port of C `x87_frag_if` (src/jit.c:16226).
+/// Port of C `x87_frag_if` (src/jit.c:16226): a branch to an out-of-line tail that comes back at the next
+/// [`x87_frag_land`].
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock, with room in the fragment table.
 pub(super) unsafe fn x87_frag_if(b: *mut A64Buf, cond: i32, kind: i32, op: i32) {
-    todo!("port x87_frag_if")
+    let f = G_N_X87_FRAG.load(Relaxed);
+    G_N_X87_FRAG.store(f + 1, Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        (&mut *G_X87_FRAG.get())[f as usize] = Gx87FragT {
+            site: a64_label(b),
+            back: core::ptr::null_mut(),
+            kind: kind as u8,
+            op: op as u8,
+            r0: G_X87_FR0.load(Relaxed) as u8,
+            r1: G_X87_FR1.load(Relaxed) as u8,
+            run: G_X87_CUR.load(Relaxed) as i16,
+            idx: G_CUR_INSN_IDX.load(Relaxed) as i16,
+        };
+        a64_bcond(b, cond, 0);
+    }
 }
 
 /// Port of C `x87_frag_land` (src/jit.c:16239).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_frag_if`].
 pub(super) unsafe fn x87_frag_land(b: *mut A64Buf) {
-    todo!("port x87_frag_land")
+    let n = G_N_X87_FRAG.load(Relaxed);
+    for f in G_X87_FRAG_OPEN.load(Relaxed)..n {
+        // SAFETY: per the contract.
+        unsafe { (&mut *G_X87_FRAG.get())[f as usize].back = a64_label(b) };
+    }
+    G_X87_FRAG_OPEN.store(n, Relaxed);
 }
 
 /// Port of C `x87_ld` (src/jit.c:16253).
 ///
+/// Inside a run X87S already holds the control word: [`x87_run_open`] loaded it and every instruction that changes it
+/// stores it back, so there is nothing to load, except after [`x87_reload`]'s callers.  OCERZ_X87_CHECK=1 traps where
+/// the register and memory disagree.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer; under the JIT lock.
 pub(super) unsafe fn x87_ld(b: *mut A64Buf) {
-    todo!("port x87_ld")
+    // SAFETY: per the contract.
+    unsafe {
+        if G_X87_LIVE.load(Relaxed) == 0 {
+            a64_ldr(b, 8, X87S, 20, X87_CTL_OFF);
+            return;
+        }
+        if cached!(bool, env_set!(c"OCERZ_X87_CHECK")) {
+            a64_ldr(b, 8, X87P, 20, X87_CTL_OFF);
+            a64_subs_reg(b, 1, A64_ZR as i32, X87P, X87S, 0);
+            a64_bcond(b, A64_EQ as i32, 2);
+            a64_emit32(b, 0xd420_0000 | (0x87 << 5));
+            x87_top(b, X87P);
+            a64_lsl_imm(b, 1, X87P, X87P, 40);
+            a64_eor_reg(b, 1, X87P, X87P, X87S, 0);
+            a64_try_ands_imm(b, 1, A64_ZR as i32, X87P, 7 << 40);
+            a64_bcond(b, A64_EQ as i32, 2);
+            a64_emit32(b, 0xd420_0000 | (0x88 << 5));
+        }
+    }
 }
 
 /// C `static const uint32_t * g_x87_st_mark` (src/jit.c:16279).
 pub(super) static G_X87_ST_MARK: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `x87_st` (src/jit.c:16280).
+/// Port of C `x87_st` (src/jit.c:16280): X87S back to memory, unless no word since memory last matched it (the run's
+/// load, a reload, the last store) may have written it: a run of arithmetic on registers whose tags it already knows
+/// changes nothing there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_st(b: *mut A64Buf) {
-    todo!("port x87_st")
+    let off = cached!(bool, env_set!(c"OCERZ_NO_X87_ST_ELIDE"));
+    let mark = G_X87_ST_MARK.load(Relaxed).cast_const();
+    // SAFETY: per the contract; the mark is at or before the emission pointer in the same buffer.
+    unsafe {
+        let p = (*b).p.cast_const();
+        if !off && G_X87_LIVE.load(Relaxed) != 0 && !mark.is_null() && mark <= p {
+            let mut w = mark;
+            while w < p && a64_word_may_write_reg(*w, X87S as u32) == 0 {
+                w = w.add(1);
+            }
+            if w == p {
+                return;
+            }
+        }
+        a64_str(b, 8, X87S, 20, X87_CTL_OFF);
+        G_X87_ST_MARK.store((*b).p, Relaxed);
+    }
 }
 
-/// Port of C `x87_reload` (src/jit.c:16294).
+/// Port of C `x87_reload` (src/jit.c:16294): after a shared emitter that may use X87S's register as scratch (flag
+/// predicates, GPR writes).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_reload(b: *mut A64Buf) {
-    todo!("port x87_reload")
+    if G_X87_LIVE.load(Relaxed) != 0 {
+        // SAFETY: per the contract.
+        unsafe {
+            a64_ldr(b, 8, X87S, 20, X87_CTL_OFF);
+            G_X87_ST_MARK.store((*b).p, Relaxed);
+        }
+    }
 }
 
-/// Port of C `x87_top_at` (src/jit.c:16301).
+/// Port of C `x87_top_at` (src/jit.c:16301): the physical number of ST(k).
+///
+/// Inside a run TOP is the run's first TOP plus pushes and pops counted here (`G_X87_DELTA`), so it comes from a
+/// halfword the run stored once and not from X87S: every tag and image bit an instruction sets lands in X87S, and the
+/// next instruction's addresses would wait for them.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-pub(super) unsafe fn x87_top_at(b: *mut A64Buf, rd: i32, k: i32) {
-    todo!("port x87_top_at")
+/// As [`x87_ld`].
+pub(super) unsafe fn x87_top_at(b: *mut A64Buf, rd: i32, mut k: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        if x87_known() {
+            let p = (G_X87_SPEC.load(Relaxed) + G_X87_DELTA.load(Relaxed) + k) & 7;
+            a64_movz(b, rd, p as u16, 0);
+            return;
+        }
+        if G_X87_LIVE.load(Relaxed) != 0 {
+            a64_ldr(b, 2, rd, 20, X87_TOP0_OFF);
+            k += G_X87_DELTA.load(Relaxed);
+        } else {
+            a64_ubfx(b, 1, rd, X87S, 40, 3);
+        }
+        if k & 7 != 0 {
+            a64_add_imm(b, 0, rd, rd, (k & 7) as u32);
+            a64_try_and_imm(b, 0, rd, rd, 7);
+        }
+    }
 }
 
 /// Port of C `x87_top` (src/jit.c:16318).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_top(b: *mut A64Buf, rd: i32) {
-    todo!("port x87_top")
+    // SAFETY: per the contract.
+    unsafe { x87_top_at(b, rd, 0) }
 }
 
 /// Port of C `x87_phys` (src/jit.c:16319).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_phys(b: *mut A64Buf, rd: i32, i: i32) {
-    todo!("port x87_phys")
+    // SAFETY: per the contract.
+    unsafe { x87_top_at(b, rd, i) }
 }
 
 /// Port of C `x87_newtop` (src/jit.c:16320).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_newtop(b: *mut A64Buf, rd: i32) {
-    todo!("port x87_newtop")
+    // SAFETY: per the contract.
+    unsafe { x87_top_at(b, rd, -1) }
 }
 
 /// Port of C `x87_slot` (src/jit.c:16321).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer.
 pub(super) unsafe fn x87_slot(b: *mut A64Buf, rd: i32, rp: i32) {
-    todo!("port x87_slot")
+    // SAFETY: per the contract.
+    unsafe { a64_add_reg(b, 1, rd, 20, rp, 3) }
 }
 
 /// Port of C `x87_lane_of` (src/jit.c:16322).
 pub(super) fn x87_lane_of(rel: i32) -> i32 {
-    todo!("port x87_lane_of")
+    if G_X87_LANES_ON.load(Relaxed) == 0 || !x87_known() {
+        return -1;
+    }
+    // SAFETY: the lane map is only touched under the JIT lock.
+    i32::from(unsafe { (&*G_X87_LANE.get())[(rel & 7) as usize] })
 }
 
-/// Port of C `x87_lane_get` (src/jit.c:16328).
+/// Port of C `x87_lane_get` (src/jit.c:16328): ST(rel) as a register: its lane, loaded from fpr[] the first time;
+/// -1 without lanes.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_lane_get(b: *mut A64Buf, rel: i32) -> i32 {
-    todo!("port x87_lane_get")
+    let l = x87_lane_of(rel);
+    if l < 0 {
+        return -1;
+    }
+    let p = rel & 7;
+    if G_X87_LV.load(Relaxed) >> p & 1 == 0 {
+        // SAFETY: per the contract.
+        unsafe { a64_ldr_v(b, 8, l, 20, x87_fpr_at(p)) };
+        G_X87_LV.fetch_or(1 << p, Relaxed);
+    }
+    l
 }
 
-/// Port of C `x87_lane_put` (src/jit.c:16340).
+/// Port of C `x87_lane_put` (src/jit.c:16340): the value in `v` has just been stored to ST(rel)'s slot: its lane
+/// takes it too.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_lane_put(b: *mut A64Buf, rel: i32, v: i32) {
-    todo!("port x87_lane_put")
+    let l = x87_lane_of(rel);
+    if l < 0 {
+        return;
+    }
+    if l != v {
+        // SAFETY: per the contract.
+        unsafe { a64_fmov_d_d(b, l, v) };
+    }
+    G_X87_LV.fetch_or(1 << (rel & 7), Relaxed);
 }
 
-/// Port of C `x87_lane_read` (src/jit.c:16348).
+/// Port of C `x87_lane_read` (src/jit.c:16348): ST(rel) into `vd`: a move from its lane, or a load from the slot at
+/// `addr`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_lane_read(b: *mut A64Buf, vd: i32, rel: i32, addr: i32) {
-    todo!("port x87_lane_read")
+    // SAFETY: per the contract.
+    unsafe {
+        let l = x87_lane_get(b, rel);
+        if l >= 0 {
+            a64_fmov_d_d(b, vd, l);
+        } else {
+            a64_ldr_v(b, 8, vd, addr, X87_FPR_OFF);
+        }
+    }
 }
 
-/// Port of C `x87_bit` (src/jit.c:16354).
+/// Port of C `x87_bit` (src/jit.c:16354): `1 << rp` in `rd`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer.
 pub(super) unsafe fn x87_bit(b: *mut A64Buf, rd: i32, rp: i32) {
-    todo!("port x87_bit")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_movz(b, rd, 1, 0);
+        a64_lslv(b, 0, rd, rd, rp);
+    }
 }
 
 /// C `static int8_t[8] g_x87_tagk` (src/jit.c:16363).
@@ -8262,9 +8478,11 @@ pub(super) static G_X87_XOKK: crate::util::RacyCell<[i8; 8]> =
 /// C `static int8_t g_x87_c1k` (src/jit.c:16363).
 pub(super) static G_X87_C1K: AtomicI8 = AtomicI8::new(0);
 
-/// Port of C `x87_rel` (src/jit.c:16365).
+/// Port of C `x87_rel` (src/jit.c:16365): ST(i)'s index into what the run knows: its physical number in a run with a
+/// known TOP, else its offset from the run's first TOP.
 pub(super) fn x87_rel(i: i32) -> i32 {
-    todo!("port x87_rel")
+    let spec = if x87_known() { G_X87_SPEC.load(Relaxed) } else { 0 };
+    (spec + G_X87_DELTA.load(Relaxed) + i) & 7
 }
 
 /// C `static int g_x87_kcarry` (src/jit.c:16366).
@@ -8277,69 +8495,217 @@ pub(super) static G_X87_SPEC_CUT: AtomicI32 = AtomicI32::new(0);
 pub(super) static G_X87_FCMOV_STATIC: AtomicI32 = AtomicI32::new(0);
 
 /// Port of C `x87_know_reset` (src/jit.c:16368).
+///
+/// What a run knows of each register's tag and image bit, by its offset from the run's first TOP, and whether C1 is
+/// known clear.  An update that would change nothing is not emitted.  X87S is one serial chain, and its length per
+/// iteration is what an x87 loop runs at, so a register that an earlier instruction of the run already tagged and
+/// cleared costs nothing when it is written again.
 pub(super) fn x87_know_reset() {
-    todo!("port x87_know_reset")
+    for rel in 0..8 {
+        x87_set_tagk(rel, 0);
+        x87_set_xokk(rel, 0);
+    }
+    G_X87_C1K.store(0, Relaxed);
 }
 
 /// Port of C `x87_clear_c1` (src/jit.c:16374).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_clear_c1(b: *mut A64Buf) {
-    todo!("port x87_clear_c1")
+    let live = G_X87_LIVE.load(Relaxed);
+    if live != 0 && G_X87_C1K.load(Relaxed) != 0 {
+        return;
+    }
+    // SAFETY: per the contract.
+    unsafe { a64_try_and_imm(b, 1, X87S, X87S, !XS_C1) };
+    G_X87_C1K.store(live as i8, Relaxed);
 }
 
-/// Port of C `x87_tag` (src/jit.c:16381).
+/// Port of C `x87_tag` (src/jit.c:16381): physical register rp, ST(rel) of the run, written: tagged, its image bit
+/// set or cleared; rt a scratch.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_tag(b: *mut A64Buf, rp: i32, rt: i32, rel: i32, image: i32) {
-    todo!("port x87_tag")
+    let want: i8 = if image != 0 { 1 } else { 2 };
+    let live = G_X87_LIVE.load(Relaxed) != 0;
+    let tag = !live || x87_tagk(rel) != 1;
+    let xok = !live || x87_xokk(rel) != want;
+    // SAFETY: per the contract.
+    unsafe {
+        if x87_known() {
+            // a known physical register: the bits are constants
+            if tag {
+                a64_try_orr_imm(b, 1, X87S, X87S, 1 << (32 + rel));
+            }
+            if xok && image != 0 {
+                a64_try_orr_imm(b, 1, X87S, X87S, 1 << (XS_XOK + rel));
+            }
+            if xok && image == 0 {
+                a64_try_and_imm(b, 1, X87S, X87S, !(1u64 << (XS_XOK + rel)));
+            }
+            x87_set_tagk(rel, 1);
+            x87_set_xokk(rel, want);
+            return;
+        }
+        if tag || xok {
+            x87_bit(b, rt, rp);
+        }
+        if tag {
+            a64_orr_reg(b, 1, X87S, X87S, rt, 32);
+        }
+        if xok && image != 0 {
+            a64_orr_reg(b, 1, X87S, X87S, rt, XS_XOK);
+        }
+        if xok && image == 0 {
+            a64_bic_reg(b, 1, X87S, X87S, rt, XS_XOK);
+        }
+    }
+    if live {
+        x87_set_tagk(rel, 1);
+        x87_set_xokk(rel, want);
+    }
 }
 
 /// Port of C `x87_pop` (src/jit.c:16404).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_pop(b: *mut A64Buf) {
-    todo!("port x87_pop")
+    let rel = x87_rel(0);
+    let live = G_X87_LIVE.load(Relaxed) != 0;
+    // SAFETY: per the contract.
+    unsafe {
+        if x87_known() {
+            if x87_tagk(rel) != 2 {
+                a64_try_and_imm(b, 1, X87S, X87S, !(1u64 << (32 + rel)));
+            }
+        } else if !live || x87_tagk(rel) != 2 {
+            x87_top(b, JT0);
+            x87_bit(b, JTT, JT0);
+            a64_bic_reg(b, 1, X87S, X87S, JTT, 32);
+        }
+        if live {
+            x87_set_tagk(rel, 2);
+        }
+        x87_phys(b, JT0, 1);
+        a64_bfi(b, 1, X87S, JT0, 40, 8);
+    }
+    G_X87_DELTA.fetch_add(1, Relaxed);
 }
 
-/// Port of C `x87_copy` (src/jit.c:16424).
+/// Port of C `x87_copy` (src/jit.c:16424): value, image and image bit of physical rs into physical rd, rd tagged.
+///
+/// The image's bytes move only while its bit says it is valid; a register whose bit is clear never has its image
+/// read, and arithmetic clears it.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_copy(b: *mut A64Buf, rd: i32, rs: i32, rdrel: i32, rsrel: i32) {
-    todo!("port x87_copy")
+    let live = G_X87_LIVE.load(Relaxed) != 0;
+    let sx = if live { x87_xokk(rsrel) } else { 0 };
+    // SAFETY: per the contract.
+    unsafe {
+        x87_slot(b, X87Q, rs);
+        x87_slot(b, JTT, rd);
+        let ls = x87_lane_get(b, rsrel);
+        let v = if ls >= 0 { ls } else { VX0 };
+        if ls < 0 {
+            a64_ldr_v(b, 8, VX0, X87Q, X87_FPR_OFF);
+        }
+        a64_str_v(b, 8, v, JTT, X87_FPR_OFF);
+        x87_lane_put(b, rdrel, v);
+        if sx == 2 {
+            x87_tag(b, rd, JTU, rdrel, 0);
+            return;
+        }
+        if sx == 1 {
+            x87_copy_image(b, rd, rs);
+            x87_tag(b, rd, JTU, rdrel, 1);
+            return;
+        }
+        a64_lsrv(b, 1, JTU, X87S, rs);
+        a64_ubfx(b, 1, JTU, JTU, XS_XOK, 1);
+        let noimg = a64_label(b);
+        a64_cbz(b, 0, JTU, 0);
+        x87_copy_image(b, rd, rs);
+        a64_movz(b, JTU, 1, 0);
+        a64_patch_cbz(noimg, a64_label(b));
+        a64_lslv(b, 0, JTU, JTU, rd);
+        x87_bit(b, JTT, rd);
+        a64_bic_reg(b, 1, X87S, X87S, JTT, XS_XOK);
+        a64_orr_reg(b, 1, X87S, X87S, JTU, XS_XOK);
+        if !live || x87_tagk(rdrel) != 1 {
+            a64_orr_reg(b, 1, X87S, X87S, JTT, 32);
+        }
+    }
+    if live {
+        x87_set_tagk(rdrel, 1);
+        x87_set_xokk(rdrel, 0);
+    }
 }
 
-/// Port of C `x87_push` (src/jit.c:16471).
+/// Port of C `x87_push` (src/jit.c:16471): a push whose value is in `vv`; with an image, its significand and
+/// sign/exponent are in `rm` and `rs`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld`].
 pub(super) unsafe fn x87_push(b: *mut A64Buf, vv: i32, image: i32, rm: i32, rs: i32) {
-    todo!("port x87_push")
+    // SAFETY: per the contract.
+    unsafe {
+        x87_newtop(b, X87P);
+        if x87_known() && image == 0 {
+            a64_str_v(b, 8, vv, 20, x87_fpr_at(x87_rel(-1)));
+        } else {
+            x87_slot(b, X87Q, X87P);
+            a64_str_v(b, 8, vv, X87Q, X87_FPR_OFF);
+        }
+        x87_lane_put(b, x87_rel(-1), vv);
+        if image != 0 {
+            a64_str(b, 8, rm, X87Q, X87_XM_OFF);
+            a64_add_reg(b, 1, X87Q, 20, X87P, 1);
+            a64_str(b, 2, rs, X87Q, X87_XE_OFF);
+        }
+        x87_tag(b, X87P, JT0, x87_rel(-1), image);
+        a64_bfi(b, 1, X87S, X87P, 40, 8);
+        G_X87_DELTA.fetch_sub(1, Relaxed);
+        x87_st(b);
+    }
 }
 
-/// Port of C `x87_int_image` (src/jit.c:16492).
+/// Port of C `x87_int_image` (src/jit.c:16492): `int_to_f80` of the integer in `rv`: significand to `rm`, sign and
+/// exponent to `rs`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer.
 pub(super) unsafe fn x87_int_image(b: *mut A64Buf, rv: i32, rm: i32, rs: i32, rt: i32) {
-    todo!("port x87_int_image")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_subs_imm(b, 1, A64_ZR as i32, rv, 0);
+        a64_csneg(b, 1, rm, rv, rv, A64_GE as i32);
+        a64_clz(b, 1, rs, rm);
+        a64_lslv(b, 1, rm, rm, rs);
+        a64_movz(b, rt, 16383 + 63, 0);
+        a64_sub_reg(b, 0, rs, rt, rs, 0);
+        a64_try_orr_imm(b, 0, rt, rs, 0x8000);
+        a64_csel(b, 0, rs, rt, rs, A64_LT as i32);
+        a64_csel(b, 0, rs, rs, A64_ZR as i32, A64_NE as i32);
+    }
 }
 
 /// Port of C `x87_ld_int` (src/jit.c:16505).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `b` a valid emission buffer, `insn` the instruction being translated, `exit_sites`/`n_exits` the block's; under
+/// the JIT lock.
 pub(super) unsafe fn x87_ld_int(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -8348,14 +8714,30 @@ pub(super) unsafe fn x87_ld_int(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port x87_ld_int")
+    // SAFETY: per the contract.
+    unsafe {
+        let o = &(*insn).ops[0];
+        let size = i32::from(o.size);
+        let mut skip = core::ptr::null_mut();
+        if emit_sse_mem_addr(b, insn, o, size, exit_sites, n_exits, &raw mut skip) == 0 {
+            return 0;
+        }
+        emit_sse_mem_ld_gpr(b, size, rd);
+        patch_guard_skip(skip, a64_label(b));
+        if sext != 0 && size == 2 {
+            a64_sxth(b, 1, rd, rd);
+        } else if sext != 0 && size == 4 {
+            a64_sxtw(b, rd, rd);
+        }
+    }
+    1
 }
 
 /// Port of C `x87_ld_real` (src/jit.c:16516).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld_int`].
 pub(super) unsafe fn x87_ld_real(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -8363,14 +8745,28 @@ pub(super) unsafe fn x87_ld_real(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port x87_ld_real")
+    // SAFETY: per the contract.
+    unsafe {
+        let o = &(*insn).ops[0];
+        let size = i32::from(o.size);
+        let mut skip = core::ptr::null_mut();
+        if emit_sse_mem_addr(b, insn, o, size, exit_sites, n_exits, &raw mut skip) == 0 {
+            return 0;
+        }
+        emit_sse_mem_ld(b, size, vd);
+        patch_guard_skip(skip, a64_label(b));
+        if size == 4 {
+            a64_fcvt_s2d(b, vd, vd);
+        }
+    }
+    1
 }
 
 /// Port of C `x87_st_mem` (src/jit.c:16526).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_ld_int`].
 pub(super) unsafe fn x87_st_mem(
     b: *mut A64Buf,
     insn: *const X86Insn,
@@ -8379,16 +8775,51 @@ pub(super) unsafe fn x87_st_mem(
     exit_sites: *mut *mut u32,
     n_exits: *mut i32,
 ) -> i32 {
-    todo!("port x87_st_mem")
+    // SAFETY: per the contract.
+    unsafe {
+        let o = &(*insn).ops[0];
+        let size = i32::from(o.size);
+        let mut skip = core::ptr::null_mut();
+        if emit_sse_mem_addr(b, insn, o, size, exit_sites, n_exits, &raw mut skip) == 0 {
+            return 0;
+        }
+        if vec != 0 {
+            emit_sse_mem_st(b, size, reg);
+        } else {
+            emit_sse_mem_st_gpr(b, size, reg);
+        }
+        patch_guard_skip(skip, a64_label(b));
+    }
+    1
 }
 
 /// Port of C `x87_result` (src/jit.c:16542).
 ///
+/// VX2 holds the result of VX0 op VX1 (or the square root of VX0), its bits in JT0 afterwards.  Results the fast path
+/// cannot flag exactly go to the interpreter; precision control 24 and a clear PE leave through tails.
+///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`x87_frag_if`].
 pub(super) unsafe fn x87_result(b: *mut A64Buf, kind: i32) {
-    todo!("port x87_result")
+    // SAFETY: per the contract.
+    unsafe {
+        a64_fmov_x_from_v(b, 1, JT0, VX2);
+        a64_ubfx(b, 1, JTT, JT0, 52, 11);
+        if kind == XK_MUL || kind == XK_DIV {
+            a64_sub_imm(b, 0, JTT, JTT, 54);
+            a64_subs_imm(b, 0, A64_ZR as i32, JTT, 0x7fe - 54);
+            x87_frag_if(b, A64_HI as i32, XF_ZERO, kind);
+        } else {
+            a64_subs_imm(b, 0, A64_ZR as i32, JTT, 0x7ff);
+            x87_slow_if(b, A64_EQ as i32);
+        }
+        a64_try_ands_imm(b, 1, A64_ZR as i32, X87S, XS_PC);
+        x87_frag_if(b, A64_EQ as i32, XF_PC24, kind);
+        a64_try_ands_imm(b, 1, A64_ZR as i32, X87S, XS_PE);
+        x87_frag_if(b, A64_EQ as i32, XF_PE, kind);
+        x87_frag_land(b);
+    }
 }
 
 /// C `FPCKPT_OFF` (src/jit.c:10525): where a batch checkpoints the XMM registers it may have to replay from.
@@ -9355,4 +9786,1062 @@ unsafe fn emit_store_zf_eq(b: *mut A64Buf) {
         a64_bfi(b, 1, JTU, JTT, 6, 1);
         a64_str(b, 8, JTU, 20, RF_OFF);
     }
+}
+
+/// C `offsetof(OcerzCPU, fcw)`.
+pub(super) const X87_CTL_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fcw) as u32;
+
+/// C `offsetof(OcerzCPU, fpr)`.
+pub(super) const X87_FPR_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fpr) as u32;
+
+/// C `offsetof(OcerzCPU, fpr_xm)`.
+pub(super) const X87_XM_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fpr_xm) as u32;
+
+/// C `offsetof(OcerzCPU, fpr_xe)`.
+pub(super) const X87_XE_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fpr_xe) as u32;
+
+/// C `offsetof(OcerzCPU, mxcsr)`.
+pub(super) const X87_MXCSR_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, mxcsr) as u32;
+
+/// C `offsetof(OcerzCPU, jit_x87_top0)`.
+pub(super) const X87_TOP0_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, jit_x87_top0) as u32;
+
+/// The offset of fpr[p].
+const fn x87_fpr_at(p: i32) -> u32 {
+    X87_FPR_OFF + 8 * p as u32
+}
+
+/// Whether the open run knows the TOP it was opened with.
+fn x87_known() -> bool {
+    G_X87_LIVE.load(Relaxed) != 0 && G_X87_SPEC.load(Relaxed) >= 0
+}
+
+/// What the run knows of the tag of the register at `rel`: 0 unknown, 1 set, 2 clear.
+fn x87_tagk(rel: i32) -> i8 {
+    // SAFETY: only touched under the JIT lock.
+    unsafe { (&*G_X87_TAGK.get())[rel as usize] }
+}
+
+/// What the run knows of the image bit of the register at `rel`: 0 unknown, 1 set, 2 clear.
+fn x87_xokk(rel: i32) -> i8 {
+    // SAFETY: only touched under the JIT lock.
+    unsafe { (&*G_X87_XOKK.get())[rel as usize] }
+}
+
+/// Notes the tag of the register at `rel`.
+fn x87_set_tagk(rel: i32, v: i8) {
+    // SAFETY: only touched under the JIT lock.
+    unsafe { (&mut *G_X87_TAGK.get())[rel as usize] = v };
+}
+
+/// Notes the image bit of the register at `rel`.
+fn x87_set_xokk(rel: i32, v: i8) {
+    // SAFETY: only touched under the JIT lock.
+    unsafe { (&mut *G_X87_XOKK.get())[rel as usize] = v };
+}
+
+/// The image bytes of physical rs copied to physical rd; X87Q holds rs's slot and JTT rd's.
+///
+/// # Safety
+///
+/// As [`x87_ld`].
+unsafe fn x87_copy_image(b: *mut A64Buf, rd: i32, rs: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        a64_ldr_v(b, 8, VX1, X87Q, X87_XM_OFF);
+        a64_str_v(b, 8, VX1, JTT, X87_XM_OFF);
+        a64_add_reg(b, 1, X87Q, 20, rs, 1);
+        a64_add_reg(b, 1, JTT, 20, rd, 1);
+        a64_ldr(b, 2, JTU, X87Q, X87_XE_OFF);
+        a64_str(b, 2, JTU, JTT, X87_XE_OFF);
+    }
+}
+
+/// Port of C `x87_arith` (src/jit.c:16560).
+///
+/// # Safety
+///
+/// As [`x87_ld_int`], inside an open run.
+pub(super) unsafe fn x87_arith(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> i32 {
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        // (kind, reversed, pop, integer source)
+        let (kind, rev, popit, intform) = match u32::from(x.op) {
+            OP_FADD => (XK_ADD, false, false, false),
+            OP_FADDP => (XK_ADD, false, true, false),
+            OP_FIADD => (XK_ADD, false, false, true),
+            OP_FSUB => (XK_SUB, false, false, false),
+            OP_FSUBP => (XK_SUB, false, true, false),
+            OP_FISUB => (XK_SUB, false, false, true),
+            OP_FSUBR => (XK_SUB, true, false, false),
+            OP_FSUBRP => (XK_SUB, true, true, false),
+            OP_FISUBR => (XK_SUB, true, false, true),
+            OP_FMUL => (XK_MUL, false, false, false),
+            OP_FMULP => (XK_MUL, false, true, false),
+            OP_FIMUL => (XK_MUL, false, false, true),
+            OP_FDIV => (XK_DIV, false, false, false),
+            OP_FDIVP => (XK_DIV, false, true, false),
+            OP_FIDIV => (XK_DIV, false, false, true),
+            OP_FDIVR => (XK_DIV, true, false, false),
+            OP_FDIVRP => (XK_DIV, true, true, false),
+            OP_FIDIVR => (XK_DIV, true, false, true),
+            _ => return 0,
+        };
+        let o = &x.ops[0];
+        let mem = u32::from(o.kind) != OPK_ST;
+        let mut va = if rev { VX1 } else { VX0 };
+        let mut vb = if rev { VX0 } else { VX1 };
+        if mem && intform {
+            if x87_ld_int(b, insn, X87Q, 1, exit_sites, n_exits) == 0 {
+                return 0;
+            }
+            a64_scvtf(b, 1, 1, vb, X87Q);
+        } else if mem && x87_ld_real(b, insn, vb, exit_sites, n_exits) == 0 {
+            return 0;
+        }
+        x87_ld(b);
+        let dst = if mem { 0 } else { i32::from(o.reg) };
+        let drel = x87_rel(dst);
+        // with a known TOP the registers' slots are constant offsets from x20
+        let known = x87_known();
+        if !known {
+            x87_phys(b, X87P, dst);
+            x87_slot(b, X87Q, X87P);
+        }
+        let la = x87_lane_get(b, drel);
+        if la >= 0 {
+            va = la;
+        } else if known {
+            a64_ldr_v(b, 8, va, 20, x87_fpr_at(drel));
+        } else {
+            a64_ldr_v(b, 8, va, X87Q, X87_FPR_OFF);
+        }
+        if !mem {
+            let src = i32::from(x.ops[1].reg);
+            let brel = x87_rel(src);
+            let lb = x87_lane_get(b, brel);
+            if lb >= 0 {
+                vb = lb;
+            } else if known {
+                a64_ldr_v(b, 8, vb, 20, x87_fpr_at(brel));
+            } else {
+                x87_phys(b, JT0, src);
+                x87_slot(b, JT0, JT0);
+                a64_ldr_v(b, 8, vb, JT0, X87_FPR_OFF);
+            }
+        }
+        let (r0, r1) = if rev { (vb, va) } else { (va, vb) };
+        match kind {
+            XK_ADD => a64_fadd_s(b, 1, VX2, r0, r1),
+            XK_SUB => a64_fsub_s(b, 1, VX2, r0, r1),
+            XK_MUL => a64_fmul_s(b, 1, VX2, r0, r1),
+            _ => a64_fdiv_s(b, 1, VX2, r0, r1),
+        }
+        G_X87_FR0.store(r0, Relaxed);
+        G_X87_FR1.store(r1, Relaxed);
+        x87_result(b, kind);
+        G_X87_FR0.store(VX0, Relaxed);
+        G_X87_FR1.store(VX1, Relaxed);
+        if known {
+            a64_str_v(b, 8, VX2, 20, x87_fpr_at(drel));
+        } else {
+            a64_str_v(b, 8, VX2, X87Q, X87_FPR_OFF);
+        }
+        x87_lane_put(b, drel, VX2);
+        x87_tag(b, X87P, JT0, x87_rel(dst), 0);
+        if popit {
+            x87_pop(b);
+        }
+        x87_st(b);
+    }
+    1
+}
+
+/// Port of C `x87_compare` (src/jit.c:16642).
+///
+/// # Safety
+///
+/// As [`x87_arith`].
+pub(super) unsafe fn x87_compare(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    need: u64,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> i32 {
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let op = u32::from(x.op);
+        let o = &x.ops[0];
+        let mem = x.nops == 1 && u32::from(o.kind) == OPK_MEM;
+        let fcomi = matches!(op, OP_FCOMI | OP_FCOMIP | OP_FUCOMI | OP_FUCOMIP);
+        let pops = match op {
+            OP_FCOMPP | OP_FUCOMPP => 2,
+            OP_FCOMP | OP_FUCOMP | OP_FICOMP | OP_FCOMIP | OP_FUCOMIP => 1,
+            _ => 0,
+        };
+        if mem && (op == OP_FICOM || op == OP_FICOMP) {
+            if x87_ld_int(b, insn, X87Q, 1, exit_sites, n_exits) == 0 {
+                return 0;
+            }
+            a64_scvtf(b, 1, 1, VX1, X87Q);
+        } else if mem && x87_ld_real(b, insn, VX1, exit_sites, n_exits) == 0 {
+            return 0;
+        }
+        x87_ld(b);
+        let mut c0 = x87_lane_get(b, x87_rel(0));
+        if c0 < 0 {
+            c0 = VX0;
+            x87_top(b, X87P);
+            x87_slot(b, X87Q, X87P);
+            a64_ldr_v(b, 8, VX0, X87Q, X87_FPR_OFF);
+        }
+        if op == OP_FTST {
+            a64_fcmp_zero(b, 1, c0);
+        } else {
+            let mut c1 = VX1;
+            if !mem {
+                let i = match x.nops {
+                    2 => i32::from(x.ops[1].reg),
+                    1 => i32::from(o.reg),
+                    _ => 1,
+                };
+                c1 = x87_lane_get(b, x87_rel(i));
+                if c1 < 0 {
+                    c1 = VX1;
+                    x87_phys(b, JT0, i);
+                    x87_slot(b, JT0, JT0);
+                    a64_ldr_v(b, 8, VX1, JT0, X87_FPR_OFF);
+                }
+            }
+            a64_fcmp(b, 1, c0, c1);
+        }
+        x87_slow_if(b, A64_VS as i32);
+        if fcomi {
+            if need != 0 {
+                a64_cset(b, JTT, A64_MI as i32);
+                a64_cset(b, JTU, A64_EQ as i32);
+                if G_DEFER.load(Relaxed) != 0 {
+                    a64_str(b, 4, A64_ZR as i32, 20, CC_OP_OFF);
+                }
+                a64_ldr(b, 8, JT0, 20, RF_OFF);
+                a64_mov_imm64(b, X87Q, !JIT_ARITH_FLAGS);
+                a64_and_reg(b, 1, JT0, JT0, X87Q, 0);
+                a64_orr_reg(b, 1, JT0, JT0, JTT, 0);
+                a64_orr_reg(b, 1, JT0, JT0, JTU, 6);
+                a64_str(b, 8, JT0, 20, RF_OFF);
+            }
+            x87_clear_c1(b);
+            G_X87_NZCV.store(G_CUR_INSN_IDX.load(Relaxed), Relaxed);
+        } else {
+            a64_cset(b, JTT, A64_MI as i32);
+            a64_cset(b, JTU, A64_EQ as i32);
+            a64_try_and_imm(b, 1, X87S, X87S, !(7u64 << 24));
+            a64_try_and_imm(b, 1, X87S, X87S, !XS_C3);
+            G_X87_C1K.store(G_X87_LIVE.load(Relaxed) as i8, Relaxed);
+            a64_orr_reg(b, 1, X87S, X87S, JTT, 24);
+            a64_orr_reg(b, 1, X87S, X87S, JTU, 30);
+        }
+        for _ in 0..pops {
+            x87_pop(b);
+        }
+        x87_st(b);
+    }
+    1
+}
+
+/// X87Q = the value in VX0 converted to an integer in the rounding mode of RC, bits 10-11 of the control word in
+/// X87S: nearest, down, up, chop.
+///
+/// # Safety
+///
+/// `b` a valid emission buffer.
+unsafe fn x87_cvt_rc(b: *mut A64Buf) {
+    // SAFETY: per the contract.
+    unsafe {
+        let hi = a64_label(b);
+        a64_tbnz(b, X87S, 11, 0);
+        let dn = a64_label(b);
+        a64_tbnz(b, X87S, 10, 0);
+        a64_fcvtns(b, 1, 1, X87Q, VX0);
+        let j1 = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_tbz(dn, a64_label(b));
+        a64_fcvtms(b, 1, 1, X87Q, VX0);
+        let j2 = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_tbz(hi, a64_label(b));
+        let ch = a64_label(b);
+        a64_tbnz(b, X87S, 10, 0);
+        a64_fcvtps(b, 1, 1, X87Q, VX0);
+        let j3 = a64_label(b);
+        a64_b(b, 0);
+        a64_patch_tbz(ch, a64_label(b));
+        a64_fcvtzs(b, 1, 1, X87Q, VX0);
+        a64_patch_b(j1, a64_label(b));
+        a64_patch_b(j2, a64_label(b));
+        a64_patch_b(j3, a64_label(b));
+    }
+}
+
+/// Port of C `x87_fist` (src/jit.c:16731): FIST, FISTP and FISTTP; a courier FISTP stores the integer the preceding
+/// FILD qword imaged.
+///
+/// # Safety
+///
+/// As [`x87_arith`].
+pub(super) unsafe fn x87_fist(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    courier: i32,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> i32 {
+    use crate::decode::{OP_FIST, OP_FISTTP};
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let op = u32::from(x.op);
+        let size = x.ops[0].size;
+        let popit = op != OP_FIST;
+        let mut c1_set = false;
+        x87_ld(b);
+        x87_top(b, X87P);
+        if courier != 0 || op == OP_FISTTP {
+            c1_set = !(G_X87_LIVE.load(Relaxed) != 0 && G_X87_C1K.load(Relaxed) != 0);
+            x87_clear_c1(b);
+        }
+        if courier != 0 {
+            x87_slot(b, X87Q, X87P);
+            a64_ldr(b, 8, JTT, X87Q, X87_XM_OFF);
+            a64_add_reg(b, 1, X87Q, 20, X87P, 1);
+            a64_ldr(b, 2, JTU, X87Q, X87_XE_OFF);
+            a64_try_and_imm(b, 0, JT0, JTU, 0x7fff);
+            a64_movz(b, X87Q, 16383 + 63, 0);
+            a64_sub_reg(b, 0, JT0, X87Q, JT0, 0);
+            a64_lsrv(b, 1, JTT, JTT, JT0);
+            a64_try_ands_imm(b, 0, A64_ZR as i32, JTU, 0x8000);
+            a64_csneg(b, 1, X87Q, JTT, JTT, A64_EQ as i32);
+        } else {
+            if G_X87_LIVE.load(Relaxed) == 0 || x87_xokk(x87_rel(0)) != 2 {
+                a64_lsrv(b, 1, JTT, X87S, X87P);
+                a64_try_ands_imm(b, 1, A64_ZR as i32, JTT, 1 << XS_XOK);
+                x87_slow_if(b, A64_NE as i32);
+            }
+            x87_slot(b, X87Q, X87P);
+            x87_lane_read(b, VX0, x87_rel(0), X87Q);
+            a64_fcmp(b, 1, VX0, VX0);
+            x87_slow_if(b, A64_VS as i32);
+            if op == OP_FISTTP {
+                a64_fcvtzs(b, 1, 1, X87Q, VX0);
+            } else if G_X87_RC_NEAR.load(Relaxed) != 0 {
+                a64_fcvtns(b, 1, 1, X87Q, VX0);
+            } else {
+                x87_cvt_rc(b);
+            }
+            if size == 8 {
+                a64_adds_imm(b, 1, A64_ZR as i32, X87Q, 1);
+                x87_slow_if(b, A64_VS as i32);
+                a64_subs_imm(b, 1, A64_ZR as i32, X87Q, 1);
+                x87_slow_if(b, A64_VS as i32);
+            } else {
+                if size == 2 {
+                    a64_sxth(b, 1, JTT, X87Q);
+                } else {
+                    a64_sxtw(b, JTT, X87Q);
+                }
+                a64_subs_reg(b, 1, A64_ZR as i32, JTT, X87Q, 0);
+                x87_slow_if(b, A64_NE as i32);
+            }
+            // C1: the result differs from the truncated value, so it rounded away from zero
+            if op != OP_FISTTP {
+                a64_fcvtzs(b, 1, 1, JTT, VX0);
+                a64_subs_reg(b, 1, A64_ZR as i32, X87Q, JTT, 0);
+                a64_cset(b, JTU, A64_NE as i32);
+                a64_bfi(b, 1, X87S, JTU, 25, 1);
+                G_X87_C1K.store(0, Relaxed);
+                c1_set = true;
+            }
+            a64_scvtf(b, 1, 1, VX1, X87Q);
+            a64_fcmp(b, 1, VX1, VX0);
+            x87_frag_if(b, A64_NE as i32, XF_SETPE, 0);
+            x87_frag_land(b);
+        }
+        if x87_st_mem(b, insn, 0, X87Q, exit_sites, n_exits) == 0 {
+            return 0;
+        }
+        if popit {
+            x87_pop(b);
+            x87_st(b);
+        } else if c1_set {
+            x87_st(b);
+        }
+    }
+    1
+}
+
+/// Port of C `x87_fcmov_cond` (src/jit.c:16834): an fcmovcc condition after an ordered fcmp: `A64_AL` moves always,
+/// `A64_NV` never.
+pub(super) fn x87_fcmov_cond(cc: u32) -> i32 {
+    use crate::decode::*;
+    (match cc {
+        CC_B => A64_MI,
+        CC_AE => A64_CS,
+        CC_E => A64_EQ,
+        CC_NE => A64_NE,
+        CC_BE => A64_LS,
+        CC_A => A64_HI,
+        CC_P => A64_NV,
+        _ => A64_AL,
+    }) as i32
+}
+
+/// The images of the two registers of an fxch, and their image bits and tags, exchanged.  X87P and JT0 hold their
+/// physical numbers, `ra` and `rc` what the run calls them.
+///
+/// # Safety
+///
+/// As [`x87_ld`].
+unsafe fn x87_fxch_images(b: *mut A64Buf, ra: i32, rc: i32) {
+    // The images' bytes swap only when one of the two is valid, and the bits flip only when they differ: decided here
+    // when the run knows both, at run time otherwise.
+    let live = G_X87_LIVE.load(Relaxed) != 0;
+    let xa = if live { x87_xokk(ra) } else { 0 };
+    let xc = if live { x87_xokk(rc) } else { 0 };
+    let known = xa != 0 && xc != 0;
+    let any_img = xa == 1 || xc == 1;
+    // SAFETY: per the contract.
+    unsafe {
+        let mut noimg = core::ptr::null_mut();
+        if !known {
+            a64_lsrv(b, 1, X87Q, X87S, X87P);
+            a64_lsrv(b, 1, JTT, X87S, JT0);
+            a64_orr_reg(b, 1, X87Q, X87Q, JTT, 0);
+            noimg = a64_label(b);
+            a64_tbz(b, X87Q, XS_XOK, 0);
+        }
+        if !known || any_img {
+            x87_slot(b, X87Q, X87P);
+            x87_slot(b, JTT, JT0);
+            a64_ldr_v(b, 8, VX2, X87Q, X87_XM_OFF);
+            a64_ldr_v(b, 8, VX3, JTT, X87_XM_OFF);
+            a64_str_v(b, 8, VX3, X87Q, X87_XM_OFF);
+            a64_str_v(b, 8, VX2, JTT, X87_XM_OFF);
+            a64_add_reg(b, 1, X87Q, 20, X87P, 1);
+            a64_add_reg(b, 1, JTT, 20, JT0, 1);
+            a64_ldr(b, 2, JTU, X87Q, X87_XE_OFF);
+            a64_ldr(b, 2, X87P, JTT, X87_XE_OFF);
+            a64_str(b, 2, X87P, X87Q, X87_XE_OFF);
+            a64_str(b, 2, JTU, JTT, X87_XE_OFF);
+            x87_top(b, X87P);
+        }
+        if !noimg.is_null() {
+            a64_patch_tbz(noimg, a64_label(b));
+        }
+        if !known {
+            a64_lsrv(b, 1, JTU, X87S, X87P);
+            a64_lsrv(b, 1, JTT, X87S, JT0);
+            a64_eor_reg(b, 1, JTU, JTU, JTT, 0);
+            a64_ubfx(b, 1, JTU, JTU, XS_XOK, 1);
+            a64_lslv(b, 0, JTT, JTU, X87P);
+            a64_lslv(b, 0, JTU, JTU, JT0);
+            a64_orr_reg(b, 0, JTU, JTU, JTT, 0);
+            a64_eor_reg(b, 1, X87S, X87S, JTU, XS_XOK);
+        } else if xa != xc {
+            x87_bit(b, JTT, X87P);
+            x87_bit(b, JTU, JT0);
+            a64_orr_reg(b, 0, JTU, JTU, JTT, 0);
+            a64_eor_reg(b, 1, X87S, X87S, JTU, XS_XOK);
+        }
+        if !live || x87_tagk(ra) != 1 {
+            x87_bit(b, JTT, X87P);
+            a64_orr_reg(b, 1, X87S, X87S, JTT, 32);
+        }
+        if !live || x87_tagk(rc) != 1 {
+            x87_bit(b, JTU, JT0);
+            a64_orr_reg(b, 1, X87S, X87S, JTU, 32);
+        }
+    }
+    if live {
+        x87_set_xokk(ra, xc);
+        x87_set_xokk(rc, xa);
+        x87_set_tagk(ra, 1);
+        x87_set_tagk(rc, 1);
+    }
+}
+
+/// fxch ST(i), i not 0.
+///
+/// # Safety
+///
+/// As [`x87_ld`].
+unsafe fn x87_fxch(b: *mut A64Buf, i: i32) {
+    // SAFETY: per the contract.
+    unsafe {
+        x87_top(b, X87P);
+        x87_phys(b, JT0, i);
+        x87_slot(b, X87Q, X87P);
+        x87_slot(b, JTT, JT0);
+        let xl0 = x87_lane_get(b, x87_rel(0));
+        let xl1 = x87_lane_get(b, x87_rel(i));
+        if xl0 >= 0 && xl1 >= 0 {
+            // the two lanes trade roles; memory takes both values
+            a64_str_v(b, 8, xl1, X87Q, X87_FPR_OFF);
+            a64_str_v(b, 8, xl0, JTT, X87_FPR_OFF);
+            let lanes = &mut *G_X87_LANE.get();
+            lanes[x87_rel(0) as usize] = xl1 as i8;
+            lanes[x87_rel(i) as usize] = xl0 as i8;
+        } else {
+            a64_ldr_v(b, 8, VX0, X87Q, X87_FPR_OFF);
+            a64_ldr_v(b, 8, VX1, JTT, X87_FPR_OFF);
+            a64_str_v(b, 8, VX1, X87Q, X87_FPR_OFF);
+            a64_str_v(b, 8, VX0, JTT, X87_FPR_OFF);
+        }
+        x87_fxch_images(b, x87_rel(0), x87_rel(i));
+    }
+}
+
+/// fcmovcc ST(0), ST(i).
+///
+/// # Safety
+///
+/// As [`x87_ld`], `insn` the instruction being translated.
+unsafe fn x87_fcmov(b: *mut A64Buf, insn: *const X86Insn) {
+    // SAFETY: per the contract.
+    unsafe {
+        let i = i32::from((*insn).ops[1].reg);
+        let cc = u32::from((*insn).cc);
+        if i == 0 {
+            return;
+        }
+        let mut skip = core::ptr::null_mut();
+        x87_lane_get(b, x87_rel(0));
+        x87_lane_get(b, x87_rel(i));
+        let nzcv_live = G_X87_NZCV_LIVE.load(Relaxed) != 0;
+        if nzcv_live {
+            let cond = x87_fcmov_cond(cc);
+            // Never or always moving is what the fast compare's ordered result makes of the condition; the run's slow
+            // path, which the unordered case takes, may decide otherwise, so ST(0) is not known after it.
+            if cond == A64_NV as i32 {
+                if G_X87_LIVE.load(Relaxed) != 0 {
+                    x87_set_tagk(x87_rel(0), 0);
+                    x87_set_xokk(x87_rel(0), 0);
+                }
+                return;
+            }
+            if cond == A64_AL as i32 {
+                G_X87_FCMOV_STATIC.store(1, Relaxed);
+            } else {
+                skip = a64_label(b);
+                a64_bcond(b, a64_inv(cond), 0);
+            }
+        } else {
+            emit_cc_predicate(b, cc);
+            a64_cset(b, X87Q, A64_NE as i32);
+            x87_reload(b);
+            skip = a64_label(b);
+            a64_cbz(b, 0, X87Q, 0);
+        }
+        x87_ld(b);
+        x87_top(b, X87P);
+        x87_phys(b, JT0, i);
+        let tk = *G_X87_TAGK.get();
+        let xk = *G_X87_XOKK.get();
+        x87_copy(b, X87P, JT0, x87_rel(0), x87_rel(i));
+        if !skip.is_null() {
+            // only what holds whether or not the move happened is still known
+            for k in 0..8 {
+                if tk[k as usize] != x87_tagk(k) {
+                    x87_set_tagk(k, 0);
+                }
+                if xk[k as usize] != x87_xokk(k) {
+                    x87_set_xokk(k, 0);
+                }
+            }
+        }
+        x87_st(b);
+        if !skip.is_null() {
+            if nzcv_live {
+                a64_patch_bcond(skip, a64_label(b));
+            } else {
+                a64_patch_cbz(skip, a64_label(b));
+            }
+        }
+        if G_X87_FCMOV_STATIC.load(Relaxed) != 0 && G_X87_LIVE.load(Relaxed) != 0 {
+            x87_set_tagk(x87_rel(0), 0);
+            x87_set_xokk(x87_rel(0), 0);
+        }
+        G_X87_FCMOV_STATIC.store(0, Relaxed);
+    }
+}
+
+/// Port of C `emit_x87_one` (src/jit.c:16848): one x87 instruction inside its run.
+///
+/// # Safety
+///
+/// As [`x87_arith`].
+pub(super) unsafe fn emit_x87_one(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    need: u64,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> i32 {
+    use crate::cpu::RAX;
+    use crate::decode::*;
+    // SAFETY: per the contract.
+    unsafe {
+        let x = &*insn;
+        let o = &x.ops[0];
+        let op = u32::from(x.op);
+        let st = x.nops >= 1 && u32::from(o.kind) == OPK_ST;
+        let reg = i32::from(o.reg);
+        match op {
+            OP_FLD => {
+                if st {
+                    x87_ld(b);
+                    if reg == 7 {
+                        x87_newtop(b, X87P);
+                        x87_tag(b, X87P, JT0, x87_rel(-1), 0);
+                    } else {
+                        x87_phys(b, JT0, reg);
+                        x87_newtop(b, X87P);
+                        x87_copy(b, X87P, JT0, x87_rel(-1), x87_rel(reg));
+                    }
+                    a64_bfi(b, 1, X87S, X87P, 40, 8);
+                    G_X87_DELTA.fetch_sub(1, Relaxed);
+                    x87_st(b);
+                    return 1;
+                }
+                if x87_ld_real(b, insn, VX0, exit_sites, n_exits) == 0 {
+                    return 0;
+                }
+                a64_fcmp(b, 1, VX0, VX0);
+                x87_slow_if(b, A64_VS as i32);
+                x87_ld(b);
+                x87_push(b, VX0, 0, 0, 0);
+                1
+            }
+            OP_FST | OP_FSTP => {
+                x87_ld(b);
+                if st {
+                    if reg != 0 {
+                        x87_phys(b, X87P, reg);
+                        x87_top(b, JT0);
+                        x87_copy(b, X87P, JT0, x87_rel(reg), x87_rel(0));
+                    }
+                    if op == OP_FSTP {
+                        x87_pop(b);
+                    }
+                    if reg != 0 || op == OP_FSTP {
+                        x87_st(b);
+                    }
+                    return 1;
+                }
+                x87_top(b, X87P);
+                x87_slot(b, X87Q, X87P);
+                x87_lane_read(b, VX0, x87_rel(0), X87Q);
+                if o.size == 4 {
+                    a64_fcvt_d2s(b, VX1, VX0);
+                    a64_fcvt_s2d(b, VX2, VX1);
+                    a64_fcmp(b, 1, VX2, VX0);
+                    x87_frag_if(b, A64_NE as i32, XF_ST32, 0);
+                    x87_frag_land(b);
+                    if x87_st_mem(b, insn, 1, VX1, exit_sites, n_exits) == 0 {
+                        return 0;
+                    }
+                } else {
+                    a64_fcmp(b, 1, VX0, VX0);
+                    x87_slow_if(b, A64_VS as i32);
+                    if x87_st_mem(b, insn, 1, VX0, exit_sites, n_exits) == 0 {
+                        return 0;
+                    }
+                }
+                if op == OP_FSTP {
+                    x87_pop(b);
+                    x87_st(b);
+                }
+                1
+            }
+            OP_FILD => {
+                if x87_ld_int(b, insn, X87Q, 1, exit_sites, n_exits) == 0 {
+                    return 0;
+                }
+                a64_scvtf(b, 1, 1, VX0, X87Q);
+                x87_int_image(b, X87Q, JTT, JTU, JT0);
+                x87_ld(b);
+                x87_push(b, VX0, 1, JTT, JTU);
+                1
+            }
+            OP_FIST | OP_FISTP | OP_FISTTP => {
+                let i = G_CUR_INSN_IDX.load(Relaxed);
+                let cur = G_X87_CUR.load(Relaxed) as usize;
+                let mut courier = op == OP_FISTP && o.size == 8 && i > i32::from((&*G_X87_RUN.get())[cur].first);
+                if courier {
+                    let prev = &*G_CUR_INSNS.load(Relaxed).add(i as usize - 1);
+                    courier = u32::from(prev.op) == OP_FILD && prev.ops[0].size == 8;
+                }
+                x87_fist(b, insn, i32::from(courier), exit_sites, n_exits)
+            }
+            OP_FLDZ | OP_FLD1 | OP_FLDPI | OP_FLDL2E | OP_FLDL2T | OP_FLDLG2 | OP_FLDLN2 => {
+                let (mant, se): (u64, u32) = match op {
+                    OP_FLDZ => (0, 0),
+                    OP_FLD1 => (1 << 63, 0x3fff),
+                    OP_FLDPI => (0xc90f_daa2_2168_c235, 0x4000),
+                    OP_FLDL2E => (0xb8aa_3b29_5c17_f0bc, 0x3fff),
+                    OP_FLDL2T => (0xd49a_784b_cd1b_8afe, 0x4000),
+                    OP_FLDLG2 => (0x9a20_9a84_fbcf_f799, 0x3ffd),
+                    _ => (0xb172_17f7_d1cf_79ac, 0x3ffe),
+                };
+                a64_mov_imm64(b, JTT, crate::x87::x87_f80_dbits(mant, se));
+                a64_fmov_v_from_x(b, 1, VX0, JTT);
+                a64_mov_imm64(b, JTT, mant);
+                a64_movz(b, JTU, se as u16, 0);
+                x87_ld(b);
+                x87_push(b, VX0, 1, JTT, JTU);
+                1
+            }
+            OP_FADD | OP_FADDP | OP_FIADD | OP_FSUB | OP_FSUBP | OP_FISUB | OP_FSUBR | OP_FSUBRP | OP_FISUBR
+            | OP_FMUL | OP_FMULP | OP_FIMUL | OP_FDIV | OP_FDIVP | OP_FIDIV | OP_FDIVR | OP_FDIVRP | OP_FIDIVR => {
+                x87_arith(b, insn, exit_sites, n_exits)
+            }
+            OP_FSQRT | OP_FRNDINT => {
+                x87_ld(b);
+                x87_top(b, X87P);
+                x87_slot(b, X87Q, X87P);
+                x87_lane_read(b, VX0, x87_rel(0), X87Q);
+                if op == OP_FSQRT {
+                    a64_fsqrt_s(b, 1, VX2, VX0);
+                    x87_result(b, XK_SQRT);
+                } else {
+                    a64_frint_s(b, 1, 0, VX2, VX0);
+                    a64_fcmp(b, 1, VX2, VX0);
+                    x87_slow_if(b, A64_VS as i32);
+                    x87_frag_if(b, A64_NE as i32, XF_SETPE, 0);
+                    x87_frag_land(b);
+                }
+                a64_str_v(b, 8, VX2, X87Q, X87_FPR_OFF);
+                x87_lane_put(b, x87_rel(0), VX2);
+                x87_tag(b, X87P, JT0, x87_rel(0), 0);
+                x87_st(b);
+                1
+            }
+            OP_FCHS | OP_FABS => {
+                x87_ld(b);
+                x87_top(b, X87P);
+                x87_slot(b, X87Q, X87P);
+                a64_ldr(b, 8, JTT, X87Q, X87_FPR_OFF);
+                if op == OP_FCHS {
+                    a64_try_eor_imm(b, 1, JTT, JTT, 1 << 63);
+                } else {
+                    a64_try_and_imm(b, 1, JTT, JTT, !(1u64 << 63));
+                }
+                a64_str(b, 8, JTT, X87Q, X87_FPR_OFF);
+                if x87_lane_of(x87_rel(0)) >= 0 {
+                    a64_fmov_v_from_x(b, 1, VX0, JTT);
+                    x87_lane_put(b, x87_rel(0), VX0);
+                }
+                x87_tag(b, X87P, JT0, x87_rel(0), 0);
+                x87_clear_c1(b);
+                x87_st(b);
+                1
+            }
+            OP_FXCH => {
+                x87_ld(b);
+                if reg != 0 {
+                    x87_fxch(b, reg);
+                }
+                x87_clear_c1(b);
+                x87_st(b);
+                1
+            }
+            OP_FCOM | OP_FCOMP | OP_FCOMPP | OP_FUCOM | OP_FUCOMP | OP_FUCOMPP | OP_FICOM | OP_FICOMP | OP_FTST
+            | OP_FCOMI | OP_FCOMIP | OP_FUCOMI | OP_FUCOMIP => x87_compare(b, insn, need, exit_sites, n_exits),
+            OP_FCMOVCC => {
+                x87_fcmov(b, insn);
+                1
+            }
+            OP_FNSTSW => {
+                x87_ld(b);
+                a64_ubfx(b, 1, X87Q, X87S, 16, 16);
+                x87_top(b, JTT);
+                a64_bfi(b, 0, X87Q, JTT, 11, 3);
+                if u32::from(o.kind) == OPK_MEM {
+                    return x87_st_mem(b, insn, 0, X87Q, exit_sites, n_exits);
+                }
+                let s = pin_slot(RAX);
+                if s >= 0 {
+                    a64_bfi(b, 1, pin_hreg(s), X87Q, 0, 16);
+                } else {
+                    emit_gpr_rd(b, 1, JT0, RAX);
+                    a64_bfi(b, 1, JT0, X87Q, 0, 16);
+                    emit_gpr_wr(b, JT0, RAX);
+                    x87_reload(b);
+                }
+                1
+            }
+            OP_FNSTCW => {
+                x87_ld(b);
+                x87_st_mem(b, insn, 0, X87S, exit_sites, n_exits)
+            }
+            OP_FLDCW => {
+                if x87_ld_int(b, insn, X87Q, 0, exit_sites, n_exits) == 0 {
+                    return 0;
+                }
+                a64_try_orr_imm(b, 0, X87Q, X87Q, 0x40);
+                x87_ld(b);
+                a64_bfi(b, 1, X87S, X87Q, 0, 16);
+                x87_st(b);
+                1
+            }
+            OP_FNINIT => {
+                x87_ld(b);
+                a64_try_and_imm(b, 1, X87S, X87S, 0xffff_0000_0000_0000);
+                a64_movz(b, X87Q, 0x037f, 0);
+                a64_orr_reg(b, 1, X87S, X87S, X87Q, 0);
+                x87_st(b);
+                // TOP is 0 and every register empty; the image bits stay, whatever the run knew of them
+                x87_know_reset();
+                if x87_known() {
+                    G_X87_DELTA.store(-G_X87_SPEC.load(Relaxed), Relaxed);
+                    for rel in 0..8 {
+                        x87_set_tagk(rel, 2);
+                    }
+                }
+                1
+            }
+            OP_FNCLEX => {
+                x87_ld(b);
+                a64_try_and_imm(b, 1, X87S, X87S, !(0xffu64 << 16));
+                a64_try_and_imm(b, 1, X87S, X87S, !(1u64 << 31));
+                x87_st(b);
+                1
+            }
+            OP_FWAIT => 1,
+            OP_FFREE | OP_FFREEP => {
+                x87_ld(b);
+                x87_phys(b, X87P, reg);
+                if G_X87_LIVE.load(Relaxed) == 0 || x87_tagk(x87_rel(reg)) != 2 {
+                    x87_bit(b, JT0, X87P);
+                    a64_bic_reg(b, 1, X87S, X87S, JT0, 32);
+                }
+                if G_X87_LIVE.load(Relaxed) != 0 {
+                    x87_set_tagk(x87_rel(reg), 2);
+                }
+                if op == OP_FFREEP {
+                    x87_pop(b);
+                }
+                x87_st(b);
+                1
+            }
+            OP_FINCSTP | OP_FDECSTP => {
+                x87_ld(b);
+                if op == OP_FINCSTP {
+                    x87_phys(b, X87P, 1);
+                } else {
+                    x87_newtop(b, X87P);
+                }
+                a64_bfi(b, 1, X87S, X87P, 40, 8);
+                G_X87_DELTA.fetch_add(if op == OP_FINCSTP { 1 } else { -1 }, Relaxed);
+                x87_clear_c1(b);
+                x87_st(b);
+                1
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// Port of C `x87_run_open` (src/jit.c:17180): opens the run that starts at the current instruction: its extent, its
+/// guard.
+///
+/// # Safety
+///
+/// As [`x87_ld`].
+pub(super) unsafe fn x87_run_open(b: *mut A64Buf, idx: i32) -> i32 {
+    if G_N_X87_RUN.load(Relaxed) >= X87_RUN_MAX
+        || G_N_X87_SITE.load(Relaxed) + 2 > X87_SITE_MAX
+        || G_N_X87_FRAG.load(Relaxed) + 1 > X87_FRAG_MAX
+    {
+        return 0;
+    }
+    let blk = G_CUR_BLK.load(Relaxed);
+    let insns = G_CUR_INSNS.load(Relaxed);
+    // SAFETY: per the contract; the block being translated and its instructions are live.
+    unsafe {
+        if blk.is_null() || (*blk).insns != insns || G_KEEP.load(Relaxed).is_null() || idx >= G_KEEP_N.load(Relaxed) {
+            return 0;
+        }
+        let mut last = idx;
+        let mut need = 0;
+        for j in idx..G_CUR_INSNS_N.load(Relaxed) {
+            let f = x87_run_flags(insns.add(j as usize));
+            if f == 0 {
+                break;
+            }
+            need |= f;
+            last = j;
+            if f & X87R_END != 0 {
+                break;
+            }
+        }
+        if (*G_SCPEND.get()).valid != 0 {
+            scalar_pend_flush(b);
+        }
+        let n = G_N_X87_RUN.load(Relaxed);
+        let r = &mut (&mut *G_X87_RUN.get())[n as usize];
+        r.first = idx as i16;
+        r.last = last as i16;
+        r.back = core::ptr::null_mut();
+        r.l0 = *G_L0.get();
+        r.l0_dbl = *G_L0_DBL.get();
+        r.l0_dirty = G_L0_DIRTY.load(Relaxed);
+        r.yc_dirty = G_YC_DIRTY.load(Relaxed);
+        G_X87_CUR.store(n, Relaxed);
+        G_N_X87_RUN.store(n + 1, Relaxed);
+        G_X87_FRAG_OPEN.store(G_N_X87_FRAG.load(Relaxed), Relaxed);
+        if need & X87R_MXCSR != 0 {
+            a64_ldr(b, 4, JT0, 20, X87_MXCSR_OFF);
+            a64_try_ands_imm(b, 0, A64_ZR as i32, JT0, 0x6000);
+            x87_slow_if(b, A64_NE as i32);
+        }
+        let nolive = cached!(bool, env_set!(c"OCERZ_NO_X87_LIVE"));
+        G_X87_LIVE.store(0, Relaxed);
+        G_X87_DELTA.store(0, Relaxed);
+        G_X87_SPEC.store(-1, Relaxed);
+        if nolive {
+            G_X87_LV.store(0, Relaxed);
+        }
+        let btop = G_X87_BTOP.load(Relaxed);
+        if !nolive && btop >= 0 && !env_set!(c"OCERZ_NO_X87_TOPSPEC") {
+            a64_ldr(b, 8, X87S, 20, X87_CTL_OFF);
+            a64_ubfx(b, 1, JT0, X87S, 40, 3);
+            a64_subs_imm(b, 0, A64_ZR as i32, JT0, btop as u32);
+            x87_slow_if(b, A64_NE as i32);
+            G_X87_SPEC.store(btop, Relaxed);
+            G_X87_LIVE.store(1, Relaxed);
+        } else if !nolive {
+            G_X87_LV.store(0, Relaxed);
+            a64_ldr(b, 8, X87S, 20, X87_CTL_OFF);
+            a64_ubfx(b, 1, JT0, X87S, 40, 3);
+            a64_ldr(b, 2, JTT, 20, X87_TOP0_OFF);
+            a64_subs_reg(b, 0, A64_ZR as i32, JT0, JTT, 0);
+            x87_frag_if(b, A64_NE as i32, XF_TOP0, 0);
+            x87_frag_land(b);
+            G_X87_LIVE.store(1, Relaxed);
+        }
+        let carry =
+            G_X87_SPEC.load(Relaxed) >= 0 && G_X87_KCARRY.load(Relaxed) != 0 && !env_set!(c"OCERZ_NO_X87_KCARRY");
+        if !carry {
+            x87_know_reset();
+        }
+        G_X87_C1K.store(0, Relaxed);
+        G_X87_RC_NEAR.store(i32::from(need & X87R_FCW != 0), Relaxed);
+        let live = G_X87_LIVE.load(Relaxed) != 0;
+        if need & X87R_FCW != 0 {
+            if !live {
+                a64_ldr(b, 2, JT0, 20, X87_CTL_OFF);
+            }
+            a64_try_ands_imm(b, 0, A64_ZR as i32, if live { X87S } else { JT0 }, 0xc00);
+            x87_slow_if(b, A64_NE as i32);
+        }
+        G_X87_ST_MARK.store(if live { (*b).p } else { core::ptr::null_mut() }, Relaxed);
+    }
+    1
+}
+
+/// Port of C `emit_x87` (src/jit.c:17280): an x87 instruction, inline, opening and closing the run around it; 0 when
+/// it has no inline form.
+///
+/// # Safety
+///
+/// As [`x87_ld_int`].
+pub(super) unsafe fn emit_x87(
+    b: *mut A64Buf,
+    insn: *const X86Insn,
+    need: u64,
+    exit_sites: *mut *mut u32,
+    n_exits: *mut i32,
+) -> i32 {
+    let idx = G_CUR_INSN_IDX.load(Relaxed);
+    let insns = G_CUR_INSNS.load(Relaxed).cast_const();
+    // SAFETY: per the contract.
+    unsafe {
+        if x87_inline_ok(insn) == 0
+            || insns.is_null()
+            || idx < 0
+            || idx >= G_CUR_INSNS_N.load(Relaxed)
+            || insn != insns.add(idx as usize)
+        {
+            return 0;
+        }
+        let cur = G_X87_CUR.load(Relaxed);
+        let inside = cur >= 0 && {
+            let r = &(&*G_X87_RUN.get())[cur as usize];
+            idx >= i32::from(r.first) && idx <= i32::from(r.last)
+        };
+        if !inside {
+            G_X87_CUR.store(-1, Relaxed);
+            G_X87_LIVE.store(0, Relaxed);
+            if x87_run_open(b, idx) == 0 {
+                return 0;
+            }
+        }
+        let run = G_X87_CUR.load(Relaxed) as usize;
+        let first = i32::from((&*G_X87_RUN.get())[run].first);
+        G_X87_NZCV_LIVE.store(i32::from(G_X87_NZCV.load(Relaxed) == idx - 1 && idx > first), Relaxed);
+        G_X87_NZCV.store(-1, Relaxed);
+        let ok = G_N_X87_SITE.load(Relaxed) + 16 <= X87_SITE_MAX
+            && G_N_X87_FRAG.load(Relaxed) + 4 <= X87_FRAG_MAX
+            && emit_x87_one(b, insn, need, exit_sites, n_exits) != 0;
+        x87_frag_land(b);
+        // An out-of-line tail lands here, and the run's exits at its end, past code that may have set the address
+        // caches.
+        ea_cache_reset();
+        let r = &mut (&mut *G_X87_RUN.get())[run];
+        if !ok {
+            emit_slowcall(b, insn, exit_sites, n_exits);
+            r.last = idx as i16;
+            G_X87_LV.store(0, Relaxed);
+            G_X87_SPEC_CUT.store(1, Relaxed);
+        }
+        if idx == i32::from(r.last) {
+            let known = x87_known();
+            let delta = G_X87_DELTA.load(Relaxed);
+            let top = (G_X87_SPEC.load(Relaxed) + delta) & 7;
+            let live = G_X87_LIVE.load(Relaxed) != 0;
+            r.top_end = if known { top as i8 } else { -1 };
+            G_X87_KCARRY.store(i32::from(known && G_X87_SPEC_CUT.load(Relaxed) == 0), Relaxed);
+            G_X87_SPEC_CUT.store(0, Relaxed);
+            r.lv_end = G_X87_LV.load(Relaxed);
+            r.lmap = *G_X87_LANE.get();
+            if known {
+                G_X87_BTOP.store(top, Relaxed);
+                a64_movz(b, JT0, top as u16, 0);
+                a64_str(b, 2, JT0, 20, X87_TOP0_OFF);
+            } else if live && delta & 7 != 0 {
+                a64_ldr(b, 2, JT0, 20, X87_TOP0_OFF);
+                a64_add_imm(b, 0, JT0, JT0, (delta & 7) as u32);
+                a64_try_and_imm(b, 0, JT0, JT0, 7);
+                a64_str(b, 2, JT0, 20, X87_TOP0_OFF);
+            }
+            if G_X87_SPEC.load(Relaxed) < 0 {
+                G_X87_BTOP.store(-1, Relaxed);
+            }
+            G_X87_SPEC.store(-1, Relaxed);
+            r.back = a64_label(b);
+            G_X87_CUR.store(-1, Relaxed);
+            G_X87_LIVE.store(0, Relaxed);
+        }
+    }
+    1
 }
