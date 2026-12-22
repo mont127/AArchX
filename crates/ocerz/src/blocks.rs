@@ -79,681 +79,1068 @@
 //! other: a bridge frame names it while native code runs, a block result is
 //! borrowed, and pending guest signals are delivered on the way out.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicI32, AtomicU64};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
 use crate::abi::AbiSig;
-use crate::cpu::Cpu;
+use crate::cpu::{Cpu, RAX, RDI, RDX, RSI, RSP};
+use crate::interp::STEP_OK;
+use crate::mem::{g2h, h2g, ld, ocerz_st};
+use crate::types::{EFORMAT, ENOMEM, EUNDEF, EUNSUP, Hx, OK};
+use crate::util::{cbuf, cstr_bytes};
 use crate::vm::Vm;
+use crate::{diag, objcbridge};
 
 /// C `OCERZ_BLOCK_NOTATION_MAX`.
-pub const BLOCK_NOTATION_MAX: u64 = 256u64;
+pub const BLOCK_NOTATION_MAX: u64 = 256;
 
-/// C `BLK_DEALLOCATING` (src/blocks.c:99).
-const BLK_DEALLOCATING: u64 = 0x0001u64;
+const BLK_DEALLOCATING: i32 = 0x0001;
+const BLK_REFCOUNT_MASK: i32 = 0xfffe;
+const BLK_SMALL_DESCRIPTOR: i32 = 1 << 22;
+const BLK_NEEDS_FREE: i32 = 1 << 24;
+const BLK_HAS_COPY_DISPOSE: i32 = 1 << 25;
+const BLK_IS_GLOBAL: i32 = 1 << 28;
+const BLK_USE_STRET: i32 = 1 << 29;
+const BLK_HAS_SIGNATURE: i32 = 1 << 30;
+const BLK_BYREF_NEEDS_FREE: i32 = 1 << 24;
+const BLK_BYREF_HAS_COPY_DISPOSE: i32 = 1 << 25;
+const BLK_BYREF_LAYOUT_EXTENDED: i32 = 1 << 28;
+const BLK_FIELD_IS_BLOCK: u32 = 7;
+const BLK_FIELD_IS_BYREF: u32 = 8;
+const BLK_FIELD_IS_WEAK: u32 = 16;
+const BLK_ALL_COPY_DISPOSE_FLAGS: u32 = 0x9f;
+const BLK_MAX_SIZE: u64 = 1 << 24;
 
-// TODO(port): C macro BLK_REFCOUNT_MASK = 0xfffe (src/blocks.c:100)
+unsafe extern "C" {
+    static _NSConcreteStackBlock: [*mut c_void; 32];
+    static _NSConcreteMallocBlock: [*mut c_void; 32];
+    static _NSConcreteGlobalBlock: [*mut c_void; 32];
+    fn _Block_copy(block: *const c_void) -> *mut c_void;
+    fn _Block_release(block: *const c_void);
+    fn _Block_signature(block: *mut c_void) -> *const c_char;
+    fn _Block_tryRetain(block: *const c_void) -> bool;
+    fn _Block_object_assign(dst: *mut c_void, object: *const c_void, flags: i32);
+}
 
-/// C `BLK_SMALL_DESCRIPTOR` (src/blocks.c:101).
-const BLK_SMALL_DESCRIPTOR: u64 = 1u64 << 22u64;
+fn stack_block_isa() -> u64 {
+    (&raw const _NSConcreteStackBlock) as u64
+}
 
-/// C `BLK_NEEDS_FREE` (src/blocks.c:102).
-const BLK_NEEDS_FREE: u64 = 1u64 << 24u64;
+fn malloc_block_isa() -> u64 {
+    (&raw const _NSConcreteMallocBlock) as u64
+}
 
-/// C `BLK_HAS_COPY_DISPOSE` (src/blocks.c:103).
-const BLK_HAS_COPY_DISPOSE: u64 = 1u64 << 25u64;
+fn global_block_isa() -> u64 {
+    (&raw const _NSConcreteGlobalBlock) as u64
+}
 
-/// C `BLK_IS_GLOBAL` (src/blocks.c:104).
-const BLK_IS_GLOBAL: u64 = 1u64 << 28u64;
-
-/// C `BLK_USE_STRET` (src/blocks.c:105).
-const BLK_USE_STRET: u64 = 1u64 << 29u64;
-
-/// C `BLK_HAS_SIGNATURE` (src/blocks.c:106).
-const BLK_HAS_SIGNATURE: u64 = 1u64 << 30u64;
-
-/// C `BLK_BYREF_NEEDS_FREE` (src/blocks.c:107).
-const BLK_BYREF_NEEDS_FREE: u64 = 1u64 << 24u64;
-
-/// C `BLK_BYREF_HAS_COPY_DISPOSE` (src/blocks.c:108).
-const BLK_BYREF_HAS_COPY_DISPOSE: u64 = 1u64 << 25u64;
-
-/// C `BLK_BYREF_LAYOUT_EXTENDED` (src/blocks.c:109).
-const BLK_BYREF_LAYOUT_EXTENDED: u64 = 1u64 << 28u64;
-
-/// C `BLK_FIELD_IS_BLOCK` (src/blocks.c:110).
-const BLK_FIELD_IS_BLOCK: u64 = 7u64;
-
-/// C `BLK_FIELD_IS_BYREF` (src/blocks.c:111).
-const BLK_FIELD_IS_BYREF: u64 = 8u64;
-
-/// C `BLK_FIELD_IS_WEAK` (src/blocks.c:112).
-const BLK_FIELD_IS_WEAK: u64 = 16u64;
-
-/// C `BLK_ALL_COPY_DISPOSE_FLAGS` (src/blocks.c:113).
-const BLK_ALL_COPY_DISPOSE_FLAGS: u64 = 0x9fu64;
-
-/// C `BLK_BUCKETS` (src/blocks.c:114).
-const BLK_BUCKETS: u64 = 1024u64;
-
-/// C `BLK_MAX_SIZE` (src/blocks.c:115).
-const BLK_MAX_SIZE: u64 = 1u64 << 24u64;
-
-/// C `BlkLayout` (blocks.c:121).
+/// libclosure's Block_layout, the fifth word being this file's one capture.
 #[repr(C)]
-#[derive(Debug)]
-pub struct BlkLayout {
-    pub isa: *mut c_void,
-    pub flags: AtomicI32,
-    pub reserved: i32,
-    pub invoke: *mut c_void,
-    pub desc: *const c_void,
-    pub inner: u64,
+struct BlkLayout {
+    isa: u64,
+    flags: AtomicI32,
+    reserved: i32,
+    invoke: u64,
+    desc: u64,
+    inner: u64,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(BlkLayout, isa) == 0);
-    assert!(core::mem::offset_of!(BlkLayout, flags) == 8);
-    assert!(core::mem::offset_of!(BlkLayout, reserved) == 12);
-    assert!(core::mem::offset_of!(BlkLayout, invoke) == 16);
-    assert!(core::mem::offset_of!(BlkLayout, desc) == 24);
-    assert!(core::mem::offset_of!(BlkLayout, inner) == 32);
-    assert!(core::mem::size_of::<BlkLayout>() == 40);
-    assert!(core::mem::align_of::<BlkLayout>() == 8);
-};
-
-impl Default for BlkLayout {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `BlkByref` (blocks.c:130).
+/// A __block variable.
 #[repr(C)]
-#[derive(Debug)]
-pub struct BlkByref {
-    pub isa: *mut c_void,
-    pub forwarding: *mut BlkByref,
-    pub flags: AtomicI32,
-    pub size: u32,
-    pub keep: u64,
-    pub destroy: u64,
-    pub layout: u64,
+struct BlkByref {
+    isa: u64,
+    forwarding: u64,
+    flags: AtomicI32,
+    size: u32,
+    keep: u64,
+    destroy: u64,
+    layout: u64,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(BlkByref, isa) == 0);
-    assert!(core::mem::offset_of!(BlkByref, forwarding) == 8);
-    assert!(core::mem::offset_of!(BlkByref, flags) == 16);
-    assert!(core::mem::offset_of!(BlkByref, size) == 20);
-    assert!(core::mem::offset_of!(BlkByref, keep) == 24);
-    assert!(core::mem::offset_of!(BlkByref, destroy) == 32);
-    assert!(core::mem::offset_of!(BlkByref, layout) == 40);
-    assert!(core::mem::size_of::<BlkByref>() == 48);
-    assert!(core::mem::align_of::<BlkByref>() == 8);
-};
-
-impl Default for BlkByref {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `BlkDesc` (blocks.c:140).
+/// A wrapper's descriptor: libclosure's, followed by this file's own fields.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BlkDesc {
-    pub reserved: u64,
-    pub size: u64,
-    pub copy: Option<unsafe extern "C" fn(*mut c_void, *const c_void)>,
-    pub dispose: Option<unsafe extern "C" fn(*const c_void)>,
-    pub signature: *const c_char,
-    pub layout: *const c_char,
-    pub dead: *const c_char,
-    pub slot: *mut c_void,
-    pub slot_for: u64,
-    pub sig: AbiSig,
-    pub notation: [c_char; 256],
+struct BlkDesc {
+    reserved: u64,
+    size: u64,
+    copy: extern "C" fn(*mut c_void, *const c_void),
+    dispose: extern "C" fn(*const c_void),
+    signature: *const c_char,
+    layout: *const c_char,
+    /// Why it cannot be called, or null.
+    dead: Option<&'static str>,
+    slot: u64,
+    slot_for: u64,
+    sig: AbiSig,
+    notation: [c_char; BLOCK_NOTATION_MAX as usize],
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(BlkDesc, reserved) == 0);
-    assert!(core::mem::offset_of!(BlkDesc, size) == 8);
-    assert!(core::mem::offset_of!(BlkDesc, copy) == 16);
-    assert!(core::mem::offset_of!(BlkDesc, dispose) == 24);
-    assert!(core::mem::offset_of!(BlkDesc, signature) == 32);
-    assert!(core::mem::offset_of!(BlkDesc, layout) == 40);
-    assert!(core::mem::offset_of!(BlkDesc, dead) == 48);
-    assert!(core::mem::offset_of!(BlkDesc, slot) == 56);
-    assert!(core::mem::offset_of!(BlkDesc, slot_for) == 64);
-    assert!(core::mem::offset_of!(BlkDesc, sig) == 72);
-    assert!(core::mem::offset_of!(BlkDesc, notation) == 1524);
-    assert!(core::mem::size_of::<BlkDesc>() == 1784);
-    assert!(core::mem::align_of::<BlkDesc>() == 8);
-};
-
-impl Default for BlkDesc {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
+/// The tables, all changed and read under the one lock.  Values are addresses.
+#[derive(Default)]
+struct Maps {
+    live_native: HashMap<u64, u64>,
+    live_view: HashMap<u64, u64>,
+    global_native: HashMap<u64, u64>,
+    global_view: HashMap<u64, u64>,
+    native_desc: HashMap<u64, u64>,
+    view_desc: HashMap<u64, u64>,
+    shadow: HashMap<u64, u64>,
+    native_desc_named: HashMap<(u64, Vec<u8>), u64>,
+    view_desc_named: HashMap<(u64, Vec<u8>), u64>,
 }
 
-/// C `BlkNode` (blocks.c:154).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BlkNode {
-    pub next: *mut BlkNode,
-    pub key: u64,
-    pub val: *mut c_void,
-    pub name: [c_char; 0],
+static G_BLK: LazyLock<Mutex<Maps>> = LazyLock::new(Mutex::default);
+static G_BLK_THUNK: AtomicU64 = AtomicU64::new(0);
+
+fn maps() -> MutexGuard<'static, Maps> {
+    G_BLK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(BlkNode, next) == 0);
-    assert!(core::mem::offset_of!(BlkNode, key) == 8);
-    assert!(core::mem::offset_of!(BlkNode, val) == 16);
-    assert!(core::mem::offset_of!(BlkNode, name) == 24);
-    assert!(core::mem::size_of::<BlkNode>() == 24);
-    assert!(core::mem::align_of::<BlkNode>() == 8);
-};
-
-impl Default for BlkNode {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `BlkMap` (blocks.c:161).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BlkMap {
-    pub bucket: [*mut BlkNode; 1024],
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(BlkMap, bucket) == 0);
-    assert!(core::mem::size_of::<BlkMap>() == 8192);
-    assert!(core::mem::align_of::<BlkMap>() == 8);
-};
-
-impl Default for BlkMap {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `static pthread_mutex_t g_blk_lock` (src/blocks.c:165).
-static G_BLK_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// C `static BlkMap g_blk_live_native` (src/blocks.c:166).
-static G_BLK_LIVE_NATIVE: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkMap g_blk_live_view` (src/blocks.c:167).
-static G_BLK_LIVE_VIEW: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkMap g_blk_global_native` (src/blocks.c:168).
-static G_BLK_GLOBAL_NATIVE: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkMap g_blk_global_view` (src/blocks.c:169).
-static G_BLK_GLOBAL_VIEW: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkMap g_blk_native_desc` (src/blocks.c:170).
-static G_BLK_NATIVE_DESC: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkMap g_blk_view_desc` (src/blocks.c:171).
-static G_BLK_VIEW_DESC: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkMap g_blk_shadow` (src/blocks.c:172).
-static G_BLK_SHADOW: crate::util::RacyCell<BlkMap> =
-    // SAFETY: all-zero bytes are a valid `BlkMap`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static BlkNode * g_blk_native_desc_named` (src/blocks.c:173).
-static G_BLK_NATIVE_DESC_NAMED: core::sync::atomic::AtomicPtr<BlkNode> =
-    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
-
-/// C `static BlkNode * g_blk_view_desc_named` (src/blocks.c:174).
-static G_BLK_VIEW_DESC_NAMED: core::sync::atomic::AtomicPtr<BlkNode> =
-    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
-
-/// C `static _Atomic(uint64_t) g_blk_thunk` (src/blocks.c:175).
-static G_BLK_THUNK: crate::util::RacyCell<AtomicU64> =
-    // SAFETY: all-zero bytes are a valid `AtomicU64`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// Port of C `blk_hash` (src/blocks.c:182).
-fn blk_hash(key: u64) -> u32 {
-    todo!("port blk_hash")
-}
-
-/// Port of C `blk_map_get` (src/blocks.c:188).
+/// The host view of guest block `block`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_map_get(m: *const BlkMap, key: u64) -> *mut c_void {
-    todo!("port blk_map_get")
+/// `block` a block, mapped.
+unsafe fn blk_host<'a>(block: u64) -> &'a BlkLayout {
+    // SAFETY: per the contract.
+    unsafe { &*g2h(block).cast::<BlkLayout>() }
 }
 
-/// Port of C `blk_map_put` (src/blocks.c:196).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_map_put(m: *mut BlkMap, key: u64, val: *mut c_void) -> i32 {
-    todo!("port blk_map_put")
+/// The guest address of the host block `host`, null kept null.
+fn blk_guest(host: *const c_void) -> u64 {
+    // SAFETY: the address is only converted.
+    if host.is_null() { 0 } else { unsafe { h2g(host) } }
 }
 
-/// Port of C `blk_map_drop` (src/blocks.c:215).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_map_drop(m: *mut BlkMap, key: u64, val: *const c_void) {
-    todo!("port blk_map_drop")
+fn block_copy(block: u64) -> u64 {
+    // SAFETY: `block` is the host address of a block.
+    unsafe { _Block_copy(block as *const c_void) as u64 }
 }
 
-/// Port of C `blk_host` (src/blocks.c:230).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_host(block: u64) -> *mut BlkLayout {
-    todo!("port blk_host")
-}
-
-/// Port of C `blk_guest` (src/blocks.c:235).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_guest(host: *const c_void) -> u64 {
-    todo!("port blk_guest")
-}
-
-/// Port of C `blk_thunk` (src/blocks.c:240).
 fn blk_thunk() -> u64 {
-    todo!("port blk_thunk")
+    let mut t = G_BLK_THUNK.load(Relaxed);
+    if t == 0 {
+        t = crate::vdylib::vdylib_trampoline(crate::vdylib::VDYLIB_TRAMP_BLOCK_INVOKE);
+        if t != 0 {
+            G_BLK_THUNK.store(t, Relaxed);
+        }
+    }
+    t
 }
 
-/// Port of C `blk_is_view` (src/blocks.c:251).
+fn blk_is_view(b: &BlkLayout) -> bool {
+    let t = G_BLK_THUNK.load(Relaxed);
+    t != 0 && b.invoke == t
+}
+
+fn is_guest_code(a: u64) -> bool {
+    crate::abi::abi_is_guest_code(a) != 0
+}
+
+/// The type encoding the block carries, or null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_is_view(b: *const BlkLayout) -> i32 {
-    todo!("port blk_is_view")
+/// `b` a block whose descriptor is a guest address when `guest`.
+unsafe fn blk_signature(b: &BlkLayout, guest: bool) -> *const c_char {
+    let none = core::ptr::null();
+    let flags = b.flags.load(Relaxed);
+    // SAFETY: per the contract.
+    unsafe {
+        if !guest && flags & BLK_SMALL_DESCRIPTOR != 0 {
+            return _Block_signature(core::ptr::from_ref(b).cast_mut().cast());
+        }
+        if flags & BLK_HAS_SIGNATURE == 0 || b.desc == 0 {
+            return none;
+        }
+        let d = if guest {
+            g2h(b.desc).cast::<u64>().cast_const()
+        } else {
+            b.desc as *const u64
+        };
+        let sig = *d.add(if flags & BLK_HAS_COPY_DISPOSE != 0 { 4 } else { 2 });
+        if sig == 0 {
+            none
+        } else if guest {
+            g2h(sig).cast()
+        } else {
+            sig as *const c_char
+        }
+    }
 }
 
-/// Port of C `blk_signature` (src/blocks.c:257).
+/// The descriptor of one of this file's native wrappers, if `b` is one.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_signature(b: *const BlkLayout, guest: i32) -> *const c_char {
-    todo!("port blk_signature")
+/// `b` a block.
+unsafe fn wrapper_inner(b: &BlkLayout) -> Option<u64> {
+    let flags = b.flags.load(Relaxed);
+    if flags & BLK_HAS_COPY_DISPOSE == 0 || flags & BLK_SMALL_DESCRIPTOR != 0 || b.desc == 0 {
+        return None;
+    }
+    // SAFETY: a block with copy and dispose helpers has a descriptor of at least four words.
+    let dispose = unsafe { *(b.desc as *const u64).add(3) };
+    let ours: extern "C" fn(*const c_void) = blk_native_dispose_helper;
+    (dispose == ours as usize as u64).then_some(b.inner)
 }
 
-/// Port of C `ocerz_block_native_wrapper` (src/blocks.c:271).
+/// Port of C `ocerz_block_native_wrapper` (src/blocks.c:187).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `block` 0 or a block, `inner` null or writable.
 pub unsafe fn block_native_wrapper(block: u64, inner: *mut u64) -> i32 {
-    todo!("port ocerz_block_native_wrapper")
+    // SAFETY: per the contract.
+    unsafe {
+        let found = if block == 0 {
+            None
+        } else {
+            wrapper_inner(blk_host(block))
+        };
+        if !inner.is_null() {
+            *inner = found.unwrap_or(0);
+        }
+        i32::from(found.is_some())
+    }
 }
 
-/// Port of C `ocerz_block_guest_view` (src/blocks.c:289).
+/// Port of C `ocerz_block_guest_view` (src/blocks.c:205).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `block` 0 or a block, `inner` null or writable.
 pub unsafe fn block_guest_view(block: u64, inner: *mut u64) -> i32 {
-    todo!("port ocerz_block_guest_view")
+    // SAFETY: per the contract.
+    unsafe {
+        let found = if block == 0 {
+            None
+        } else {
+            Some(blk_host(block)).filter(|b| blk_is_view(b)).map(|b| b.inner)
+        };
+        if !inner.is_null() {
+            *inner = found.unwrap_or(0);
+        }
+        i32::from(found.is_some())
+    }
 }
 
-/// Port of C `ocerz_block_is_guest_object` (src/blocks.c:303).
+/// Port of C `ocerz_block_is_guest_object` (src/blocks.c:218).
 pub fn block_is_guest_object(obj: u64) -> i32 {
-    todo!("port ocerz_block_is_guest_object")
+    if obj == 0 || obj & 7 != 0 {
+        return 0;
+    }
+    // SAFETY: an object pointer.
+    let b = unsafe { blk_host(obj) };
+    if b.isa != stack_block_isa() && b.isa != malloc_block_isa() && b.isa != global_block_isa() {
+        return 0;
+    }
+    i32::from(!blk_is_view(b) && is_guest_code(b.invoke))
 }
 
-/// Port of C `ocerz_block_is_guest` (src/blocks.c:315).
+/// Port of C `ocerz_block_is_guest` (src/blocks.c:230).
 pub fn block_is_guest(block: u64) -> i32 {
-    todo!("port ocerz_block_is_guest")
+    // SAFETY: a block.
+    i32::from(block != 0 && is_guest_code(unsafe { blk_host(block) }.invoke))
 }
 
-/// Port of C `blk_insert_self` (src/blocks.c:322).
+/// `declared` with the block itself inserted as its first argument.
+fn blk_insert_self(declared: &[u8], outlen: usize) -> Option<Vec<u8>> {
+    let mut depth = 0;
+    let open = declared.iter().position(|&c| {
+        match c {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            b'(' => return depth == 0,
+            _ => {}
+        }
+        false
+    })?;
+    if declared.len() + 4 > outlen {
+        return None;
+    }
+    Some([&declared[..=open], b"k{}", &declared[open + 1..]].concat())
+}
+
+/// The notation the invoke function of a block is called under: from its type encoding, or else from `declared`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_insert_self(declared: *const c_char, out: *mut c_char, outlen: usize) -> i32 {
-    todo!("port blk_insert_self")
+/// `encoding` null or a C string.
+unsafe fn invoke_notation(encoding: *const c_char, declared: &[u8], out: &mut [c_char]) -> Result<Box<AbiSig>, i32> {
+    out[0] = 0;
+    if !encoding.is_null() {
+        let mut nargs = 0;
+        // SAFETY: per the contract; `out` has room for its length.
+        let rc = unsafe {
+            objcbridge::objc_notation(
+                encoding,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut nargs,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+            )
+        };
+        if rc != objcbridge::OBJC_OK as i32 {
+            return Err(EUNSUP);
+        }
+    } else if !declared.is_empty() {
+        let inserted = blk_insert_self(declared, out.len()).ok_or(EFORMAT)?;
+        crate::util::cbuf_set(out, &inserted);
+    } else {
+        return Err(EUNDEF);
+    }
+    let mut sig: Box<AbiSig> = Box::default();
+    // SAFETY: a C string and a signature to fill.
+    if unsafe { crate::abi::abi_parse(out.as_ptr(), &raw mut *sig) } != OK {
+        return Err(EUNSUP);
+    }
+    if sig.nargs < 1 || sig.arg[0] as u8 != b'k' {
+        return Err(EFORMAT);
+    }
+    if sig.arg[..sig.nargs as usize].contains(&(b'c' as c_char)) {
+        return Err(EUNSUP);
+    }
+    Ok(sig)
 }
 
-/// Port of C `ocerz_block_invoke_notation` (src/blocks.c:346).
+/// Port of C `ocerz_block_invoke_notation` (src/blocks.c:259).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `encoding` and `declared` null or C strings, `out` writable for `outlen`.
 pub unsafe fn block_invoke_notation(
     encoding: *const c_char,
     declared: *const c_char,
     out: *mut c_char,
     outlen: usize,
 ) -> i32 {
-    todo!("port ocerz_block_invoke_notation")
+    if out.is_null() || outlen == 0 {
+        return EUNDEF;
+    }
+    // SAFETY: per the contract.
+    unsafe {
+        let out = core::slice::from_raw_parts_mut(out, outlen);
+        invoke_notation(encoding, cstr_bytes(declared), out).map_or_else(|rc| rc, |_| OK)
+    }
 }
 
-/// Port of C `blk_notation_refusal` (src/blocks.c:372).
+fn blk_notation_refusal(rc: i32) -> &'static str {
+    match rc {
+        EUNDEF => "it has no signature and its declaration gives none",
+        EFORMAT => "its signature does not take the block itself as its first argument",
+        _ => "its signature has a type the ABI engine does not carry",
+    }
+}
+
+/// A new descriptor, never freed.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_notation_refusal(rc: i32) -> *const c_char {
-    todo!("port blk_notation_refusal")
+/// `encoding` null or a C string that lives for ever.
+unsafe fn blk_desc_new(encoding: *const c_char, declared: &[u8], view: bool) -> u64 {
+    let copy: extern "C" fn(*mut c_void, *const c_void) = if view {
+        blk_view_copy_helper
+    } else {
+        blk_native_copy_helper
+    };
+    let dispose: extern "C" fn(*const c_void) = if view {
+        blk_view_dispose_helper
+    } else {
+        blk_native_dispose_helper
+    };
+    let mut d = Box::new(BlkDesc {
+        reserved: 0,
+        size: size_of::<BlkLayout>() as u64,
+        copy,
+        dispose,
+        signature: encoding,
+        layout: core::ptr::null(),
+        dead: None,
+        slot: 0,
+        slot_for: 0,
+        sig: AbiSig::default(),
+        notation: [0; BLOCK_NOTATION_MAX as usize],
+    });
+    // SAFETY: per the contract.
+    match unsafe { invoke_notation(encoding, declared, &mut d.notation) } {
+        Ok(sig) => d.sig = *sig,
+        Err(rc) => d.dead = Some(blk_notation_refusal(rc)),
+    }
+    Box::into_raw(d) as u64
 }
 
-/// Port of C `blk_desc_fill` (src/blocks.c:381).
+/// The descriptor kept for `key` and its signature, or for `key` and `declared` when the block has none.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_desc_fill(d: *mut BlkDesc, encoding: *const c_char, declared: *const c_char) {
-    todo!("port blk_desc_fill")
+/// As [`blk_desc_new`].
+unsafe fn blk_desc_locked(m: &mut Maps, key: u64, encoding: *const c_char, declared: &[u8], view: bool) -> u64 {
+    // SAFETY: per the contract.
+    let make = || unsafe { blk_desc_new(encoding, declared, view) };
+    if encoding.is_null() {
+        let named = if view {
+            &mut m.view_desc_named
+        } else {
+            &mut m.native_desc_named
+        };
+        *named.entry((key, declared.to_vec())).or_insert_with(make)
+    } else {
+        let map = if view { &mut m.view_desc } else { &mut m.native_desc };
+        *map.entry(key).or_insert_with(make)
+    }
 }
 
-/// Port of C `blk_desc_locked` (src/blocks.c:390).
+/// Stops the process for a call of a block that cannot be called.
+fn blk_dead_call(what: &str, d: Option<&BlkDesc>) -> ! {
+    let signature = d.map(|d| d.signature).filter(|s| !s.is_null());
+    // SAFETY: a descriptor's signature is a C string.
+    let signature = signature.map_or("none".into(), |s| unsafe { crate::util::cs(s) });
+    diag!(
+        "ocerz: blocks: {what} was called, and it cannot be: {} (signature {signature})\n",
+        d.and_then(|d| d.dead).unwrap_or("it was made without a descriptor")
+    );
+    // SAFETY: the process stops.
+    unsafe { libc::exit(crate::vdylib::BRIDGE_UNIMPL_EXIT as i32) }
+}
+
+extern "C" fn blk_dead_invoke(block: *const c_void) {
+    // SAFETY: the wrapper being called.
+    let desc = unsafe { block.cast::<BlkLayout>().as_ref() }.map_or(0, |b| b.desc);
+    // SAFETY: a wrapper's descriptor is a BlkDesc.
+    blk_dead_call("a guest block handed to native code", unsafe {
+        (desc as *const BlkDesc).as_ref()
+    });
+}
+
+/// The callback slot the wrapper of guest block `g` is invoked through, 0 when there is none left.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_desc_locked(
-    map: *mut BlkMap,
-    named: *mut *mut BlkNode,
-    key: u64,
-    encoding: *const c_char,
-    declared: *const c_char,
-    view: i32,
-) -> *mut BlkDesc {
-    todo!("port blk_desc_locked")
+/// `d` a descriptor, under the lock.
+unsafe fn blk_native_invoke_locked(d: *mut BlkDesc, g: &BlkLayout) -> u64 {
+    let func = g.invoke;
+    // SAFETY: per the contract.
+    unsafe {
+        let d = &mut *d;
+        if d.dead.is_some() {
+            let dead: extern "C" fn(*const c_void) = blk_dead_invoke;
+            return dead as usize as u64;
+        }
+        if d.slot != 0 && d.slot_for == func {
+            return d.slot;
+        }
+        let slot = crate::abi::abi_callback_intern(func, d.notation.as_ptr()) as u64;
+        if slot == 0 {
+            diag!(
+                "ocerz: blocks: guest block invoke {} under {} got no callback slot\n",
+                Hx(func),
+                String::from_utf8_lossy(cbuf(&d.notation))
+            );
+            return 0;
+        }
+        d.slot = slot;
+        d.slot_for = func;
+        slot
+    }
 }
 
-/// Port of C `blk_native_desc_locked` (src/blocks.c:433).
+/// A malloc'd wrapper, 0 when there is no memory.
+fn blk_make(isa: u64, flags: i32, invoke: u64, desc: u64, inner: u64) -> u64 {
+    // SAFETY: a new allocation of one layout.
+    unsafe {
+        let w = libc::malloc(size_of::<BlkLayout>()).cast::<BlkLayout>();
+        if !w.is_null() {
+            w.write(BlkLayout {
+                isa,
+                flags: AtomicI32::new(flags),
+                reserved: 0,
+                invoke,
+                desc,
+                inner,
+            });
+        }
+        w as u64
+    }
+}
+
+/// # Safety
+///
+/// `d` a descriptor.
+unsafe fn blk_wrapper_flags(inner: &BlkLayout, d: u64, global: bool) -> i32 {
+    let mut flags = BLK_HAS_COPY_DISPOSE | (inner.flags.load(Relaxed) & BLK_USE_STRET);
+    // SAFETY: per the contract.
+    if !unsafe { (*(d as *const BlkDesc)).signature }.is_null() {
+        flags |= BLK_HAS_SIGNATURE;
+    }
+    flags | if global { BLK_IS_GLOBAL } else { BLK_NEEDS_FREE | 2 }
+}
+
+/// The native wrapper of the guest block at `gblock`, which is on the heap or global.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_native_desc_locked(
-    g: *const BlkLayout,
-    encoding: *const c_char,
-    declared: *const c_char,
-) -> *mut BlkDesc {
-    todo!("port blk_native_desc_locked")
+/// `gblock` such a block, `declared` null or a C string, the outs writable.
+unsafe fn blk_wrap_guest(gblock: u64, declared: *const c_char, out: &mut u64, owned: &mut u64) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let g = blk_host(gblock);
+        let global = g.flags.load(Relaxed) & BLK_IS_GLOBAL != 0;
+        let key = core::ptr::from_ref(g) as u64;
+        let encoding = blk_signature(g, true);
+        let mut m = maps();
+        let had = if global {
+            m.global_native.get(&key)
+        } else {
+            m.live_native.get(&key)
+        }
+        .copied();
+        if let Some(w) = had.filter(|&w| global || _Block_tryRetain(w as *const c_void)) {
+            *out = w;
+            *owned = if global { 0 } else { w };
+            return OK;
+        }
+        let d = blk_desc_locked(&mut m, g.desc, encoding, cstr_bytes(declared), false);
+        let invoke = blk_native_invoke_locked(d as *mut BlkDesc, g);
+        let mut w = 0;
+        if invoke != 0 {
+            let isa = if global { global_block_isa() } else { malloc_block_isa() };
+            w = blk_make(isa, blk_wrapper_flags(g, d, global), invoke, d, gblock);
+            if w != 0 {
+                if global {
+                    m.global_native.insert(key, w);
+                } else {
+                    m.live_native.insert(key, w);
+                    block_copy(key);
+                }
+            }
+        }
+        drop(m);
+        if w == 0 {
+            diag!(
+                "ocerz: blocks: guest block {} could not be given a native wrapper\n",
+                Hx(gblock)
+            );
+            return ENOMEM;
+        }
+        *out = w;
+        *owned = if global { 0 } else { w };
+    }
+    OK
 }
 
-/// Port of C `blk_view_desc_locked` (src/blocks.c:439).
+/// Port of C `ocerz_block_to_native` (src/blocks.c:496).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_view_desc_locked(encoding: *const c_char, declared: *const c_char) -> *mut BlkDesc {
-    todo!("port blk_view_desc_locked")
-}
-
-/// Port of C `blk_dead_call` (src/blocks.c:445).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_dead_call(what: *const c_char, d: *const BlkDesc) {
-    todo!("port blk_dead_call")
-}
-
-/// Port of C `blk_dead_invoke` (src/blocks.c:454).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_dead_invoke(block: *mut c_void) {
-    todo!("port blk_dead_invoke")
-}
-
-/// Port of C `blk_native_invoke_locked` (src/blocks.c:460).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_native_invoke_locked(d: *mut BlkDesc, g: *const BlkLayout) -> *mut c_void {
-    todo!("port blk_native_invoke_locked")
-}
-
-/// Port of C `blk_make` (src/blocks.c:478).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_make(isa: *mut c_void, flags: i32, invoke: *mut c_void, d: *const BlkDesc, inner: u64) -> *mut BlkLayout {
-    todo!("port blk_make")
-}
-
-/// Port of C `blk_wrapper_flags` (src/blocks.c:492).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_wrapper_flags(inner: *const BlkLayout, d: *const BlkDesc, global: i32) -> i32 {
-    todo!("port blk_wrapper_flags")
-}
-
-/// Port of C `blk_wrap_guest` (src/blocks.c:500).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_wrap_guest(g: *mut BlkLayout, declared: *const c_char, out: *mut u64, owned: *mut u64) -> i32 {
-    todo!("port blk_wrap_guest")
-}
-
-/// Port of C `ocerz_block_to_native` (src/blocks.c:538).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
+/// `gblock` 0 or a block, `declared` null or a C string, `out` and `owned` null or writable.
 pub unsafe fn block_to_native(gblock: u64, declared: *const c_char, out: *mut u64, owned: *mut u64) -> i32 {
-    todo!("port ocerz_block_to_native")
+    let mut scratch = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let owned = owned.as_mut().unwrap_or(&mut scratch);
+        *owned = 0;
+        let Some(out) = out.as_mut() else { return EUNDEF };
+        *out = 0;
+        if gblock == 0 {
+            return OK;
+        }
+        let g = blk_host(gblock);
+        if blk_is_view(g) {
+            *out = g.inner;
+            return OK;
+        }
+        if !is_guest_code(g.invoke) {
+            *out = core::ptr::from_ref(g) as u64;
+            return OK;
+        }
+        if g.flags.load(Relaxed) & (BLK_IS_GLOBAL | BLK_NEEDS_FREE) != 0 {
+            return blk_wrap_guest(gblock, declared, out, owned);
+        }
+        let copy = block_copy_guest(gblock);
+        if copy == 0 {
+            return ENOMEM;
+        }
+        let rc = blk_wrap_guest(copy, declared, out, owned);
+        _Block_release(g2h(copy).cast());
+        rc
+    }
 }
 
-/// Port of C `blk_view_native` (src/blocks.c:570).
+/// The guest view of the native heap or global block at `nblock`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_view_native(n: *mut BlkLayout, declared: *const c_char, out: *mut u64, owned: *mut u64) -> i32 {
-    todo!("port blk_view_native")
+/// `nblock` such a block, `declared` null or a C string.
+unsafe fn blk_view_native(nblock: u64, declared: *const c_char, out: &mut u64, owned: &mut u64) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let n = &*(nblock as *const BlkLayout);
+        let global = n.flags.load(Relaxed) & BLK_IS_GLOBAL != 0;
+        let encoding = blk_signature(n, false);
+        let thunk = blk_thunk();
+        if thunk == 0 {
+            diag!("ocerz: blocks: no guest page holds the trampoline a native block needs\n");
+            return ENOMEM;
+        }
+        let mut m = maps();
+        let had = if global {
+            m.global_view.get(&nblock)
+        } else {
+            m.live_view.get(&nblock)
+        }
+        .copied();
+        if let Some(v) = had.filter(|&v| global || _Block_tryRetain(v as *const c_void)) {
+            *out = blk_guest(v as *const c_void);
+            *owned = if global { 0 } else { v };
+            return OK;
+        }
+        let d = blk_desc_locked(&mut m, encoding as u64, encoding, cstr_bytes(declared), true);
+        let isa = if global { global_block_isa() } else { malloc_block_isa() };
+        let v = blk_make(isa, blk_wrapper_flags(n, d, global), thunk, d, nblock);
+        if v != 0 {
+            if global {
+                m.global_view.insert(nblock, v);
+            } else {
+                m.live_view.insert(nblock, v);
+                block_copy(nblock);
+            }
+        }
+        drop(m);
+        if v == 0 {
+            diag!("ocerz: blocks: native block {nblock:#x} could not be given a guest view\n");
+            return ENOMEM;
+        }
+        *out = blk_guest(v as *const c_void);
+        *owned = if global { 0 } else { v };
+    }
+    OK
 }
 
-/// Port of C `ocerz_block_to_guest` (src/blocks.c:613).
+/// Port of C `ocerz_block_to_guest` (src/blocks.c:570).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `nblock` 0 or a native block, `declared` null or a C string, `out` and `owned` null or writable.
 pub unsafe fn block_to_guest(nblock: u64, declared: *const c_char, out: *mut u64, owned: *mut u64) -> i32 {
-    todo!("port ocerz_block_to_guest")
+    let mut scratch = 0;
+    // SAFETY: per the contract.
+    unsafe {
+        let owned = owned.as_mut().unwrap_or(&mut scratch);
+        *owned = 0;
+        let Some(out) = out.as_mut() else { return EUNDEF };
+        *out = 0;
+        if nblock == 0 {
+            return OK;
+        }
+        let n = &*(nblock as *const BlkLayout);
+        let mut inner = 0;
+        if block_native_wrapper(nblock, &raw mut inner) != 0 {
+            *out = inner;
+            return OK;
+        }
+        if is_guest_code(n.invoke) {
+            *out = blk_guest(core::ptr::from_ref(n).cast());
+            return OK;
+        }
+        if n.flags.load(Relaxed) & (BLK_IS_GLOBAL | BLK_NEEDS_FREE) != 0 {
+            return blk_view_native(nblock, declared, out, owned);
+        }
+        let copy = block_copy(nblock);
+        if copy == 0 {
+            return ENOMEM;
+        }
+        let rc = blk_view_native(copy, declared, out, owned);
+        _Block_release(copy as *const c_void);
+        rc
+    }
 }
 
 /// Port of C `ocerz_block_release` (src/blocks.c:645).
 pub fn block_release(block: u64) {
-    todo!("port ocerz_block_release")
+    if block != 0 {
+        // SAFETY: a reference the caller owns.
+        unsafe { _Block_release(block as *const c_void) };
+    }
 }
 
-/// Port of C `blk_autorelease` (src/blocks.c:651).
 fn blk_autorelease(block: u64) {
-    todo!("port blk_autorelease")
+    static AUTORELEASE: OnceLock<usize> = OnceLock::new();
+    // SAFETY: a C string.
+    let f =
+        *AUTORELEASE.get_or_init(|| unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"objc_autorelease".as_ptr()) } as usize);
+    if f != 0 {
+        // SAFETY: objc_autorelease has this type; `block` is an object.
+        unsafe {
+            let f: extern "C" fn(*mut c_void) -> *mut c_void = core::mem::transmute(f);
+            f(block as *mut c_void);
+        }
+    }
 }
 
 /// Port of C `ocerz_block_result_to_guest` (src/blocks.c:663).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`block_to_guest`].
 pub unsafe fn block_result_to_guest(nblock: u64, declared: *const c_char, borrowed: i32, out: *mut u64) -> i32 {
-    todo!("port ocerz_block_result_to_guest")
+    let (mut owned, mut inner) = (0, 0);
+    // SAFETY: per the contract.
+    unsafe {
+        if out.is_null() {
+            return EUNDEF;
+        }
+        *out = 0;
+        let unwrapped = block_native_wrapper(nblock, &raw mut inner) != 0;
+        let rc = block_to_guest(nblock, declared, out, &raw mut owned);
+        if rc != OK {
+            return rc;
+        }
+        if borrowed != 0 {
+            if owned != 0 {
+                blk_autorelease(owned);
+            }
+        } else if owned != 0 {
+            _Block_release(nblock as *const c_void);
+        } else if unwrapped {
+            _Block_copy(g2h(inner).cast());
+            _Block_release(nblock as *const c_void);
+        }
+    }
+    OK
 }
 
 /// Port of C `ocerz_block_result_to_native` (src/blocks.c:685).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`block_to_native`].
 pub unsafe fn block_result_to_native(gblock: u64, declared: *const c_char, out: *mut u64) -> i32 {
-    todo!("port ocerz_block_result_to_native")
+    let mut owned = 0;
+    // SAFETY: per the contract.
+    let rc = unsafe { block_to_native(gblock, declared, out, &raw mut owned) };
+    if rc == OK && owned != 0 {
+        blk_autorelease(owned);
+    }
+    rc
 }
 
-/// Port of C `blk_native_copy_helper` (src/blocks.c:694).
+extern "C" fn blk_native_copy_helper(dst: *mut c_void, src: *const c_void) {
+    // SAFETY: libclosure hands two wrappers.
+    unsafe {
+        let inner = (*src.cast::<BlkLayout>()).inner;
+        (*dst.cast::<BlkLayout>()).inner = inner;
+        _Block_copy(g2h(inner).cast());
+    }
+}
+
+extern "C" fn blk_native_dispose_helper(block: *const c_void) {
+    // SAFETY: libclosure hands a wrapper that is dying.
+    unsafe {
+        let inner = g2h((*block.cast::<BlkLayout>()).inner).cast::<c_void>();
+        let mut m = maps();
+        if m.live_native.get(&(inner as u64)) == Some(&(block as u64)) {
+            m.live_native.remove(&(inner as u64));
+        }
+        drop(m);
+        _Block_release(inner);
+    }
+}
+
+extern "C" fn blk_view_copy_helper(dst: *mut c_void, src: *const c_void) {
+    // SAFETY: libclosure hands two views.
+    unsafe { (*dst.cast::<BlkLayout>()).inner = block_copy((*src.cast::<BlkLayout>()).inner) };
+}
+
+extern "C" fn blk_view_dispose_helper(block: *const c_void) {
+    // SAFETY: libclosure hands a view that is dying.
+    unsafe {
+        let inner = (*block.cast::<BlkLayout>()).inner;
+        let mut m = maps();
+        if m.live_view.get(&inner) == Some(&(block as u64)) {
+            m.live_view.remove(&inner);
+        }
+        drop(m);
+        _Block_release(inner as *const c_void);
+    }
+}
+
+/// The host address native code calls for the guest helper `func` under `notation`.
+fn blk_helper_slot(func: u64, notation: &core::ffi::CStr) -> Option<u64> {
+    let mut out = 0;
+    // SAFETY: a C string and a local.
+    if unsafe { crate::abi::abi_callback_convert(func, notation.as_ptr(), &raw mut out) } != OK {
+        diag!(
+            "ocerz: blocks: guest helper {} could not be bound to a callback slot\n",
+            Hx(func)
+        );
+        return None;
+    }
+    Some(if out != 0 { g2h(out) as u64 } else { 0 })
+}
+
+/// The shadow of the guest descriptor at `gdesc`, its helpers slots.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_native_copy_helper(dst: *mut c_void, src: *const c_void) {
-    todo!("port blk_native_copy_helper")
+/// `gdesc` a descriptor with copy and dispose words.
+unsafe fn blk_shadow(gdesc: u64, flags: i32) -> Option<*const [u64; 6]> {
+    let had = maps().shadow.get(&gdesc).copied();
+    if let Some(s) = had {
+        return Some(s as *const [u64; 6]);
+    }
+    let mut s = [0u64; 6];
+    // SAFETY: per the contract.
+    let d = |i: usize| unsafe { *g2h(gdesc).cast::<u64>().add(i) };
+    s[0] = d(0);
+    s[1] = d(1);
+    s[2] = blk_helper_slot(d(2), c"v(pp)")?;
+    s[3] = blk_helper_slot(d(3), c"v(p)")?;
+    if flags & BLK_HAS_SIGNATURE != 0 {
+        let sig = d(4);
+        s[4] = if sig != 0 { g2h(sig) as u64 } else { 0 };
+        s[5] = d(5);
+    }
+    let made = *maps()
+        .shadow
+        .entry(gdesc)
+        .or_insert_with(|| Box::into_raw(Box::new(s)) as u64);
+    Some(made as *const [u64; 6])
 }
 
-/// Port of C `blk_native_dispose_helper` (src/blocks.c:702).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_native_dispose_helper(block: *const c_void) {
-    todo!("port blk_native_dispose_helper")
+fn blk_stop(msg: std::fmt::Arguments<'_>) -> ! {
+    diag!("ocerz: blocks: {msg}\n");
+    // SAFETY: the process stops.
+    unsafe { libc::exit(crate::vdylib::BRIDGE_UNIMPL_EXIT as i32) }
 }
 
-/// Port of C `blk_view_copy_helper` (src/blocks.c:711).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_view_copy_helper(dst: *mut c_void, src: *const c_void) {
-    todo!("port blk_view_copy_helper")
-}
-
-/// Port of C `blk_view_dispose_helper` (src/blocks.c:718).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_view_dispose_helper(block: *const c_void) {
-    todo!("port blk_view_dispose_helper")
-}
-
-/// Port of C `blk_helper_slot` (src/blocks.c:727).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_helper_slot(fn_: u64, notation: *const c_char, out: *mut u64) -> i32 {
-    todo!("port blk_helper_slot")
-}
-
-/// Port of C `blk_shadow` (src/blocks.c:738).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_shadow(gdesc: u64, flags: i32) -> *const u64 {
-    todo!("port blk_shadow")
-}
-
-/// Port of C `blk_stop` (src/blocks.c:773).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn blk_stop(fmt: *const c_char, a: u64) {
-    todo!("port blk_stop")
-}
-
-/// Port of C `ocerz_block_copy_guest` (src/blocks.c:782).
+/// Port of C `ocerz_block_copy_guest` (src/blocks.c:771): _Block_copy, a guest stack block done guest-side.
 pub fn block_copy_guest(gblock: u64) -> u64 {
-    todo!("port ocerz_block_copy_guest")
+    if gblock == 0 {
+        return 0;
+    }
+    // SAFETY: a block.
+    let b = unsafe { blk_host(gblock) };
+    let host = core::ptr::from_ref(b);
+    let flags = b.flags.load(Relaxed);
+    if flags & (BLK_NEEDS_FREE | BLK_IS_GLOBAL) != 0 || blk_is_view(b) || !is_guest_code(b.invoke) {
+        return blk_guest(block_copy(host as u64) as *const c_void);
+    }
+    let gdesc = b.desc;
+    let size = if gdesc != 0 { ld(gdesc + 8, 8) } else { 0 };
+    if !(32..=BLK_MAX_SIZE).contains(&size) {
+        blk_stop(format_args!(
+            "guest stack block {} has a descriptor ocerz cannot read, so it cannot be copied",
+            Hx(gblock)
+        ));
+    }
+    // SAFETY: the block is `size` bytes; the copy is that long.
+    unsafe {
+        let r = libc::malloc(size as usize).cast::<u8>();
+        if r.is_null() {
+            blk_stop(format_args!("no memory to copy guest block {}", Hx(gblock)));
+        }
+        core::ptr::copy(host.cast::<u8>(), r, size as usize);
+        let r = r.cast::<BlkLayout>();
+        (*r).flags.store(
+            (flags & !(BLK_REFCOUNT_MASK | BLK_DEALLOCATING)) | BLK_NEEDS_FREE | 2,
+            Relaxed,
+        );
+        if flags & BLK_HAS_COPY_DISPOSE != 0 {
+            let Some(shadow) = blk_shadow(gdesc, flags) else {
+                blk_stop(format_args!(
+                    "guest block {} has helpers that could not be bound, so it cannot be copied",
+                    Hx(gblock)
+                ));
+            };
+            (*r).desc = shadow as u64;
+            let copy: extern "C" fn(*mut c_void, *const c_void) = core::mem::transmute((*shadow)[2] as usize);
+            copy(r.cast(), host.cast());
+        }
+        (*r).isa = malloc_block_isa();
+        blk_guest(r.cast())
+    }
 }
 
-/// Port of C `blk_byref_copy` (src/blocks.c:815).
+/// `_Block_object_assign` for a __block variable, one still on the stack with guest helpers moved guest-side.
 fn blk_byref_copy(gsrc: u64, flags: i32) -> u64 {
-    todo!("port blk_byref_copy")
+    let src = if gsrc != 0 {
+        g2h(gsrc).cast::<BlkByref>()
+    } else {
+        core::ptr::null_mut()
+    };
+    // SAFETY: the guest's __block variable.
+    unsafe {
+        let mut fwd = core::ptr::null_mut::<BlkByref>();
+        let mut sflags = 0;
+        if !src.is_null() {
+            sflags = (*src).flags.load(Relaxed);
+            if (*src).forwarding != 0 {
+                fwd = g2h((*src).forwarding).cast();
+                if fwd as u64 != (*src).forwarding {
+                    (*src).forwarding = fwd as u64;
+                }
+            }
+        }
+        if !fwd.is_null()
+            && (*fwd).flags.load(Relaxed) & BLK_REFCOUNT_MASK == 0
+            && sflags & BLK_BYREF_HAS_COPY_DISPOSE != 0
+            && (is_guest_code((*src).keep) || is_guest_code((*src).destroy))
+        {
+            let size = u64::from((*src).size);
+            if size < core::mem::offset_of!(BlkByref, layout) as u64 || size > BLK_MAX_SIZE {
+                blk_stop(format_args!(
+                    "guest __block variable {} has a size ocerz cannot copy",
+                    Hx(gsrc)
+                ));
+            }
+            let copy = libc::calloc(1, size as usize).cast::<BlkByref>();
+            if copy.is_null() {
+                blk_stop(format_args!("no memory to copy guest __block variable {}", Hx(gsrc)));
+            }
+            let (Some(keep), Some(destroy)) = (
+                blk_helper_slot((*src).keep, c"v(pp)"),
+                blk_helper_slot((*src).destroy, c"v(p)"),
+            ) else {
+                blk_stop(format_args!(
+                    "guest __block variable {} has helpers that could not be bound",
+                    Hx(gsrc)
+                ));
+            };
+            (&raw mut (*copy).isa).write(0);
+            (*copy).flags.store(sflags | BLK_BYREF_NEEDS_FREE | 4, Relaxed);
+            (&raw mut (*copy).forwarding).write(copy as u64);
+            (*src).forwarding = copy as u64;
+            (&raw mut (*copy).size).write((*src).size);
+            (&raw mut (*copy).keep).write(keep);
+            (&raw mut (*copy).destroy).write(destroy);
+            if sflags & BLK_BYREF_LAYOUT_EXTENDED != 0 && size >= size_of::<BlkByref>() as u64 {
+                (&raw mut (*copy).layout).write((*src).layout);
+            }
+            let keep: extern "C" fn(*mut c_void, *mut c_void) = core::mem::transmute(keep as usize);
+            keep(copy.cast(), src.cast());
+            return blk_guest(copy.cast());
+        }
+        let mut dst = core::ptr::null_mut::<c_void>();
+        _Block_object_assign((&raw mut dst).cast(), src.cast(), flags);
+        blk_guest(dst)
+    }
 }
 
-/// Port of C `blk_return` (src/blocks.c:850).
+/// Returns `rax` to the guest's caller.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `cpu` at a call.
 unsafe fn blk_return(cpu: *mut Cpu, rax: u64) {
-    todo!("port blk_return")
+    // SAFETY: per the contract.
+    unsafe {
+        let rsp = (*cpu).gpr[RSP as usize];
+        (*cpu).rip = ld(rsp, 8);
+        (*cpu).gpr[RSP as usize] = rsp + 8;
+        (*cpu).gpr[RAX as usize] = rax;
+    }
 }
 
-/// Port of C `blk_settle` (src/blocks.c:858).
+/// Delivers guest signals that are pending on the way out of a crossing.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` valid.
 unsafe fn blk_settle(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port blk_settle")
+    // SAFETY: per the contract.
+    unsafe {
+        if crate::vm::ocerz_peek_pending_async_sig() != 0 || (*cpu).sig_pending & !(*cpu).sig_mask != 0 {
+            crate::syscall::guest_deliver_pending(vm, cpu);
+        }
+    }
+    STEP_OK as i32
 }
 
 /// Port of C `ocerz_block_special_copy` (src/blocks.c:865).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` valid, at the call.
 pub unsafe fn block_special_copy(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_block_special_copy")
+    // SAFETY: per the contract.
+    unsafe {
+        blk_return(cpu, block_copy_guest((*cpu).gpr[RDI as usize]));
+        blk_settle(vm, cpu)
+    }
 }
 
 /// Port of C `ocerz_block_special_object_assign` (src/blocks.c:871).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// As [`block_special_copy`].
 pub unsafe fn block_special_object_assign(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_block_special_object_assign")
+    // SAFETY: per the contract.
+    unsafe {
+        let dst = (*cpu).gpr[RDI as usize];
+        let src = (*cpu).gpr[RSI as usize];
+        let flags = (*cpu).gpr[RDX as usize] as u32;
+        const BYREF_WEAK: u32 = BLK_FIELD_IS_BYREF | BLK_FIELD_IS_WEAK;
+        match flags & BLK_ALL_COPY_DISPOSE_FLAGS {
+            BLK_FIELD_IS_BLOCK => ocerz_st(dst, 8, block_copy_guest(src)),
+            BLK_FIELD_IS_BYREF | BYREF_WEAK => ocerz_st(dst, 8, blk_byref_copy(src, flags as i32)),
+            _ => {
+                let from = if src != 0 {
+                    g2h(src).cast_const().cast()
+                } else {
+                    core::ptr::null()
+                };
+                _Block_object_assign(g2h(dst).cast(), from, flags as i32);
+            }
+        }
+        blk_return(cpu, 0);
+        blk_settle(vm, cpu)
+    }
 }
 
-/// Port of C `ocerz_block_invoke_trap` (src/blocks.c:892).
+/// Port of C `ocerz_block_invoke_trap` (src/blocks.c:893): the guest called a native block's view.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// `vm`, `cpu` valid, at the call.
 pub unsafe fn block_invoke_trap(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port ocerz_block_invoke_trap")
+    // SAFETY: per the contract.
+    unsafe {
+        let mut view = (*cpu).gpr[RDI as usize];
+        if block_guest_view(view, core::ptr::null_mut()) == 0 {
+            view = (*cpu).gpr[RSI as usize];
+            if block_guest_view(view, core::ptr::null_mut()) == 0 {
+                blk_stop(format_args!(
+                    "the trampoline for native blocks was entered with no native block's guest view in rdi or rsi \
+                     (rdi {})",
+                    Hx((*cpu).gpr[RDI as usize])
+                ));
+            }
+        }
+        let v = blk_host(view);
+        let d = &*(v.desc as *const BlkDesc);
+        let n = &*(v.inner as *const BlkLayout);
+        if d.dead.is_some() {
+            blk_dead_call("a native block handed to guest code", Some(d));
+        }
+        let invoke = n.invoke as *const c_void;
+        let mut outer = core::mem::MaybeUninit::<crate::bridge::BridgeFrame>::zeroed();
+        crate::bridge::bridge_raise(
+            outer.as_mut_ptr(),
+            crate::bridge::BRIDGE_LIBSYSTEM.as_ptr(),
+            c"(native block)".as_ptr(),
+            d.notation.as_ptr(),
+            invoke,
+        );
+        let rc = crate::abi::abi_perform_borrowed(&raw const d.sig, invoke, cpu);
+        crate::bridge::bridge_lower(outer.as_ptr());
+        if rc != STEP_OK as i32 {
+            return rc;
+        }
+        blk_settle(vm, cpu)
+    }
 }
