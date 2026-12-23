@@ -105,7 +105,7 @@ APIS_VER := $(shell xcrun --show-sdk-version 2>/dev/null)
 APIS_STAMP := runtime/apis/.generated-$(APIS_VER)
 APIS_INPUTS := tools/sdkgen.sh tools/sdkgen/libraries tools/sdkgen/overrides tools/sdkgen/sdkgen.c \
 	tools/sdkgen/tbd.c tools/sdkgen/tbd.h tools/sdkgen/clang_api.h $(wildcard tools/sdkgen/headers/*.h) \
-	$(wildcard tools/sdkgen/own/*.tbd)
+	$(wildcard tools/sdkgen/own/*.tbd) $(wildcard crates/sdkgen/src/*.rs crates/sdkgen/src/bin/*.rs)
 
 apis: $(APIS_STAMP)
 

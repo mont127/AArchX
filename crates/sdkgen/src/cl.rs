@@ -18,6 +18,8 @@
 //! carries `__attribute__((transparent_union))`, the one attribute that changes how an argument is passed and
 //! that libclang exposes no other way.
 
+#![allow(non_snake_case)] // libclang's own names
+
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::path::Path;
 use std::sync::OnceLock;

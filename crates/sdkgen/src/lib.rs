@@ -1,9 +1,15 @@
-//! Shared parts of sdkgen and steamgen: the .tbd parser (tools/sdkgen/tbd.c) and the libclang bindings.
+//! The parts of sdkgen, and the libclang bindings it shares with steamgen.
 
 pub mod cl;
+pub mod classify;
+pub mod config;
+pub mod exports;
+pub mod host;
 pub mod layout;
 pub mod notation;
+pub mod output;
 pub mod overrides;
+pub mod parse;
 pub mod tbd;
 
 /// Prints `<tool>: <message>` to standard error and exits with status 1, as the C `die` of each tool did.

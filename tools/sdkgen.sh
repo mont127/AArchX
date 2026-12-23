@@ -11,12 +11,11 @@
 # Each takes a second or two, AppKit's twelve thousand exports and the sixteen
 # hundred headers its umbrella reaches included.
 #
-# The generator is tools/sdkgen/sdkgen.c and tbd.c, compiled here against the
-# Command Line Tools' libclang every run, because it takes a second and a stale
-# binary is a worse failure than a slow one.  The databases are derived from
-# the SDK, so they are not committed: `make apis` runs this script for every
-# library with --no-baseline, on the machine that builds ocerz and from that
-# machine's own SDK, and `make check` depends on it.  The SDK and its version
+# The generator is crates/sdkgen, which cargo brings up to date here every run
+# and which loads the Command Line Tools' libclang.  The databases are derived
+# from the SDK, so they are not committed: `cargo xtask apis` runs this script
+# for every library with --no-baseline, on the machine that builds ocerz and
+# from that machine's own SDK, and `cargo xtask check` depends on it.  The SDK and its version
 # come from xcrun, so the database lands in the directory for the SDK it
 # describes.
 #
@@ -75,10 +74,14 @@ install=$(awk -v l="$lib" '$1 == "library" && $2 == l { print $3 }' $tool/librar
 leaf=${install##*/}
 
 mkdir -p "$build"
-clang -std=c11 -O2 -Wall -Wextra -Werror -o "$build/sdkgen" $tool/sdkgen.c $tool/tbd.c \
-    "$libclang" -Wl,-rpath,"$(dirname "$libclang")"
+# $SDKGEN_BIN is a generator already built (cargo xtask apis builds it once for every library)
+sdkgen=${SDKGEN_BIN:-}
+if [ -z "$sdkgen" ]; then
+    "${CARGO:-cargo}" build --quiet --release --locked -p sdkgen --bin sdkgen
+    sdkgen=target/release/sdkgen
+fi
 
-"$build/sdkgen" --sdk "$sdk" --version "$ver" --tooldir "$PWD/$tool" --library "$lib" \
+"$sdkgen" --sdk "$sdk" --version "$ver" --tooldir "$PWD/$tool" --library "$lib" \
     --out "$root" --build "$build" ${guest[@]+"${guest[@]}"}
 
 new=$build/$leaf.coverage

@@ -6,7 +6,7 @@
 # The interface classes come from the Steamworks headers of every SDK release, 0.99 to 1.65, as Valve keeps them in
 # Proton (lsteamclient/steamworks_sdk_*): fetched once at the pinned commit below into tools/sdkgen/build, a sparse
 # checkout of those directories alone (about 50 MB).  They are Valve's, under the Steamworks SDK license, and stay
-# out of the tree; the database tools/sdkgen/steamgen.c writes holds only interface, method names and notations.
+# out of the tree; the database steamgen (crates/sdkgen) writes holds only interface, method names and notations.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROTON_COMMIT=e91ca2be0df2cef4c230cbbc0b86604d73a0bbf6   # ValveSoftware/Proton proton_10.0, 2026-07-27
@@ -28,7 +28,6 @@ if [ "$(git -C "$hdrs" rev-parse HEAD 2>/dev/null)" != "$PROTON_COMMIT" ]; then
     git -C "$hdrs" checkout -q FETCH_HEAD
 fi
 
-mkdir -p "$build" "$root/macos/$ver"
-clang -std=c11 -O2 -Wall -Wextra -Werror -o "$build/steamgen" tools/sdkgen/steamgen.c \
-    "$libclang" -Wl,-rpath,"$(dirname "$libclang")"
-"$build/steamgen" --sdk "$sdk" --out "$root/macos/$ver/steam.api" $(ls -d "$hdrs"/lsteamclient/steamworks_sdk_* | sort -V)
+mkdir -p "$root/macos/$ver"
+"${CARGO:-cargo}" build --quiet --release --locked -p sdkgen --bin steamgen
+target/release/steamgen --sdk "$sdk" --out "$root/macos/$ver/steam.api" $(ls -d "$hdrs"/lsteamclient/steamworks_sdk_* | sort -V)
