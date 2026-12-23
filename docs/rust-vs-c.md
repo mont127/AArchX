@@ -19,11 +19,13 @@ Not run: native cxx, swift and swift-overlay suites (their runtimes need downloa
 ## Speed
 
 Wall-clock seconds, median of 7 interleaved runs (15 for `hello`), translation cache off.
+`jtab` and `fpvec` were measured again with 60 runs: the first pass had put them at 0.84 and 1.11, which was noise
+from other work on the machine.
 
 | workload | C (s) | Rust (s) | Rust/C | Rosetta (s) | C and Rust output |
 |---|---|---|---|---|---|
 | xbench icall 50000000 | 0.474 | 0.457 | 0.96 | 0.490 | same |
-| xbench jtab 50000000 | 0.544 | 0.456 | 0.84 | 0.514 | same |
+| xbench jtab 50000000 (60 runs) | 0.462 | 0.462 | 1.00 | 0.517 | same |
 | xbench depchain 100000000 | 0.265 | 0.264 | 1.00 | 0.305 | same |
 | xbench brmiss 50000000 | 0.386 | 0.387 | 1.00 | 0.458 | same |
 | xbench memcpy 9419374 | 0.443 | 0.407 | 0.92 | 0.435 | same |
@@ -31,7 +33,7 @@ Wall-clock seconds, median of 7 interleaved runs (15 for `hello`), translation c
 | xbench hash 69779 | 0.505 | 0.499 | 0.99 | 0.494 | same |
 | xbench idiv 250000000 | 0.440 | 0.438 | 1.00 | 0.434 | same |
 | xbench fpsse 110048531 | 0.413 | 0.414 | 1.00 | 0.500 | same |
-| xbench fpvec 488508 | 0.518 | 0.574 | 1.11 | 0.568 | same |
+| xbench fpvec 488508 (60 runs) | 0.497 | 0.497 | 1.00 | 0.512 | same |
 | xbench chase 107695501 | 0.522 | 0.503 | 0.96 | 0.503 | same |
 | xbench qsort 143 | 0.500 | 0.499 | 1.00 | 0.499 | same |
 | xbench leafcall 115176611 | 0.253 | 0.253 | 1.00 | 0.493 | same |
@@ -42,7 +44,7 @@ Wall-clock seconds, median of 7 interleaved runs (15 for `hello`), translation c
 | hello (startup) | 0.003 | 0.003 | 1.05 | 0.002 | same |
 
 The Rust build keeps the C build's speed. Both engines spend their time in the code they generate, so the language of
-the translator shows little. `fpvec` (1.11) and `jtab` (0.84) are the two that differ; neither was investigated.
+the translator shows little.
 
 ## Size and build
 
