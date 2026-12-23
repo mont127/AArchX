@@ -66,3 +66,7 @@ harness = false
 [[test]]
 name = "vdylib"
 harness = false
+
+[[test]]
+name = "syscall"
+harness = false
