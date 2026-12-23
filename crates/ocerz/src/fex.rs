@@ -54,7 +54,7 @@
 //! memory mode gives (`mem`), so -fex runs only there.
 //!
 //! FEXCore's options are set as FEX's own frontends set them from the
-//! environment: FEX_<OPTION>=value for any option in its table, FEX_TSOENABLED=0
+//! environment: `FEX_<OPTION>=value` for any option in its table, FEX_TSOENABLED=0
 //! or FEX_MULTIBLOCK=0 for instance.
 //!
 //! ---- threads and nesting ----
@@ -297,6 +297,7 @@ mod engine {
         fn fexshim_invalidate(start: u64, length: u64, threads: unsafe extern "C" fn(u64, u64));
         fn fexshim_invalidate_thread(t: *mut FexThread, start: u64, length: u64);
         fn fexshim_cpuid(leaf: u32, subleaf: u32, out: *mut u32);
+        fn fexshim_macos_new_enough() -> i32;
     }
 
     /// One nesting depth of guest code on one host thread.
@@ -1274,7 +1275,8 @@ mod engine {
     /// Whether this Mac can run -fex, or what it lacks.
     pub fn fex_supported() -> Result<(), &'static str> {
         const MADV_ZERO: c_int = 11;
-        if !objc2::available!(macos = 14.4) {
+        // SAFETY: asks clang's runtime for the version, and nothing else.
+        if unsafe { fexshim_macos_new_enough() } == 0 {
             return Err("macOS 14.4 or newer");
         }
         // SAFETY: a page of its own, written, asked back as zeros and unmapped.

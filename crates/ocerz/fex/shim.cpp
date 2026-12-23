@@ -367,4 +367,12 @@ void fexshim_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *out)
     out[2] = r.ecx;
     out[3] = r.edx;
 }
+
+/* Whether this macOS has what -fex asks of it. */
+int fexshim_macos_new_enough(void)
+{
+    if (__builtin_available(macOS 14.4, *))
+        return 1;
+    return 0;
+}
 }

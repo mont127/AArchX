@@ -266,12 +266,10 @@ dependencies = [
 name = "ocerz"
 version = "1.0.7"
 dependencies = [
- "block2",
  "cc",
  "dlmalloc",
  "libc",
  "mach2",
- "objc2",
 ]
 
 [[package]]
