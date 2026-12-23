@@ -6,7 +6,8 @@ use objc2_foundation::{NSBundle, NSDictionary, NSNumber, NSString, NSURL, NSURLV
 
 use crate::macho::{ARCH_X86_64, macho_arches};
 use crate::ns::{
-    exists, home, is_executable, join, last_comp, ns, path_ext, resolve_symlinks, setting_string, strip_ext, tilde_expand,
+    exists, home, is_executable, join, last_comp, ns, path_ext, resolve_symlinks, setting_string, strip_ext,
+    tilde_expand,
 };
 
 pub fn bundle_path() -> String {
@@ -14,7 +15,10 @@ pub fn bundle_path() -> String {
 }
 
 pub fn rosetta_cache_present() -> bool {
-    for d in ["/System/Volumes/Preboot/Cryptexes/Rosetta", "/System/Volumes/Preboot/Cryptexes/OS"] {
+    for d in [
+        "/System/Volumes/Preboot/Cryptexes/Rosetta",
+        "/System/Volumes/Preboot/Cryptexes/OS",
+    ] {
         let f = join(d, "System/Library/dyld/dyld_shared_cache_x86_64");
         if exists(&f) {
             return true;
@@ -53,8 +57,9 @@ pub fn plist_string(path: &str, key: &str) -> Option<String> {
 }
 
 pub fn plist(path: &str) -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
-    // SAFETY: the property list is only read through its dictionary interface, and keys are strings.
-    unsafe { NSDictionary::<NSString, AnyObject>::dictionaryWithContentsOfFile(&ns(path)) }
+    let url = NSURL::fileURLWithPath(&ns(path));
+    // SAFETY: a property list's dictionaries have string keys, and its values are looked at by class.
+    unsafe { NSDictionary::<NSString, AnyObject>::dictionaryWithContentsOfURL_error(&url) }.ok()
 }
 
 /// Wine builds on this Mac: WineHQ's app bundles wherever Launch Services or the
@@ -75,13 +80,21 @@ pub fn find_wines() -> Vec<WineBuild> {
 
     let home = home();
     let mut apps: Vec<String> = Vec::new();
-    for dir in ["/Applications".to_string(), join(&home, "Applications"), join(&home, "Library/Application Support/MacNCheese/deps")] {
+    for dir in [
+        "/Applications".to_string(),
+        join(&home, "Applications"),
+        join(&home, "Library/Application Support/MacNCheese/deps"),
+    ] {
         for n in ["Wine Staging.app", "Wine Stable.app", "Wine Devel.app"] {
             apps.push(join(&dir, n));
         }
     }
     let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
-    for bid in ["org.winehq.wine-staging.wine", "org.winehq.wine-stable.wine", "org.winehq.wine-devel.wine"] {
+    for bid in [
+        "org.winehq.wine-staging.wine",
+        "org.winehq.wine-stable.wine",
+        "org.winehq.wine-devel.wine",
+    ] {
         for u in workspace.URLsForApplicationsWithBundleIdentifier(&ns(bid)) {
             if let Some(p) = u.path() {
                 apps.push(p.to_string());
@@ -105,9 +118,15 @@ pub fn find_wines() -> Vec<WineBuild> {
     }
     add(
         "Whisky's Wine".to_string(),
-        &join(&home, "Library/Application Support/com.isaacmarovitz.Whisky/Libraries/Wine/bin/wine64"),
+        &join(
+            &home,
+            "Library/Application Support/com.isaacmarovitz.Whisky/Libraries/Wine/bin/wine64",
+        ),
     );
-    add("Game Porting Toolkit".to_string(), "/usr/local/opt/game-porting-toolkit/bin/wine64");
+    add(
+        "Game Porting Toolkit".to_string(),
+        "/usr/local/opt/game-porting-toolkit/bin/wine64",
+    );
     for p in ["/opt/homebrew/bin/wine", "/usr/local/bin/wine", "/usr/local/bin/wine64"] {
         add(format!("{} ({})", last_comp(p), crate::ns::dir_of(p)), p);
     }
@@ -132,7 +151,9 @@ pub fn crossover_candidates() -> Vec<String> {
         return vec![tilde_expand(&custom)];
     }
     let mut candidates: Vec<String> = Vec::new();
-    for u in objc2_app_kit::NSWorkspace::sharedWorkspace().URLsForApplicationsWithBundleIdentifier(&ns("com.codeweavers.CrossOver")) {
+    for u in objc2_app_kit::NSWorkspace::sharedWorkspace()
+        .URLsForApplicationsWithBundleIdentifier(&ns("com.codeweavers.CrossOver"))
+    {
         if let Some(p) = u.path() {
             candidates.push(p.to_string());
         }
@@ -152,12 +173,14 @@ pub fn path_is_passing(path: &str) -> bool {
     }
     let url = NSURL::fileURLWithPath(&ns(path));
     // SAFETY: NSURLVolumeIsReadOnlyKey is a valid resource key constant.
-    let readonly = unsafe { url.resourceValuesForKeys_error(&objc2_foundation::NSArray::from_slice(&[NSURLVolumeIsReadOnlyKey])) };
+    let readonly =
+        unsafe { url.resourceValuesForKeys_error(&objc2_foundation::NSArray::from_slice(&[NSURLVolumeIsReadOnlyKey])) };
     match readonly {
         Ok(values) => {
             // SAFETY: the key is a valid resource key constant.
             let v: Option<Retained<AnyObject>> = unsafe { values.objectForKey(NSURLVolumeIsReadOnlyKey) };
-            v.and_then(|v| v.downcast::<NSNumber>().ok()).is_some_and(|n| n.boolValue())
+            v.and_then(|v| v.downcast::<NSNumber>().ok())
+                .is_some_and(|n| n.boolValue())
         }
         Err(_) => false,
     }
@@ -173,9 +196,9 @@ pub fn find_crossover() -> Option<String> {
 /// Where CrossOver lives, for the launcher scripts: never a translocated copy,
 /// whose path is gone once that copy quits.
 pub fn crossover_home() -> Option<String> {
-    crossover_candidates()
-        .into_iter()
-        .find(|c| !c.contains("/AppTranslocation/") && is_executable(&join(c, "Contents/SharedSupport/CrossOver/bin/wine")))
+    crossover_candidates().into_iter().find(|c| {
+        !c.contains("/AppTranslocation/") && is_executable(&join(c, "Contents/SharedSupport/CrossOver/bin/wine"))
+    })
 }
 
 pub fn is_exe(path: &str) -> bool {

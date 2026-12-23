@@ -27,7 +27,7 @@ Cargo workspace, edition 2024, toolchain pinned in `rust-toolchain.toml` (1.100.
 | `crates/ocerz/tests` | the C unit harnesses | ported |
 | `crates/ocerz-devtools` | `diff32`, `i386diff`, `decodiff`, `dec32probe` | only `diff32` ported |
 | `crates/sdkgen` | `sdkgen`, `steamgen` | ported |
-| `crates/aarchx-app` | AArchX.app | `main.rs` and `aarchx-icon.rs` are stubs |
+| `crates/aarchx-app` | AArchX.app and its icon | ported |
 | `xtask` | `cargo xtask build\|unit\|guest\|check\|apis` | missing tasks, below |
 | `src/`, `include/`, `tests/unit/`, `tools/*.c`, `Makefile` | the C tree | still present, remove last |
 
@@ -81,28 +81,30 @@ the Mac the port was written on. On an M5 with macOS 27.2.1 (2026-12-23) those p
 both modes, in C as well: it counts 59 faults, not 60. Guest `--no-jit`, diff, guest-library, native-format,
 native-framework and native-cache-swift pass there since the panic-strategy change. Keep one SDK version under
 `runtime/apis/macos`: `native_kept` edits the first it finds, not the one in use. Never run here: native cxx, swift
-and swift-overlay (they need downloads), `run_app_tests.sh` (app not ported), `-fex`.
+and swift-overlay (they need downloads), `-fex`.
 
 `sdkgen` against the C one, macOS 27.2 SDK: the `.api`, `.objc32`, `.coverage` and `.layouts` files and every message
 are byte-identical for all 202 libraries and the 32 i386 ones, as are the errors of 38 broken configurations.
 `steamgen` matches on made-up headers; it has not been run on Valve's, which are a 50 MB download.
 
+`cargo xtask app` builds AArchX.app. `run_app_tests.sh` passes 47 of 47 (one skipped where AArchX is installed). Its
+window was compared with the Objective-C app's off screen, both driven through the same steps by a library loaded into
+them: menus, views, layout, alerts, runs, logs, settings, drops, the CrossOver sheet and twelve update cases came out
+the same, and the pictures of the window and the icon are the same pixels.
+
 Performance and size against C: `docs/rust-vs-c.md`.
 
 ## What is left, in order
 
-1. `aarchx-app`: write `main.rs` and `aarchx-icon.rs`. The modules beside them (`crossover`, `dispatch`, `locate`,
-   `macho`, `ns`, `update`) are not declared by any `mod`, so **they have never been compiled**. Then
-   `tests/run_app_tests.sh`.
-2. `i386diff`, `decodiff`, `dec32probe`, and the scripts that still compile `src/decode.c`
+1. `i386diff`, `decodiff`, `dec32probe`, and the scripts that still compile `src/decode.c`
    (`tools/i386diff.sh`, `decodiff-cmp.sh`, `dec32-cmp.sh`).
-3. FEX: `crates/ocerz/src/fex.rs` is only a doc comment and `crates/ocerz/fex/shim.cpp` does not exist, so
+2. FEX: `crates/ocerz/src/fex.rs` is only a doc comment and `crates/ocerz/fex/shim.cpp` does not exist, so
    `--features fex` does not build. Plan: a thin C++ shim for FEXCore's subclassing API, everything else Rust.
-4. xtask: add `app`, `diff32`, `i386diff`, `parity` (every non-static C function has a Rust
+3. xtask: add `diff32`, `i386diff`, `parity` (every non-static C function has a Rust
    counterpart; every `OCERZ_*` name and user-visible message survives), `compare`.
-5. Delete the C tree, update README and `docs/`, make `clippy -D warnings` and `cargo doc` clean (includes the
+4. Delete the C tree, update README and `docs/`, make `clippy -D warnings` and `cargo doc` clean (includes the
    clashing `clock_gettime_nsec_np` and `scalbn` declarations and the missing `// SAFETY:` comments).
-6. Rerun every gate, update `docs/rust-vs-c.md`, then do the branch replacement and PR described above.
+5. Rerun every gate, update `docs/rust-vs-c.md`, then do the branch replacement and PR described above.
 
 ## Conventions
 

@@ -62,7 +62,11 @@ pub fn macho_arches(path: &str) -> i32 {
     let mut arches = 0;
     if magic == FAT_CIGAM || magic == FAT_CIGAM_64 {
         let n = be32(u32_at(&d, 4)) as usize;
-        let each = if magic == FAT_CIGAM_64 { FAT_ARCH_64_SIZE } else { FAT_ARCH_SIZE };
+        let each = if magic == FAT_CIGAM_64 {
+            FAT_ARCH_64_SIZE
+        } else {
+            FAT_ARCH_SIZE
+        };
         let mut i = 0;
         while i < n && 8 + (i + 1) * each <= d.len() {
             let cpu = be32(u32_at(&d, 8 + i * each)) as i32;
@@ -84,7 +88,9 @@ pub fn executable_of(path: &str) -> Option<String> {
     if !dir {
         return Some(path.to_string());
     }
-    NSBundle::bundleWithPath(&ns(path))?.executablePath().map(|s| s.to_string())
+    NSBundle::bundleWithPath(&ns(path))?
+        .executablePath()
+        .map(|s| s.to_string())
 }
 
 /// An .msi, or anything that starts the way a DOS or Windows executable does.
@@ -118,5 +124,9 @@ pub fn program_kind(path: &str) -> Result<Kind, &'static str> {
     if arches & (ARCH_X86_64 | ARCH_I386) == 0 {
         return Err("It is already an Apple silicon program and runs on this Mac by itself.");
     }
-    Ok(if arches & ARCH_X86_64 != 0 { Kind::Intel } else { Kind::I386 })
+    Ok(if arches & ARCH_X86_64 != 0 {
+        Kind::Intel
+    } else {
+        Kind::I386
+    })
 }

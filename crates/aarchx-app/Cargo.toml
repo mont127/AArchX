@@ -11,11 +11,16 @@ publish = false
 name = "AArchX"
 path = "src/main.rs"
 
+[[bin]]
+name = "aarchx-icon"
+path = "src/bin/aarchx-icon.rs"
+
 [features]
 # Builds the app without its window, for tests/run_app_tests.sh (was AARCHX_APP_TEST).
 apptest = []
 
 [dependencies]
+libc.workspace = true
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true

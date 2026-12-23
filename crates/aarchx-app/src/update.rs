@@ -29,13 +29,13 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{
-    NSArray, NSBundle, NSData, NSDictionary, NSError, NSFileHandle, NSJSONSerialization, NSJSONReadingOptions, NSMutableURLRequest,
-    NSNumber, NSPipe, NSString, NSTask, NSURL, NSURLRequestCachePolicy, NSURLResponse, NSURLSession, NSURLSessionConfiguration,
-    NSUUID, NSHTTPURLResponse,
+    NSArray, NSBundle, NSData, NSDictionary, NSError, NSFileHandle, NSHTTPURLResponse, NSJSONReadingOptions,
+    NSJSONSerialization, NSMutableURLRequest, NSNumber, NSPipe, NSString, NSTask, NSURL, NSURLRequestCachePolicy,
+    NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSUUID,
 };
 
 use crate::ns::{
-    dir_of, exists, fm, integer_value, is_executable, join, last_comp, move_item, ns, remove_item, resolve_symlinks,
+    dir_of, exists, integer_value, is_executable, join, last_comp, move_item, ns, remove_item, resolve_symlinks,
     trim_whitespace_newlines,
 };
 
@@ -89,6 +89,11 @@ pub struct Release {
     pub files: HashMap<String, String>,
 }
 
+/// The value under a string key, when `o` is a dictionary that has it.
+fn value(o: &AnyObject, key: &str) -> Option<Retained<AnyObject>> {
+    o.downcast_ref::<NSDictionary>()?.objectForKey(&ns(key))
+}
+
 fn string_of(o: &AnyObject) -> Option<String> {
     o.downcast_ref::<NSString>().map(|s| s.to_string())
 }
@@ -105,29 +110,26 @@ fn bool_of(o: Option<&AnyObject>) -> bool {
 
 pub fn release_from_feed(json: Option<&[u8]>) -> Option<Release> {
     let data = NSData::with_bytes(json?);
-    // SAFETY: `data` is valid JSON-reading input; the result is only inspected through class checks.
-    let top = unsafe { NSJSONSerialization::JSONObjectWithData_options_error(&data, NSJSONReadingOptions(0)) }.ok()?;
-    let d = top.downcast_ref::<NSDictionary<NSString, AnyObject>>()?;
-    let tag = string_of(&d.objectForKey(&ns("tag_name"))?)?;
-    if bool_of(d.objectForKey(&ns("draft")).as_deref()) || bool_of(d.objectForKey(&ns("prerelease")).as_deref()) {
+    let top = NSJSONSerialization::JSONObjectWithData_options_error(&data, NSJSONReadingOptions(0)).ok()?;
+    let tag = string_of(&*value(&top, "tag_name")?)?;
+    if ["draft", "prerelease"]
+        .iter()
+        .any(|key| bool_of(value(&top, key).as_deref()))
+    {
         return None;
     }
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_string();
     if version.is_empty() || version.chars().any(|c| !(c.is_ascii_digit() || c == '.')) {
         return None;
     }
-    let page = d.objectForKey(&ns("html_url")).and_then(|o| string_of(&o));
-    let mut files = HashMap::new();
-    if let Some(assets) = d.objectForKey(&ns("assets")).and_then(|o| o.downcast::<NSArray<AnyObject>>().ok()) {
-        for a in assets.iter() {
-            let Some(a) = a.downcast_ref::<NSDictionary<NSString, AnyObject>>() else { continue };
-            let name = a.objectForKey(&ns("name")).and_then(|o| string_of(&o));
-            let url = a.objectForKey(&ns("browser_download_url")).and_then(|o| string_of(&o));
-            if let (Some(name), Some(url)) = (name, url) {
-                files.insert(name, url);
-            }
-        }
-    }
+    let text = |o: &AnyObject, key: &str| value(o, key).and_then(|v| string_of(&v));
+    let page = text(&top, "html_url");
+    let assets = value(&top, "assets").and_then(|o| o.downcast::<NSArray>().ok());
+    let files = assets
+        .iter()
+        .flat_map(|assets| assets.iter())
+        .filter_map(|a| Some((text(&a, "name")?, text(&a, "browser_download_url")?)))
+        .collect();
     Some(Release { version, page, files })
 }
 
@@ -143,12 +145,17 @@ pub fn app_version() -> String {
 pub fn update_fetch(address: &str, anywhere: bool) -> Result<Vec<u8>, String> {
     let url = NSURL::URLWithString(&ns(address));
     let Some(url) = url.filter(|_| anywhere || address == UPDATE_FEED || address.starts_with(UPDATE_DOWNLOADS)) else {
-        return Err(format!("the release names an address that is not one of AArchX's downloads: {address}"));
+        return Err(format!(
+            "the release names an address that is not one of AArchX's downloads: {address}"
+        ));
     };
     if url.isFileURL() {
         return match NSData::dataWithContentsOfURL(&url) {
             Some(d) => Ok(d.to_vec()),
-            None => Err(format!("cannot read {}", url.path().map(|p| p.to_string()).unwrap_or_default())),
+            None => Err(format!(
+                "cannot read {}",
+                url.path().map(|p| p.to_string()).unwrap_or_default()
+            )),
         };
     }
     let request = NSMutableURLRequest::requestWithURL_cachePolicy_timeoutInterval(
@@ -159,19 +166,24 @@ pub fn update_fetch(address: &str, anywhere: bool) -> Result<Vec<u8>, String> {
     request.setValue_forHTTPHeaderField(Some(&ns(&format!("AArchX/{}", app_version()))), &ns("User-Agent"));
     let session = NSURLSession::sessionWithConfiguration(&NSURLSessionConfiguration::ephemeralSessionConfiguration());
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
-    let handler = RcBlock::new(move |data: *mut NSData, response: *mut NSURLResponse, error: *mut NSError| {
-        // SAFETY: the pointers are what NSURLSession passes: nil or live objects for the length of this call.
-        let (data, response, error) = unsafe { (data.as_ref(), response.as_ref(), error.as_ref()) };
-        let status = response.and_then(|r| r.downcast_ref::<NSHTTPURLResponse>()).map_or(0, |r| r.statusCode());
-        let _ = tx.send(if let Some(e) = error {
-            Err(e.localizedDescription().to_string())
-        } else if status != 200 {
-            Err(format!("the server answered {status}"))
-        } else {
-            data.map(|d| d.to_vec()).ok_or_else(|| "no answer".to_string())
-        });
-    });
-    let task = session.dataTaskWithRequest_completionHandler(&request, &handler);
+    let handler = RcBlock::new(
+        move |data: *mut NSData, response: *mut NSURLResponse, error: *mut NSError| {
+            // SAFETY: the pointers are what NSURLSession passes: nil or live objects for the length of this call.
+            let (data, response, error) = unsafe { (data.as_ref(), response.as_ref(), error.as_ref()) };
+            let status = response
+                .and_then(|r| r.downcast_ref::<NSHTTPURLResponse>())
+                .map_or(0, |r| r.statusCode());
+            let _ = tx.send(if let Some(e) = error {
+                Err(e.localizedDescription().to_string())
+            } else if status != 200 {
+                Err(format!("the server answered {status}"))
+            } else {
+                data.map(|d| d.to_vec()).ok_or_else(|| "no answer".to_string())
+            });
+        },
+    );
+    // SAFETY: the handler only sends plain values to the channel this thread waits on.
+    let task = unsafe { session.dataTaskWithRequest_completionHandler(&request, &handler) };
     task.resume();
     let got = rx.recv().unwrap_or_else(|_| Err("no answer".to_string()));
     session.finishTasksAndInvalidate();
@@ -222,21 +234,24 @@ pub fn run_tool(tool: &str, arguments: &[&str]) -> i32 {
     t.setExecutableURL(Some(&NSURL::fileURLWithPath(&ns(tool))));
     let args: Vec<Retained<NSString>> = arguments.iter().map(|a| ns(a)).collect();
     t.setArguments(Some(&NSArray::from_retained_slice(&args)));
-    t.setStandardOutput(Some(&null_device()));
-    t.setStandardError(Some(&null_device()));
-    // SAFETY: the task is configured with an absolute executable path and plain arguments.
-    if unsafe { t.launchAndReturnError() }.is_err() {
+    // SAFETY: a file handle is one of the things a task's output may be.
+    unsafe {
+        t.setStandardOutput(Some(&null_device()));
+        t.setStandardError(Some(&null_device()));
+    }
+    if t.launchAndReturnError().is_err() {
         return -1;
     }
-    // SAFETY: the task has been launched.
-    unsafe { t.waitUntilExit() };
-    // SAFETY: the task has exited.
-    unsafe { t.terminationStatus() }
+    t.waitUntilExit();
+    t.terminationStatus()
 }
 
 /// A folder beside `path`, on its volume, so that moving something out of it into place is a rename.
 fn update_workplace(path: &str) -> Option<String> {
-    let work = join(&dir_of(path), &format!(".aarchx-update-{}", NSUUID::UUID().UUIDString()));
+    let work = join(
+        &dir_of(path),
+        &format!(".aarchx-update-{}", NSUUID::UUID().UUIDString()),
+    );
     crate::ns::create_dir(&work, false).then_some(work)
 }
 
@@ -248,7 +263,10 @@ fn write_data(bytes: &[u8], path: &str) -> bool {
 /// moved in, and nothing of the attempt is left beside it either way.
 pub fn install_bundled_update(zip: &[u8], version: &str, bundle: &str) -> Result<(), String> {
     if bundle.contains("/AppTranslocation/") {
-        return Err("macOS is running this AArchX from a temporary copy. Move it to Applications and open it from there.".to_string());
+        return Err(
+            "macOS is running this AArchX from a temporary copy. Move it to Applications and open it from there."
+                .to_string(),
+        );
     }
     let Some(work) = update_workplace(bundle) else {
         return Err(format!("the folder {} is in cannot be written to", last_comp(bundle)));
@@ -262,7 +280,9 @@ pub fn install_bundled_update(zip: &[u8], version: &str, bundle: &str) -> Result
     } else if run_tool("/usr/bin/ditto", &["-x", "-k", &archive, &work]) != 0 {
         Err("the download does not unpack".to_string())
     } else if !info().is_some_and(|i| {
-        i.objectForKey(&ns("CFBundleShortVersionString")).and_then(|o| string_of(&o)).is_some_and(|v| v == version)
+        i.objectForKey(&ns("CFBundleShortVersionString"))
+            .and_then(|o| string_of(&o))
+            .is_some_and(|v| v == version)
     }) {
         Err(format!("the download is not AArchX {version}"))
     } else if !is_executable(&join(&fresh, "Contents/MacOS/AArchX"))
@@ -328,20 +348,18 @@ pub fn ocerz_version(ocerz: &str) -> String {
     t.setExecutableURL(Some(&NSURL::fileURLWithPath(&ns(ocerz))));
     t.setArguments(Some(&NSArray::from_retained_slice(&[ns("version")])));
     let pipe = NSPipe::pipe();
-    t.setStandardOutput(Some(&pipe));
-    t.setStandardError(Some(&null_device()));
-    // SAFETY: the task is configured with an absolute executable path and a fixed argument.
-    if unsafe { t.launchAndReturnError() }.is_err() {
+    // SAFETY: a pipe and a file handle are among the things a task's output may be.
+    unsafe {
+        t.setStandardOutput(Some(&pipe));
+        t.setStandardError(Some(&null_device()));
+    }
+    if t.launchAndReturnError().is_err() {
         return "ocerz".to_string();
     }
-    let d = pipe.fileHandleForReading().readDataToEndOfFile();
-    // SAFETY: the task has been launched.
-    unsafe { t.waitUntilExit() };
-    let v = String::from_utf8(d.to_vec()).map(|s| trim_whitespace_newlines(&s)).unwrap_or_default();
+    let d = pipe.fileHandleForReading().readDataToEndOfFileAndReturnError();
+    t.waitUntilExit();
+    let v = String::from_utf8(d.map(|d| d.to_vec()).unwrap_or_default())
+        .map(|s| trim_whitespace_newlines(&s))
+        .unwrap_or_default();
     if v.is_empty() { "ocerz".to_string() } else { v }
-}
-
-#[allow(dead_code)]
-fn _unused(_: &NSError) {
-    let _ = fm();
 }

@@ -228,6 +228,49 @@ fn check_m32() -> bool {
             .env("OCERZ_NO_SHIFT_MEM_IMM", "1"))
 }
 
+/// A step that cannot fail quietly: says what failed.
+fn step(what: &str, done: std::io::Result<()>) -> bool {
+    if let Err(e) = &done {
+        eprintln!("xtask: {what}: {e}");
+    }
+    done.is_ok()
+}
+
+/// AArchX.app, a window that runs whatever Intel program is dropped on it under the ocerz it finds: inside its own
+/// bundle, beside it, in ~/.aarchx or in Homebrew's bin.  It is signed ad hoc, which seals the bundle.
+fn app() -> bool {
+    use std::fs;
+    let root = root();
+    let (bundle, iconset) = (root.join("AArchX.app"), root.join("target/AppIcon.iconset"));
+    let contents = bundle.join("Contents");
+    let built = root.join("target/release");
+    let plist = || {
+        let text = fs::read_to_string(root.join("app/Info.plist"))?;
+        fs::write(
+            contents.join("Info.plist"),
+            text.replace("@VERSION@", env!("CARGO_PKG_VERSION")),
+        )
+    };
+    let fresh = |dir: &Path| if dir.exists() { fs::remove_dir_all(dir) } else { Ok(()) };
+    run(cargo().args(["build", "--release", "--locked", "-p", "aarchx-app", "--bins"]))
+        && step("remove the old app", fresh(&bundle).and_then(|()| fresh(&iconset)))
+        && step(
+            "make the bundle",
+            fs::create_dir_all(contents.join("MacOS")).and_then(|()| fs::create_dir_all(contents.join("Resources"))),
+        )
+        && step(
+            "copy the program",
+            fs::copy(built.join("AArchX"), contents.join("MacOS/AArchX")).map(drop),
+        )
+        && run(Command::new(built.join("aarchx-icon")).arg(&iconset))
+        && run(Command::new("iconutil")
+            .args(["-c", "icns", "-o"])
+            .arg(contents.join("Resources/AppIcon.icns"))
+            .arg(&iconset))
+        && step("write Info.plist", plist())
+        && run(Command::new("codesign").args(["--force", "-s", "-"]).arg(&bundle))
+}
+
 fn main() -> ExitCode {
     // SAFETY: single-threaded, before any child process is spawned.
     unsafe {
@@ -247,8 +290,9 @@ fn main() -> ExitCode {
         "check-m32" => check_m32(),
         "apis" => apis(),
         "apis32" => apis32(),
+        "app" => app(),
         _ => {
-            eprintln!("usage: cargo xtask <build|unit|guest|check|check-m32|apis|apis32>");
+            eprintln!("usage: cargo xtask <build|unit|guest|check|check-m32|apis|apis32|app>");
             false
         }
     };

@@ -41,13 +41,26 @@ pub fn on_main(f: impl FnOnce() + Send + 'static) {
 /// Runs `f` on the main queue after `seconds`.
 pub fn on_main_after(seconds: i64, f: impl FnOnce() + Send + 'static) {
     // SAFETY: as in `on_main`.
-    unsafe { dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), main_queue(), context_of(f), trampoline) };
+    unsafe {
+        dispatch_after_f(
+            dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC),
+            main_queue(),
+            context_of(f),
+            trampoline,
+        )
+    };
 }
 
 /// Runs `f` on a utility-priority global queue.
 pub fn in_background(f: impl FnOnce() + Send + 'static) {
     // SAFETY: the global queue is always valid and `trampoline` frees the context.
-    unsafe { dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), context_of(f), trampoline) };
+    unsafe {
+        dispatch_async_f(
+            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+            context_of(f),
+            trampoline,
+        )
+    };
 }
 
 /// A value that is only touched on the main thread, carried across a dispatch.

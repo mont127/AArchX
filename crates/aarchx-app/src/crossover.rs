@@ -7,8 +7,8 @@ use objc2_foundation::NSDictionary;
 
 use crate::locate::{crossover_home, find_ocerz, path_is_passing, plist};
 use crate::ns::{
-    exists, exists_dir, home, join, list_dir, move_item, ns, path_ext, read_text, remove_item, set_mode, trim_whitespace,
-    write_text,
+    exists, exists_dir, home, join, list_dir, move_item, ns, path_ext, read_text, remove_item, set_mode,
+    trim_whitespace, write_text,
 };
 
 pub fn crossover_bottles() -> String {
@@ -26,7 +26,14 @@ pub fn crossover_shims_native() -> String {
 }
 
 fn crossover_binpath(native: bool) -> String {
-    format!("{}:${{CX_ROOT}}/bin", if native { crossover_shims_native() } else { crossover_shims() })
+    format!(
+        "{}:${{CX_ROOT}}/bin",
+        if native {
+            crossover_shims_native()
+        } else {
+            crossover_shims()
+        }
+    )
 }
 
 pub fn shell_quote(s: &str) -> String {
@@ -158,7 +165,9 @@ pub fn set_bottle_aarchx(conf: &str, on: bool, native: bool) -> bool {
 fn crossover_launchers(bottle: &str) -> Vec<String> {
     let root = join(&home(), "Applications/CrossOver");
     let mut found = Vec::new();
-    let Some(e) = crate::ns::fm().enumeratorAtPath(&ns(&root)) else { return found };
+    let Some(e) = crate::ns::fm().enumeratorAtPath(&ns(&root)) else {
+        return found;
+    };
     while let Some(rel) = e.nextObject() {
         let rel = rel.to_string();
         if path_ext(&rel) != "app" {
@@ -166,7 +175,9 @@ fn crossover_launchers(bottle: &str) -> Vec<String> {
         }
         e.skipDescendants();
         let app = join(&root, &rel);
-        let Some(info) = plist(&join(&app, "Contents/Info.plist")) else { continue };
+        let Some(info) = plist(&join(&app, "Contents/Info.plist")) else {
+            continue;
+        };
         if string_in(&info, "CXHelperAppBottleName").is_some_and(|b| b == bottle)
             && string_in(&info, "CFBundleExecutable").is_some_and(|e| !e.is_empty())
         {
@@ -177,7 +188,10 @@ fn crossover_launchers(bottle: &str) -> Vec<String> {
 }
 
 fn string_in(info: &NSDictionary<objc2_foundation::NSString, objc2::runtime::AnyObject>, key: &str) -> Option<String> {
-    info.objectForKey(&ns(key))?.downcast::<objc2_foundation::NSString>().ok().map(|s| s.to_string())
+    info.objectForKey(&ns(key))?
+        .downcast::<objc2_foundation::NSString>()
+        .ok()
+        .map(|s| s.to_string())
 }
 
 const LAUNCHER_MARK: &str = "# Written by AArchX.app";
@@ -225,10 +239,10 @@ fn launcher_script(exe: &str, crossover: Option<&str>) -> String {
         \x20   done\n\
         fi\n\
         exec \"$orig\" \"$@\"\n";
-    template
-        .replace("@MARK@", LAUNCHER_MARK)
-        .replace("@EXE@", exe)
-        .replace("@CROSSOVER@", &shell_quote(crossover.unwrap_or("/Applications/CrossOver.app")))
+    template.replace("@MARK@", LAUNCHER_MARK).replace("@EXE@", exe).replace(
+        "@CROSSOVER@",
+        &shell_quote(crossover.unwrap_or("/Applications/CrossOver.app")),
+    )
 }
 
 /// Points one launcher at that script, keeping its own executable beside it as
@@ -238,7 +252,9 @@ fn launcher_script(exe: &str, crossover: Option<&str>) -> String {
 /// <name>.cx-original still beside it and refuse, so a launcher CrossOver had
 /// written again could never be switched again.
 fn set_launcher_aarchx(app: &str, on: bool, crossover: Option<&str>) -> bool {
-    let Some(info) = plist(&join(app, "Contents/Info.plist")) else { return false };
+    let Some(info) = plist(&join(app, "Contents/Info.plist")) else {
+        return false;
+    };
     let exe = string_in(&info, "CFBundleExecutable").unwrap_or_default();
     if exe.is_empty() {
         return false;

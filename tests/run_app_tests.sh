@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # AArchX.app's CrossOver functions.  What they write is shell scripts: two that
 # stand in for CrossOver's wineloader and wineserver, and one in place of each
-# launcher of a switched bottle.  app/AArchX.m is built with AARCHX_APP_TEST,
-# which swaps the window for a command line over those functions, and the
+# launcher of a switched bottle.  crates/aarchx-app is built with its apptest
+# feature, which swaps the window for a command line over those functions, and the
 # scripts it writes are run here against a CrossOver and a home that are both
 # made in a temporary directory: stand-ins that print their own name and their
 # arguments, one to a line.  Nothing of the real home is read or written
@@ -28,9 +28,9 @@ expect() { # name, wanted, got
     if [ "$2" = "$3" ]; then pass "$1"; else flunk "$1" "wanted '$(echo "$2" | tr '\n' '|')' got '$(echo "$3" | tr '\n' '|')'"; fi
 }
 
-if ! clang -arch arm64 -fobjc-arc -O1 -Wall -Wextra -Wno-unused-parameter -DAARCHX_APP_TEST -framework AppKit \
-        -o "$work/apptest" app/AArchX.m 2> "$work/build.log"; then
-    echo "FAIL app test build: $(head -3 "$work/build.log" | tr '\n' ' ')"
+if ! { cargo build --quiet --locked -p aarchx-app --bin AArchX --features apptest &&
+       cp target/debug/AArchX "$work/apptest"; } 2> "$work/build.log"; then
+    echo "FAIL app test build: $(grep -m 3 '^error' "$work/build.log" | tr '\n' ' ')"
     exit 1
 fi
 

@@ -29,7 +29,8 @@ pub fn is_executable(path: &str) -> bool {
 /// `(exists, is a directory)`.
 pub fn exists_dir(path: &str) -> (bool, bool) {
     let mut dir = objc2::runtime::Bool::NO;
-    let there = fm().fileExistsAtPath_isDirectory(&ns(path), Some(&mut dir));
+    // SAFETY: `dir` is a live local for the length of the call.
+    let there = unsafe { fm().fileExistsAtPath_isDirectory(&ns(path), &mut dir) };
     (there, dir.as_bool())
 }
 
@@ -46,7 +47,9 @@ pub fn remove_item(path: &str) -> bool {
 }
 
 pub fn create_dir(path: &str, intermediates: bool) -> bool {
-    fm().createDirectoryAtPath_withIntermediateDirectories_attributes_error(&ns(path), intermediates, None).is_ok()
+    // SAFETY: no attributes are given.
+    unsafe { fm().createDirectoryAtPath_withIntermediateDirectories_attributes_error(&ns(path), intermediates, None) }
+        .is_ok()
 }
 
 pub fn list_dir(path: &str) -> Vec<String> {
@@ -58,14 +61,16 @@ pub fn list_dir(path: &str) -> Vec<String> {
 
 /// `[NSString stringWithContentsOfFile:encoding:NSUTF8StringEncoding error:nil]`.
 pub fn read_text(path: &str) -> Option<String> {
-    // SAFETY: plain Foundation call with valid arguments.
-    unsafe { NSString::stringWithContentsOfFile_encoding_error(&ns(path), NSUTF8StringEncoding) }.ok().map(|s| s.to_string())
+    NSString::stringWithContentsOfFile_encoding_error(&ns(path), NSUTF8StringEncoding)
+        .ok()
+        .map(|s| s.to_string())
 }
 
 /// `[text writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]`.
 pub fn write_text(path: &str, text: &str) -> bool {
-    // SAFETY: plain Foundation call with valid arguments.
-    unsafe { ns(text).writeToFile_atomically_encoding_error(&ns(path), true, NSUTF8StringEncoding) }.is_ok()
+    ns(text)
+        .writeToFile_atomically_encoding_error(&ns(path), true, NSUTF8StringEncoding)
+        .is_ok()
 }
 
 /// `chmod`, which is what `setAttributes:@{NSFilePosixPermissions: mode}` came to.
@@ -107,11 +112,15 @@ pub fn tilde_expand(p: &str) -> String {
 }
 
 pub fn trim_whitespace(s: &str) -> String {
-    ns(s).stringByTrimmingCharactersInSet(&NSCharacterSet::whitespaceCharacterSet()).to_string()
+    ns(s)
+        .stringByTrimmingCharactersInSet(&NSCharacterSet::whitespaceCharacterSet())
+        .to_string()
 }
 
 pub fn trim_whitespace_newlines(s: &str) -> String {
-    ns(s).stringByTrimmingCharactersInSet(&NSCharacterSet::whitespaceAndNewlineCharacterSet()).to_string()
+    ns(s)
+        .stringByTrimmingCharactersInSet(&NSCharacterSet::whitespaceAndNewlineCharacterSet())
+        .to_string()
 }
 
 /// `-integerValue`: the leading integer of a string, else 0.
@@ -134,7 +143,9 @@ pub fn localized_standard_less(a: &str, b: &str) -> std::cmp::Ordering {
 // ---- the app's settings (NSUserDefaults; "-Key value" arguments on the command line count as well)
 
 pub fn setting_string(key: &str) -> Option<String> {
-    NSUserDefaults::standardUserDefaults().stringForKey(&ns(key)).map(|s| s.to_string())
+    NSUserDefaults::standardUserDefaults()
+        .stringForKey(&ns(key))
+        .map(|s| s.to_string())
 }
 
 pub fn setting_bool(key: &str) -> bool {
