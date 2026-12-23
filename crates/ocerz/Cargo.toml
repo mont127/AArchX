@@ -78,3 +78,7 @@ harness = false
 [[test]]
 name = "objcbridge"
 harness = false
+
+[[test]]
+name = "abi"
+harness = false
