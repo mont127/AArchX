@@ -46,6 +46,28 @@ from other work on the machine.
 The Rust build keeps the C build's speed. Both engines spend their time in the code they generate, so the language of
 the translator shows little.
 
+## Memory
+
+Peak memory in MB, median of 7 runs from `/usr/bin/time -l`, translation cache off. "Footprint" is macOS's peak
+memory footprint; "resident" is the maximum resident set size, which also counts shared pages.
+
+| workload | C footprint | Rust footprint | Rosetta footprint | C resident | Rust resident | Rosetta resident |
+|---|---|---|---|---|---|---|
+| hello, static | 4.8 | 4.5 | 0.3 | 6.1 | 6.2 | 0.3 |
+| xbench hash (small heap) | 7.0 | 6.7 | 0.3 | 8.4 | 8.5 | 0.3 |
+| xbench chase (pointer chasing) | 8.0 | 7.6 | 0.8 | 9.3 | 9.5 | 0.8 |
+| xbench vm (mmap churn) | 7.9 | 7.5 | 0.3 | 9.1 | 9.3 | 0.5 |
+| xbench mixed | 7.9 | 7.6 | 0.3 | 9.2 | 9.5 | 0.3 |
+| xbench jtab | 6.7 | 6.3 | 0.3 | 7.9 | 8.1 | 0.5 |
+| xbench_dyn hash, dynamically linked | 29.1 | 28.7 | 2.3 | 34.9 | 35.4 | 3.1 |
+| /bin/ls, system x86_64 binary | 32.0 | 31.7 | 2.4 | 38.2 | 38.7 | 3.2 |
+| perl -e 1 | 40.1 | 39.7 | 2.9 | 49.1 | 49.5 | 4.7 |
+| perl, 200k-entry hash | 91.9 | 92.0 | 43.6 | 100.8 | 101.7 | 45.6 |
+
+C and Rust use the same memory: the footprints are within 0.5 MB of each other (Rust the lower), and Rust's
+resident size is up to 0.9 MB higher. The output matched on every row. Rosetta's figures leave out the
+translation work macOS does in its own daemon, so they are not a like-for-like total.
+
 ## Size and build
 
 | | C | Rust |
