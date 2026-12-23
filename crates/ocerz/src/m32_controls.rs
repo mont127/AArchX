@@ -25,877 +25,1083 @@
 //! Most of the old control kinds (radio buttons, bevel buttons, sliders, tabs, pop-up buttons, edit text, scroll bars,
 //! group boxes, the Data Browser) are gone from arm64 HIToolbox and m32 does not make them yet (docs/m32.md).
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
 use crate::cpu::Cpu;
-use crate::vm::Vm;
+use crate::m32::{M32SpecialEntry, m32_arg, m32_h, m32_ok, m32_wr};
+use crate::m32_callback::m32_callback;
+use crate::m32_handle::{m32_handle, m32_host, m32_is_handle};
+use crate::m32_qd::{CgPoint, CgRect, QdPoint, QdRect};
+use crate::types::diag_write;
+use crate::util::fn_ptr;
+use crate::{diag, host_api, m32_handlers, m32_table};
+use core::ffi::{CStr, c_char, c_void};
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
-/// C `__ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES` (src/m32_controls.c:32).
-const __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES: u64 = 0u64;
+type Ref = *mut c_void;
 
-// TODO(port): C function-like macro `RET` at src/m32_controls.c:40
+const NO_ERR: i32 = 0;
+const PARAM_ERR: i32 = -50;
+const EVENT_NOT_HANDLED: i32 = -9874;
+const UTF8: u32 = 0x0800_0100;
+const CARBON: &CStr = c"/System/Library/Frameworks/Carbon.framework/Carbon";
 
-// TODO(port): C function-like macro `A` at src/m32_controls.c:41
-
-// TODO(port): C function-like macro `H` at src/m32_controls.c:42
-
-/// C `QdPoint` (m32_controls.c:45).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct QdPoint {
-    pub v: i16,
-    pub h: i16,
+const fn four(s: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*s)
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(QdPoint, v) == 0);
-    assert!(core::mem::offset_of!(QdPoint, h) == 2);
-    assert!(core::mem::size_of::<QdPoint>() == 4);
-    assert!(core::mem::align_of::<QdPoint>() == 2);
-};
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HiViewId {
+    signature: u32,
+    id: i32,
+}
 
-impl Default for QdPoint {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+#[repr(C)]
+struct EventTypeSpec {
+    class: u32,
+    kind: u32,
+}
+
+type EventHandler = unsafe extern "C" fn(*mut c_void, Ref, *mut c_void) -> i32;
+
+host_api! {
+    struct Hi {
+        get_ind_item: c"GetIndMenuItemWithCommandID" = fn(Ref, u32, u32, *mut Ref, *mut u16) -> i32;
+        enable_item: c"EnableMenuItem" = fn(Ref, u16);
+        item_enabled: c"IsMenuItemEnabled" = fn(Ref, u16) -> u8;
+        set_cmd_key: c"SetMenuItemCommandKey" = fn(Ref, u16, u8, u16) -> i32;
+        get_cmd_key: c"GetMenuItemCommandKey" = fn(Ref, u16, u8, *mut u16) -> i32;
+        set_submenu: c"SetMenuItemHierarchicalMenu" = fn(Ref, u16, Ref) -> i32;
+        get_submenu: c"GetMenuItemHierarchicalMenu" = fn(Ref, u16, *mut Ref) -> i32;
+        menu_handle: c"GetMenuHandle" = fn(i16) -> Ref;
+        menu_id: c"GetMenuID" = fn(Ref) -> i16;
+        root_menu: c"AcquireRootMenu" = fn() -> Ref;
+        count_items: c"CountMenuItems" = fn(Ref) -> u16;
+        clear_menu_bar: c"ClearMenuBar" = fn();
+        insert_menu: c"InsertMenu" = fn(Ref, i16);
+        add_subview: c"HIViewAddSubview" = fn(Ref, Ref) -> i32;
+        set_property: c"SetControlProperty" = fn(Ref, u32, u32, u64, *const c_void) -> i32;
+        get_property: c"GetControlProperty" = fn(Ref, u32, u32, u64, *mut u64, *mut c_void) -> i32;
+        get_frame: c"HIViewGetFrame" = fn(Ref, *mut CgRect) -> i32;
+        set_frame: c"HIViewSetFrame" = fn(Ref, *const CgRect) -> i32;
+        superview: c"HIViewGetSuperview" = fn(Ref) -> Ref;
+        convert_rect: c"HIViewConvertRect" = fn(*mut CgRect, Ref, Ref) -> i32;
+        view_root: c"HIViewGetRoot" = fn(Ref) -> Ref;
+        find_by_id: c"HIViewFindByID" = fn(Ref, HiViewId, *mut Ref) -> i32;
+        view_window: c"HIViewGetWindow" = fn(Ref) -> Ref;
+        needs_display: c"HIViewSetNeedsDisplay" = fn(Ref, u8) -> i32;
+        get_value: c"HIViewGetValue" = fn(Ref) -> i32;
+        set_value: c"HIViewSetValue" = fn(Ref, i32) -> i32;
+        get_min: c"HIViewGetMinimum" = fn(Ref) -> i32;
+        set_min: c"HIViewSetMinimum" = fn(Ref, i32) -> i32;
+        get_max: c"HIViewGetMaximum" = fn(Ref) -> i32;
+        set_max: c"HIViewSetMaximum" = fn(Ref, i32) -> i32;
+        get_view_size: c"HIViewGetViewSize" = fn(Ref) -> i32;
+        set_view_size: c"HIViewSetViewSize" = fn(Ref, i32) -> i32;
+        first_subview: c"HIViewGetFirstSubview" = fn(Ref) -> Ref;
+        next_view: c"HIViewGetNextView" = fn(Ref) -> Ref;
+        is_enabled: c"HIViewIsEnabled" = fn(Ref, *mut u16) -> u8;
+        simulate_click: c"HIViewSimulateClick" = fn(Ref, i16, u32, *mut i16) -> i32;
+        get_control_data: c"GetControlData" = fn(Ref, i16, u32, i64, *mut c_void, *mut i64) -> i32;
+        create_event: c"CreateEvent" = fn(*const c_void, u32, u32, f64, u32, *mut Ref) -> i32;
+        set_param: c"SetEventParameter" = fn(Ref, u32, u32, u64, *const c_void) -> i32;
+        get_param: c"GetEventParameter" = fn(Ref, u32, u32, *mut u32, u64, *mut u64, *mut c_void) -> i32;
+        send_event: c"SendEventToEventTarget" = fn(Ref, Ref) -> i32;
+        control_target: c"GetControlEventTarget" = fn(Ref) -> Ref;
+        register_subclass: c"HIObjectRegisterSubclass" =
+            fn(*const c_void, *const c_void, u32, EventHandler, u64, *const EventTypeSpec, *mut c_void, *mut Ref) -> i32;
+        hiobject_create: c"HIObjectCreate" = fn(*const c_void, Ref, *mut Ref) -> i32;
+        set_visible: c"HIViewSetVisible" = fn(Ref, u8) -> i32;
+        get_bounds: c"HIViewGetBounds" = fn(Ref, *mut CgRect) -> i32;
+        event_class: c"GetEventClass" = fn(Ref) -> u32;
+        event_kind: c"GetEventKind" = fn(Ref) -> u32;
+        set_window_bounds: c"SetWindowBounds" = fn(Ref, u16, *const QdRect) -> i32;
+        needs_display_rect: c"HIViewSetNeedsDisplayInRect" = fn(Ref, *const CgRect, u8) -> i32;
     }
 }
 
-/// C `QdRect` (m32_controls.c:46).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct QdRect {
-    pub top: i16,
-    pub left: i16,
-    pub bottom: i16,
-    pub right: i16,
+struct Carbon {
+    hi: Hi,
+    cf_release: unsafe extern "C" fn(*const c_void),
+    content_id: HiViewId,
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(QdRect, top) == 0);
-    assert!(core::mem::offset_of!(QdRect, left) == 2);
-    assert!(core::mem::offset_of!(QdRect, bottom) == 4);
-    assert!(core::mem::offset_of!(QdRect, right) == 6);
-    assert!(core::mem::size_of::<QdRect>() == 8);
-    assert!(core::mem::align_of::<QdRect>() == 2);
-};
-
-impl Default for QdRect {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+static HI: LazyLock<Option<Carbon>> = LazyLock::new(|| {
+    // SAFETY: a C string; the library stays loaded.
+    let h = unsafe { libc::dlopen(CARBON.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+    let carbon = (!h.is_null()).then_some(h).and_then(|h| {
+        let hi = Hi::load(h)?;
+        // SAFETY: CFRelease's prototype; kHIViewWindowContentID is an HIViewID.
+        unsafe {
+            let cf_release = fn_ptr(libc::dlsym(libc::RTLD_DEFAULT, c"CFRelease".as_ptr()))?;
+            let id = libc::dlsym(h, c"kHIViewWindowContentID".as_ptr()).cast::<HiViewId>();
+            Some(Carbon { hi, cf_release, content_id: *id.as_ref()? })
+        }
+    });
+    if carbon.is_none() {
+        diag!("ocerz: m32: Carbon controls: a HIToolbox function is missing");
     }
+    carbon
+});
+
+fn carbon() -> Option<&'static Carbon> {
+    HI.as_ref()
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/m32_controls.c:50:8)` (m32_controls.c:50).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct HiT {
-    pub get_ind_item: Option<unsafe extern "C" fn(*mut c_void, u32, u32, *mut *mut c_void, *mut u16) -> i32>,
-    pub enable_item: Option<unsafe extern "C" fn(*mut c_void, u16)>,
-    pub item_enabled: Option<unsafe extern "C" fn(*mut c_void, u16) -> u8>,
-    pub set_cmd_key: Option<unsafe extern "C" fn(*mut c_void, u16, u8, u16) -> i32>,
-    pub get_cmd_key: Option<unsafe extern "C" fn(*mut c_void, u16, u8, *mut u16) -> i32>,
-    pub set_submenu: Option<unsafe extern "C" fn(*mut c_void, u16, *mut c_void) -> i32>,
-    pub get_submenu: Option<unsafe extern "C" fn(*mut c_void, u16, *mut *mut c_void) -> i32>,
-    pub menu_handle: Option<unsafe extern "C" fn(i16) -> *mut c_void>,
-    pub menu_id: Option<unsafe extern "C" fn(*mut c_void) -> i16>,
-    pub root_menu: Option<unsafe extern "C" fn() -> *mut c_void>,
-    pub count_items: Option<unsafe extern "C" fn(*mut c_void) -> u16>,
-    pub clear_menu_bar: Option<unsafe extern "C" fn()>,
-    pub insert_menu: Option<unsafe extern "C" fn(*mut c_void, i16)>,
-    pub add_subview: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>,
-    pub set_property: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, *const c_void) -> i32>,
-    pub get_property: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, *mut u64, *mut c_void) -> i32>,
-    pub get_frame: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>,
-    pub set_frame: Option<unsafe extern "C" fn(*mut c_void, *const c_void) -> i32>,
-    pub superview: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub convert_rect: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32>,
-    pub convert_point: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32>,
-    pub view_root: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub find_by_id: Option<unsafe extern "C" fn(*mut c_void, /* struct ControlID */ [u8; 0], *mut *mut c_void) -> i32>,
-    pub view_window: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub needs_display: Option<unsafe extern "C" fn(*mut c_void, u8) -> i32>,
-    pub get_value: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    pub set_value: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32>,
-    pub get_min: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    pub set_min: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32>,
-    pub get_max: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    pub set_max: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32>,
-    pub get_view_size: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    pub set_view_size: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32>,
-    pub first_subview: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub next_view: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub is_enabled: Option<unsafe extern "C" fn(*mut c_void, *mut u16) -> u8>,
-    pub simulate_click: Option<unsafe extern "C" fn(*mut c_void, i16, u32, *mut i16) -> i32>,
-    pub get_control_data: Option<unsafe extern "C" fn(*mut c_void, i16, u32, i64, *mut c_void, *mut i64) -> i32>,
-    pub create_event: Option<unsafe extern "C" fn(*const c_void, u32, u32, f64, u32, *mut *mut c_void) -> i32>,
-    pub set_param: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, *const c_void) -> i32>,
-    pub get_param: Option<unsafe extern "C" fn(*mut c_void, u32, u32, *mut u32, u64, *mut u64, *mut c_void) -> i32>,
-    pub send_event: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>,
-    pub control_target: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
-    pub register_subclass: Option<
-        unsafe extern "C" fn(
-            *const c_void,
-            *const c_void,
-            u32,
-            Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32>,
-            u64,
-            *const c_void,
-            *mut c_void,
-            *mut *mut c_void,
-        ) -> i32,
-    >,
-    pub hiobject_create: Option<unsafe extern "C" fn(*const c_void, *mut c_void, *mut *mut c_void) -> i32>,
-    pub set_visible: Option<unsafe extern "C" fn(*mut c_void, u8) -> i32>,
-    pub get_bounds: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>,
-    pub event_class: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-    pub event_kind: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-    pub set_window_bounds: Option<unsafe extern "C" fn(*mut c_void, u16, *const QdRect) -> i32>,
-    pub needs_display_rect: Option<unsafe extern "C" fn(*mut c_void, *const c_void, u8) -> i32>,
-    pub cf_release: Option<unsafe extern "C" fn(*const c_void)>,
+/// The host pointer of the call's argument `n`.
+///
+/// # Safety
+///
+/// `cpu` at the call.
+unsafe fn host_arg(cpu: *mut Cpu, n: i32) -> Ref {
+    // SAFETY: per the contract.
+    unsafe { m32_host(m32_arg(cpu, n)) }
 }
 
-const _: () = {
-    assert!(core::mem::offset_of!(HiT, get_ind_item) == 0);
-    assert!(core::mem::offset_of!(HiT, enable_item) == 8);
-    assert!(core::mem::offset_of!(HiT, item_enabled) == 16);
-    assert!(core::mem::offset_of!(HiT, set_cmd_key) == 24);
-    assert!(core::mem::offset_of!(HiT, get_cmd_key) == 32);
-    assert!(core::mem::offset_of!(HiT, set_submenu) == 40);
-    assert!(core::mem::offset_of!(HiT, get_submenu) == 48);
-    assert!(core::mem::offset_of!(HiT, menu_handle) == 56);
-    assert!(core::mem::offset_of!(HiT, menu_id) == 64);
-    assert!(core::mem::offset_of!(HiT, root_menu) == 72);
-    assert!(core::mem::offset_of!(HiT, count_items) == 80);
-    assert!(core::mem::offset_of!(HiT, clear_menu_bar) == 88);
-    assert!(core::mem::offset_of!(HiT, insert_menu) == 96);
-    assert!(core::mem::offset_of!(HiT, add_subview) == 104);
-    assert!(core::mem::offset_of!(HiT, set_property) == 112);
-    assert!(core::mem::offset_of!(HiT, get_property) == 120);
-    assert!(core::mem::offset_of!(HiT, get_frame) == 128);
-    assert!(core::mem::offset_of!(HiT, set_frame) == 136);
-    assert!(core::mem::offset_of!(HiT, superview) == 144);
-    assert!(core::mem::offset_of!(HiT, convert_rect) == 152);
-    assert!(core::mem::offset_of!(HiT, convert_point) == 160);
-    assert!(core::mem::offset_of!(HiT, view_root) == 168);
-    assert!(core::mem::offset_of!(HiT, find_by_id) == 176);
-    assert!(core::mem::offset_of!(HiT, view_window) == 184);
-    assert!(core::mem::offset_of!(HiT, needs_display) == 192);
-    assert!(core::mem::offset_of!(HiT, get_value) == 200);
-    assert!(core::mem::offset_of!(HiT, set_value) == 208);
-    assert!(core::mem::offset_of!(HiT, get_min) == 216);
-    assert!(core::mem::offset_of!(HiT, set_min) == 224);
-    assert!(core::mem::offset_of!(HiT, get_max) == 232);
-    assert!(core::mem::offset_of!(HiT, set_max) == 240);
-    assert!(core::mem::offset_of!(HiT, get_view_size) == 248);
-    assert!(core::mem::offset_of!(HiT, set_view_size) == 256);
-    assert!(core::mem::offset_of!(HiT, first_subview) == 264);
-    assert!(core::mem::offset_of!(HiT, next_view) == 272);
-    assert!(core::mem::offset_of!(HiT, is_enabled) == 280);
-    assert!(core::mem::offset_of!(HiT, simulate_click) == 288);
-    assert!(core::mem::offset_of!(HiT, get_control_data) == 296);
-    assert!(core::mem::offset_of!(HiT, create_event) == 304);
-    assert!(core::mem::offset_of!(HiT, set_param) == 312);
-    assert!(core::mem::offset_of!(HiT, get_param) == 320);
-    assert!(core::mem::offset_of!(HiT, send_event) == 328);
-    assert!(core::mem::offset_of!(HiT, control_target) == 336);
-    assert!(core::mem::offset_of!(HiT, register_subclass) == 344);
-    assert!(core::mem::offset_of!(HiT, hiobject_create) == 352);
-    assert!(core::mem::offset_of!(HiT, set_visible) == 360);
-    assert!(core::mem::offset_of!(HiT, get_bounds) == 368);
-    assert!(core::mem::offset_of!(HiT, event_class) == 376);
-    assert!(core::mem::offset_of!(HiT, event_kind) == 384);
-    assert!(core::mem::offset_of!(HiT, set_window_bounds) == 392);
-    assert!(core::mem::offset_of!(HiT, needs_display_rect) == 400);
-    assert!(core::mem::offset_of!(HiT, cf_release) == 408);
-    assert!(core::mem::size_of::<HiT>() == 416);
-    assert!(core::mem::align_of::<HiT>() == 8);
-};
-
-impl Default for HiT {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/m32_controls.c:50:8) hi` (src/m32_controls.c:104).
-static HI: crate::util::RacyCell<HiT> =
-    // SAFETY: all-zero bytes are a valid `HiT`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `static pthread_once_t g_once` (src/m32_controls.c:106).
-static G_ONCE: crate::util::RacyCell<libc::pthread_once_t> = crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
-
-/// C `static int g_ok` (src/m32_controls.c:107).
-static G_OK: AtomicI32 = AtomicI32::new(0);
-
-/// C `static const HIViewID * g_content_id` (src/m32_controls.c:108).
-static G_CONTENT_ID: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
-
-/// Port of C `load` (src/m32_controls.c:109).
-fn load() {
-    todo!("port load")
-}
-
-// TODO(port): C macro L = ( field , name ) ok &= ( * ( void * * ) & hi . field = h ? dlsym ( h , name ) : NULL ) != NULL (src/m32_controls.c:113)
-
-/// Port of C `ready` (src/m32_controls.c:140).
-fn ready() -> i32 {
-    todo!("port ready")
-}
-
-/// Port of C `wr16` (src/m32_controls.c:142).
 fn wr16(g: u32, v: i16) {
-    todo!("port wr16")
+    // SAFETY: a guest address the call passed.
+    unsafe { m32_h(g).cast::<i16>().write_unaligned(v) };
 }
 
-/// Port of C `sp_EnableMenuCommand` (src/m32_controls.c:147).
+fn rd<T: Copy>(g: u32) -> T {
+    // SAFETY: a guest record the call passed; T is plain data.
+    unsafe { m32_h(g).cast::<T>().read_unaligned() }
+}
+
+fn cg_rect(q: QdRect) -> CgRect {
+    CgRect::new(q.left.into(), q.top.into(), (q.right - q.left).into(), (q.bottom - q.top).into())
+}
+
+// ---- menus ----
+
+/// The menu and item of the first item with command `command`.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_enable_menu_command(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_EnableMenuCommand")
+/// `menu` a MenuRef or null.
+unsafe fn command_item(c: &Carbon, menu: Ref, command: u32) -> Option<(Ref, u16)> {
+    let (mut m, mut item) = (core::ptr::null_mut(), 0);
+    // SAFETY: per the contract.
+    (unsafe { (c.hi.get_ind_item)(menu, command, 1, &mut m, &mut item) } == NO_ERR).then_some((m, item))
 }
 
-/// Port of C `sp_IsMenuCommandEnabled` (src/m32_controls.c:156).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_is_menu_command_enabled(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_IsMenuCommandEnabled")
-}
+m32_handlers! {
+    /// EnableMenuCommand(MenuRef, MenuCommand): the first item with the command, in the menu or, NULL, the menu bar.
+    fn sp_enable_menu_command(vm, cpu) {
+        if let Some(c) = carbon()
+            && let Some((menu, item)) = command_item(c, host_arg(cpu, 0), m32_arg(cpu, 1))
+        {
+            (c.hi.enable_item)(menu, item);
+        }
+        m32_ok(cpu, 0)
+    }
 
-/// Port of C `sp_SetItemCmd` (src/m32_controls.c:164).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_item_cmd(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetItemCmd")
-}
+    fn sp_is_menu_command_enabled(vm, cpu) {
+        let on = carbon().is_some_and(|c| {
+            command_item(c, host_arg(cpu, 0), m32_arg(cpu, 1)).is_some_and(|(m, i)| (c.hi.item_enabled)(m, i) != 0)
+        });
+        m32_ok(cpu, on.into())
+    }
 
-/// Port of C `sp_GetItemCmd` (src/m32_controls.c:171).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_item_cmd(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetItemCmd")
-}
+    /// SetItemCmd(MenuRef, MenuItemIndex, CharParameter).
+    fn sp_set_item_cmd(vm, cpu) {
+        if let Some(c) = carbon() {
+            (c.hi.set_cmd_key)(host_arg(cpu, 0), m32_arg(cpu, 1) as u16, 0, (m32_arg(cpu, 2) & 0xff) as u16);
+        }
+        m32_ok(cpu, 0)
+    }
 
-/// Port of C `sp_SetMenuItemHierarchicalID` (src/m32_controls.c:182).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_menu_item_hierarchical_id(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetMenuItemHierarchicalID")
-}
+    /// GetItemCmd(MenuRef, MenuItemIndex, CharParameter *).
+    fn sp_get_item_cmd(vm, cpu) {
+        let mut key = 0;
+        if let Some(c) = carbon() {
+            (c.hi.get_cmd_key)(host_arg(cpu, 0), m32_arg(cpu, 1) as u16, 0, &mut key);
+        }
+        if m32_arg(cpu, 2) != 0 {
+            wr16(m32_arg(cpu, 2), key as i16);
+        }
+        m32_ok(cpu, 0)
+    }
 
-/// Port of C `sp_GetMenuItemHierarchicalID` (src/m32_controls.c:191).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_menu_item_hierarchical_id(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetMenuItemHierarchicalID")
-}
+    /// SetMenuItemHierarchicalID(MenuRef, MenuItemIndex, MenuID): the menu inserted under that ID, or none for 0.
+    fn sp_set_menu_item_hierarchical_id(vm, cpu) {
+        let Some(c) = carbon() else { return m32_ok(cpu, PARAM_ERR as u32) };
+        let id = m32_arg(cpu, 2) as i16;
+        let sub = if id != 0 { (c.hi.menu_handle)(id) } else { core::ptr::null_mut() };
+        m32_ok(cpu, (c.hi.set_submenu)(host_arg(cpu, 0), m32_arg(cpu, 1) as u16, sub) as u32)
+    }
 
-/// C `MENU_BAR_MAGIC` (src/m32_controls.c).
-const MENU_BAR_MAGIC: i64 = 1833066866;
-
-/// C `MenuBar` (m32_controls.c:204).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct MenuBar {
-    pub magic: u32,
-    pub n: i32,
-    pub menus: [*mut c_void; 64],
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(MenuBar, magic) == 0);
-    assert!(core::mem::offset_of!(MenuBar, n) == 4);
-    assert!(core::mem::offset_of!(MenuBar, menus) == 8);
-    assert!(core::mem::size_of::<MenuBar>() == 520);
-    assert!(core::mem::align_of::<MenuBar>() == 8);
-};
-
-impl Default for MenuBar {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    fn sp_get_menu_item_hierarchical_id(vm, cpu) {
+        let mut sub = core::ptr::null_mut();
+        let st = carbon()
+            .map_or(PARAM_ERR, |c| (c.hi.get_submenu)(host_arg(cpu, 0), m32_arg(cpu, 1) as u16, &mut sub));
+        if m32_arg(cpu, 2) != 0 {
+            let id = carbon().filter(|_| !sub.is_null()).map_or(0, |c| (c.hi.menu_id)(sub));
+            wr16(m32_arg(cpu, 2), id);
+        }
+        m32_ok(cpu, st as u32)
     }
 }
 
-/// Port of C `menu_bar` (src/m32_controls.c:206).
+/// A menu bar handle is a guest handle of one of these: the root menu's menus.  A program may build its own (Kega Fusion
+/// makes an empty one with NewHandleClear and sets it), which is a Memory Manager handle and is left alone.
+struct MenuBar {
+    menus: Vec<Ref>,
+}
+
+/// The menu bars m32 made and has not disposed of.
+static MENU_BARS: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(Mutex::default);
+
+fn menu_bars() -> std::sync::MutexGuard<'static, HashSet<usize>> {
+    MENU_BARS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn menu_bar(g: u32) -> Option<*mut MenuBar> {
+    if g == 0 || m32_is_handle(g) == 0 {
+        return None;
+    }
+    // SAFETY: a handle.
+    let p = unsafe { m32_host(g) };
+    menu_bars().contains(&(p as usize)).then_some(p.cast())
+}
+
+/// The submenus of the menu bar's root menu.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn menu_bar(g: u32) -> *mut MenuBar {
-    todo!("port menu_bar")
+/// `root` the menu bar's root menu.
+unsafe fn submenus(c: &Carbon, root: Ref) -> impl Iterator<Item = Ref> {
+    // SAFETY: per the contract.
+    let n = unsafe { (c.hi.count_items)(root) };
+    (1..=n).filter_map(move |i| {
+        let mut sub = core::ptr::null_mut();
+        // SAFETY: an item of the root menu.
+        (unsafe { (c.hi.get_submenu)(root, i, &mut sub) } == NO_ERR && !sub.is_null()).then_some(sub)
+    })
 }
 
-/// Port of C `sp_GetMenuBar` (src/m32_controls.c:212).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_menu_bar(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetMenuBar")
-}
+m32_handlers! {
+    fn sp_get_menu_bar(vm, cpu) {
+        let Some(c) = carbon() else { return m32_ok(cpu, 0) };
+        let root = (c.hi.root_menu)();
+        if root.is_null() {
+            return m32_ok(cpu, 0);
+        }
+        let bar = Box::into_raw(Box::new(MenuBar { menus: submenus(c, root).take(64).collect() }));
+        (c.cf_release)(root);
+        menu_bars().insert(bar as usize);
+        m32_ok(cpu, m32_handle(bar.cast()))
+    }
 
-/// Port of C `sp_SetMenuBar` (src/m32_controls.c:231).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_menu_bar(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetMenuBar")
-}
+    fn sp_set_menu_bar(vm, cpu) {
+        if let (Some(c), Some(bar)) = (carbon(), menu_bar(m32_arg(cpu, 0))) {
+            (c.hi.clear_menu_bar)();
+            for &menu in &(*bar).menus {
+                (c.hi.insert_menu)(menu, 0);
+            }
+        }
+        m32_ok(cpu, 0)
+    }
 
-/// Port of C `sp_DisposeMenuBar` (src/m32_controls.c:242).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_dispose_menu_bar(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_DisposeMenuBar")
-}
-
-/// C `struct (unnamed at /Users/maitr/AArchX/src/m32_controls.c:260:8)` (m32_controls.c:260).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct HmT {
-    pub create: Option<unsafe extern "C" fn(i16, u32, *mut *mut c_void) -> i32>,
-    pub set_title: Option<unsafe extern "C" fn(*mut c_void, *const c_void) -> i32>,
-    pub copy_title: Option<unsafe extern "C" fn(*mut c_void, *mut *const c_void) -> i32>,
-    pub make_str: Option<unsafe extern "C" fn(*const c_void, *const c_char, u32) -> *const c_void>,
-    pub compare: Option<unsafe extern "C" fn(*const c_void, *const c_void, u64) -> i64>,
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(HmT, create) == 0);
-    assert!(core::mem::offset_of!(HmT, set_title) == 8);
-    assert!(core::mem::offset_of!(HmT, copy_title) == 16);
-    assert!(core::mem::offset_of!(HmT, make_str) == 24);
-    assert!(core::mem::offset_of!(HmT, compare) == 32);
-    assert!(core::mem::size_of::<HmT>() == 40);
-    assert!(core::mem::align_of::<HmT>() == 8);
-};
-
-impl Default for HmT {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+    fn sp_dispose_menu_bar(vm, cpu) {
+        if let Some(bar) = menu_bar(m32_arg(cpu, 0))
+            && menu_bars().remove(&(bar as usize))
+        {
+            drop(Box::from_raw(bar));
+        }
+        m32_ok(cpu, 0)
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/m32_controls.c:260:8) hm` (src/m32_controls.c:266).
-static HM: crate::util::RacyCell<HmT> =
-    // SAFETY: all-zero bytes are a valid `HmT`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+host_api! {
+    struct Help {
+        create: c"CreateNewMenu" = fn(i16, u32, *mut Ref) -> i32;
+        set_title: c"SetMenuTitleWithCFString" = fn(Ref, *const c_void) -> i32;
+        copy_title: c"CopyMenuTitleAsCFString" = fn(Ref, *mut *const c_void) -> i32;
+        make_str: c"CFStringCreateWithCString" = fn(*const c_void, *const c_char, u32) -> *const c_void;
+        compare: c"CFStringCompare" = fn(*const c_void, *const c_void, u64) -> i64;
+    }
+}
 
-/// Port of C `help_menu` (src/m32_controls.c:268).
+/// The menu bar's menu titled Help, or one made the first time, empty and last in the menu bar.
+fn help_menu() -> Ref {
+    static HELP: OnceLock<usize> = OnceLock::new();
+    if let Some(&h) = HELP.get() {
+        return h as Ref;
+    }
+    let none = core::ptr::null_mut();
+    let Some(c) = carbon() else { return none };
+    // SAFETY: a C string; RTLD_DEFAULT sees Carbon's and CoreFoundation's symbols.
+    let help = unsafe {
+        libc::dlopen(CARBON.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL);
+        Help::load(libc::RTLD_DEFAULT)
+    };
+    let Some(f) = help else { return none };
+    // SAFETY: the documented menu and CoreFoundation calls, each object released once.
+    unsafe {
+        let title = (f.make_str)(core::ptr::null(), c"Help".as_ptr(), UTF8);
+        if title.is_null() {
+            return none;
+        }
+        let root = (c.hi.root_menu)();
+        let mut found = none;
+        if !root.is_null() {
+            for sub in submenus(c, root) {
+                let mut t = core::ptr::null();
+                if (f.copy_title)(sub, &mut t) == NO_ERR && !t.is_null() {
+                    if (f.compare)(t, title, 1 /* case insensitive */) == 0 {
+                        found = sub;
+                    }
+                    (c.cf_release)(t);
+                }
+                if !found.is_null() {
+                    break;
+                }
+            }
+            (c.cf_release)(root);
+        }
+        let mut made = none;
+        // kHMHelpMenuID
+        if found.is_null() && (f.create)(-16490, 0, &mut made) == NO_ERR && !made.is_null() {
+            (f.set_title)(made, title);
+            (c.hi.insert_menu)(made, 0);
+            found = made;
+        }
+        (c.cf_release)(title);
+        if !found.is_null() {
+            HELP.set(found as usize).ok();
+        }
+        found
+    }
+}
+
+m32_handlers! {
+    /// HMGetHelpMenu(MenuRef *outHelpMenu, MenuItemIndex *outFirstCustomItemIndex): the Help Manager's menu is gone from
+    /// 64-bit HIToolbox, and m32 answered noErr and left both as they were, so GRID 2 handed the garbage MenuRef it got
+    /// to CFRetain.  It answers the menu bar's menu titled Help, or one it makes, and the item after the menu's last as
+    /// the first the program may add.  Without the menu calls it is paramErr with both cleared.
+    fn sp_hm_get_help_menu(vm, cpu) {
+        let help = help_menu();
+        if m32_arg(cpu, 0) != 0 {
+            m32_wr(m32_arg(cpu, 0), m32_handle(help));
+        }
+        if m32_arg(cpu, 1) != 0 {
+            let first = carbon().filter(|_| !help.is_null()).map_or(0, |c| (c.hi.count_items)(help) as i16 + 1);
+            wr16(m32_arg(cpu, 1), first);
+        }
+        m32_ok(cpu, if help.is_null() { PARAM_ERR as u32 } else { 0 })
+    }
+}
+
+// ---- controls ----
+
+/// # Safety
+///
+/// `window` a WindowRef or null.
+unsafe fn content_view(window: Ref) -> Ref {
+    let mut content = core::ptr::null_mut();
+    if !window.is_null()
+        && let Some(c) = carbon()
+    {
+        // SAFETY: per the contract.
+        unsafe { (c.hi.find_by_id)((c.hi.view_root)(window), c.content_id, &mut content) };
+    }
+    content
+}
+
+/// A control's frame in its window's content coordinates, QuickDraw's local ones.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn help_menu() -> *mut c_void {
-    todo!("port help_menu")
+/// `control` a view or null.
+unsafe fn frame_in_window(control: Ref) -> Option<CgRect> {
+    let c = carbon()?;
+    let mut r = CgRect::default();
+    // SAFETY: per the contract, and its window's views.
+    unsafe {
+        if control.is_null() || (c.hi.get_frame)(control, &mut r) != NO_ERR {
+            return None;
+        }
+        let content = content_view((c.hi.view_window)(control));
+        let parent = (c.hi.superview)(control);
+        if !content.is_null() && !parent.is_null() && parent != content {
+            (c.hi.convert_rect)(&mut r, parent, content);
+        }
+    }
+    Some(r)
 }
 
-/// Port of C `sp_HMGetHelpMenu` (src/m32_controls.c:305).
+/// The carbon calls and the control of the call's first argument, when both are there.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_hmget_help_menu(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_HMGetHelpMenu")
+/// `cpu` at the call.
+unsafe fn control(cpu: *mut Cpu) -> Option<(&'static Carbon, Ref)> {
+    // SAFETY: per the contract.
+    unsafe { (m32_arg(cpu, 0) != 0).then(|| host_arg(cpu, 0)).and_then(|h| Some((carbon()?, h))) }
 }
 
-/// Port of C `content_view` (src/m32_controls.c:318).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn content_view(window: *mut c_void) -> *mut c_void {
-    todo!("port content_view")
+const PROP_CREATOR: u32 = four(b"ocrz");
+const PROP_REFCON: u32 = four(b"rfcn");
+
+m32_handlers! {
+    fn sp_embed_control(vm, cpu) {
+        let st = match carbon() {
+            Some(c) if m32_arg(cpu, 0) != 0 && m32_arg(cpu, 1) != 0 => {
+                (c.hi.add_subview)(host_arg(cpu, 1), host_arg(cpu, 0))
+            }
+            _ => PARAM_ERR,
+        };
+        m32_ok(cpu, st as u32)
+    }
+
+    fn sp_auto_embed_control(vm, cpu) {
+        let content = content_view(if carbon().is_some() { host_arg(cpu, 1) } else { core::ptr::null_mut() });
+        let st = match carbon() {
+            Some(c) if !content.is_null() && m32_arg(cpu, 0) != 0 => (c.hi.add_subview)(content, host_arg(cpu, 0)),
+            _ => PARAM_ERR,
+        };
+        m32_ok(cpu, st as u32)
+    }
+
+    fn sp_set_control_reference(vm, cpu) {
+        let v = m32_arg(cpu, 1);
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_property)(h, PROP_CREATOR, PROP_REFCON, 4, (&raw const v).cast());
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_get_control_reference(vm, cpu) {
+        let mut v = 0u32;
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.get_property)(h, PROP_CREATOR, PROP_REFCON, 4, core::ptr::null_mut(), (&raw mut v).cast());
+        }
+        m32_ok(cpu, v)
+    }
+
+    /// GetControlRegion(ControlRef, ControlPartCode, RgnHandle): every part is the control's frame.
+    fn sp_get_control_region(vm, cpu) {
+        static RECT_RGN: LazyLock<usize> = LazyLock::new(|| {
+            // SAFETY: a C string.
+            unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"RectRgn".as_ptr()) as usize }
+        });
+        let rect_rgn = fn_ptr::<unsafe extern "C" fn(Ref, *const QdRect)>(*RECT_RGN as Ref);
+        let frame = frame_in_window(host_arg(cpu, 0));
+        let (Some(rect_rgn), Some(r)) = (rect_rgn, frame.filter(|_| m32_arg(cpu, 2) != 0)) else {
+            return m32_ok(cpu, PARAM_ERR as u32);
+        };
+        let q = QdRect {
+            top: r.origin.y as i16,
+            left: r.origin.x as i16,
+            bottom: (r.origin.y + r.size.height) as i16,
+            right: (r.origin.x + r.size.width) as i16,
+        };
+        rect_rgn(host_arg(cpu, 2), &q);
+        m32_ok(cpu, 0)
+    }
+
+    /// SetControlBounds(ControlRef, const Rect *): its frame, in its parent's coordinates as GetControlBounds answers.
+    fn sp_set_control_bounds(vm, cpu) {
+        if let Some((c, h)) = control(cpu)
+            && m32_arg(cpu, 1) != 0
+        {
+            let r = cg_rect(rd::<QdRect>(m32_arg(cpu, 1)));
+            (c.hi.set_frame)(h, &r);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_get_value(vm, cpu) {
+        let v = control(cpu).map_or(0, |(c, h)| (c.hi.get_value)(h));
+        m32_ok(cpu, v as u32)
+    }
+
+    fn sp_set_value(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_value)(h, m32_arg(cpu, 1) as i32);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_get_minimum(vm, cpu) {
+        let v = control(cpu).map_or(0, |(c, h)| (c.hi.get_min)(h));
+        m32_ok(cpu, v as u32)
+    }
+
+    fn sp_set_minimum(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_min)(h, m32_arg(cpu, 1) as i32);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_get_maximum(vm, cpu) {
+        let v = control(cpu).map_or(0, |(c, h)| (c.hi.get_max)(h));
+        m32_ok(cpu, v as u32)
+    }
+
+    fn sp_set_maximum(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_max)(h, m32_arg(cpu, 1) as i32);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_get_view_size(vm, cpu) {
+        let v = control(cpu).map_or(0, |(c, h)| (c.hi.get_view_size)(h));
+        m32_ok(cpu, v as u32)
+    }
+
+    fn sp_set_view_size(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_view_size)(h, m32_arg(cpu, 1) as i32);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    /// The 16-bit forms: the value clamped to a short.
+    fn sp_get_minimum16(vm, cpu) {
+        let v = control(cpu).map_or(0, |(c, h)| clamp16((c.hi.get_min)(h)));
+        m32_ok(cpu, v)
+    }
+
+    fn sp_get_maximum16(vm, cpu) {
+        let v = control(cpu).map_or(0, |(c, h)| clamp16((c.hi.get_max)(h)));
+        m32_ok(cpu, v)
+    }
+
+    fn sp_set_minimum16(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_min)(h, (m32_arg(cpu, 1) as i16).into());
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_set_maximum16(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.set_max)(h, (m32_arg(cpu, 1) as i16).into());
+        }
+        m32_ok(cpu, 0)
+    }
+
+    /// CountSubControls(ControlRef, UInt16 *).
+    fn sp_count_sub_controls(vm, cpu) {
+        let mut n = 0u16;
+        if let Some((c, h)) = control(cpu) {
+            let mut v = (c.hi.first_subview)(h);
+            while !v.is_null() {
+                n = n.wrapping_add(1);
+                v = (c.hi.next_view)(v);
+            }
+        }
+        if m32_arg(cpu, 1) != 0 {
+            wr16(m32_arg(cpu, 1), n as i16);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    /// GetControlDataSize(ControlRef, ControlPartCode, ResType, Size *).
+    fn sp_get_control_data_size(vm, cpu) {
+        let mut n = 0i64;
+        let st = control(cpu).map_or(PARAM_ERR, |(c, h)| {
+            (c.hi.get_control_data)(h, m32_arg(cpu, 1) as i16, m32_arg(cpu, 2), 0, core::ptr::null_mut(), &mut n)
+        });
+        if m32_arg(cpu, 3) != 0 {
+            m32_wr(m32_arg(cpu, 3), n as u32);
+        }
+        m32_ok(cpu, st as u32)
+    }
+
+    /// GetControlPropertySize(ControlRef, OSType creator, OSType tag, ByteCount *): the size GetControlProperty answers.
+    fn sp_get_control_property_size(vm, cpu) {
+        let mut n = 0u64;
+        let st = control(cpu).map_or(PARAM_ERR, |(c, h)| {
+            let mut buf = vec![0u8; 65536];
+            (c.hi.get_property)(h, m32_arg(cpu, 1), m32_arg(cpu, 2), 65536, &mut n, buf.as_mut_ptr().cast())
+        });
+        if st == NO_ERR && m32_arg(cpu, 3) != 0 {
+            m32_wr(m32_arg(cpu, 3), n as u32);
+        }
+        m32_ok(cpu, st as u32)
+    }
+
+    fn sp_draw1_control(vm, cpu) {
+        if let Some((c, h)) = control(cpu) {
+            (c.hi.needs_display)(h, 1);
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_draw_controls(vm, cpu) {
+        if let Some(c) = carbon() {
+            let content = content_view(host_arg(cpu, 0));
+            if !content.is_null() {
+                (c.hi.needs_display)(content, 1);
+            }
+        }
+        m32_ok(cpu, 0)
+    }
+
+    fn sp_is_control_enabled(vm, cpu) {
+        let on = control(cpu).is_some_and(|(c, h)| (c.hi.is_enabled)(h, core::ptr::null_mut()) != 0);
+        m32_ok(cpu, on.into())
+    }
 }
 
-/// Port of C `frame_in_window` (src/m32_controls.c:327).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn frame_in_window(control: *mut c_void, r: *mut c_void) -> i32 {
-    todo!("port frame_in_window")
-}
-
-/// Port of C `sp_EmbedControl` (src/m32_controls.c:337).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_embed_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_EmbedControl")
-}
-
-/// Port of C `sp_AutoEmbedControl` (src/m32_controls.c:342).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_auto_embed_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_AutoEmbedControl")
-}
-
-/// C `PROP_CREATOR` (src/m32_controls.c).
-const PROP_CREATOR: i64 = 1868788346;
-
-/// C `PROP_REFCON` (src/m32_controls.c).
-const PROP_REFCON: i64 = 1919312750;
-
-/// Port of C `sp_SetControlReference` (src/m32_controls.c:350).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_control_reference(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetControlReference")
-}
-
-/// Port of C `sp_GetControlReference` (src/m32_controls.c:358).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_control_reference(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetControlReference")
-}
-
-/// Port of C `sp_GetControlRegion` (src/m32_controls.c:368).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_control_region(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetControlRegion")
-}
-
-/// Port of C `sp_SetControlBounds` (src/m32_controls.c:384).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_control_bounds(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetControlBounds")
-}
-
-/// Port of C `sp_GetValue` (src/m32_controls.c:396).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_value(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetValue")
-}
-
-/// Port of C `sp_SetValue` (src/m32_controls.c:397).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_value(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetValue")
-}
-
-/// Port of C `sp_GetMinimum` (src/m32_controls.c:398).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_minimum(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetMinimum")
-}
-
-/// Port of C `sp_SetMinimum` (src/m32_controls.c:399).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_minimum(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetMinimum")
-}
-
-/// Port of C `sp_GetMaximum` (src/m32_controls.c:400).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_maximum(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetMaximum")
-}
-
-/// Port of C `sp_SetMaximum` (src/m32_controls.c:401).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_maximum(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetMaximum")
-}
-
-/// Port of C `sp_GetViewSize` (src/m32_controls.c:402).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_view_size(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetViewSize")
-}
-
-/// Port of C `sp_SetViewSize` (src/m32_controls.c:403).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_view_size(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetViewSize")
-}
-
-/// Port of C `clamp16` (src/m32_controls.c:405).
 fn clamp16(v: i32) -> u32 {
-    todo!("port clamp16")
+    v.clamp(i16::MIN.into(), i16::MAX.into()) as u32
 }
 
-/// Port of C `sp_GetMinimum16` (src/m32_controls.c:406).
+/// The part of `control` at a point in its window's coordinates: the control is asked with a hit-test event.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_minimum16(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetMinimum16")
-}
-
-/// Port of C `sp_GetMaximum16` (src/m32_controls.c:407).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_maximum16(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetMaximum16")
-}
-
-/// Port of C `sp_SetMinimum16` (src/m32_controls.c:408).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_minimum16(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetMinimum16")
-}
-
-/// Port of C `sp_SetMaximum16` (src/m32_controls.c:409).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_set_maximum16(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_SetMaximum16")
-}
-
-/// Port of C `sp_CountSubControls` (src/m32_controls.c:412).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_count_sub_controls(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_CountSubControls")
-}
-
-/// Port of C `sp_GetControlDataSize` (src/m32_controls.c:425).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_control_data_size(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetControlDataSize")
-}
-
-/// Port of C `sp_GetControlPropertySize` (src/m32_controls.c:436).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_get_control_property_size(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_GetControlPropertySize")
-}
-
-/// Port of C `sp_Draw1Control` (src/m32_controls.c:449).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_draw1_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_Draw1Control")
-}
-
-/// Port of C `sp_DrawControls` (src/m32_controls.c:450).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_draw_controls(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_DrawControls")
-}
-
-/// Port of C `sp_IsControlEnabled` (src/m32_controls.c:458).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_is_control_enabled(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_IsControlEnabled")
-}
-
-/// Port of C `part_at` (src/m32_controls.c:461).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn part_at(control: *mut c_void, where_: QdPoint) -> i16 {
-    todo!("port part_at")
-}
-
-/// Port of C `point_arg` (src/m32_controls.c:479).
-fn point_arg(w: u32) -> QdPoint {
-    todo!("port point_arg")
-}
-
-/// Port of C `sp_TestControl` (src/m32_controls.c:482).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_test_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_TestControl")
-}
-
-/// Port of C `subview_at` (src/m32_controls.c:485).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn subview_at(view: *mut c_void, where_: QdPoint) -> *mut c_void {
-    todo!("port subview_at")
-}
-
-/// Port of C `sp_FindControl` (src/m32_controls.c:499).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_find_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_FindControl")
-}
-
-/// Port of C `click` (src/m32_controls.c:513).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn click(cpu: *mut Cpu, modifiers: u32) -> i32 {
-    todo!("port click")
-}
-
-/// Port of C `sp_HandleControlClick` (src/m32_controls.c:522).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_handle_control_click(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_HandleControlClick")
-}
-
-/// Port of C `sp_TrackControl` (src/m32_controls.c:523).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_track_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_TrackControl")
-}
-
-/// C `TAG_DRAW` (src/m32_controls.c).
-const TAG_DRAW: i64 = 1685217655;
-
-/// C `TAG_HITTEST` (src/m32_controls.c).
-const TAG_HITTEST: i64 = 1751741556;
-
-/// C `TAG_TRACKING` (src/m32_controls.c).
-const TAG_TRACKING: i64 = 1953653099;
-
-/// C `TAG_IDLE` (src/m32_controls.c).
-const TAG_IDLE: i64 = 1768189029;
-
-/// C `TAG_KEYDOWN` (src/m32_controls.c).
-const TAG_KEYDOWN: i64 = 1801812324;
-
-/// C `TAG_ACTIVATE` (src/m32_controls.c).
-const TAG_ACTIVATE: i64 = 1633907817;
-
-/// C `TAG_FOCUS` (src/m32_controls.c).
-const TAG_FOCUS: i64 = 1718575977;
-
-/// C `TAG_BACKGROUND` (src/m32_controls.c).
-const TAG_BACKGROUND: i64 = 1650549611;
-
-// TODO(port): initializer at src/m32_controls.c:529
-/// C `static const uint32_t[8] g_pane_tags` (src/m32_controls.c:529).
-static G_PANE_TAGS: crate::util::RacyCell<[u32; 8]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 8]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
-/// C `UserPane` (m32_controls.c:532).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct UserPane {
-    pub view: *mut c_void,
-    pub proc: [u32; 8],
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(UserPane, view) == 0);
-    assert!(core::mem::offset_of!(UserPane, proc) == 8);
-    assert!(core::mem::size_of::<UserPane>() == 40);
-    assert!(core::mem::align_of::<UserPane>() == 8);
-};
-
-impl Default for UserPane {
-    fn default() -> Self {
-        // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
-        // or array/record of those, for which all-zero bytes are a valid value.
-        unsafe { core::mem::zeroed() }
+/// `control` a view or null.
+unsafe fn part_at(control: Ref, at: QdPoint) -> i16 {
+    // SAFETY: per the contract; the event is released.
+    unsafe {
+        let (Some(c), Some(frame)) = (carbon(), frame_in_window(control)) else { return 0 };
+        let local = CgPoint { x: f64::from(at.h) - frame.origin.x, y: f64::from(at.v) - frame.origin.y };
+        let mut e = core::ptr::null_mut();
+        if (c.hi.create_event)(core::ptr::null(), four(b"cntl"), 3 /* hit test */, 0.0, 0, &mut e) != NO_ERR {
+            return 0;
+        }
+        let mut part = 0i16;
+        let (direct, mouse) = (four(b"----"), four(b"mloc"));
+        (c.hi.set_param)(e, direct, four(b"ctrl"), 8, (&raw const control).cast());
+        (c.hi.set_param)(e, mouse, four(b"hipt"), 16, (&raw const local).cast());
+        if (c.hi.send_event)(e, (c.hi.control_target)(control)) == NO_ERR {
+            let (cprt, none) = (four(b"cprt"), core::ptr::null_mut::<u64>());
+            (c.hi.get_param)(e, cprt, cprt, none.cast(), 2, none, (&raw mut part).cast());
+        }
+        (c.cf_release)(e);
+        part
     }
 }
 
-/// Port of C `pane_proc` (src/m32_controls.c:537).
+fn point_arg(w: u32) -> QdPoint {
+    QdPoint { v: w as i16, h: (w >> 16) as i16 }
+}
+
+/// The deepest visible subview of `view` whose frame holds `at` (window coordinates).
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn pane_proc(p: *const UserPane, tag: u32) -> u32 {
-    todo!("port pane_proc")
+/// `view` a view.
+unsafe fn subview_at(c: &Carbon, view: Ref, at: QdPoint) -> Ref {
+    // SAFETY: the view's subviews.
+    unsafe {
+        let mut v = (c.hi.first_subview)(view);
+        while !v.is_null() {
+            let inside = frame_in_window(v).is_some_and(|r| {
+                let (x, y) = (f64::from(at.h), f64::from(at.v));
+                x >= r.origin.x && x < r.origin.x + r.size.width && y >= r.origin.y && y < r.origin.y + r.size.height
+            });
+            if inside {
+                let deeper = subview_at(c, v, at);
+                return if deeper.is_null() { v } else { deeper };
+            }
+            v = (c.hi.next_view)(v);
+        }
+    }
+    core::ptr::null_mut()
 }
 
-/// Port of C `to_window` (src/m32_controls.c:546).
+/// HandleControlClick and TrackControl: the part under the point clicked, the part released in answered; the action
+/// procedure is not called during the click.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn to_window(view: *mut c_void, local: /* struct CGPoint */ [u8; 0]) -> QdPoint {
-    todo!("port to_window")
+/// `cpu` at the call.
+unsafe fn click(cpu: *mut Cpu, modifiers: u32) -> i32 {
+    // SAFETY: per the contract.
+    unsafe {
+        let Some((c, h)) = control(cpu) else { return m32_ok(cpu, 0) };
+        let part = part_at(h, point_arg(m32_arg(cpu, 1)));
+        let mut out = 0i16;
+        if part != 0 {
+            (c.hi.simulate_click)(h, part, modifiers, &mut out);
+        }
+        m32_ok(cpu, i32::from(out) as u32)
+    }
 }
 
-/// Port of C `pane_event` (src/m32_controls.c:554).
+m32_handlers! {
+    /// TestControl(ControlRef, Point) -> ControlPartCode.
+    fn sp_test_control(vm, cpu) {
+        let part = if carbon().is_some() { part_at(host_arg(cpu, 0), point_arg(m32_arg(cpu, 1))) } else { 0 };
+        m32_ok(cpu, i32::from(part) as u32)
+    }
+
+    /// FindControl(Point, WindowRef, ControlRef *) -> ControlPartCode.
+    fn sp_find_control(vm, cpu) {
+        let at = point_arg(m32_arg(cpu, 0));
+        let mut hit = core::ptr::null_mut();
+        if let Some(c) = carbon() {
+            let content = content_view(host_arg(cpu, 1));
+            if !content.is_null() {
+                hit = subview_at(c, content, at);
+            }
+        }
+        let part = if hit.is_null() { 0 } else { part_at(hit, at) };
+        if m32_arg(cpu, 2) != 0 {
+            m32_wr(m32_arg(cpu, 2), if part != 0 { m32_handle(hit) } else { 0 });
+        }
+        m32_ok(cpu, i32::from(part) as u32)
+    }
+
+    fn sp_handle_control_click(vm, cpu) {
+        click(cpu, m32_arg(cpu, 2) & 0xffff)
+    }
+
+    fn sp_track_control(vm, cpu) {
+        click(cpu, 0)
+    }
+}
+
+// ---- user panes ----
+
+/// The ControlData tags of a user pane's procedures: draw, hit test, tracking, idle, key down, activate, focus,
+/// background.
+const PANE_TAGS: [u32; 8] = [
+    four(b"draw"),
+    four(b"hitt"),
+    four(b"trak"),
+    four(b"idle"),
+    four(b"keyd"),
+    four(b"acti"),
+    four(b"foci"),
+    four(b"back"),
+];
+const DRAW: usize = 0;
+const HIT_TEST: usize = 1;
+const TRACKING: usize = 2;
+const ACTIVATE: usize = 5;
+const FOCUS: usize = 6;
+
+struct UserPane {
+    view: Ref,
+    /// The guest's procedures, by [`PANE_TAGS`].
+    proc_: [u32; 8],
+}
+
+/// The host function of a guest procedure of notation `sig`, or `None` for no procedure.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn pane_event(next: *mut c_void, e: *mut c_void, data: *mut c_void) -> i32 {
-    todo!("port pane_event")
+/// `F` the function pointer type of `sig`.
+unsafe fn callback<F: Copy>(proc_: u32, sig: &CStr) -> Option<F> {
+    // SAFETY: per the contract.
+    (proc_ != 0).then(|| unsafe { fn_ptr::<F>(m32_callback(proc_, sig.as_ptr(), sig.as_ptr())) }).flatten()
 }
 
-/// Port of C `pane_class` (src/m32_controls.c:658).
+/// # Safety
+///
+/// An event's parameter `name` of type `kind` that fits `T`.
+unsafe fn param<T: Default>(c: &Carbon, e: Ref, name: u32, kind: u32) -> Option<T> {
+    let mut v = T::default();
+    let none = core::ptr::null_mut::<u64>();
+    // SAFETY: a buffer of the size given.
+    let st = unsafe {
+        (c.hi.get_param)(e, name, kind, none.cast(), size_of::<T>() as u64, none, (&raw mut v).cast())
+    };
+    (st == NO_ERR).then_some(v)
+}
+
+/// Where a point in the view's coordinates is in its window's.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
-unsafe fn pane_class() -> *const c_void {
-    todo!("port pane_class")
+/// `view` a view.
+unsafe fn to_window(view: Ref, local: CgPoint) -> QdPoint {
+    // SAFETY: per the contract.
+    let frame = unsafe { frame_in_window(view) }.unwrap_or_default();
+    QdPoint { v: (local.y + frame.origin.y) as i16, h: (local.x + frame.origin.x) as i16 }
 }
 
-/// Port of C `sp_CreateUserPaneControl` (src/m32_controls.c:682).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_create_user_pane_control(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_CreateUserPaneControl")
+unsafe extern "C" fn pane_event(_next: *mut c_void, e: Ref, data: *mut c_void) -> i32 {
+    let Some(c) = carbon() else { return EVENT_NOT_HANDLED };
+    // SAFETY: the event HIToolbox hands its handler, with the pane this handler made as its data.
+    unsafe {
+        let (class, kind) = ((c.hi.event_class)(e), (c.hi.event_kind)(e));
+        if class == four(b"hiob") && kind == 1 {
+            let mut pane = Box::new(UserPane { view: core::ptr::null_mut(), proc_: [0; 8] });
+            let none = core::ptr::null_mut::<u64>();
+            let view = (&raw mut pane.view).cast();
+            (c.hi.get_param)(e, four(b"hioi"), four(b"hiob"), none.cast(), 8, none, view);
+            let pane = Box::into_raw(pane);
+            (c.hi.set_param)(e, four(b"hioi"), four(b"void"), 8, (&raw const pane).cast());
+            return NO_ERR;
+        }
+        let Some(p) = data.cast::<UserPane>().as_mut() else { return EVENT_NOT_HANDLED };
+        if class == four(b"hiob") && kind == 3 {
+            drop(Box::from_raw(data.cast::<UserPane>()));
+            return NO_ERR;
+        }
+        if class != four(b"cntl") {
+            return EVENT_NOT_HANDLED;
+        }
+        let part_name = four(b"cprt");
+        match kind {
+            0x67 | 0x68 => {
+                let tag = param::<u32>(c, e, four(b"cdtg"), four(b"enum")).unwrap_or(0);
+                let buf = param::<usize>(c, e, four(b"cdbf"), four(b"ptr ")).unwrap_or(0) as *mut u32;
+                match PANE_TAGS.iter().position(|&t| t == tag) {
+                    Some(i) if !buf.is_null() => {
+                        // a guest procedure, 4 bytes in guest memory
+                        if kind == 0x67 {
+                            p.proc_[i] = buf.read_unaligned();
+                        } else {
+                            buf.write_unaligned(p.proc_[i]);
+                        }
+                        NO_ERR
+                    }
+                    _ => EVENT_NOT_HANDLED,
+                }
+            }
+            4 => {
+                let ctx = param::<usize>(c, e, four(b"cntx"), four(b"cntx")).unwrap_or(0) as *mut c_void;
+                let window = (c.hi.view_window)(p.view);
+                let proc_ = p.proc_[DRAW];
+                let Some(frame) = frame_in_window(p.view).filter(|_| proc_ != 0 && !window.is_null()) else {
+                    return NO_ERR;
+                };
+                // the procedure draws into the window's QuickDraw port, which the pane then shows
+                let draw = callback::<unsafe extern "C" fn(Ref, i16)>(proc_, c"v(ph)");
+                let port = crate::m32_qd::m32_qd_window_port(window);
+                let was = crate::m32_qd::m32_qd_current_port();
+                crate::m32_qd::m32_qd_set_current_port(port);
+                crate::m32_qd::m32_qd_quiet(1);
+                if let Some(draw) = draw {
+                    draw(p.view, 0);
+                }
+                crate::m32_qd::m32_qd_quiet(0);
+                crate::m32_qd::m32_qd_set_current_port(was);
+                if !ctx.is_null() {
+                    let (o, s) = (frame.origin, frame.size);
+                    crate::m32_qd::m32_qd_show_window_rect(window, ctx, o.x, o.y, s.width, s.height);
+                }
+                NO_ERR
+            }
+            3 | 0x33 => {
+                let Some(at) = param::<CgPoint>(c, e, four(b"mloc"), four(b"hipt")) else {
+                    return EVENT_NOT_HANDLED;
+                };
+                let at_window = to_window(p.view, at);
+                let hit = kind == 3;
+                let proc_ = p.proc_[if hit { HIT_TEST } else { TRACKING }];
+                let part: i16 = if hit && proc_ == 0 {
+                    let mut b = CgRect::default();
+                    (c.hi.get_bounds)(p.view, &mut b);
+                    let inside = at.x >= b.origin.x && at.x < b.origin.x + b.size.width && at.y >= b.origin.y
+                        && at.y < b.origin.y + b.size.height;
+                    inside.into()
+                } else if proc_ == 0 {
+                    return EVENT_NOT_HANDLED;
+                } else if hit {
+                    let f = callback::<unsafe extern "C" fn(Ref, QdPoint) -> i16>(proc_, c"h(p{hh})");
+                    f.map_or(0, |f| f(p.view, at_window))
+                } else {
+                    type Track = unsafe extern "C" fn(Ref, QdPoint, *mut c_void) -> i16;
+                    let f = callback::<Track>(proc_, c"h(p{hh}p)");
+                    f.map_or(0, |f| f(p.view, at_window, core::ptr::null_mut()))
+                };
+                (c.hi.set_param)(e, part_name, part_name, 2, (&raw const part).cast());
+                NO_ERR
+            }
+            9 | 10 => match callback::<unsafe extern "C" fn(Ref, u8)>(p.proc_[ACTIVATE], c"v(pB)") {
+                Some(f) => {
+                    f(p.view, (kind == 9).into());
+                    NO_ERR
+                }
+                None => EVENT_NOT_HANDLED,
+            },
+            7 => {
+                let part = param::<i16>(c, e, part_name, part_name).unwrap_or(0);
+                let Some(f) = callback::<unsafe extern "C" fn(Ref, i16) -> i16>(p.proc_[FOCUS], c"h(ph)") else {
+                    return EVENT_NOT_HANDLED;
+                };
+                let part = f(p.view, part);
+                (c.hi.set_param)(e, part_name, part_name, 2, (&raw const part).cast());
+                NO_ERR
+            }
+            _ => EVENT_NOT_HANDLED,
+        }
+    }
 }
 
-/// Port of C `sp_HIWindowSetBounds` (src/m32_controls.c:707).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_hiwindow_set_bounds(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_HIWindowSetBounds")
+/// The HIObject class of m32's user panes, registered once: its CFString, or null.
+fn pane_class() -> *const c_void {
+    static CLASS: OnceLock<usize> = OnceLock::new();
+    if let Some(&id) = CLASS.get() {
+        return id as *const c_void;
+    }
+    let null = core::ptr::null();
+    let Some(c) = carbon() else { return null };
+    let events = [
+        (b"hiob", 1),
+        (b"hiob", 3),
+        (b"cntl", 4),
+        (b"cntl", 3),
+        (b"cntl", 0x33),
+        (b"cntl", 0x67),
+        (b"cntl", 0x68),
+        (b"cntl", 9),
+        (b"cntl", 10),
+        (b"cntl", 7),
+    ]
+    .map(|(class, kind)| EventTypeSpec { class: four(class), kind });
+    // CFSTR needs CoreFoundation linked, which ocerz is not
+    // SAFETY: CFStringCreateWithCString, then HIObjectRegisterSubclass with its names and event list.
+    unsafe {
+        type Make = unsafe extern "C" fn(*const c_void, *const c_char, u32) -> *const c_void;
+        let make = fn_ptr::<Make>(libc::dlsym(libc::RTLD_DEFAULT, c"CFStringCreateWithCString".as_ptr()));
+        let Some(make) = make else { return null };
+        let want = make(null, c"org.ocerz.m32.UserPane".as_ptr(), UTF8);
+        let base = make(null, c"com.apple.hiview".as_ptr(), UTF8);
+        let mut out = core::ptr::null_mut();
+        let n = events.len() as u64;
+        let none = core::ptr::null_mut();
+        if want.is_null() || base.is_null()
+            || (c.hi.register_subclass)(want, base, 0, pane_event, n, events.as_ptr(), none, &mut out) != NO_ERR
+        {
+            return null;
+        }
+        CLASS.set(want as usize).ok();
+        want
+    }
 }
 
-/// Port of C `sp_InvalWindowRect` (src/m32_controls.c:719).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_inval_window_rect(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_InvalWindowRect")
+m32_handlers! {
+    /// CreateUserPaneControl(WindowRef, const Rect *, UInt32 features, ControlRef *).
+    fn sp_create_user_pane_control(vm, cpu) {
+        let class = pane_class();
+        let content = content_view(host_arg(cpu, 0));
+        let mut view = core::ptr::null_mut();
+        let made = carbon().filter(|c| {
+            !class.is_null() && !content.is_null()
+                && (c.hi.hiobject_create)(class, core::ptr::null_mut(), &mut view) == NO_ERR
+                && !view.is_null()
+        });
+        let Some(c) = made else { return m32_ok(cpu, PARAM_ERR as u32) };
+        let q = if m32_arg(cpu, 1) != 0 { rd::<QdRect>(m32_arg(cpu, 1)) } else { QdRect::default() };
+        let r = cg_rect(q);
+        (c.hi.add_subview)(content, view);
+        (c.hi.set_frame)(view, &r);
+        (c.hi.set_visible)(view, 1);
+        if m32_arg(cpu, 3) != 0 {
+            m32_wr(m32_arg(cpu, 3), m32_handle(view));
+        }
+        m32_ok(cpu, 0)
+    }
 }
 
-/// Port of C `sp_InvalWindowRgn` (src/m32_controls.c:731).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_inval_window_rgn(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_InvalWindowRgn")
+// ---- windows ----
+
+m32_handlers! {
+    /// HIWindowSetBounds(WindowRef, WindowRegionCode, HICoordinateSpace, const HIRect *): an i386 HIRect is four floats.
+    /// A Carbon program's scale factor is 1, so a screen pixel is a 72 dpi point; a rectangle in a window's or a view's
+    /// own coordinates is refused, as no program sets its window that way.
+    fn sp_hi_window_set_bounds(vm, cpu) {
+        let space = m32_arg(cpu, 2);
+        let ok = m32_arg(cpu, 0) != 0 && m32_arg(cpu, 3) != 0 && (space == 1 || space == 2);
+        let Some(c) = carbon().filter(|_| ok) else { return m32_ok(cpu, PARAM_ERR as u32) };
+        let [x, y, w, h] = rd::<[f32; 4]>(m32_arg(cpu, 3));
+        let r = QdRect { top: y as i16, left: x as i16, bottom: (y + h) as i16, right: (x + w) as i16 };
+        m32_ok(cpu, (c.hi.set_window_bounds)(host_arg(cpu, 0), m32_arg(cpu, 1) as u16, &r) as u32)
+    }
+
+    /// InvalWindowRect(WindowRef, const Rect *): the rectangle, in the window's port coordinates, needs drawing.
+    fn sp_inval_window_rect(vm, cpu) {
+        if let Some(c) = carbon() {
+            let content = content_view(host_arg(cpu, 0));
+            if !content.is_null() && m32_arg(cpu, 1) != 0 {
+                let r = cg_rect(rd::<QdRect>(m32_arg(cpu, 1)));
+                (c.hi.needs_display_rect)(content, &r, 1);
+            }
+        }
+        m32_ok(cpu, 0)
+    }
+
+    // ---- the rest ----
+
+    fn sp_nothing(vm, cpu) {
+        m32_ok(cpu, 0)
+    }
+
+    /// StillDown: whether the mouse button is down, from the session's state.
+    fn sp_still_down(vm, cpu) {
+        type State = unsafe extern "C" fn(i32, u32) -> u8;
+        static STATE: LazyLock<usize> = LazyLock::new(|| {
+            // SAFETY: a C string.
+            unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"CGEventSourceButtonState".as_ptr()) as usize }
+        });
+        // kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft
+        let down = fn_ptr::<State>(*STATE as Ref).is_some_and(|f| f(0, 0) != 0);
+        m32_ok(cpu, down.into())
+    }
+
+    /// GetThemeScrollBarArrowStyle and GetThemeScrollBarThumbStyle: Aqua's own, arrows together at the lower right (1)
+    /// and a proportional thumb (1), as the Macs these programs were written for had them.
+    fn sp_theme_style_one(vm, cpu) {
+        if m32_arg(cpu, 0) != 0 {
+            wr16(m32_arg(cpu, 0), 1);
+        }
+        m32_ok(cpu, 0)
+    }
 }
 
-/// Port of C `sp_Nothing` (src/m32_controls.c:742).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_nothing(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_Nothing")
-}
-
-/// Port of C `sp_StillDown` (src/m32_controls.c:745).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_still_down(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_StillDown")
-}
-
-/// Port of C `sp_ThemeStyleOne` (src/m32_controls.c:756).
-///
-/// # Safety
-///
-/// Pointer arguments follow the C function's contract.
-unsafe fn sp_theme_style_one(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-    todo!("port sp_ThemeStyleOne")
-}
-
-/// C `const M32SpecialEntry[52] m32_controls_specials`.
-pub static M32_CONTROLS_SPECIALS: &[crate::m32::M32SpecialEntry] = &[]; // TODO(port): table
+pub static M32_CONTROLS_SPECIALS: &[M32SpecialEntry] = m32_table! {
+    c"_EnableMenuCommand" => sp_enable_menu_command,
+    c"_IsMenuCommandEnabled" => sp_is_menu_command_enabled,
+    c"_SetItemCmd" => sp_set_item_cmd,
+    c"_GetItemCmd" => sp_get_item_cmd,
+    c"_SetMenuItemHierarchicalID" => sp_set_menu_item_hierarchical_id,
+    c"_GetMenuItemHierarchicalID" => sp_get_menu_item_hierarchical_id,
+    c"_GetMenuBar" => sp_get_menu_bar,
+    c"_SetMenuBar" => sp_set_menu_bar,
+    c"_DisposeMenuBar" => sp_dispose_menu_bar,
+    c"_HMGetHelpMenu" => sp_hm_get_help_menu,
+    c"_EmbedControl" => sp_embed_control,
+    c"_AutoEmbedControl" => sp_auto_embed_control,
+    c"_SetControlReference" => sp_set_control_reference,
+    c"_GetControlReference" => sp_get_control_reference,
+    c"_GetControlRegion" => sp_get_control_region,
+    c"_SetControlBounds" => sp_set_control_bounds,
+    c"_GetControl32BitValue" => sp_get_value,
+    c"_SetControl32BitValue" => sp_set_value,
+    c"_GetControl32BitMinimum" => sp_get_minimum,
+    c"_SetControl32BitMinimum" => sp_set_minimum,
+    c"_GetControl32BitMaximum" => sp_get_maximum,
+    c"_SetControl32BitMaximum" => sp_set_maximum,
+    c"_GetControlMinimum" => sp_get_minimum16,
+    c"_SetControlMinimum" => sp_set_minimum16,
+    c"_GetControlMaximum" => sp_get_maximum16,
+    c"_SetControlMaximum" => sp_set_maximum16,
+    c"_GetControlViewSize" => sp_get_view_size,
+    c"_SetControlViewSize" => sp_set_view_size,
+    c"_CountSubControls" => sp_count_sub_controls,
+    c"_GetControlDataSize" => sp_get_control_data_size,
+    c"_GetControlPropertySize" => sp_get_control_property_size,
+    c"_HIWindowSetBounds" => sp_hi_window_set_bounds,
+    c"_InvalWindowRect" => sp_inval_window_rect,
+    c"_InvalWindowRgn" => sp_draw_controls,
+    c"_ValidWindowRect" => sp_nothing,
+    c"_ValidWindowRgn" => sp_nothing,
+    c"_Draw1Control" => sp_draw1_control,
+    c"_DrawControls" => sp_draw_controls,
+    c"_UpdateControls" => sp_draw_controls,
+    c"_IsControlEnabled" => sp_is_control_enabled,
+    c"_TestControl" => sp_test_control,
+    c"_FindControl" => sp_find_control,
+    c"_HandleControlClick" => sp_handle_control_click,
+    c"_TrackControl" => sp_track_control,
+    c"_CreateUserPaneControl" => sp_create_user_pane_control,
+    c"_SetEventMask" => sp_nothing,
+    c"_TXNInitTextension" => sp_nothing,
+    c"_SetWindowGroupParent" => sp_nothing,
+    c"_StillDown" => sp_still_down,
+    c"_GetThemeScrollBarArrowStyle" => sp_theme_style_one,
+    c"_GetThemeScrollBarThumbStyle" => sp_theme_style_one,
+};

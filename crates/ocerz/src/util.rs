@@ -355,3 +355,24 @@ pub unsafe fn fn_ptr<F: Copy>(p: *mut core::ffi::c_void) -> Option<F> {
     // SAFETY: per the contract.
     (!p.is_null()).then(|| unsafe { core::mem::transmute_copy(&p) })
 }
+
+/// A table of a host library's functions, resolved by name: `load` answers `None` when any is missing.
+#[macro_export]
+macro_rules! host_api {
+    ($(#[$m:meta])* $vis:vis struct $name:ident { $($field:ident: $sym:literal = fn($($a:ty),*) $(-> $r:ty)?;)* }) => {
+        $(#[$m])*
+        $vis struct $name {
+            $($vis $field: unsafe extern "C" fn($($a),*) $(-> $r)?,)*
+        }
+
+        impl $name {
+            /// Every function of the table from `handle`, or `None`.
+            $vis fn load(handle: *mut core::ffi::c_void) -> Option<Self> {
+                Some(Self {
+                    // SAFETY: the named function has the declared prototype.
+                    $($field: unsafe { $crate::util::fn_ptr(libc::dlsym(handle, $sym.as_ptr())) }?,)*
+                })
+            }
+        }
+    };
+}
