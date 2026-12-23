@@ -1,4 +1,4 @@
-//! QuickDraw for i386 guests (include/ocerz/m32.h), on CoreGraphics.  Apple silicon keeps QuickDraw's region,
+//! QuickDraw for i386 guests (m32.rs), on CoreGraphics.  Apple silicon keeps QuickDraw's region,
 //! rectangle and point math and cursor visibility (ApplicationServices still exports them, and
 //! tools/sdkgen/headers/QuickDrawRetained.h declares them so they cross); ports, GWorlds, drawing, pen and text
 //! state, cursors, the mouse and graphics devices are gone.  These specials keep the calls' documented contracts,

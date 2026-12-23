@@ -840,7 +840,7 @@ fn prime_cpu(cpu: &mut Cpu, rdi: u64, rsi: u64, rdx: u64) {
 }
 
 fn test_specials() {
-    // SAFETY: a CPU of zeros, as the C harness's memset.
+    // SAFETY: a CPU of zeros.
     let mut cpu: Box<Cpu> = unsafe { Box::new_zeroed().assume_init() };
     cpu.vm = vm().cast();
     let assign = |cpu: &mut Cpu| {

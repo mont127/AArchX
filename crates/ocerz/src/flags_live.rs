@@ -28,11 +28,9 @@ use crate::cpu::{AF, CF, OF, PF, SF, ZF};
 use crate::decode::*;
 use crate::util::getenv;
 
-/// C `OCERZ_FL_ALL`.
 pub const FL_ALL: u64 =
     crate::cpu::CF | crate::cpu::PF | crate::cpu::AF | crate::cpu::ZF | crate::cpu::SF | crate::cpu::OF;
 
-/// Port of C `insn_touches_memory` (src/flags_live.c:29).
 fn insn_touches_memory(insn: &X86Insn) -> bool {
     match u32::from(insn.op) {
         OP_LEA | OP_PREFETCH | OP_CLFLUSH | OP_NOP => return false,
@@ -45,13 +43,12 @@ fn insn_touches_memory(insn: &X86Insn) -> bool {
         .any(|o| u32::from(o.kind) == OPK_MEM)
 }
 
-/// Port of C `fault_barrier_enabled` (src/flags_live.c:49).
 fn fault_barrier_enabled() -> bool {
     static EN: OnceLock<bool> = OnceLock::new();
     *EN.get_or_init(|| getenv(c"OCERZ_FAULT_FLAG_BARRIER").is_some())
 }
 
-/// Port of C `flags_defuse` (src/flags_live.c:57): the flags `insn` defines and the flags it uses.
+/// The flags `insn` defines and the flags it uses.
 fn flags_defuse_local(insn: &X86Insn, fault_barrier: bool) -> (u64, u64) {
     let mut d: u64 = 0;
     let mut u: u64 = FL_ALL;
@@ -245,8 +242,6 @@ fn flags_defuse_local(insn: &X86Insn, fault_barrier: bool) -> (u64, u64) {
     (d, u)
 }
 
-/// Port of C `ocerz_flags_defuse` (src/flags_live.c:304).
-///
 /// # Safety
 ///
 /// `insn` must be valid and `def`/`use_` valid for writes.
@@ -255,8 +250,6 @@ pub unsafe fn flags_defuse(insn: *const X86Insn, def: *mut u64, use_: *mut u64) 
     unsafe { (*def, *use_) = flags_defuse_local(&*insn, true) };
 }
 
-/// Port of C `ocerz_flags_defuse_nofault` (src/flags_live.c:309).
-///
 /// # Safety
 ///
 /// `insn` must be valid and `def`/`use_` valid for writes.

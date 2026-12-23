@@ -1,10 +1,10 @@
-//! Objective-C 1 exceptions of i386 guests (include/ocerz/m32_objc.h).
+//! Objective-C 1 exceptions of i386 guests (m32_objc.rs).
 //!
 //! The fragile runtime's @try is setjmp-based: objc_exception_try_enter(data) registers the frame, the compiler
 //! calls _setjmp(data->buf), and objc_exception_throw longjmps to the innermost frame with the exception in
 //! `data->pointers[0]` (`struct _objc_exception_data { int buf[18]; void *pointers[4]; }`).  The frames are a
-//! per-thread list here; the guest's _setjmp/_longjmp are m32's own (src/m32_libsystem.c), so a throw restores
-//! guest registers only.  A host NSException stopped at a crossing (src/m32_catch.m) is thrown the same way.
+//! per-thread list here; the guest's _setjmp/_longjmp are m32's own (m32_libsystem.rs), so a throw restores
+//! guest registers only.  A host NSException stopped at a crossing (m32_catch.rs) is thrown the same way.
 
 use crate::cpu::{Cpu, RAX, RBP, RBX, RDI, RSI, RSP};
 use crate::diag;
@@ -37,7 +37,7 @@ unsafe fn kind_of(obj: u32, cls: u32) -> bool {
     }
 }
 
-/// Port of C `m32_objc_guest_throw` (src/m32_objc_exc.c:54): longjmp to the innermost guest @try.
+/// longjmp to the innermost guest @try.
 ///
 /// # Safety
 ///
@@ -130,7 +130,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_exc_specials`.
 pub static M32_EXC_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_objc_exception_try_enter" => sp_try_enter, c"_objc_exception_try_exit" => sp_try_exit,
     c"_objc_exception_extract" => sp_extract, c"_objc_exception_match" => sp_match,

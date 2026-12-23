@@ -12,8 +12,8 @@
 //! The process also starts in the single-observer ("plain") memory model and
 //! only retires it when a second observer actually appears - a thread, a
 //! fork/spawn, a hostwq worker or a writable shared mapping - which the syscall
-//! layer does through ocerz_jit_require_ordered().  Whether the processor keeps
-//! the order for it (hardware TSO, src/cpu.c) is decided here as well, on the
+//! layer does through jit_require_ordered().  Whether the processor keeps
+//! the order for it (hardware TSO, cpu.rs) is decided here as well, on the
 //! main thread and after OCERZ_EXE_ENV, so a per-program OCERZ_NO_HW_TSO counts.
 //! OCERZ_NOJIT_EXE interprets only the processes whose command line matches,
 //! and since the environment inherits through Wine's exec chain that singles
@@ -23,7 +23,7 @@
 //! Wine's tree instead of all of them, and OCERZ_EXE_ENV sets variables the same
 //! way: "cs2.exe:OCERZ_NO_SUPERBLOCK=1,OCERZ_TSO_STRICT=1;other.exe:..." gives
 //! each listed process its own JIT knobs before any of them is read.  A process whose loader is named wine is
-//! marked as one of Wine's, which fixes the base of its memory arena (see mem.c).
+//! marked as one of Wine's, which fixes the base of its memory arena (see mem.rs).
 //! So is one whose program carries a WINE_RESERVE segment, the range Wine's
 //! preloader keeps for Windows: CrossOver starts each process through a link
 //! named after the program, and for a hard link realpath keeps that name, so its
@@ -54,13 +54,13 @@
 //! passes.  The copy is taken once, owns its strings, and lives as long as the
 //! process, so no framework the guest makes ocerz open can pull the guest's
 //! environment out from under it.  It is also older than the CFProcessPath
-//! variable bridge.c sets for the length of CoreFoundation's initializer to give
+//! variable bridge.rs sets for the length of CoreFoundation's initializer to give
 //! native CoreFoundation the guest's executable as the process path, so the
 //! guest's initial stack never carries that variable, and the host environment,
 //! which the guest's environ names, holds it only while that initializer runs.
 //!
 //! A program named by its application bundle runs the bundle's executable
-//! (src/bundle.c): CFBundleExecutable from Contents/Info.plist, read as XML or
+//! (bundle.rs): CFBundleExecutable from Contents/Info.plist, read as XML or
 //! as a binary property list, or, when that cannot be read, the bundle's own
 //! name, under Contents/MacOS.  Remote Desktop Manager's Info.plist is binary and its
 //! executable is RemoteDesktopManager, so the name alone did not find it.  Steam's launch
@@ -79,7 +79,7 @@
 //! as it was set and the loader inserts the libraries into the guest alone.
 //!
 //! `ocerz -aot image...` fills the translation cache with the images' code
-//! without running it (src/dyld.c loads, src/jit.c translates; see "Ahead of
+//! without running it (dyld loads, jit translates; see "Ahead of
 //! time" there), and with them the disk dylibs and bundles the program's
 //! earlier launches loaded, by dlopen too (its profile's .images), or, when
 //! there is no record of any, every disk dylib it loads statically;
@@ -91,7 +91,7 @@
 //! other; a dylib or bundle named after a single executable is loaded into that
 //! executable's process, and one named alone gets a process with no main image.
 //! Before that, -aot reads which programs the named executables were seen to
-//! execute (their profiles, src/tcache.c) and, when there are any, does the
+//! execute (their profiles, tcache.rs) and, when there are any, does the
 //! named images in a child as above and then each of those programs in a child
 //! of its own; the children get OCERZ_AOT_NO_EXECS=1, so nothing is done twice.
 
@@ -152,7 +152,7 @@ fn basename(p: &[u8]) -> &[u8] {
     p.iter().rposition(|&c| c == b'/').map_or(p, |i| &p[i + 1..])
 }
 
-/// Port of C `env_snapshot` (src/main.c:126): a copy of the environment that owns its strings and lives as long
+/// A copy of the environment that owns its strings and lives as long
 /// as the process.
 ///
 /// # Safety
@@ -171,7 +171,7 @@ unsafe fn env_snapshot(env: *mut *mut c_char) -> *mut *mut c_char {
     Box::leak(copy.into_boxed_slice()).as_mut_ptr()
 }
 
-/// Port of C `aot_spawn` (src/main.c:144): runs `self -aot[-deps] images...` and waits for it; nonzero on failure.
+/// Runs `self -aot[-deps] images...` and waits for it; nonzero on failure.
 fn aot_spawn(self_: &CStr, deps: bool, images: &[*mut c_char]) -> i32 {
     let mut args: Vec<*mut c_char> = vec![self_.as_ptr().cast_mut()];
     args.push(if deps { c"-aot-deps" } else { c"-aot" }.as_ptr().cast_mut());
@@ -198,7 +198,7 @@ fn aot_spawn(self_: &CStr, deps: bool, images: &[*mut c_char]) -> i32 {
     i32::from(r)
 }
 
-/// Port of C `aot_execs` (src/main.c:159): the programs the named executables were seen to execute, and those
+/// The programs the named executables were seen to execute, and those
 /// they did, each once and none of the named ones.
 fn aot_execs(images: &[*mut c_char], cap: usize) -> Vec<CString> {
     let mut seen: Vec<CString> = Vec::new();
@@ -242,7 +242,7 @@ fn aot_execs(images: &[*mut c_char], cap: usize) -> Vec<CString> {
     out
 }
 
-/// Port of C `aot_all` (src/main.c:186): `-aot-all`, every program with a profile, the most recently launched
+/// `-aot-all`, every program with a profile, the most recently launched
 /// first, each in a process of its own.  A program whose file is gone, or is another build now (its identity
 /// changed), is passed over; programs it executed have profiles of their own, so their children get
 /// OCERZ_AOT_NO_EXECS=1.
@@ -289,7 +289,7 @@ fn aot_all(self_: &CStr) -> i32 {
     i32::from(failed != 0)
 }
 
-/// Port of C `aot_main` (src/main.c:216): -aot with more than one program: each image in a process of its own,
+/// -aot with more than one program: each image in a process of its own,
 /// since each program is loaded as the main image of one.
 ///
 /// # Safety
@@ -346,7 +346,6 @@ unsafe fn aot_main(vm: *mut Vm, images: &mut [*mut c_char], deps: bool, self_: &
     }
 }
 
-/// Port of C `usage` (src/main.c:250).
 fn usage() {
     diag!(
         "usage: ocerz [-v] [-trace] [-strace] [-no-jit] [-native|-cache] [-fex] [-path file] [--] program [args...]\n\
@@ -358,7 +357,7 @@ fn usage() {
     );
 }
 
-/// Port of C `x86_header` (src/main.c:261): the start of the x86_64 image in a Mach-O file, `cap` bytes at most;
+/// The start of the x86_64 image in a Mach-O file, `cap` bytes at most;
 /// `None` if it has none.
 fn x86_header(path: &CStr, cap: usize) -> Option<(MachHeader64, Vec<u8>)> {
     use std::os::unix::fs::FileExt;
@@ -422,7 +421,7 @@ fn segments(mh: &MachHeader64, buf: &[u8]) -> Vec<SegmentCommand64> {
     out
 }
 
-/// Port of C `has_wine_reserve` (src/main.c:289): whether the x86_64 image in a Mach-O file has a WINE_RESERVE
+/// Whether the x86_64 image in a Mach-O file has a WINE_RESERVE
 /// segment.
 fn has_wine_reserve(path: &CStr) -> bool {
     x86_header(path, 1 << 16).is_some_and(|(mh, buf)| {
@@ -432,7 +431,7 @@ fn has_wine_reserve(path: &CStr) -> bool {
     })
 }
 
-/// Port of C `image_low_vmaddr` (src/main.c:310): the lowest address a static x86_64 image maps, __PAGEZERO
+/// The lowest address a static x86_64 image maps, __PAGEZERO
 /// aside; 0 if there is none.
 fn image_low_vmaddr(path: &CStr) -> u64 {
     let Some((mh, buf)) = x86_header(path, 1 << 16) else {
@@ -446,7 +445,6 @@ fn image_low_vmaddr(path: &CStr) -> u64 {
         .unwrap_or(0)
 }
 
-/// Port of C `is_wine_loader` (src/main.c:330).
 fn is_wine_loader(path: &CStr) -> bool {
     let resolved = realpath(path);
     let path = resolved.as_deref().unwrap_or(path);
@@ -457,7 +455,6 @@ fn is_wine_loader(path: &CStr) -> bool {
     getenv(c"OCERZ_NO_WINE_SEGMENT_DETECT").is_none() && has_wine_reserve(path)
 }
 
-/// Port of C `apply_wine_defaults` (src/main.c:342).
 fn apply_wine_defaults(path: &CStr) {
     if !is_wine_loader(path) {
         return;
@@ -472,10 +469,9 @@ fn apply_wine_defaults(path: &CStr) {
     }
 }
 
-/// C `MOCK_KEYCHAIN_ARGS` (src/main.c:358).
 const MOCK_KEYCHAIN_ARGS: i32 = 512;
 
-/// Port of C `mock_keychain_argv` (src/main.c:360): Steam Helper's arguments with --use-mock-keychain added.
+/// Steam Helper's arguments with --use-mock-keychain added.
 ///
 /// # Safety
 ///
@@ -504,7 +500,7 @@ unsafe fn mock_keychain_argv(path: &CStr, argc: &mut i32, argv: *mut *mut c_char
     Box::leak(out.into_boxed_slice()).as_mut_ptr()
 }
 
-/// Port of C `has_x86_64` (src/main.c:384): whether `path` is an x86_64 Mach-O or a universal file with an
+/// Whether `path` is an x86_64 Mach-O or a universal file with an
 /// x86_64 slice.
 fn has_x86_64(path: &CStr) -> bool {
     use std::os::unix::fs::FileExt;
@@ -537,8 +533,6 @@ fn execv(path: &CStr, argv: *const *mut c_char) {
     unsafe { libc::execv(path.as_ptr(), argv.cast()) };
 }
 
-/// Port of C `run_launch_script` (src/main.c:418).
-///
 /// A launch script rather than a program.  Steam's %command% for a Source game on the Mac is hl2.sh, which sets
 /// DYLD_LIBRARY_PATH and starts the game as `${GAME_DEBUGGER} <game> <args>`.  The script runs as itself with
 /// GAME_DEBUGGER naming this ocerz and the flags before the script, so `ocerz -native %command%` serves those games
@@ -650,7 +644,7 @@ unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -
     126
 }
 
-/// Port of C `reexec_without_host_insertion` (src/main.c:483): see the module documentation.
+/// See the module documentation.
 fn reexec_without_host_insertion(argv: *mut *mut c_char) {
     let Some(list) = getenv(c"DYLD_INSERT_LIBRARIES") else {
         return;
@@ -671,7 +665,6 @@ fn reexec_without_host_insertion(argv: *mut *mut c_char) {
     unsetenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES");
 }
 
-/// Port of C `restore_guest_insertion` (src/main.c:500).
 fn restore_guest_insertion() {
     let Some(list) = getenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES") else {
         return;
@@ -682,7 +675,7 @@ fn restore_guest_insertion() {
 
 /// The VM of the process (C `static OcerzVM vm` in main).
 static VM: RacyCell<Vm> = RacyCell::new(
-    // SAFETY: all-zero bytes are a valid `Vm`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `Vm`.
     unsafe { core::mem::zeroed() },
 );
 
@@ -690,10 +683,9 @@ unsafe extern "C" {
     fn pthread_setcancelstate(state: i32, oldstate: *mut i32) -> i32;
 }
 
-/// C `PTHREAD_CANCEL_DISABLE`.
 const PTHREAD_CANCEL_DISABLE: i32 = 0;
 
-/// Port of C `main` (src/main.c:528): the command line and the entry point.
+/// The command line and the entry point.
 ///
 /// # Safety
 ///

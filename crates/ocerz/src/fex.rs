@@ -19,7 +19,7 @@
 //! translated code, with no system call to notice anything at, leaves it.
 //!
 //! ocerz_engine_gprs_at, when set, reads a suspended guest thread's general
-//! registers from its host thread state, as ocerz_jit_guest_gprs_at does for
+//! registers from its host thread state, as jit_guest_gprs_at does for
 //! ocerz's own code, and fails where they cannot be read, so the suspend tries
 //! again.
 //!
@@ -31,7 +31,7 @@
 //! the x86 hw.optional sysctls follow.
 //!
 //! ocerz_engine_invalidate, when set, hears every guest range ocerz drops
-//! translations for (ocerz_jit_invalidate_range): a write to a page of guest
+//! translations for (jit_invalidate_range): a write to a page of guest
 //! code, an unmap, a protection change.
 //!
 //! ocerz_engine_ldt, when set, hears every LDT entry ocerz sets, as the 8-byte

@@ -414,7 +414,7 @@ fn get(cpu: &Cpu, r: u32) -> u64 {
     cpu.gpr[r as usize]
 }
 
-/// rdi, rsi, rdx, rcx, r8, r9 from `a`, as far as it goes.
+/// Rdi, rsi, rdx, rcx, r8, r9 from `a`, as far as it goes.
 fn set_args(cpu: &mut Cpu, a: &[u64]) {
     for (&r, &v) in [RDI, RSI, RDX, RCX, R8, R9].iter().zip(a) {
         set(cpu, r, v);

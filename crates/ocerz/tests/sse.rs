@@ -34,7 +34,7 @@ fn scratch() -> u64 {
     SCRATCH.load(Relaxed)
 }
 
-/// Records a failed check and goes on, as the C harness did.
+/// Records a failed check and goes on.
 macro_rules! check {
     ($c:expr) => {{
         CHECKS.fetch_add(1, Relaxed);
@@ -91,7 +91,7 @@ fn insn() -> X86Insn {
 
 fn reset_cpu() {
     let c = cpu();
-    // SAFETY: a zeroed CPU, as the C harness's memset.
+    // SAFETY: a zeroed CPU.
     unsafe { core::ptr::write_bytes(c, 0, 1) };
     c.rflags = FLAG_FIXED1 | IF_;
     c.mxcsr = 0x1f80;

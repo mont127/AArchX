@@ -1,4 +1,4 @@
-//! m32's threads (include/ocerz/m32.h): pthread_create and friends, pthread objects, keys, and
+//! m32's threads (m32.rs): pthread_create and friends, pthread objects, keys, and
 //! thread-local variables.
 //!
 //! i386 pthread objects are smaller than arm64's (a mutex is 44 bytes, not 64), so the host object lives beside
@@ -377,7 +377,7 @@ unsafe fn create(vm: *mut Vm, cpu: *mut Cpu, suspended: bool) -> i32 {
 
 // ---- thread-specific data ----
 
-/// Port of C `m32_tsd_set` (src/m32_thread.c:537): i386 Darwin's gs points at the thread's specific data, and code reads
+/// i386 Darwin's gs points at the thread's specific data, and code reads
 /// a key's value straight from gs:[key * 4] (V8, in Left 4 Dead 2's Chromium, checks that it can): what
 /// pthread_setspecific stores is mirrored there.  A thread's gs is its AArchX thread block's, the main thread's a block
 /// of its own (m32_run).
@@ -411,8 +411,6 @@ thread_local! {
     static T_TLV: [Cell<u32>; M32_MAX_IMAGES as usize] = const { [const { Cell::new(0) }; M32_MAX_IMAGES as usize] };
 }
 
-/// Port of C `m32_tlv_register` (src/m32_thread.c:581).
-///
 /// # Safety
 ///
 /// `img` a loaded image.
@@ -457,8 +455,6 @@ pub unsafe fn m32_tlv_register(img: *mut M32Image) {
     }
 }
 
-/// Port of C `m32_tlv_trap` (src/m32_thread.c:611).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the trap.

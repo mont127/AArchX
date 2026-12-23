@@ -48,7 +48,7 @@
 //! slide keeps every distance inside the cache, so code still reaches its data
 //! and its GOT, and the slide info exists exactly to add one: each unpacked
 //! pointer gets it, as dyld's own sliding does.  The arena's allocator is kept
-//! below the window (ocerz_mem_set_alloc_ceiling).  An image is mapped page by
+//! below the window (mem_set_alloc_ceiling).  An image is mapped page by
 //! page, 16 KB at a time: a page of a code or read-only mapping is the cache
 //! file's page, mapped private and read-only, and a page of a data mapping is a
 //! private copy whose slide chains are unpacked into slid pointers as it is
@@ -67,7 +67,7 @@
 //! answers, and the cache lists those uses itself: its patch table, the one dyld
 //! uses to point the cache at a root that replaces one of its libraries, names
 //! for every export of every image each location in another image that holds
-//! it, and each coalesced GOT slot that holds it.  ocerz_cacheguest_each_use
+//! it, and each coalesced GOT slot that holds it.  cacheguest_each_use
 //! walks that list for one exporting image, limited to mapped images and mapped
 //! GOT pages, and the loader writes the native answer for each name there.  The
 //! table is version 4 (dyld_cache_format.h in Apple's open-source dyld): eight-
@@ -77,7 +77,7 @@
 //! and keeps pointing at the cache's copy, which is why those segments are mapped.
 //!
 //! ---- which libraries ----
-//! ocerz_cacheguest_wants says which libraries come from the cache.  Those under
+//! cacheguest_wants says which libraries come from the cache.  Those under
 //! /usr/lib/swift, the Swift runtime and its overlays, come from it before the
 //! guest root is consulted: a framework of the cache was built against Apple's
 //! runtime and is bound to it, and one process holds one Swift runtime.  Any
@@ -698,7 +698,6 @@ fn choose_slide(c: &Cache) -> bool {
     true
 }
 
-/// Port of C `ocerz_cacheguest_enabled` (src/cacheguest.c:506).
 pub fn cacheguest_enabled() -> i32 {
     static ON: OnceLock<bool> = OnceLock::new();
     i32::from(*ON.get_or_init(|| {
@@ -723,18 +722,14 @@ pub fn cacheguest_enabled() -> i32 {
     }))
 }
 
-/// Port of C `ocerz_cacheguest_slide` (src/cacheguest.c:531).
 pub fn cacheguest_slide() -> u64 {
     slide()
 }
 
-/// Port of C `ocerz_cacheguest_count` (src/cacheguest.c:536).
 pub fn cacheguest_count() -> i32 {
     cg().map_or(0, |c| c.img.len() as i32)
 }
 
-/// Port of C `ocerz_cacheguest_path` (src/cacheguest.c:541).
-///
 /// # Safety
 ///
 /// None.
@@ -743,14 +738,11 @@ pub unsafe fn cacheguest_path(image: i32) -> *const c_char {
         .map_or(core::ptr::null(), |im| im.path.as_ptr())
 }
 
-/// Port of C `ocerz_cacheguest_header` (src/cacheguest.c:546).
 pub fn cacheguest_header(image: i32) -> u64 {
     cg().and_then(|c| c.image(image))
         .map_or(0, |im| im.mh.wrapping_add(slide()))
 }
 
-/// Port of C `ocerz_cacheguest_find` (src/cacheguest.c:619).
-///
 /// # Safety
 ///
 /// `path` null or a C string.
@@ -770,7 +762,7 @@ fn skipped(path: &[u8]) -> bool {
         .any(|tok| !tok.is_empty() && path.windows(tok.len()).any(|w| w == tok))
 }
 
-/// Port of C `ocerz_cacheguest_wants` (src/cacheguest.c:645): 2 for a Swift library, 1 for another image taken from the
+/// 2 for a Swift library, 1 for another image taken from the
 /// cache, 0 otherwise.
 ///
 /// # Safety
@@ -803,7 +795,6 @@ pub unsafe fn cacheguest_wants(install_name: *const c_char) -> i32 {
     i32::from(!virt)
 }
 
-/// Port of C `ocerz_cacheguest_image_at` (src/cacheguest.c:682).
 pub fn cacheguest_image_at(addr: u64) -> i32 {
     match cg() {
         Some(c) if slid() => c.image_at_unslid(addr.wrapping_sub(slide())),
@@ -811,8 +802,6 @@ pub fn cacheguest_image_at(addr: u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_cacheguest_segment` (src/cacheguest.c:687).
-///
 /// # Safety
 ///
 /// `name` writable for 17 bytes, `vmaddr` and `vmsize` writable.
@@ -831,7 +820,6 @@ pub unsafe fn cacheguest_segment(image: i32, n: i32, name: *mut c_char, vmaddr: 
     1
 }
 
-/// Port of C `ocerz_cacheguest_selector_base` (src/cacheguest.c:698).
 pub fn cacheguest_selector_base(addr: u64) -> u64 {
     let Some(c) = cg() else { return 0 };
     let unslid = addr.wrapping_sub(slide());
@@ -910,7 +898,7 @@ impl SlideInfo {
     }
 }
 
-/// Port of C `ocerz_cacheguest_each_slot` (src/cacheguest.c:830): every pointer of the cache whose slid location is in
+/// Every pointer of the cache whose slid location is in
 /// [lo, hi), read from the cache file's bytes.
 ///
 /// # Safety
@@ -1040,7 +1028,6 @@ fn map_objc_strings(c: &Cache) -> bool {
     true
 }
 
-/// Port of C `ocerz_cacheguest_map_image` (src/cacheguest.c:936).
 pub fn cacheguest_map_image(image: i32) -> i32 {
     let Some(c) = cg() else { return -1 };
     let Some(im) = c.image(image) else { return -1 };
@@ -1228,7 +1215,7 @@ fn build_slice(c: &Cache, im: &CgImage) -> Option<Vec<u8>> {
     Some(b)
 }
 
-/// Port of C `ocerz_cacheguest_slice` (src/cacheguest.c:1005): the image as a malloc'd file image the loader can read.
+/// The image as a malloc'd file image the loader can read.
 ///
 /// # Safety
 ///
@@ -1330,8 +1317,6 @@ fn each_use(c: &Cache, exporter: usize, mut visit: impl FnMut(&CStr, u64, u64, b
     Some(())
 }
 
-/// Port of C `ocerz_cacheguest_each_use` (src/cacheguest.c:1152).
-///
 /// # Safety
 ///
 /// `visit` callable with `ctx`.
@@ -1346,7 +1331,7 @@ pub unsafe fn cacheguest_each_use(exporter: i32, visit: CacheUseVisit, ctx: *mut
     });
 }
 
-/// Port of C `ocerz_cacheguest_describe` (src/cacheguest.c:1217): names a slid cache address for a report.
+/// Names a slid cache address for a report.
 ///
 /// # Safety
 ///
@@ -1395,12 +1380,10 @@ pub unsafe fn cacheguest_describe(at: u64, buf: *mut c_char, n: usize) -> *const
     buf
 }
 
-/// Port of C `ocerz_cacheguest_logging` (src/cacheguest.c:1256).
 pub fn cacheguest_logging() -> i32 {
     cg_logging()
 }
 
-/// Port of C `ocerz_cacheguest_mapped` (src/cacheguest.c:1261).
 pub fn cacheguest_mapped(at: u64) -> i32 {
     let Some(c) = cg() else { return 0 };
     let addr = at.wrapping_sub(slide());
@@ -1410,7 +1393,7 @@ pub fn cacheguest_mapped(at: u64) -> i32 {
     i32::from(c.page_mapped(addr & !(CG_PAGE - 1)))
 }
 
-/// Port of C `ocerz_cacheguest_peek_pointer` (src/cacheguest.c:1269): the pointer the slot at `at` will hold.
+/// The pointer the slot at `at` will hold.
 pub fn cacheguest_peek_pointer(at: u64) -> u64 {
     let addr = at.wrapping_sub(slide());
     let Some(c) = cg().filter(|_| slid()) else { return 0 };
@@ -1426,8 +1409,6 @@ pub fn cacheguest_peek_pointer(at: u64) -> u64 {
     }
 }
 
-/// Port of C `ocerz_cacheguest_peek_cstr` (src/cacheguest.c:1283).
-///
 /// # Safety
 ///
 /// None.
@@ -1455,7 +1436,7 @@ fn slice_trie(slice: &[u8]) -> &[u8] {
     slice.get(toff..toff + tsize).unwrap_or(&[])
 }
 
-/// Port of C `ocerz_cacheguest_exports_swift` (src/cacheguest.c:1289): whether an image's export trie has a node for the
+/// Whether an image's export trie has a node for the
 /// prefix `_$s`, that is, whether it exports Swift names.
 pub fn cacheguest_exports_swift(image: i32) -> i32 {
     let Some(c) = cg() else { return 0 };
@@ -1512,7 +1493,7 @@ fn trie_count(trie: &[u8], off: u64, name: &mut Vec<u8>, depth: u32, swift: &mut
     }
 }
 
-/// Port of C `ocerz_cacheguest_swift_only` (src/cacheguest.c:1394): whether an image's API is Swift and nothing else: it
+/// Whether an image's API is Swift and nothing else: it
 /// exports Swift names and fewer than 50 others, as the Swift overlays and Combine, CollectionsInternal or
 /// RuntimeInternal do, and SkyLight, with 2426 C names beside its 488 Swift ones, does not.
 pub fn cacheguest_swift_only(image: i32) -> i32 {
@@ -1629,7 +1610,7 @@ fn build_aliases(c: &Cache) -> Vec<CgAlias> {
     out
 }
 
-/// Port of C `ocerz_cacheguest_alias` (src/cacheguest.c:1490): the `nth` other name libSystem's members give `name` of
+/// The `nth` other name libSystem's members give `name` of
 /// `image`, or null.
 ///
 /// # Safety
@@ -1651,7 +1632,7 @@ pub unsafe fn cacheguest_alias(image: i32, name: *const c_char, nth: i32) -> *co
         .map_or(core::ptr::null(), |a| a.alias.as_ptr())
 }
 
-/// Port of C `ocerz_cacheguest_objc_header` (src/cacheguest.c:1500): the slid header of the mapped image that has the
+/// The slid header of the mapped image that has the
 /// Objective-C header index `index`.
 pub fn cacheguest_objc_header(index: u32) -> u64 {
     let Some(c) = cg().filter(|_| slid()) else { return 0 };

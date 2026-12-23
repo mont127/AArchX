@@ -1,4 +1,4 @@
-//! Lines 4735-9327 of the C file `src/syscall.c`, part 2 of 2 of [`super`].
+//! Part 2 of 2 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -11,7 +11,7 @@ use crate::cpu::CpuSysring;
 use crate::vm::Vm;
 use core::sync::atomic::Ordering;
 
-/// Port of C `deliver_async_signals` (src/syscall.c:4735): host signals taken for the guest made pending, then
+/// Host signals taken for the guest made pending, then
 /// every pending unmasked signal delivered; the number delivered.
 ///
 /// # Safety
@@ -77,8 +77,6 @@ pub(super) unsafe fn deliver_async_signals(vm: *mut Vm, cpu: *mut Cpu, taken: u3
     }
 }
 
-/// Port of C `guest_signal_ready` (src/syscall.c:4774).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -92,7 +90,7 @@ pub(super) unsafe fn guest_signal_ready(cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_signal_before_syscall` (src/syscall.c:4780): a signal ready before a system call is
+/// A signal ready before a system call is
 /// delivered as if it arrived just before the syscall instruction; 1 when one was.
 ///
 /// # Safety
@@ -115,7 +113,7 @@ pub unsafe fn signal_before_syscall(cpu: *mut Cpu, insn_rip: u64) -> i32 {
     0
 }
 
-/// Port of C `sys_sigreturn` (src/syscall.c:4792): the state a handler's frame holds put back.
+/// The state a handler's frame holds put back.
 ///
 /// # Safety
 ///
@@ -218,7 +216,7 @@ pub(super) unsafe fn sys_sigreturn(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) ->
     crate::interp::STEP_OK as i32
 }
 
-/// C `static const uint8_t native_sigtramp_code[]` (src/syscall.c:4880): the native-mode signal trampoline:
+/// The native-mode signal trampoline:
 /// calls the handler with the x86-64 convention, then sigreturn(uc, UC_FLAVOR).
 pub(super) static NATIVE_SIGTRAMP_CODE: [u8; 47] = [
     0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xe4, 0xf0, 0x48, 0x89, 0xf8, 0x4c, 0x89, 0xc3, 0x4d, 0x89, 0xcc, 0x89, 0xd7,
@@ -226,14 +224,12 @@ pub(super) static NATIVE_SIGTRAMP_CODE: [u8; 47] = [
     0xb8, 0xb8, 0x00, 0x00, 0x02, 0x0f, 0x05, 0x0f, 0x0b,
 ];
 
-/// C `static uint64_t g_native_sigtramp` (src/syscall.c:4887).
 pub(super) static G_NATIVE_SIGTRAMP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static pthread_mutex_t g_native_sigtramp_lock` (src/syscall.c:4888).
 pub(super) static G_NATIVE_SIGTRAMP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ocerz_native_sigtramp` (src/syscall.c:4890): the guest page holding the native signal trampoline,
+/// The guest page holding the native signal trampoline,
 /// made once; 0 when it could not be.
 ///
 /// # Safety
@@ -273,12 +269,11 @@ pub unsafe fn native_sigtramp(_vm: *mut Vm) -> u64 {
     tramp
 }
 
-/// Port of C `native_sig_settable` (src/syscall.c:4922).
 pub(super) fn native_sig_settable(sig: i32) -> i32 {
     i32::from(sig > 0 && (sig as u64) < DARWIN_NSIG && sig != libc::SIGKILL && sig != libc::SIGSTOP)
 }
 
-/// Port of C `native_sigaction` (src/syscall.c:4927); 0 or an errno.
+/// 0 or an errno.
 ///
 /// # Safety
 ///
@@ -313,8 +308,6 @@ pub(super) unsafe fn native_sigaction(
     0
 }
 
-/// Port of C `ocerz_guest_sigaction_user` (src/syscall.c:4942).
-///
 /// # Safety
 ///
 /// `vm` valid.
@@ -346,8 +339,6 @@ pub unsafe fn guest_sigaction_user(vm: *mut Vm, _cpu: *mut Cpu, sig: i32, act: u
     }
 }
 
-/// Port of C `ocerz_guest_signal` (src/syscall.c:4956).
-///
 /// # Safety
 ///
 /// `vm` valid; `old_handler` null or writable.
@@ -365,8 +356,6 @@ pub unsafe fn guest_signal(vm: *mut Vm, _cpu: *mut Cpu, sig: i32, handler: u64, 
     unsafe { native_sigaction(vm, sig, &raw const nsa, 0, old_handler) }
 }
 
-/// Port of C `ocerz_guest_sigprocmask` (src/syscall.c:4965).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -376,8 +365,6 @@ pub unsafe fn guest_sigprocmask(_vm: *mut Vm, cpu: *mut Cpu, how: i32, set: u64,
     0
 }
 
-/// Port of C `ocerz_guest_sigaltstack` (src/syscall.c:4972).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -386,8 +373,6 @@ pub unsafe fn guest_sigaltstack(_vm: *mut Vm, cpu: *mut Cpu, ss: u64, oss: u64) 
     unsafe { guest_sigaltstack_apply(cpu, ss, oss) }
 }
 
-/// Port of C `ocerz_guest_altstack_flags` (src/syscall.c:4977).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -396,8 +381,6 @@ pub unsafe fn guest_altstack_flags(cpu: *const Cpu) -> u32 {
     unsafe { guest_altstack_flags_local(cpu) }
 }
 
-/// Port of C `ocerz_guest_set_onstack` (src/syscall.c:4982).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -406,7 +389,7 @@ pub unsafe fn guest_set_onstack(cpu: *mut Cpu, on: i32) {
     unsafe { (*cpu).sig_on_stack = u32::from(on != 0) as _ };
 }
 
-/// Port of C `native_kill_host` (src/syscall.c:4987): pthread_kill by port; 0 or an errno.
+/// pthread_kill by port; 0 or an errno.
 pub(super) fn native_kill_host(port: u32, sig: i32) -> i32 {
     let a = [u64::from(port), sig as u64, 0, 0, 0, 0, 0, 0];
     let mut err = 0;
@@ -415,8 +398,6 @@ pub(super) fn native_kill_host(port: u32, sig: i32) -> i32 {
     if err != 0 { r as i32 } else { 0 }
 }
 
-/// Port of C `ocerz_guest_raise` (src/syscall.c:4992).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -439,7 +420,7 @@ pub unsafe fn guest_raise(_vm: *mut Vm, cpu: *mut Cpu, sig: i32) -> i32 {
     }
 }
 
-/// Port of C `ocerz_guest_kill_self` (src/syscall.c:5011): kill aimed at this process.  A signal the guest
+/// Kill aimed at this process.  A signal the guest
 /// catches or blocks is taken as raise takes it, and one that reaches the host, ignored or left to its default
 /// action, is sent to the process as the guest asked rather than to the calling thread, because only a
 /// process-directed signal is seen by a kqueue EVFILT_SIGNAL, which is what a dispatch signal source watches.
@@ -470,8 +451,6 @@ pub unsafe fn guest_kill_self(_vm: *mut Vm, cpu: *mut Cpu, sig: i32) -> i32 {
     }
 }
 
-/// Port of C `ocerz_guest_pthread_kill` (src/syscall.c:5025).
-///
 /// # Safety
 ///
 /// `cpu` valid; `thread` null or a live pthread.
@@ -508,8 +487,6 @@ pub unsafe fn guest_pthread_kill(vm: *mut Vm, cpu: *mut Cpu, thread: u64, sig: i
     }
 }
 
-/// Port of C `ocerz_guest_deliver_pending` (src/syscall.c:5047).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -524,8 +501,6 @@ pub unsafe fn guest_deliver_pending(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `sys_sigpending` (src/syscall.c:5054).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -540,7 +515,7 @@ pub(super) unsafe fn sys_sigpending(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `disarm_guest_buffer` (src/syscall.c:5064): a buffer the kernel will write is taken out of the
+/// A buffer the kernel will write is taken out of the
 /// write-watch, so the kernel does not fail with EFAULT on an armed page.
 ///
 /// # Safety
@@ -578,8 +553,6 @@ pub(super) unsafe fn disarm_guest_buffer(cpu: *mut Cpu, gaddr: u64, len: u64) {
     }
 }
 
-/// Port of C `disarm_guest_iov` (src/syscall.c:5079).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -602,7 +575,7 @@ pub(super) unsafe fn disarm_guest_iov(cpu: *mut Cpu, giov: u64, cnt: u64) {
     }
 }
 
-/// Port of C `efault_disarm_retry` (src/syscall.c:5091): after an EFAULT, every armed page disarmed; 1 when
+/// After an EFAULT, every armed page disarmed; 1 when
 /// there was any, so the call is worth retrying.
 ///
 /// # Safety
@@ -635,12 +608,12 @@ pub(super) unsafe fn efault_disarm_retry(cpu: *mut Cpu, num: i32) -> i32 {
     i32::from(any)
 }
 
-/// Port of C `unstick_kickable` (src/syscall.c:5107): the blocking calls the unstick thread may interrupt.
+/// The blocking calls the unstick thread may interrupt.
 pub(super) fn unstick_kickable(num: i32) -> i32 {
     i32::from((297..=309).contains(&num) || matches!(num, 312 | 334 | 423 | 363 | 369 | 374 | 375 | 368 | 515 | 544))
 }
 
-/// Port of C `semwait_kick_retry` (src/syscall.c:5116): a semaphore wait the unstick thread interrupted is
+/// A semaphore wait the unstick thread interrupted is
 /// restarted with what is left of its timeout, unless the interruption was for the guest.
 ///
 /// # Safety
@@ -683,7 +656,7 @@ pub(super) unsafe fn semwait_kick_retry(
     }
 }
 
-/// Port of C `forward_with_scratch` (src/syscall.c:5136): a call whose arguments were already made host
+/// A call whose arguments were already made host
 /// pointers, forwarded with one retry after an EFAULT on an armed page; 0 or the errno.
 ///
 /// # Safety
@@ -713,7 +686,7 @@ pub(super) unsafe fn forward_with_scratch(cpu: *mut Cpu, num: i32, a: *mut u64, 
     }
 }
 
-/// Port of C `sys_iov` (src/syscall.c:5158): readv/writev.
+/// readv/writev.
 ///
 /// # Safety
 ///
@@ -726,8 +699,6 @@ pub(super) unsafe fn sys_iov(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8], num: i32
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_preadv_pwritev` (src/syscall.c:5175).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -739,8 +710,6 @@ pub(super) unsafe fn sys_preadv_pwritev(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_preadv` (src/syscall.c:5190).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -749,8 +718,6 @@ pub(super) unsafe fn sys_preadv(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32
     unsafe { sys_preadv_pwritev(vm, cpu, a, 540) }
 }
 
-/// Port of C `sys_pwritev` (src/syscall.c:5191).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -759,8 +726,6 @@ pub(super) unsafe fn sys_pwritev(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i3
     unsafe { sys_preadv_pwritev(vm, cpu, a, 541) }
 }
 
-/// Port of C `sys_preadv_nc` (src/syscall.c:5192).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -769,8 +734,6 @@ pub(super) unsafe fn sys_preadv_nc(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> 
     unsafe { sys_preadv_pwritev(vm, cpu, a, 542) }
 }
 
-/// Port of C `sys_pwritev_nc` (src/syscall.c:5193).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -779,7 +742,6 @@ pub(super) unsafe fn sys_pwritev_nc(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) ->
     unsafe { sys_preadv_pwritev(vm, cpu, a, 543) }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/syscall.c:5193:8)` (syscall.c:5193).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GGuestWaitersT {
@@ -802,16 +764,14 @@ impl Default for GGuestWaitersT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/syscall.c:5193:8)[64] g_guest_waiters` (src/syscall.c:5196).
 pub(super) static G_GUEST_WAITERS: crate::util::RacyCell<[GGuestWaitersT; 64]> =
-    // SAFETY: all-zero bytes are a valid `[GGuestWaitersT; 64]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GGuestWaitersT; 64]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_guest_waiters_lock` (src/syscall.c:5197).
 pub(super) static G_GUEST_WAITERS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `guest_waiter` (src/syscall.c:5199): the signals a thread waiting in sigsuspend, pause or sigwait
+/// The signals a thread waiting in sigsuspend, pause or sigwait
 /// takes, recorded (0 removes it), so that a signal the process sends itself goes to one of them, as the kernel
 /// gives a process-directed signal to a thread waiting for it.
 ///
@@ -846,7 +806,7 @@ pub(super) unsafe fn guest_waiter(cpu: *mut Cpu, accept: u64) {
     }
 }
 
-/// Port of C `ocerz_guest_post_to_waiter` (src/syscall.c:5222): 1 when a waiting thread took `sig`.
+/// 1 when a waiting thread took `sig`.
 pub fn guest_post_to_waiter(sig: i32) -> i32 {
     if sig <= 0 || sig > 64 {
         return 0;
@@ -865,7 +825,7 @@ pub fn guest_post_to_waiter(sig: i32) -> i32 {
     0
 }
 
-/// Port of C `guest_suspend_wait` (src/syscall.c:5240): sigsuspend for native mode; the signal caught, or 0.
+/// sigsuspend for native mode; the signal caught, or 0.
 ///
 /// # Safety
 ///
@@ -890,8 +850,6 @@ pub(super) unsafe fn guest_suspend_wait(vm: *mut Vm, cpu: *mut Cpu, suspend: u64
     }
 }
 
-/// Port of C `ocerz_guest_sigsuspend` (src/syscall.c:5269).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` valid.
@@ -910,8 +868,6 @@ pub unsafe fn guest_sigsuspend(vm: *mut Vm, cpu: *mut Cpu, mask: u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_guest_deliver_now` (src/syscall.c:5274).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -921,8 +877,6 @@ pub unsafe fn guest_deliver_now(cpu: *mut Cpu, sig: i32) {
     unsafe { ocerz_signal_deliver(cpu, sig, 0, 0, 0) };
 }
 
-/// Port of C `ocerz_guest_sigpending` (src/syscall.c:5280).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -931,8 +885,6 @@ pub unsafe fn guest_sigpending(cpu: *mut Cpu) -> u32 {
     unsafe { atomic_u64(&raw mut (*cpu).sig_pending).load(Ordering::SeqCst) as u32 }
 }
 
-/// Port of C `ocerz_guest_sigwait` (src/syscall.c:5285).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` valid.
@@ -950,8 +902,6 @@ pub unsafe fn guest_sigwait(vm: *mut Vm, cpu: *mut Cpu, want: u32) -> i32 {
     }
 }
 
-/// Port of C `sys_sigsuspend` (src/syscall.c:5311).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` valid.
@@ -977,8 +927,6 @@ pub(super) unsafe fn sys_sigsuspend(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) ->
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_sigwait` (src/syscall.c:5346).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` valid.
@@ -1004,7 +952,7 @@ pub(super) unsafe fn sys_sigwait(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i3
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_identity_only` (src/syscall.c:5378): a call forwarded only when guest and host addresses are
+/// A call forwarded only when guest and host addresses are
 /// the same, its pointer arguments (`mask`) made host pointers.
 ///
 /// # Safety
@@ -1028,8 +976,6 @@ pub(super) unsafe fn sys_identity_only(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_connectx` (src/syscall.c:5391).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1038,8 +984,6 @@ pub(super) unsafe fn sys_connectx(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i
     unsafe { sys_identity_only(vm, cpu, a, 447, 0x00) }
 }
 
-/// Port of C `sys_sendfile` (src/syscall.c:5392).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1048,8 +992,6 @@ pub(super) unsafe fn sys_sendfile(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i
     unsafe { sys_identity_only(vm, cpu, a, 337, 0x18) }
 }
 
-/// Port of C `sys_recvmsg_x` (src/syscall.c:5393).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1058,8 +1000,6 @@ pub(super) unsafe fn sys_recvmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> 
     unsafe { sys_identity_only(vm, cpu, a, 480, 0x02) }
 }
 
-/// Port of C `sys_sendmsg_x` (src/syscall.c:5394).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1068,8 +1008,6 @@ pub(super) unsafe fn sys_sendmsg_x(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> 
     unsafe { sys_identity_only(vm, cpu, a, 481, 0x02) }
 }
 
-/// Port of C `sys_semctl` (src/syscall.c:5396).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1091,7 +1029,6 @@ pub(super) unsafe fn sys_semctl(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i3
     crate::interp::STEP_OK as i32
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/syscall.c:5413:8)` (syscall.c:5413).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GShmAttachT {
@@ -1116,16 +1053,14 @@ impl Default for GShmAttachT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/syscall.c:5413:8)[64] g_shm_attach` (src/syscall.c:5417).
 pub(super) static G_SHM_ATTACH: crate::util::RacyCell<[GShmAttachT; 64]> =
-    // SAFETY: all-zero bytes are a valid `[GShmAttachT; 64]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GShmAttachT; 64]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_shm_lock` (src/syscall.c:5418).
 pub(super) static G_SHM_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `shm_slot_reserve` (src/syscall.c:5420): a free attach slot, held with size 1; -1 when none.
+/// A free attach slot, held with size 1; -1 when none.
 pub(super) fn shm_slot_reserve() -> i32 {
     let _g = locked(&G_SHM_LOCK);
     // SAFETY: the table is guarded by the lock just taken.
@@ -1139,7 +1074,6 @@ pub(super) fn shm_slot_reserve() -> i32 {
     -1
 }
 
-/// Port of C `shm_slot_release` (src/syscall.c:5434).
 pub(super) fn shm_slot_release(slot: i32) {
     let _g = locked(&G_SHM_LOCK);
     // SAFETY: the table is guarded by the lock just taken.
@@ -1149,7 +1083,7 @@ pub(super) fn shm_slot_release(slot: i32) {
     s.host = core::ptr::null_mut();
 }
 
-/// Port of C `sys_shmat` (src/syscall.c:5443): the host segment attached, then remapped into guest memory.
+/// The host segment attached, then remapped into guest memory.
 ///
 /// # Safety
 ///
@@ -1267,8 +1201,6 @@ pub(super) unsafe fn sys_shmat(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 
     ok
 }
 
-/// Port of C `sys_shmdt` (src/syscall.c:5531).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` valid.
@@ -1303,8 +1235,6 @@ pub(super) unsafe fn sys_shmdt(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_readv` (src/syscall.c:5559).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1313,8 +1243,6 @@ pub(super) unsafe fn sys_readv(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32 
     unsafe { sys_iov(vm, cpu, a, 120) }
 }
 
-/// Port of C `sys_writev` (src/syscall.c:5564).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1323,7 +1251,7 @@ pub(super) unsafe fn sys_writev(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32
     unsafe { sys_iov(vm, cpu, a, 121) }
 }
 
-/// Port of C `sys_msg` (src/syscall.c:5569): recvmsg/sendmsg with the guest's msghdr and iovecs rebuilt with
+/// recvmsg/sendmsg with the guest's msghdr and iovecs rebuilt with
 /// host pointers.
 ///
 /// # Safety
@@ -1412,8 +1340,6 @@ pub(super) unsafe fn sys_msg(cpu: *mut Cpu, a: &[u64; 8], num: i32, is_send: i32
     ok
 }
 
-/// Port of C `sys_recvmsg` (src/syscall.c:5653).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1422,8 +1348,6 @@ pub(super) unsafe fn sys_recvmsg(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i
     unsafe { sys_msg(cpu, a, 27, 0) }
 }
 
-/// Port of C `sys_sendmsg` (src/syscall.c:5659).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1432,8 +1356,6 @@ pub(super) unsafe fn sys_sendmsg(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i
     unsafe { sys_msg(cpu, a, 28, 1) }
 }
 
-/// Port of C `sys_recvmsg_nocancel` (src/syscall.c:5665).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1442,8 +1364,6 @@ pub(super) unsafe fn sys_recvmsg_nocancel(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64;
     unsafe { sys_msg(cpu, a, 401, 0) }
 }
 
-/// Port of C `sys_sendmsg_nocancel` (src/syscall.c:5671).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1452,8 +1372,6 @@ pub(super) unsafe fn sys_sendmsg_nocancel(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64;
     unsafe { sys_msg(cpu, a, 402, 1) }
 }
 
-/// Port of C `sys_ioctl` (src/syscall.c:5677).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1464,8 +1382,6 @@ pub(super) unsafe fn sys_ioctl(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `sys_fcntl` (src/syscall.c:5686).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1479,7 +1395,7 @@ pub(super) unsafe fn sys_fcntl(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i32
     crate::interp::STEP_OK as i32
 }
 
-/// C `static const ocerz_bsd_entry bsd_table[OCERZ_BSD_MAX]` (src/syscall.c:5690): every BSD call ocerz knows,
+/// Every BSD call ocerz knows,
 /// its argument count, which arguments are guest pointers, whether it returns two values, and the handler of
 /// one that is not simply forwarded.
 #[allow(clippy::too_many_lines)]
@@ -1863,7 +1779,7 @@ pub(super) static BSD_TABLE: [OcerzBsdEntry; BSD_MAX as usize] = {
     t
 };
 
-/// Port of C `ocerz_sysfail_note` (src/syscall.c:6070): OCERZ_SYSFAIL's report of a failed call (1: ENOMEM and
+/// OCERZ_SYSFAIL's report of a failed call (1: ENOMEM and
 /// EFAULT; 2: also the less routine errors).
 ///
 /// # Safety
@@ -1920,7 +1836,7 @@ pub(super) unsafe fn sysfail_note(cpu: *mut Cpu, num: i32, eno: i32, orig: &[u64
     );
 }
 
-/// Port of C `strace_bsd` (src/syscall.c:6099): the -strace line of a BSD call.
+/// The -strace line of a BSD call.
 ///
 /// # Safety
 ///
@@ -1965,7 +1881,7 @@ pub(super) unsafe fn strace_bsd(vm: *mut Vm, e: Option<&OcerzBsdEntry>, _num: i3
     }
 }
 
-/// Port of C `set_comm_field` (src/syscall.c:6129): a fixed-size name field of a proc_info reply.
+/// A fixed-size name field of a proc_info reply.
 ///
 /// # Safety
 ///
@@ -1980,7 +1896,7 @@ pub(super) unsafe fn set_comm_field(g: u64, cap: usize, name: *const c_char) {
     }
 }
 
-/// Port of C `proc_info_self_fixup` (src/syscall.c:6137): proc_info about this process answers with the guest
+/// proc_info about this process answers with the guest
 /// program's path and name, not ocerz's.
 pub(super) fn proc_info_self_fixup(num: i32, orig: &[u64; 8]) {
     // SAFETY: the main image's path, NUL-terminated, lives as long as the process.
@@ -2016,8 +1932,6 @@ pub(super) fn proc_info_self_fixup(num: i32, orig: &[u64; 8]) {
     }
 }
 
-/// Port of C `dispatch_bsd` (src/syscall.c:6169).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` valid.
@@ -2026,7 +1940,7 @@ pub(super) unsafe fn dispatch_bsd(vm: *mut Vm, cpu: *mut Cpu, num: i32) -> i32 {
     unsafe { dispatch_bsd_at(vm, cpu, num, 0) }
 }
 
-/// Port of C `dispatch_bsd_at` (src/syscall.c:6174): a BSD call, its arguments from the registers (and the
+/// A BSD call, its arguments from the registers (and the
 /// stack past `stack_skip`), handled by its intercept or forwarded to the host with guest pointers made host
 /// ones.
 ///
@@ -2718,7 +2632,6 @@ pub(super) unsafe fn dispatch_bsd_at(vm: *mut Vm, cpu: *mut Cpu, num: i32, stack
     ok
 }
 
-/// Port of C `mach_trap_name` (src/syscall.c:6735).
 pub(super) fn mach_trap_name(num: i32) -> Option<&'static str> {
     Some(match num {
         10 => "_kernelrpc_mach_vm_allocate_trap",
@@ -2762,10 +2675,8 @@ pub(super) fn mach_trap_name(num: i32) -> Option<&'static str> {
     })
 }
 
-/// C `OCERZ_SC_UNIVERSE_MAX` (src/syscall.c:6778).
 pub(super) const SC_UNIVERSE_MAX: u64 = 16u64;
 
-/// C `ocerz_sc_universe` (syscall.c:6780).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct OcerzScUniverse {
@@ -2788,16 +2699,14 @@ impl Default for OcerzScUniverse {
     }
 }
 
-/// C `static struct ocerz_sc_universe[16] g_sc_universes` (src/syscall.c:6785).
 pub(super) static G_SC_UNIVERSES: crate::util::RacyCell<[OcerzScUniverse; 16]> =
-    // SAFETY: all-zero bytes are a valid `[OcerzScUniverse; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[OcerzScUniverse; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_sc_universes_lock` (src/syscall.c:6786).
 pub(super) static G_SC_UNIVERSES_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ocerz_sc_remember_universe` (src/syscall.c:6788): where the shared-cache universe `uid` was
+/// Where the shared-cache universe `uid` was
 /// mapped.
 pub(super) fn sc_remember_universe(uid: u32, address: u64) {
     let key = u64::from(uid) + 1;
@@ -2818,7 +2727,6 @@ pub(super) fn sc_remember_universe(uid: u32, address: u64) {
     u.uid_key = key;
 }
 
-/// Port of C `ocerz_sc_find_universe` (src/syscall.c:6813).
 pub(super) fn sc_find_universe(uid: u32) -> u64 {
     let key = u64::from(uid) + 1;
     let _g = locked(&G_SC_UNIVERSES_LOCK);
@@ -2831,7 +2739,7 @@ pub(super) fn sc_find_universe(uid: u32) -> u64 {
     }
 }
 
-/// Port of C `ocerz_host_region_is_device` (src/syscall.c:6829): whether host memory at `addr` is readable
+/// Whether host memory at `addr` is readable
 /// shared or device memory (IOKit and the GPU's tags).
 ///
 /// # Safety
@@ -2868,7 +2776,7 @@ pub unsafe fn host_region_is_device(addr: u64, prot_out: *mut i32) -> i32 {
     }
 }
 
-/// Port of C `host_region_entry` (src/syscall.c:6848): the host map entry at or above `a`; 0 when none.
+/// The host map entry at or above `a`; 0 when none.
 ///
 /// # Safety
 ///
@@ -2900,10 +2808,8 @@ pub(super) unsafe fn host_region_entry(a: u64, start: *mut u64, end: *mut u64, o
     1
 }
 
-/// C `ALIAS_REG_MAX` (src/syscall.c).
 pub(super) const ALIAS_REG_MAX: i64 = 4096;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/syscall.c:6868:8)` (syscall.c:6868).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GAliasRegT {
@@ -2928,22 +2834,18 @@ impl Default for GAliasRegT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/syscall.c:6868:8)[4096] g_alias_reg` (src/syscall.c:6868).
 pub(super) static G_ALIAS_REG: crate::util::RacyCell<[GAliasRegT; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[GAliasRegT; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GAliasRegT; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t g_alias_reg_n` (src/syscall.c:6869).
 pub(super) static G_ALIAS_REG_N: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint32_t g_alias_reg_next` (src/syscall.c:6869).
 pub(super) static G_ALIAS_REG_NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// C `static pthread_mutex_t g_alias_reg_lock` (src/syscall.c:6870).
 pub(super) static G_ALIAS_REG_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `alias_reg_add` (src/syscall.c:6872): a guest range aliased to host memory object `obj`, replacing
+/// A guest range aliased to host memory object `obj`, replacing
 /// the ranges it covers (the oldest slot reused when full).
 pub(super) fn alias_reg_add(lo: u64, hi: u64, obj: u32) {
     let _g = locked(&G_ALIAS_REG_LOCK);
@@ -2969,7 +2871,6 @@ pub(super) fn alias_reg_add(lo: u64, hi: u64, obj: u32) {
     t[k as usize] = GAliasRegT { lo, hi, obj };
 }
 
-/// Port of C `alias_reg_find` (src/syscall.c:6887).
 pub(super) fn alias_reg_find(g: u64, obj: u32, any_obj: i32) -> i32 {
     let _g = locked(&G_ALIAS_REG_LOCK);
     let n = G_ALIAS_REG_N.load(Ordering::Relaxed) as usize;
@@ -2981,7 +2882,6 @@ pub(super) fn alias_reg_find(g: u64, obj: u32, any_obj: i32) -> i32 {
     )
 }
 
-/// C `alias_walk` (syscall.c:6897).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AliasWalk {
@@ -3012,7 +2912,7 @@ impl Default for AliasWalk {
     }
 }
 
-/// Port of C `alias_reg_entry` (src/syscall.c:6899): the recorded alias holding `g` (of object `obj`, or any
+/// The recorded alias holding `g` (of object `obj`, or any
 /// when 0) into `w`.
 ///
 /// # Safety
@@ -3034,7 +2934,7 @@ pub(super) unsafe fn alias_reg_entry(g: u64, obj: u32, w: *mut AliasWalk) -> i32
     0
 }
 
-/// Port of C `alias_page_ours_in` (src/syscall.c:6913): whether guest page `hpage` is an alias ocerz made of the
+/// Whether guest page `hpage` is an alias ocerz made of the
 /// host memory now there, `w` caching the last entries looked at.
 ///
 /// # Safety
@@ -3061,7 +2961,6 @@ pub(super) unsafe fn alias_page_ours_in(hpage: u64, w: *mut AliasWalk) -> i32 {
     }
 }
 
-/// Port of C `alias_page_ours` (src/syscall.c:6931).
 pub(super) fn alias_page_ours(hpage: u64) -> i32 {
     let mut w = AliasWalk {
         hs: 0,
@@ -3075,7 +2974,7 @@ pub(super) fn alias_page_ours(hpage: u64) -> i32 {
     unsafe { alias_page_ours_in(hpage, &raw mut w) }
 }
 
-/// Port of C `alias_page_taken` (src/syscall.c:6937): whether host page `hpage` holds guest memory that is not
+/// Whether host page `hpage` holds guest memory that is not
 /// an alias of ocerz's.
 ///
 /// # Safety
@@ -3093,7 +2992,7 @@ pub(super) unsafe fn alias_page_taken(hpage: u64, w: *mut AliasWalk) -> i32 {
     0
 }
 
-/// Port of C `alias_refresh_if_stale` (src/syscall.c:6947): an alias whose host memory object has been
+/// An alias whose host memory object has been
 /// replaced since it was made is made again.
 ///
 /// # Safety
@@ -3143,8 +3042,6 @@ pub(super) unsafe fn alias_refresh_if_stale(vm: *mut Vm, pointer: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_alias_raw_region` (src/syscall.c:6980).
-///
 /// # Safety
 ///
 /// `vm` valid.
@@ -3153,7 +3050,7 @@ pub unsafe fn alias_raw_region(vm: *mut Vm, pointer: u64) -> i32 {
     unsafe { alias_raw_region_local(vm, pointer, 0) }
 }
 
-/// Port of C `alias_raw_region` (src/syscall.c:6985): host memory the kernel placed in the low guest range
+/// Host memory the kernel placed in the low guest range
 /// (an IOKit or shared-cache pointer) aliased at its own address in guest memory, so the guest can read it
 /// there; 0 when it can, -1 otherwise.
 ///
@@ -3280,7 +3177,7 @@ pub(super) unsafe fn alias_raw_region_local(vm: *mut Vm, pointer: u64, refresh: 
     0
 }
 
-/// Port of C `ocerz_alias_raw_contiguous` (src/syscall.c:7058): every region contiguous with the one at
+/// Every region contiguous with the one at
 /// `pointer`, up to 64 MB, aliased.
 ///
 /// # Safety
@@ -3309,7 +3206,7 @@ pub(super) unsafe fn alias_raw_contiguous(vm: *mut Vm, pointer: u64) -> i32 {
     if crate::mem::addr_readable(pointer) != 0 { 0 } else { -1 }
 }
 
-/// Port of C `mig_vm_refuse_taken` (src/syscall.c:7097): a mach_vm_allocate/map reply placing memory over
+/// A mach_vm_allocate/map reply placing memory over
 /// guest memory in the low range is turned into KERN_NO_SPACE, the host memory given back.
 pub(super) fn mig_vm_refuse_taken(reply_buf: u64, size: u64) {
     use crate::mem::{GUEST_PAGE_SIZE as GP, LOW_LIMIT, ld, ocerz_st as st};
@@ -3336,7 +3233,7 @@ pub(super) fn mig_vm_refuse_taken(reply_buf: u64, size: u64) {
     }
 }
 
-/// Port of C `host_range_shared` (src/syscall.c:7115): whether a host range about to be moved into the guest
+/// Whether a host range about to be moved into the guest
 /// can be seen by anyone else.  Moving it used to switch the whole process to ordered memory, on the grounds
 /// that a mach VM reply may hand over memory shared with another process.  Most do not: libsystem_trace maps a
 /// private 256 KB buffer (tag VM_MEMORY_GENEALOGY) and a read-only copy-on-write table that way, in nearly every
@@ -3373,7 +3270,7 @@ pub(super) fn host_range_shared(mut addr: u64, size: u64) -> i32 {
     0
 }
 
-/// Port of C `mig_vm_reply_relocate` (src/syscall.c:7165): memory a MIG VM reply placed outside guest memory
+/// Memory a MIG VM reply placed outside guest memory
 /// moved into it (or claimed in place), the reply's address rewritten.
 ///
 /// # Safety
@@ -3537,7 +3434,7 @@ pub(super) unsafe fn mig_vm_reply_relocate(
     }
 }
 
-/// Port of C `ocerz_reply_relocate_ool` (src/syscall.c:7306): out-of-line memory of a complex reply that the
+/// Out-of-line memory of a complex reply that the
 /// kernel placed in host memory copied into guest memory, the descriptor rewritten.
 pub(super) fn reply_relocate_ool(reply_buf: u64, recv_size: u32, trap: i32) {
     use crate::mem::{ld, ocerz_st as st};
@@ -3671,7 +3568,7 @@ pub(super) fn reply_relocate_ool(reply_buf: u64, recv_size: u32, trap: i32) {
     }
 }
 
-/// Port of C `ocerz_reply_alias_iokit` (src/syscall.c:7378): pointers an IOKit reply (ids 2900-2999) carries
+/// Pointers an IOKit reply (ids 2900-2999) carries
 /// into host memory in the low range aliased in guest memory, so the guest can follow them.
 ///
 /// # Safety
@@ -3768,7 +3665,7 @@ pub(super) unsafe fn reply_alias_iokit(vm: *mut Vm, reply_buf: u64, recv_size: u
     }
 }
 
-/// Port of C `ocerz_vmmsg_trace` (src/syscall.c:7447): OCERZ_VMMSG's dump of a mach VM request or reply.
+/// OCERZ_VMMSG's dump of a mach VM request or reply.
 ///
 /// # Safety
 ///
@@ -3811,7 +3708,7 @@ pub(super) unsafe fn vmmsg_trace(phase: *const c_char, msg: u64, size_limit: u32
     diag!("{}\n", s);
 }
 
-/// Port of C `thread_act_emulate` (src/syscall.c:7478): thread_get_state (3603), thread_suspend (3605) and
+/// thread_get_state (3603), thread_suspend (3605) and
 /// thread_resume (3606) on a guest thread, answered by ocerz with the guest's registers; 1 when answered.
 ///
 /// # Safety
@@ -3915,7 +3812,7 @@ pub(super) unsafe fn thread_act_emulate(cpu: *mut Cpu, buf: u64, id: u32, rcv_si
     1
 }
 
-/// Port of C `guest_vm_allocate_apply` (src/syscall.c:7535): vm_allocate in the guest's own task.
+/// vm_allocate in the guest's own task.
 ///
 /// # Safety
 ///
@@ -3959,8 +3856,6 @@ pub(super) unsafe fn guest_vm_allocate_apply(vm: *mut Vm, addrp: u64, size: u64,
     MACH_KERN_SUCCESS as i32
 }
 
-/// Port of C `guest_vm_deallocate_apply` (src/syscall.c:7564).
-///
 /// # Safety
 ///
 /// `vm` valid.
@@ -3974,8 +3869,6 @@ pub(super) unsafe fn guest_vm_deallocate_apply(vm: *mut Vm, addr: u64, size: u64
     MACH_KERN_SUCCESS as i32
 }
 
-/// Port of C `guest_vm_protect_apply` (src/syscall.c:7572).
-///
 /// # Safety
 ///
 /// `vm` valid.
@@ -3989,8 +3882,6 @@ pub(super) unsafe fn guest_vm_protect_apply(vm: *mut Vm, addr: u64, size: u64, p
     MACH_KERN_SUCCESS as i32
 }
 
-/// Port of C `ocerz_guest_vm_allocate` (src/syscall.c:7580).
-///
 /// # Safety
 ///
 /// `vm` valid; `addrp` a guest address of 8 writable bytes.
@@ -4004,8 +3895,6 @@ pub unsafe fn guest_vm_allocate(vm: *mut Vm, _cpu: *mut Cpu, task: u64, addrp: u
     }
 }
 
-/// Port of C `ocerz_guest_vm_deallocate` (src/syscall.c:7589).
-///
 /// # Safety
 ///
 /// `vm` valid.
@@ -4024,8 +3913,6 @@ pub unsafe fn guest_vm_deallocate(vm: *mut Vm, _cpu: *mut Cpu, task: u64, addr: 
     }
 }
 
-/// Port of C `ocerz_guest_vm_protect` (src/syscall.c:7602).
-///
 /// # Safety
 ///
 /// `vm` valid.
@@ -4052,7 +3939,7 @@ pub unsafe fn guest_vm_protect(
     }
 }
 
-/// Port of C `dispatch_mach` (src/syscall.c:7615): a Mach trap, its guest pointers made host ones and its
+/// A Mach trap, its guest pointers made host ones and its
 /// replies made the guest's.
 ///
 /// # Safety
@@ -4364,10 +4251,8 @@ pub(super) unsafe fn dispatch_mach(vm: *mut Vm, cpu: *mut Cpu, num: i32) -> i32 
     crate::interp::STEP_OK as i32
 }
 
-/// C `OCERZ_LDT_MAX` (src/syscall.c:8673).
 pub(super) const LDT_MAX: u64 = 8192u64;
 
-/// C `ocerz_ldt_entry` (syscall.c:8674).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct OcerzLdtEntry {
@@ -4400,42 +4285,33 @@ impl Default for OcerzLdtEntry {
     }
 }
 
-/// C `static struct ocerz_ldt_entry[8192] g_ldt` (src/syscall.c:8683).
 pub(super) static G_LDT: crate::util::RacyCell<[OcerzLdtEntry; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[OcerzLdtEntry; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[OcerzLdtEntry; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_ldt_next` (src/syscall.c:8685).
 pub(super) static G_LDT_NEXT: AtomicI32 = AtomicI32::new(1);
 
-/// C `static pthread_mutex_t g_ldt_lock` (src/syscall.c:8686).
 pub(super) static G_LDT_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static volatile int g_ldt_installed` (src/syscall.c:8687).
 pub(super) static G_LDT_INSTALLED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_ldt_base` (src/syscall.c:8689).
 pub fn ldt_base(sel: u32) -> u64 {
     ldt_entry(sel).map_or(0, |e| if e.present != 0 { e.base } else { 0 })
 }
 
-/// Port of C `ocerz_ldt_is_big` (src/syscall.c:8697).
 pub fn ldt_is_big(sel: u32) -> i32 {
     ldt_entry(sel).map_or(0, |e| i32::from(e.present != 0 && e.big != 0))
 }
 
-/// Port of C `ocerz_ldt_installed` (src/syscall.c:8705).
 pub fn ldt_installed() -> i32 {
     G_LDT_INSTALLED.load(Ordering::Relaxed)
 }
 
-/// Port of C `ocerz_ldt_is_long` (src/syscall.c:8710).
 pub fn ldt_is_long(sel: u32) -> i32 {
     ldt_entry(sel).map_or(0, |e| i32::from(e.present != 0 && e.is_long != 0))
 }
 
-/// Port of C `ocerz_ldt_install` (src/syscall.c:8718).
 pub fn ldt_install(sel: u32, base: u64, limit: u32, access: u8, big: i32, is_long: i32, gran: i32) {
     let idx = sel >> 3;
     if sel & 4 == 0 || u64::from(idx) >= LDT_MAX {
@@ -4462,7 +4338,7 @@ pub fn ldt_install(sel: u32, base: u64, limit: u32, access: u8, big: i32, is_lon
     }
 }
 
-/// Port of C `ocerz_ldt_unpack` (src/syscall.c:8742): an x86 segment descriptor read into an entry.
+/// An x86 segment descriptor read into an entry.
 ///
 /// # Safety
 ///
@@ -4479,7 +4355,7 @@ pub(super) unsafe fn ldt_unpack(d: u64, e: *mut OcerzLdtEntry) {
     e.present = (e.access >> 7) & 1;
 }
 
-/// Port of C `ocerz_ldt_pack` (src/syscall.c:8754): an entry as an x86 segment descriptor.
+/// An entry as an x86 segment descriptor.
 ///
 /// # Safety
 ///
@@ -4498,7 +4374,7 @@ pub(super) unsafe fn ldt_pack(e: *const OcerzLdtEntry) -> u64 {
         | (((base >> 24) & 0xff) << 56)
 }
 
-/// Port of C `ocerz_ldt_call` (src/syscall.c:8772): i386_set_ldt (machdep 5) and i386_get_ldt (6) on the one
+/// i386_set_ldt (machdep 5) and i386_get_ldt (6) on the one
 /// table: the index set answers, or a negated errno; get answers how many entries the table holds, up to the
 /// last one set, as Rosetta does (one entry set at index 16 makes it answer 17), and copies only those.  Cache
 /// mode reaches them as machdep calls, native mode as libSystem's exports of the same names.
@@ -4566,8 +4442,6 @@ pub fn ldt_call(num: i32, start: i32, descs: u64, count: i32) -> i64 {
     i64::from(used)
 }
 
-/// Port of C `dispatch_machdep_ldt` (src/syscall.c:8821).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -4591,7 +4465,7 @@ pub(super) unsafe fn dispatch_machdep_ldt(cpu: *mut Cpu, num: i32) -> i32 {
     crate::interp::STEP_OK as i32
 }
 
-/// Port of C `dispatch_machdep` (src/syscall.c:8832): the machine-dependent calls: the LDT and
+/// The machine-dependent calls: the LDT and
 /// thread_set_tsd_base (3).
 ///
 /// # Safety
@@ -4696,7 +4570,7 @@ pub(super) unsafe fn dispatch_machdep(vm: *mut Vm, cpu: *mut Cpu, num: i32) -> i
     crate::interp::STEP_FATAL as i32
 }
 
-/// Port of C `pe_scan_print` (src/syscall.c:8908): the code-looking words on a Wine thread's Windows stack, for
+/// The code-looking words on a Wine thread's Windows stack, for
 /// WRITETRAP and PAGETRAP.
 ///
 /// # Safety
@@ -4752,7 +4626,7 @@ pub(super) unsafe fn pe_scan_print(cpu: *mut Cpu, tag: *const c_char, detail: *c
     }
 }
 
-/// Port of C `writetrap_check` (src/syscall.c:8925): OCERZ_WRITETRAP (a string a write carries) and
+/// OCERZ_WRITETRAP (a string a write carries) and
 /// OCERZ_REQTRAP (a Wine server request `req:handle`) report the Windows stack of the write that matches.
 ///
 /// # Safety
@@ -4830,7 +4704,7 @@ pub(super) unsafe fn writetrap_check(cpu: *mut Cpu, num: i32) {
     }
 }
 
-/// Port of C `pagetrap_init` (src/syscall.c:8960): `OCERZ_PAGETRAP=addr[:len]` read once (a bare address names its
+/// `OCERZ_PAGETRAP=addr[:len]` read once (a bare address names its
 /// 16 KB page).
 pub(super) fn pagetrap_init() {
     if G_PAGETRAP_LO.load(Ordering::Relaxed) != !0 {
@@ -4855,7 +4729,7 @@ pub(super) fn pagetrap_init() {
     G_PAGETRAP_HI.store(if len == 1 { lo + 0x4000 } else { a + len }, Ordering::Relaxed);
 }
 
-/// Port of C `pagetrap_check` (src/syscall.c:8972): a munmap, mprotect, madvise or fixed mmap touching the
+/// A munmap, mprotect, madvise or fixed mmap touching the
 /// OCERZ_PAGETRAP range reports the Windows stack.
 ///
 /// # Safety
@@ -4899,7 +4773,7 @@ pub(super) unsafe fn pagetrap_check(cpu: *mut Cpu, num: i32) {
     unsafe { pe_scan_print(cpu, c"PAGETRAP".as_ptr(), d.as_ptr()) };
 }
 
-/// Port of C `peekguard` (src/syscall.c:8996): OCERZ_PEEKGUARD=addr reports the system call around which the
+/// OCERZ_PEEKGUARD=addr reports the system call around which the
 /// guest word there changed.
 ///
 /// # Safety
@@ -4949,7 +4823,7 @@ pub(super) unsafe fn peekguard(cpu: *mut Cpu, class: i32, num: i32, when: *const
     }
 }
 
-/// Port of C `ocerz_bigring_init` (src/syscall.c:9022): OCERZ_SYSRING=n (a power of two, at least 64) keeps the
+/// OCERZ_SYSRING=n (a power of two, at least 64) keeps the
 /// last n system calls of every thread for the crash report.
 pub fn bigring_init() {
     let n = getenv(c"OCERZ_SYSRING").map_or(0, |e| {
@@ -4967,7 +4841,6 @@ pub fn bigring_init() {
     }
 }
 
-/// Port of C `ocerz_bigring_dump` (src/syscall.c:9033).
 pub fn bigring_dump() {
     let ring = G_BIGRING.load(Ordering::Acquire);
     if ring.is_null() {
@@ -5001,8 +4874,6 @@ pub fn bigring_dump() {
     }
 }
 
-/// Port of C `ocerz_bigring_push` (src/syscall.c:9050).
-///
 /// # Safety
 ///
 /// `cpu` and `e` valid.
@@ -5020,7 +4891,7 @@ pub(super) unsafe fn bigring_push(cpu: *mut Cpu, e: *const CpuSysring) {
     }
 }
 
-/// Port of C `sysring_enter` (src/syscall.c:9059): the call recorded in the thread's ring of its last 24.
+/// The call recorded in the thread's ring of its last 24.
 ///
 /// # Safety
 ///
@@ -5046,7 +4917,7 @@ pub(super) unsafe fn sysring_enter(cpu: *mut Cpu, class: i32, num: i32) -> u32 {
     at
 }
 
-/// Port of C `sysring_exit` (src/syscall.c:9073): the call's result and the first words of the data it moved.
+/// The call's result and the first words of the data it moved.
 ///
 /// # Safety
 ///
@@ -5104,7 +4975,7 @@ pub(super) unsafe fn sysring_exit(cpu: *mut Cpu, at: u32, class: i32, num: i32) 
     }
 }
 
-/// Port of C `restartable_bsd` (src/syscall.c:9113): the calls XNU restarts (ERESTART) when a signal whose
+/// The calls XNU restarts (ERESTART) when a signal whose
 /// handler has SA_RESTART interrupts them, where select, poll, kevent, the sleeps and the semaphore and ulock
 /// waits return EINTR whatever the handler asked.
 pub(super) fn restartable_bsd(num: i32) -> i32 {
@@ -5138,7 +5009,7 @@ pub(super) fn restartable_bsd(num: i32) -> i32 {
     ))
 }
 
-/// Port of C `ocerz_signals_restart` (src/syscall.c:9126): whether every signal ready for the guest (as
+/// Whether every signal ready for the guest (as
 /// deliver_async_signals takes them) has a handler installed with SA_RESTART, so the call they interrupted is
 /// made again once they are handled; native mode's bridge asks too.
 ///
@@ -5167,7 +5038,7 @@ pub unsafe fn signals_restart(cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_guest_syscall` (src/syscall.c:9146): syscall(number, ...) made as a call, which is how a
+/// syscall(number, ...) made as a call, which is how a
 /// native-mode guest makes it: libSystem's export is a special record, because the native function would hand
 /// the host kernel the guest's structures and bypass the guest's signal state and address space.  The x86 stub
 /// behind that export only moves the fourth argument from rcx to r10 and makes system call 0, the kernel's
@@ -5192,7 +5063,7 @@ pub unsafe fn guest_syscall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_handle_syscall` (src/syscall.c:9159): the guest's syscall instruction: rax's class (Mach 1,
+/// The guest's syscall instruction: rax's class (Mach 1,
 /// BSD 2, machine-dependent 3) and number dispatched, then an interrupted restartable call set up to be made
 /// again and the signals that are ready delivered.
 ///
@@ -5551,7 +5422,7 @@ fn summary_has(fx: &[u8]) -> bool {
 }
 
 /// A log switch `name` narrowed by `exe` (an OCERZ_*_EXE variable) to the process whose command line holds its
-/// value, as the C dispatcher's statics computed it.  With `retry`, an empty summary gives -1, computed again on
+/// value.  With `retry`, an empty summary gives -1, computed again on
 /// the next call; without, `exe` alone turns the switch on when `always` is set.
 fn exe_log(cell: &AtomicI32, name: &core::ffi::CStr, exe: &core::ffi::CStr, retry: bool, always: bool) -> i32 {
     let v = cell.load(Ordering::Relaxed);
@@ -5600,7 +5471,7 @@ fn sock_name(num: i32) -> &'static str {
     }
 }
 
-/// OCERZ_KEVLOG's report of a kevent call, from `dispatch_bsd_at` (src/syscall.c:6661).
+/// OCERZ_KEVLOG's report of a kevent call, from `dispatch_bsd_at` (syscall).
 fn kev_log(num: i32, ename: &str, orig: &[u64; 8], r: u64, err: i32) {
     use crate::mem::ld;
     static KEV_DUMPED: AtomicBool = AtomicBool::new(false);
@@ -5824,7 +5695,7 @@ fn iokit_desc_lines(tag: &str, indent: &str, buf: u64, qdcnt: u32, pid: i32, byt
     }
 }
 
-/// Case 31 (mach_msg_trap) of C `dispatch_mach` (src/syscall.c:7803).
+/// Case 31 (mach_msg_trap) of C `dispatch_mach` (syscall).
 ///
 /// # Safety
 ///
@@ -5893,10 +5764,10 @@ unsafe fn mach_msg_trap31(vm: *mut Vm, cpu: *mut Cpu, a: &mut [u64; 8]) {
     }
 }
 
-/// C `THREAD_IDENTIFIER_INFO` (mach/thread_info.h).
+/// mach/thread_info.h.
 const THREAD_IDENTIFIER_INFO: u32 = 4;
 
-/// Case 47 (mach_msg2_trap) of C `dispatch_mach` (src/syscall.c:7886).
+/// Case 47 (mach_msg2_trap) of C `dispatch_mach` (syscall).
 ///
 /// # Safety
 ///
@@ -6632,7 +6503,7 @@ unsafe fn mach_msg2_trap(vm: *mut Vm, cpu: *mut Cpu, a: &mut [u64; 8], num: i32)
     }
 }
 
-/// The MSGHEX and IOKITMIG logs of C `dispatch_mach`'s mach_msg2 case (src/syscall.c:8338).
+/// The MSGHEX and IOKITMIG logs of C `dispatch_mach`'s mach_msg2 case (syscall).
 fn msg2_hex_logs(a: &[u64; 8], request_buf: u64, mach_reply_buf: u64, mach_reply_size: u32, r47: u64, pid: i32) {
     use crate::mem::{addr_readable as rd, ld};
     static MSGHEX: AtomicI64 = AtomicI64::new(i64::MIN);
@@ -6818,7 +6689,7 @@ unsafe fn ldt_engine_note(idx: u32, e: *const OcerzLdtEntry) {
     }
 }
 
-/// OCERZ_SCCOUNT's histogram of BSD calls, reported every 65536 calls (src/syscall.c:9200).
+/// OCERZ_SCCOUNT's histogram of BSD calls, reported every 65536 calls (syscall).
 fn sccount_note(c: &Cpu, num: i32) {
     use crate::cpu::{RDI, RDX, RSI, RSP};
     static HIST: [AtomicU64; 640] = [const { AtomicU64::new(0) }; 640];

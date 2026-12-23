@@ -84,7 +84,7 @@ struct TbdScan {
     q: u8,
 }
 
-/// C `isspace` in the "C" locale.
+/// In the "C" locale.
 fn is_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }

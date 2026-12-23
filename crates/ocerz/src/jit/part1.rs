@@ -1,4 +1,4 @@
-//! Lines 1-5567 of the C file `src/jit.c`, part 1 of 6 of [`super`].
+//! Part 1 of 6 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -12,10 +12,9 @@ use crate::decode::X86Insn;
 use crate::decode::X86Operand;
 use crate::vm::Vm;
 
-/// C `JIT_CODE_BYTES_DEFAULT` (src/jit.c:883).
 pub(super) const JIT_CODE_BYTES_DEFAULT: u64 = 1024u64 << 20u64;
 
-/// Port of C `jit_code_bytes` (src/jit.c:885): the arena's size, from OCERZ_JIT_CODE_KB (rounded up to a page) or
+/// The arena's size, from OCERZ_JIT_CODE_KB (rounded up to a page) or
 /// OCERZ_JIT_CODE_MB, 1 GB otherwise.
 pub(super) fn jit_code_bytes() -> usize {
     let ul = |e: &core::ffi::CStr| {
@@ -39,88 +38,66 @@ pub(super) fn jit_code_bytes() -> usize {
     }
 }
 
-/// C `JIT_HASH_BITS` (src/jit.c:901).
 pub(super) const JIT_HASH_BITS: u64 = 20u64;
 
-/// C `JIT_HASH_SIZE` (src/jit.c:902).
 pub(super) const JIT_HASH_SIZE: u64 = 1u64 << JIT_HASH_BITS;
 
-/// C `JIT_HASH_MASK` (src/jit.c:903).
 pub(super) const JIT_HASH_MASK: u64 = JIT_HASH_SIZE - 1u64;
 
-/// C `JIT_MAX_BLOCK_INSNS` (src/jit.c:904).
 pub(super) const JIT_MAX_BLOCK_INSNS: u64 = 256u64;
 
-/// C `JIT_KEY_M32` (src/jit.c:906).
 pub(super) const JIT_KEY_M32: u64 = 1u64 << 63u64;
 
-/// C `JIT_KEY_PLAIN` (src/jit.c:908).
 pub(super) const JIT_KEY_PLAIN: u64 = 1u64 << 61u64;
 
-/// C `static int g_sr` (src/jit.c:910).
 pub(super) static G_SR: AtomicI32 = AtomicI32::new(0);
 
 thread_local! {
-    /// C `static __thread uint64_t t_sr_kbit` (src/jit.c:911).
     pub(super) static T_SR_KBIT: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
-/// Port of C `sr_kbit` (src/jit.c:912): the key bit of the memory model this thread translates for.
+/// The key bit of the memory model this thread translates for.
 pub(super) fn sr_kbit() -> u64 {
     if G_SR.load(Relaxed) != 0 { T_SR_KBIT.get() } else { 0 }
 }
 
-/// Port of C `jit_key_m` (src/jit.c:913).
 pub(super) fn jit_key_m(rip: u64, mode32: i32, kbit: u64) -> u64 {
     (if mode32 != 0 { rip | JIT_KEY_M32 } else { rip }) | kbit
 }
 
-/// Port of C `jit_key` (src/jit.c:917): a block's cache key, its rip with its mode.
+/// A block's cache key, its rip with its mode.
 pub(super) fn jit_key(rip: u64, mode32: i32) -> u64 {
     jit_key_m(rip, mode32, sr_kbit())
 }
 
-/// Port of C `jit_key_rip` (src/jit.c:921).
 pub(super) fn jit_key_rip(key: u64) -> u64 {
     key & !(JIT_KEY_M32 | JIT_KEY_PLAIN)
 }
 
-/// Port of C `jit_key_mode32` (src/jit.c:922).
 pub(super) fn jit_key_mode32(key: u64) -> i32 {
     (key >> 63) as i32
 }
 
-/// C `JFF_NONE` (src/jit.c).
 pub(super) const JFF_NONE: u8 = 0;
 
-/// C `JFF_LOGIC_RESULT` (src/jit.c).
 pub(super) const JFF_LOGIC_RESULT: u8 = 1;
 
-/// C `JFF_ADD_RESULT_SRC` (src/jit.c).
 pub(super) const JFF_ADD_RESULT_SRC: u8 = 2;
 
-/// C `JFF_ADD_INC_RESULT_SRC` (src/jit.c).
 pub(super) const JFF_ADD_INC_RESULT_SRC: u8 = 3;
 
-/// C `JFF_SUB_RESULT_SRC` (src/jit.c).
 pub(super) const JFF_SUB_RESULT_SRC: u8 = 4;
 
-/// C `JFF_CMP_OPS` (src/jit.c).
 pub(super) const JFF_CMP_OPS: u8 = 5;
 
-/// C `JFF_TEST_OPS` (src/jit.c).
 pub(super) const JFF_TEST_OPS: u8 = 6;
 
-/// C `JFF_NEG_RESULT` (src/jit.c).
 pub(super) const JFF_NEG_RESULT: u8 = 7;
 
-/// C `JFF_INC_CF0` (src/jit.c).
 pub(super) const JFF_INC_CF0: u8 = 8;
 
-/// C `JFF_DEC_CF0` (src/jit.c).
 pub(super) const JFF_DEC_CF0: u8 = 9;
 
-/// C `JitFaultFlagRecipe` (jit.c:939).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitFaultFlagRecipe {
@@ -143,7 +120,6 @@ impl Default for JitFaultFlagRecipe {
     }
 }
 
-/// C `JitProf` (jit.c:944).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitProf {
@@ -180,10 +156,8 @@ impl Default for JitProf {
     }
 }
 
-/// C `JIT_MAX_EDGES` (src/jit.c:952).
 pub(super) const JIT_MAX_EDGES: usize = 8;
 
-/// C `JitInsnRef` (jit.c:954).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitInsnRef {
@@ -214,7 +188,6 @@ impl Default for JitInsnRef {
     }
 }
 
-/// C `JitLaneRec` (jit.c:963).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitLaneRec {
@@ -241,7 +214,6 @@ impl Default for JitLaneRec {
     }
 }
 
-/// C `JitLayout` (jit.c:964).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitLayout {
@@ -276,13 +248,11 @@ impl Default for JitLayout {
     }
 }
 
-/// C `CONT_TAG` (src/jit.c:971).
 pub(super) const CONT_TAG: i32 = -5;
 
-/// C `CONT_PROMOTE` (src/jit.c:972).
 pub(super) const CONT_PROMOTE: i32 = 4096;
 
-/// Port of C `cont_promote_n` (src/jit.c:973): OCERZ_CONT_PROMOTE, the runs of a placed continuation after which
+/// OCERZ_CONT_PROMOTE, the runs of a placed continuation after which
 /// it is translated on its own.
 pub(super) fn cont_promote_n() -> u32 {
     cached!(u32, {
@@ -294,7 +264,6 @@ pub(super) fn cont_promote_n() -> u32 {
     })
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1010:5)` (jit.c:1010).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitBlockStopExtra {
@@ -319,7 +288,6 @@ impl Default for JitBlockStopExtra {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1029:5)` (jit.c:1029).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitBlockEdges {
@@ -358,7 +326,6 @@ impl Default for JitBlockEdges {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1043:5)` (jit.c:1043).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitBlockPreds {
@@ -381,7 +348,7 @@ impl Default for JitBlockPreds {
     }
 }
 
-/// C `struct JitOslowMap` (src/jit.c:1000): the instructions whose out-of-line ordered arm a code range is.
+/// The instructions whose out-of-line ordered arm a code range is.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct JitOslowMap {
@@ -390,7 +357,7 @@ pub struct JitOslowMap {
     pub idx: i32,
 }
 
-/// C `struct JitPushElide` (src/jit.c:1014): a call whose return-address push was elided, from the call at `ci` to
+/// A call whose return-address push was elided, from the call at `ci` to
 /// the return at `rj`, with the address it would have pushed.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -401,7 +368,6 @@ pub struct JitPushElide {
     pub lazy: i32,
 }
 
-/// C `struct JitPromo` (src/jit.c:1016).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct JitPromo {
@@ -410,7 +376,6 @@ pub struct JitPromo {
     pub hreg: u8,
 }
 
-/// C `JitBlock` (jit.c:979).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitBlock {
@@ -559,8 +524,6 @@ impl Default for JitBlock {
     }
 }
 
-/// Port of C `blk_rip` (src/jit.c:1066).
-///
 /// # Safety
 ///
 /// `b` valid.
@@ -569,8 +532,6 @@ pub(super) unsafe fn blk_rip(b: *const JitBlock) -> u64 {
     jit_key_rip(unsafe { (*b).key })
 }
 
-/// Port of C `blk_mode32` (src/jit.c:1067).
-///
 /// # Safety
 ///
 /// `b` valid.
@@ -579,7 +540,7 @@ pub(super) unsafe fn blk_mode32(b: *const JitBlock) -> i32 {
     jit_key_mode32(unsafe { (*b).key })
 }
 
-/// Port of C `blk_tkey` (src/jit.c:1069): the key a block's own edge to rip has: its mode, not the mode of
+/// The key a block's own edge to rip has: its mode, not the mode of
 /// whichever thread looks.
 ///
 /// # Safety
@@ -590,8 +551,6 @@ pub(super) unsafe fn blk_tkey(b: *const JitBlock, rip: u64) -> u64 {
     unsafe { jit_key_m(rip, blk_mode32(b), (*b).key & JIT_KEY_PLAIN) }
 }
 
-/// Port of C `blk_insn_rip` (src/jit.c:1070).
-///
 /// # Safety
 ///
 /// `b` valid, `i` one of its instructions.
@@ -607,8 +566,6 @@ pub(super) unsafe fn blk_insn_rip(b: *const JitBlock, i: i32) -> u64 {
     }
 }
 
-/// Port of C `blk_insn_len` (src/jit.c:1071).
-///
 /// # Safety
 ///
 /// `b` valid, `i` one of its instructions.
@@ -624,8 +581,6 @@ pub(super) unsafe fn blk_insn_len(b: *const JitBlock, i: i32) -> u32 {
     }
 }
 
-/// Port of C `blk_insn_op` (src/jit.c:1072).
-///
 /// # Safety
 ///
 /// `b` valid, `i` one of its instructions.
@@ -641,7 +596,7 @@ pub(super) unsafe fn blk_insn_op(b: *const JitBlock, i: i32) -> u32 {
     }
 }
 
-/// Port of C `blk_insn_full` (src/jit.c:1073): an instruction in full, when the block kept it.
+/// An instruction in full, when the block kept it.
 ///
 /// # Safety
 ///
@@ -662,7 +617,7 @@ pub(super) unsafe fn blk_insn_full(b: *const JitBlock, i: i32) -> *const X86Insn
     }
 }
 
-/// Port of C `blk_is_cont` (src/jit.c:1087): a placed continuation (pro_w, not lay->caller: the caller frees lay,
+/// A placed continuation (pro_w, not lay->caller: the caller frees lay,
 /// and teardown can destroy it before the copy).
 ///
 /// # Safety
@@ -673,7 +628,7 @@ pub(super) unsafe fn blk_is_cont(b: *const JitBlock) -> i32 {
     unsafe { i32::from(!(*b).lay.is_null() && (*b).pro_w != 0) }
 }
 
-/// Port of C `blk_base` (src/jit.c:1095): where a block's offsets count from: a split block's body, a placed
+/// Where a block's offsets count from: a split block's body, a placed
 /// continuation's reservation, or its code.
 ///
 /// # Safety
@@ -693,7 +648,6 @@ pub(super) unsafe fn blk_base(b: *const JitBlock) -> *const u32 {
     }
 }
 
-/// C `CodeRange` (jit.c:1099).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CodeRange {
@@ -716,7 +670,7 @@ impl Default for CodeRange {
     }
 }
 
-/// Port of C `blk_ranges` (src/jit.c:1100): the one or two runs of words a block owns.
+/// The one or two runs of words a block owns.
 ///
 /// # Safety
 ///
@@ -753,8 +707,6 @@ pub(super) unsafe fn blk_ranges(b: *const JitBlock, out: *mut CodeRange) -> i32 
     }
 }
 
-/// Port of C `blk_has_pc` (src/jit.c:1120).
-///
 /// # Safety
 ///
 /// `b` valid.
@@ -768,22 +720,16 @@ pub(super) unsafe fn blk_has_pc(b: *const JitBlock, p: *const u32) -> i32 {
     i32::from(r[..n as usize].iter().any(|r| p >= r.lo && p < r.hi))
 }
 
-/// C `INVMAP_RSHIFT` (src/jit.c:1129).
 pub(super) const INVMAP_RSHIFT: u64 = 22u64;
 
-/// C `INVMAP_GSHIFT` (src/jit.c:1130).
 pub(super) const INVMAP_GSHIFT: u64 = 16u64;
 
-/// C `INVMAP_SLOTS` (src/jit.c:1131).
 pub(super) const INVMAP_SLOTS: u64 = 8192u64;
 
-/// C `INVMAP_PROBE` (src/jit.c:1132).
 pub(super) const INVMAP_PROBE: u64 = 32u64;
 
-/// C `INVMAP_MAX_SPAN` (src/jit.c:1133).
 pub(super) const INVMAP_MAX_SPAN: u64 = 64u64;
 
-/// C `InvSlot` (jit.c:1135).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct InvSlot {
@@ -806,10 +752,8 @@ impl Default for InvSlot {
     }
 }
 
-/// C `INVMAP_TOMB` (src/jit.c:1136).
 pub(super) const INVMAP_TOMB: i64 = -1i64;
 
-/// C `JitCodeIndex` (jit.c:1138).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitCodeIndex {
@@ -836,13 +780,10 @@ impl Default for JitCodeIndex {
     }
 }
 
-/// C `EDGE_XBLOCK` (src/jit.c).
 pub(super) const EDGE_XBLOCK: u8 = 0;
 
-/// C `EDGE_BODY` (src/jit.c).
 pub(super) const EDGE_BODY: u8 = 2;
 
-/// C `OcerzJit` (jit.c:1147).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Jit {
@@ -943,7 +884,7 @@ impl Default for Jit {
     }
 }
 
-/// Port of C `jit_plain_now` (src/jit.c:1187): the memory model a translation made now follows: the thread's under
+/// The memory model a translation made now follows: the thread's under
 /// the single runner, else the process's.
 ///
 /// # Safety
@@ -958,8 +899,6 @@ pub(super) unsafe fn jit_plain_now(jit: *const Jit) -> i32 {
     }
 }
 
-/// Port of C `jit_dstub_slot` (src/jit.c:1188).
-///
 /// # Safety
 ///
 /// `jit` valid.
@@ -975,43 +914,30 @@ pub(super) unsafe fn jit_dstub_slot(jit: *mut Jit, mode32: i32, plain: i32) -> *
     }
 }
 
-/// C `int ocerz_perfstat`.
 pub static PERFSTAT: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_flaglive_log` (src/jit.c:1196).
 pub(super) static G_FLAGLIVE_LOG: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_lazyflags` (src/jit.c:1198).
 pub(super) static G_NO_LAZYFLAGS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_ras` (src/jit.c:1200).
 pub(super) static G_NO_RAS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_ldapr` (src/jit.c:1202).
 pub(super) static G_NO_LDAPR: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_oolslow` (src/jit.c:1204).
 pub(super) static G_NO_OOLSLOW: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_const_ea_valid` (src/jit.c:1206).
 pub(super) static G_CONST_EA_VALID: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_const_ea` (src/jit.c:1207).
 pub(super) static G_CONST_EA: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_ea_is_const` (src/jit.c:1209).
 pub(super) static G_EA_IS_CONST: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_ea_const` (src/jit.c:1210).
 pub(super) static G_EA_CONST: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_ea_w32` (src/jit.c:1211).
 pub(super) static G_EA_W32: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ea_plain` (src/jit.c:1212).
 pub(super) static G_EA_PLAIN: AtomicI32 = AtomicI32::new(0);
 
-/// C `OrderedSlowPend` (jit.c:1215).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct OrderedSlowPend {
@@ -1048,15 +974,12 @@ impl Default for OrderedSlowPend {
     }
 }
 
-/// C `OSLOW_MAX` (src/jit.c:1222).
 pub(super) const OSLOW_MAX: u64 = 64u64;
 
-/// C `static OrderedSlowPend[64] g_oslow` (src/jit.c:1223).
 pub(super) static G_OSLOW: crate::util::RacyCell<[OrderedSlowPend; 64]> =
-    // SAFETY: all-zero bytes are a valid `[OrderedSlowPend; 64]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[OrderedSlowPend; 64]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `NanOolPend` (jit.c:1225).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NanOolPend {
@@ -1107,126 +1030,89 @@ impl Default for NanOolPend {
     }
 }
 
-/// C `NANOOL_MAX` (src/jit.c:1235).
 pub(super) const NANOOL_MAX: u64 = 64u64;
 
-/// C `static NanOolPend[64] g_nanool` (src/jit.c:1236).
 pub(super) static G_NANOOL: crate::util::RacyCell<[NanOolPend; 64]> =
-    // SAFETY: all-zero bytes are a valid `[NanOolPend; 64]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[NanOolPend; 64]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_nanool` (src/jit.c:1237).
 pub(super) static G_N_NANOOL: AtomicI32 = AtomicI32::new(0);
 
-/// C `PE_MAX` (src/jit.c:1238).
 pub(super) const PE_MAX: i32 = 48;
 
-/// C `static struct JitPushElide[48] g_pe_real` (src/jit.c:1239).
 pub(super) static G_PE_REAL: crate::util::RacyCell<[JitPushElide; 48]> =
-    // SAFETY: all-zero bytes are a valid `[JitPushElide; 48]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[JitPushElide; 48]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_pe_real` (src/jit.c:1240).
 pub(super) static G_N_PE_REAL: AtomicI32 = AtomicI32::new(0);
 
-/// C `static struct JitPromo[48] g_promo_real` (src/jit.c:1241).
 pub(super) static G_PROMO_REAL: crate::util::RacyCell<[JitPromo; 48]> =
-    // SAFETY: all-zero bytes are a valid `[JitPromo; 48]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[JitPromo; 48]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_promo_real` (src/jit.c:1242).
 pub(super) static G_N_PROMO_REAL: AtomicI32 = AtomicI32::new(0);
 
-/// C `static const X86Insn * g_pe_insns` (src/jit.c:1243).
 pub(super) static G_PE_INSNS: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_rsp_lag` (src/jit.c:1244).
 pub(super) static G_RSP_LAG: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_n_oslow` (src/jit.c:1245).
 pub(super) static G_N_OSLOW: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_cur_insn_idx` (src/jit.c:1246).
 pub(super) static G_CUR_INSN_IDX: AtomicI32 = AtomicI32::new(0);
 
-/// C `static const X86Insn * g_flag_producer` (src/jit.c:1247).
 pub(super) static G_FLAG_PRODUCER: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_flag_producer_operands_intact` (src/jit.c:1248).
 pub(super) static G_FLAG_PRODUCER_OPERANDS_INTACT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_regflags` (src/jit.c:1250).
 pub(super) static G_NO_REGFLAGS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static unsigned long long g_callout_seq` (src/jit.c:1251).
 pub(super) static G_CALLOUT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-// TODO(port): C function-like macro `l0_src` at src/jit.c:1253
-
-/// C `static int g_xlat_n` (src/jit.c:1259).
 pub(super) static G_XLAT_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_jcc_side_mode` (src/jit.c:1260).
 pub(super) static G_JCC_SIDE_MODE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_jcc_side_need` (src/jit.c:1261).
 pub(super) static G_JCC_SIDE_NEED: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_jcc_side_fall_need` (src/jit.c:1262).
 pub(super) static G_JCC_SIDE_FALL_NEED: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_nzcv_want` (src/jit.c:1263).
 pub(super) static G_NZCV_WANT: AtomicI32 = AtomicI32::new(0);
 
-/// C `NZCV_KIND_BT` (src/jit.c:1264).
 pub(super) const NZCV_KIND_BT: u64 = 0x7fu64;
 
-/// C `static int g_nzcv_from` (src/jit.c:1265).
 pub(super) static G_NZCV_FROM: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static unsigned int g_nzcv_kind` (src/jit.c:1266).
 pub(super) static G_NZCV_KIND: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_no_chain` (src/jit.c:1268).
 pub(super) static G_NO_CHAIN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_jcclink` (src/jit.c:1270).
 pub(super) static G_NO_JCCLINK: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_xlive` (src/jit.c:1272).
 pub(super) static G_NO_XLIVE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_jccfuse` (src/jit.c:1274).
 pub(super) static G_NO_JCCFUSE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_addincfuse` (src/jit.c:1276).
 pub(super) static G_NO_ADDINCFUSE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_fault_recipes` (src/jit.c:1278).
 pub(super) static G_NO_FAULT_RECIPES: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_plain_mem` (src/jit.c:1280).
 pub(super) static G_PLAIN_MEM: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `hw_tso_ordered` (src/jit.c:1282): the ordered model's loads and stores are ordered by the processor
+/// The ordered model's loads and stores are ordered by the processor
 /// (hardware TSO, see "memory ordering").
 pub(super) fn hw_tso_ordered() -> i32 {
     i32::from(G_PLAIN_MEM.load(Relaxed) == 0 && crate::cpu::HWTSO_ON.load(Relaxed) != 0)
 }
 
-/// C `static uint64_t g_chain_target` (src/jit.c:1284).
 pub(super) static G_CHAIN_TARGET: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint32_t * g_chain_epi` (src/jit.c:1285).
 pub(super) static G_CHAIN_EPI: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_chain_keeps_jgb` (src/jit.c:1286).
 pub(super) static G_CHAIN_KEEPS_JGB: AtomicI32 = AtomicI32::new(0);
 
-/// C `RasLit` (jit.c:1287).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RasLit {
@@ -1257,64 +1143,44 @@ impl Default for RasLit {
     }
 }
 
-/// C `TCR_SYM` (src/jit.c).
 pub(super) const TCR_SYM: i32 = 1;
 
-/// C `TCR_COMMPAGE` (src/jit.c).
 pub(super) const TCR_COMMPAGE: i32 = 2;
 
-/// C `TCR_BUCKETS` (src/jit.c).
 pub(super) const TCR_BUCKETS: i32 = 3;
 
-/// C `TCR_LEAF` (src/jit.c).
 pub(super) const TCR_LEAF: i32 = 4;
 
-/// C `TCR_DSTUB` (src/jit.c).
 pub(super) const TCR_DSTUB: i32 = 5;
 
-/// C `TCR_BLK` (src/jit.c).
 pub(super) const TCR_BLK: i32 = 6;
 
-/// C `TCR_INSN` (src/jit.c).
 pub(super) const TCR_INSN: i32 = 7;
 
-/// C `TCR_PROF` (src/jit.c).
 pub(super) const TCR_PROF: i32 = 8;
 
-/// C `TCR_RASSLOT` (src/jit.c).
 pub(super) const TCR_RASSLOT: i32 = 9;
 
-/// C `TCR_PSC` (src/jit.c).
 pub(super) const TCR_PSC: i32 = 10;
 
-/// C `TCR_RASCELL` (src/jit.c).
 pub(super) const TCR_RASCELL: i32 = 11;
 
-/// C `TCR_IMG` (src/jit.c).
 pub(super) const TCR_IMG: i32 = 12;
 
-/// C `TCS_FLAGS_MATERIALIZE` (src/jit.c).
 pub(super) const TCS_FLAGS_MATERIALIZE: u64 = 0;
 
-/// C `TCS_RAS_PUSH` (src/jit.c).
 pub(super) const TCS_RAS_PUSH: u64 = 1;
 
-/// C `TCS_EXEC_ONE` (src/jit.c).
 pub(super) const TCS_EXEC_ONE: u64 = 2;
 
-/// C `TCS_EXEC_ONE_AT` (src/jit.c).
 pub(super) const TCS_EXEC_ONE_AT: u64 = 3;
 
-/// C `TCS_JGB_TRAP` (src/jit.c).
 pub(super) const TCS_JGB_TRAP: u64 = 4;
 
-/// C `TCS_RETIRE_COUNT` (src/jit.c).
 pub(super) const TCS_RETIRE_COUNT: u64 = 5;
 
-/// C `TCS_EXEC_RUN_AT` (src/jit.c).
 pub(super) const TCS_EXEC_RUN_AT: u64 = 6;
 
-/// C `TcReloc` (jit.c:1292).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcReloc {
@@ -1341,57 +1207,41 @@ impl Default for TcReloc {
     }
 }
 
-/// C `TC_RELOC_MAX` (src/jit.c:1293).
 pub(super) const TC_RELOC_MAX: usize = 1024;
 
-/// C `static TcReloc[1024] g_tc_rel` (src/jit.c:1294).
 pub(super) static G_TC_REL: crate::util::RacyCell<[TcReloc; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[TcReloc; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[TcReloc; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_tc_nrel` (src/jit.c:1295).
 pub(super) static G_TC_NREL: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_tc_on` (src/jit.c:1296).
 pub(super) static G_TC_ON: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_tc_bad` (src/jit.c:1297).
 pub(super) static G_TC_BAD: AtomicI32 = AtomicI32::new(0);
 
-/// C `static const uint32_t * g_tc_entry` (src/jit.c:1298).
 pub(super) static G_TC_ENTRY: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `RASLIT_MAX` (src/jit.c:1299).
 pub(super) const RASLIT_MAX: i32 = 96;
 
-/// C `static RasLit[96] g_raslit` (src/jit.c:1300).
 pub(super) static G_RASLIT: crate::util::RacyCell<[RasLit; 96]> =
-    // SAFETY: all-zero bytes are a valid `[RasLit; 96]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[RasLit; 96]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_raslit` (src/jit.c:1301).
 pub(super) static G_N_RASLIT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_tc_img_lo` (src/jit.c:1302).
 pub(super) static G_TC_IMG_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tc_img_hi` (src/jit.c:1302).
 pub(super) static G_TC_IMG_HI: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tc_img_id` (src/jit.c:1302).
 pub(super) static G_TC_IMG_ID: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tc_rlo` (src/jit.c:1303).
 pub(super) static G_TC_RLO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tc_rhi` (src/jit.c:1303).
 pub(super) static G_TC_RHI: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tc_rd` (src/jit.c:1303).
 pub(super) static G_TC_RD: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `tc_rip` (src/jit.c:1304).
 pub(super) fn tc_rip(v: u64) -> u64 {
     let (lo, hi) = (G_TC_RLO.load(Relaxed), G_TC_RHI.load(Relaxed));
     if v.wrapping_sub(lo) < hi.wrapping_sub(lo) {
@@ -1401,13 +1251,12 @@ pub(super) fn tc_rip(v: u64) -> u64 {
     }
 }
 
-/// Port of C `tc_in_img` (src/jit.c:1308).
 pub(super) fn tc_in_img(v: u64) -> i32 {
     let (lo, hi) = (G_TC_IMG_LO.load(Relaxed), G_TC_IMG_HI.load(Relaxed));
     i32::from(v.wrapping_sub(lo) < hi.wrapping_sub(lo))
 }
 
-/// Port of C `emit_const_lit` (src/jit.c:1313): a 64-bit constant that takes three or four instructions to build
+/// A 64-bit constant that takes three or four instructions to build
 /// is one load from the block's literal pool.
 ///
 /// # Safety
@@ -1437,7 +1286,6 @@ pub(super) unsafe fn emit_const_lit(b: *mut A64Buf, rd: i32, v: u64) {
     }
 }
 
-/// C `JitPscEnt` (jit.c:1328).
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug)]
 pub struct JitPscEnt {
@@ -1460,36 +1308,27 @@ impl Default for JitPscEnt {
     }
 }
 
-/// C `PSC_N` (src/jit.c:1329).
 pub(super) const PSC_N: u64 = 32u64;
 
-/// C `PSC_GEN_SHIFT` (src/jit.c:1335).
 pub(super) const PSC_GEN_SHIFT: u64 = 48u64;
 
-/// C `PSC_EMPTY_RIP` (src/jit.c:1337).
 pub(super) const PSC_EMPTY_RIP: u64 = u64::MAX;
 
-/// C `static JitPscEnt * g_psc_pool` (src/jit.c:1338).
 pub(super) static G_PSC_POOL: core::sync::atomic::AtomicPtr<JitPscEnt> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_psc_used` (src/jit.c:1339).
 pub(super) static G_PSC_USED: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_psc_cap` (src/jit.c:1339).
 pub(super) static G_PSC_CAP: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static JitPscEnt ** g_psc_tables` (src/jit.c:1340).
 pub(super) static G_PSC_TABLES: core::sync::atomic::AtomicPtr<*mut JitPscEnt> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_n_psc_tables` (src/jit.c:1341).
 pub(super) static G_N_PSC_TABLES: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_cap_psc_tables` (src/jit.c:1341).
 pub(super) static G_CAP_PSC_TABLES: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `tc_note` (src/jit.c:1342): a word the translation cache must relocate when it loads the block.
+/// A word the translation cache must relocate when it loads the block.
 ///
 /// # Safety
 ///
@@ -1515,8 +1354,6 @@ pub(super) unsafe fn tc_note(at: *const u32, kind: i32, form: i32, arg: u64) {
     G_TC_NREL.store(n + 1, Relaxed);
 }
 
-/// Port of C `tc_imm64` (src/jit.c:1353).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; called under the JIT lock.
@@ -1532,8 +1369,6 @@ pub(super) unsafe fn tc_imm64(b: *mut A64Buf, rd: i32, kind: i32, arg: u64, valu
     }
 }
 
-/// Port of C `tc_img_imm` (src/jit.c:1365).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; called under the JIT lock.
@@ -1550,13 +1385,10 @@ pub(super) unsafe extern "C" fn tc_img_imm(b: *mut A64Buf, rd: i32, value: u64) 
     }
 }
 
-/// C `TC_DLOG_MAX` (src/jit.c:1373).
 pub(super) const TC_DLOG_MAX: usize = 4096;
 
-/// C `TC_DBYTES_MAX` (src/jit.c:1374).
 pub(super) const TC_DBYTES_MAX: usize = 64 << 10;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1375:8)` (jit.c:1375).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GTcDlogT {
@@ -1581,35 +1413,27 @@ impl Default for GTcDlogT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:1375:8)[4096] g_tc_dlog` (src/jit.c:1375).
 pub(super) static G_TC_DLOG: crate::util::RacyCell<[GTcDlogT; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[GTcDlogT; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GTcDlogT; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[65536] g_tc_dbytes` (src/jit.c:1376).
 pub(super) static G_TC_DBYTES: crate::util::RacyCell<[u8; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_tc_ndlog` (src/jit.c:1377).
 pub(super) static G_TC_NDLOG: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint32_t g_tc_nbytes` (src/jit.c:1378).
 pub(super) static G_TC_NBYTES: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_tc_dbar` (src/jit.c:1379).
 pub(super) static G_TC_DBAR: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_tc_rec` (src/jit.c:1380).
 pub(super) static G_TC_REC: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_tc_learned` (src/jit.c:1381).
 pub(super) static G_TC_LEARNED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_trap_block` (src/jit.c:1384).
 pub(super) static G_TRAP_BLOCK: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `jit_decode` (src/jit.c:1386): an instruction decoded for translation, its bytes recorded for the
+/// An instruction decoded for translation, its bytes recorded for the
 /// translation cache.  In 32-bit mode the dyld API page decodes as the m32 trap's `jmp [slot]`.
 ///
 /// # Safety
@@ -1665,17 +1489,14 @@ pub(super) unsafe fn jit_decode(pc: u64, out: *mut X86Insn, mode32: i32) -> i32 
     }
 }
 
-/// C `static uint64_t * g_tc_noload` (src/jit.c:1419).
 pub(super) static G_TC_NOLOAD: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_tc_noload_cap` (src/jit.c:1420).
 pub(super) static G_TC_NOLOAD_CAP: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_tc_noload_n` (src/jit.c:1420).
 pub(super) static G_TC_NOLOAD_N: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `tc_noload_has` (src/jit.c:1421): a key the translation cache must not load (its record was found
+/// A key the translation cache must not load (its record was found
 /// stale this run).
 pub(super) fn tc_noload_has(key: u64) -> i32 {
     if G_TC_NOLOAD_N.load(Relaxed) == 0 {
@@ -1696,7 +1517,6 @@ pub(super) fn tc_noload_has(key: u64) -> i32 {
     0
 }
 
-/// Port of C `tc_noload_add` (src/jit.c:1431).
 pub(super) fn tc_noload_add(key: u64) {
     if key == 0 || crate::tcache::tcache_mode() != crate::tcache::TC_ON as i32 || tc_noload_has(key) != 0 {
         return;
@@ -1738,7 +1558,7 @@ pub(super) fn tc_noload_add(key: u64) {
     G_TC_NOLOAD_N.store(n + 1, Relaxed);
 }
 
-/// Port of C `psc_alloc` (src/jit.c:1456): a site's table of PSC_N predicted targets, from 4 MB pools.
+/// A site's table of PSC_N predicted targets, from 4 MB pools.
 ///
 /// # Safety
 ///
@@ -1788,7 +1608,6 @@ pub(super) unsafe fn psc_alloc() -> *mut JitPscEnt {
     }
 }
 
-/// Port of C `psc_clear_all` (src/jit.c:1476).
 pub(super) fn psc_clear_all() {
     let tables = G_PSC_TABLES.load(Relaxed);
     for i in 0..G_N_PSC_TABLES.load(Relaxed) {
@@ -1803,18 +1622,13 @@ pub(super) fn psc_clear_all() {
     }
 }
 
-/// C `static void *** g_ras_cells` (src/jit.c:1484).
 pub(super) static G_RAS_CELLS: core::sync::atomic::AtomicPtr<*mut *mut c_void> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_n_ras_cells` (src/jit.c:1485).
 pub(super) static G_N_RAS_CELLS: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_cap_ras_cells` (src/jit.c:1485).
 pub(super) static G_CAP_RAS_CELLS: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `ras_cell_register` (src/jit.c:1486).
-///
 /// # Safety
 ///
 /// Called under the JIT lock.
@@ -1837,77 +1651,54 @@ pub(super) unsafe fn ras_cell_register(cell: *mut *mut c_void) {
     G_N_RAS_CELLS.store(n + 1, Relaxed);
 }
 
-/// C `static uint64_t g_self_rip` (src/jit.c:1497).
 pub(super) static G_SELF_RIP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint32_t * g_body_entry` (src/jit.c:1498).
 pub(super) static G_BODY_ENTRY: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_loop_entry` (src/jit.c:1499).
 pub(super) static G_LOOP_ENTRY: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_stop_patch` (src/jit.c:1500).
 pub(super) static G_STOP_PATCH: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `HOT_WINDOW` (src/jit.c:1540).
 pub(super) const HOT_WINDOW: u64 = 1024u64;
 
-/// C `HOT_ROOM` (src/jit.c:1541).
 pub(super) const HOT_ROOM: u64 = 256u64;
 
-/// C `HOT_REACH` (src/jit.c:1542).
 pub(super) const HOT_REACH: u64 = 20u64 << 10u64;
 
-/// C `HOT_FAR` (src/jit.c:1543).
 pub(super) const HOT_FAR: u64 = 30u64 << 10u64;
 
-/// C `TIER_WINDOW` (src/jit.c:1549).
 pub(super) const TIER_WINDOW: u64 = 8192u64;
 
-/// C `TIER_REACH` (src/jit.c:1550).
 pub(super) const TIER_REACH: u64 = 768u64 << 10u64;
 
-/// C `TIER_FAR` (src/jit.c:1551).
 pub(super) const TIER_FAR: u64 = 900u64 << 10u64;
 
-/// C `static int g_split` (src/jit.c:1552).
 pub(super) static G_SPLIT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_split_fail` (src/jit.c:1552).
 pub(super) static G_SPLIT_FAIL: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_split_ban` (src/jit.c:1552).
 pub(super) static G_SPLIT_BAN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_tier2` (src/jit.c:1553).
 pub(super) static G_TIER2: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_tier_whole` (src/jit.c:1554).
 pub(super) static G_TIER_WHOLE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_guards` (src/jit.c:1555).
 pub(super) static G_TIER_GUARDS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_hoists` (src/jit.c:1555).
 pub(super) static G_TIER_HOISTS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_words` (src/jit.c:1555).
 pub(super) static G_TIER_WORDS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_insns` (src/jit.c:1555).
 pub(super) static G_TIER_INSNS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint32_t * g_split_pro` (src/jit.c:1557).
 pub(super) static G_SPLIT_PRO: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_split_pro_w` (src/jit.c:1558).
 pub(super) static G_SPLIT_PRO_W: AtomicU32 = AtomicU32::new(0);
 
-/// C `ColdExit` (jit.c:1560).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ColdExit {
@@ -1942,48 +1733,37 @@ impl Default for ColdExit {
     }
 }
 
-/// C `COLD_EXIT_MAX` (src/jit.c:1568).
 pub(super) const COLD_EXIT_MAX: i32 = 24;
 
-/// C `static ColdExit[24] g_cold_exit` (src/jit.c:1569).
 pub(super) static G_COLD_EXIT: crate::util::RacyCell<[ColdExit; 24]> =
-    // SAFETY: all-zero bytes are a valid `[ColdExit; 24]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[ColdExit; 24]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_cold_exit` (src/jit.c:1570).
 pub(super) static G_N_COLD_EXIT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_split_hot` (src/jit.c:1571).
 pub(super) static G_SPLIT_HOT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_split_probe` (src/jit.c:1572).
 pub(super) static G_SPLIT_PROBE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint32_t * g_hot_stop` (src/jit.c:1573).
 pub(super) static G_HOT_STOP: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_hot_body` (src/jit.c:1574).
 pub(super) static G_HOT_BODY: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_isl_floor` (src/jit.c:1575).
 pub(super) static G_ISL_FLOOR: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_isl_was` (src/jit.c:1575).
 pub(super) static G_ISL_WAS: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_cold_at` (src/jit.c:1576).
 pub(super) static G_COLD_AT: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_cold_end` (src/jit.c:1576).
 pub(super) static G_COLD_END: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `split_island` (src/jit.c:1580): a test-bit branch of the body that cannot reach its target among
+/// A test-bit branch of the body that cannot reach its target among
 /// the cold words goes to a word at the top of its window that can (a64_tbz_island).  The body is complete by
 /// then: its branches are aimed while the tail is emitted, and the islands come down towards it.
 ///
@@ -2019,7 +1799,7 @@ pub(super) unsafe extern "C" fn split_island(at: *mut u32, target: *mut u32) -> 
     island
 }
 
-/// Port of C `split_go_cold` (src/jit.c:1595): the rest of what is emitted for this block is cold.  A terminal
+/// The rest of what is emitted for this block is cold.  A terminal
 /// instruction calls it after its last hot word.
 ///
 /// # Safety
@@ -2040,7 +1820,7 @@ pub(super) unsafe fn split_go_cold(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `hot_split_on` (src/jit.c:1604): OCERZ_SPLIT>=1.
+/// OCERZ_SPLIT>=1.
 pub(super) fn hot_split_on() -> i32 {
     cached!(
         i32,
@@ -2048,7 +1828,7 @@ pub(super) fn hot_split_on() -> i32 {
     )
 }
 
-/// Port of C `fn_fill_on` (src/jit.c:1610): OCERZ_SPLIT>=2.
+/// OCERZ_SPLIT>=2.
 pub(super) fn fn_fill_on() -> i32 {
     cached!(
         i32,
@@ -2056,38 +1836,28 @@ pub(super) fn fn_fill_on() -> i32 {
     )
 }
 
-/// C `static JitLayout * g_place` (src/jit.c:1616).
 pub(super) static G_PLACE: core::sync::atomic::AtomicPtr<JitLayout> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_place_pro` (src/jit.c:1617).
 pub(super) static G_PLACE_PRO: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_place_pro_w` (src/jit.c:1618).
 pub(super) static G_PLACE_PRO_W: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint32_t * g_cont_h` (src/jit.c:1619).
 pub(super) static G_CONT_H: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_cont_r` (src/jit.c:1620).
 pub(super) static G_CONT_R: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint64_t g_cont_rip` (src/jit.c:1621).
 pub(super) static G_CONT_RIP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static JitLayout * g_cont_new` (src/jit.c:1622).
 pub(super) static G_CONT_NEW: core::sync::atomic::AtomicPtr<JitLayout> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_tail_gap` (src/jit.c:1623).
 pub(super) static G_TAIL_GAP: AtomicU32 = AtomicU32::new(0);
 
-/// C `SIDE_MAX` (src/jit.c:1624).
 pub(super) const SIDE_MAX: i32 = 6;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1625:8)` (jit.c:1625).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GSideT {
@@ -2150,39 +1920,28 @@ impl Default for GSideT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:1625:8)[6] g_side` (src/jit.c:1629).
 pub(super) static G_SIDE: crate::util::RacyCell<[GSideT; 6]> =
-    // SAFETY: all-zero bytes are a valid `[GSideT; 6]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GSideT; 6]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_side` (src/jit.c:1630).
 pub(super) static G_N_SIDE: AtomicI32 = AtomicI32::new(0);
 
-/// C `FLIP_N` (src/jit.c:1632).
 pub(super) const FLIP_N: u64 = 4096u64;
 
-/// C `PROBE_BIT` (src/jit.c:1633).
 pub(super) const PROBE_BIT: i32 = 10;
 
-/// C `WATCH_BIT` (src/jit.c:1634).
 pub(super) const WATCH_BIT: u64 = 16u64;
 
-/// C `FLIP_REARMS` (src/jit.c:1635).
 pub(super) const FLIP_REARMS: u64 = 3u64;
 
-/// C `PROBE_MAX` (src/jit.c:1636).
 pub(super) const PROBE_MAX: u64 = 65536u64;
 
-/// C `FLIP_NONE` (src/jit.c).
 pub(super) const FLIP_NONE: i64 = 0;
 
-/// C `FLIP_DECIDED_ORIG` (src/jit.c).
 pub(super) const FLIP_DECIDED_ORIG: i64 = 1;
 
-/// C `FLIP_DECIDED_INV` (src/jit.c).
 pub(super) const FLIP_DECIDED_INV: i64 = 2;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:1638:8)` (jit.c:1638).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GFlipT {
@@ -2205,23 +1964,19 @@ impl Default for GFlipT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:1638:8)[4096] g_flip` (src/jit.c:1638).
 pub(super) static G_FLIP: crate::util::RacyCell<[GFlipT; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[GFlipT; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GFlipT; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_churn_suppress` (src/jit.c:1639).
 pub(super) static G_CHURN_SUPPRESS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_n_probes` (src/jit.c:1640).
 pub(super) static G_N_PROBES: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `flip_disabled` (src/jit.c:1641).
 pub(super) fn flip_disabled() -> i32 {
     i32::from(env_set!(c"OCERZ_NO_FLIP"))
 }
 
-/// Port of C `flip_find` (src/jit.c:1647): a conditional branch's slot in the flip table, made when `insert`.
+/// A conditional branch's slot in the flip table, made when `insert`.
 pub(super) fn flip_find(rip: u64, insert: i32) -> i32 {
     // SAFETY: the table is the JIT's, under its lock.
     let t = unsafe { &mut *G_FLIP.get() };
@@ -2246,7 +2001,6 @@ pub(super) fn flip_find(rip: u64, insert: i32) -> i32 {
     -1
 }
 
-/// Port of C `flip_state` (src/jit.c:1660).
 pub(super) fn flip_state(rip: u64) -> i32 {
     let i = flip_find(rip, 0);
     if i < 0 {
@@ -2256,12 +2010,11 @@ pub(super) fn flip_state(rip: u64) -> i32 {
     i32::from(unsafe { (&*G_FLIP.get())[i as usize].state })
 }
 
-/// Port of C `superblock_enabled` (src/jit.c:1665).
 pub(super) fn superblock_enabled() -> i32 {
     i32::from(!env_set!(c"OCERZ_NO_SUPERBLOCK"))
 }
 
-/// Port of C `jcc_flip_wanted` (src/jit.c:1671): OCERZ_FLIP_JCC lists branches to translate inverted; otherwise
+/// OCERZ_FLIP_JCC lists branches to translate inverted; otherwise
 /// the probe's verdict.
 pub(super) fn jcc_flip_wanted(jcc_rip: u64) -> i32 {
     static RIPS: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
@@ -2290,32 +2043,24 @@ pub(super) fn jcc_flip_wanted(jcc_rip: u64) -> i32 {
     i32::from(flip_state(jcc_rip) == FLIP_DECIDED_INV as i32)
 }
 
-/// Port of C `superblock_back_enabled` (src/jit.c:1691).
 pub(super) fn superblock_back_enabled() -> i32 {
     i32::from(!env_set!(c"OCERZ_NO_SB_BACK"))
 }
 
-/// C `static uint32_t[256] g_push_fix` (src/jit.c:1697).
 pub(super) static G_PUSH_FIX: crate::util::RacyCell<[u32; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_push_fix` (src/jit.c:1698).
 pub(super) static G_N_PUSH_FIX: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int32_t g_rsp_pend` (src/jit.c:1709).
 pub(super) static G_RSP_PEND: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lazy_end` (src/jit.c:1710).
 pub(super) static G_LAZY_END: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static uint8_t[256] g_lazy_root` (src/jit.c:1711).
 pub(super) static G_LAZY_ROOT: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `emit_add_simm` (src/jit.c:1712).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer.
@@ -2330,18 +2075,15 @@ pub(super) unsafe fn emit_add_simm(b: *mut A64Buf, rd: i32, rn: i32, v: i32) {
     }
 }
 
-/// C `static uint64_t[262144] g_cp_marks` (src/jit.c:1726).
 pub(super) static G_CP_MARKS: crate::util::RacyCell<[u64; 262144]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 262144]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 262144]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static unsigned int g_cp_n` (src/jit.c:1727).
 pub(super) static G_CP_N: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_cp_guard` (src/jit.c:1728).
 pub(super) static G_CP_GUARD: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `cp_marked` (src/jit.c:1729): a block marked as touching the commpage.  A set that holds nothing is
+/// A block marked as touching the commpage.  A set that holds nothing is
 /// not read: each lookup would touch a random word of its 2 MB table.
 pub(super) fn cp_marked(key: u64) -> i32 {
     if key == 0 || G_CP_N.load(Relaxed) == 0 {
@@ -2351,7 +2093,6 @@ pub(super) fn cp_marked(key: u64) -> i32 {
     i32::from(mark_has(unsafe { &*G_CP_MARKS.get() }, key))
 }
 
-/// Port of C `cp_mark` (src/jit.c:1740).
 pub(super) fn cp_mark(key: u64) {
     if key == 0 {
         return;
@@ -2362,67 +2103,51 @@ pub(super) fn cp_mark(key: u64) {
     }
 }
 
-/// Port of C `mem_guard_needed` (src/jit.c:1750).
 pub(super) fn mem_guard_needed() -> i32 {
     i32::from(crate::mem::LOW_BASE.load(Relaxed) != 0 || G_CP_GUARD.load(Relaxed) != 0)
 }
 
-/// C `static int g_low_top` (src/jit.c:1751).
 pub(super) static G_LOW_TOP: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lowspec` (src/jit.c:1773).
 pub(super) static G_LOWSPEC: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_blk_lowspec` (src/jit.c:1773).
 pub(super) static G_BLK_LOWSPEC: AtomicI32 = AtomicI32::new(0);
 
-/// C `static const X86Insn * g_cur_insns` (src/jit.c:1775).
 pub(super) static G_CUR_INSNS: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_cur_insns_n` (src/jit.c:1776).
 pub(super) static G_CUR_INSNS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_ls_made` (src/jit.c:1777).
 pub(super) static G_LS_MADE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_ls_faults` (src/jit.c:1777).
 pub(super) static G_LS_FAULTS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_ls_inexact` (src/jit.c:1777).
 pub(super) static G_LS_INEXACT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_ls_marked` (src/jit.c:1777).
 pub(super) static G_LS_MARKED: AtomicU64 = AtomicU64::new(0);
 
-/// C `LS_N` (src/jit.c:1778).
 pub(super) const LS_N: u64 = 1u64 << 18u64;
 
-/// C `LS_BLK` (src/jit.c:1779).
 pub(super) const LS_BLK: u64 = 1u64 << 62u64;
 
-/// C `static uint64_t[262144] g_ls_marks` (src/jit.c:1780).
 pub(super) static G_LS_MARKS: crate::util::RacyCell<[u64; 262144]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 262144]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 262144]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_ls_full` (src/jit.c:1781).
 pub(super) static G_LS_FULL: AtomicI32 = AtomicI32::new(0);
 
-/// C `LS_REGION_MAX` (src/jit.c:1787).
 pub(super) const LS_REGION_MAX: u64 = 8192u64;
 
-/// C `static uint16_t[4096] g_ls_region` (src/jit.c:1788).
 pub(super) static G_LS_REGION: crate::util::RacyCell<[u16; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `ls_region` (src/jit.c:1789): the 16 MB of code `rip` is in, hashed into g_ls_region.
+/// The 16 MB of code `rip` is in, hashed into g_ls_region.
 pub(super) fn ls_region(rip: u64) -> u32 {
     ((rip >> 24).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as u32
 }
 
-/// Port of C `lowspec_code` (src/jit.c:1790): code that may be given the orr alone for its guards (see "an orr
+/// Code that may be given the orr alone for its guards (see "an orr
 /// for a guard").
 pub(super) fn lowspec_code(rip: u64) -> i32 {
     if rip >= crate::mem::LOW_LIMIT && rip & crate::mem::LOW_BASE.load(Relaxed) == 0 {
@@ -2432,7 +2157,6 @@ pub(super) fn lowspec_code(rip: u64) -> i32 {
     i32::from(u64::from(unsafe { (&*G_LS_REGION.get())[ls_region(rip) as usize] }) < LS_REGION_MAX)
 }
 
-/// Port of C `ls_has` (src/jit.c:1796).
 pub(super) fn ls_has(key: u64) -> i32 {
     if G_LS_FULL.load(Relaxed) != 0 {
         return 1;
@@ -2452,7 +2176,6 @@ pub(super) fn ls_has(key: u64) -> i32 {
     0
 }
 
-/// Port of C `ls_add` (src/jit.c:1807).
 pub(super) fn ls_add(key: u64) {
     let t = ls_words();
     let mut i = mark_slot(key);
@@ -2469,7 +2192,7 @@ pub(super) fn ls_add(key: u64) {
     G_LS_FULL.store(1, Relaxed);
 }
 
-/// Port of C `lowspec_insn` (src/jit.c:1818): an access of the instruction being translated may take the orr
+/// An access of the instruction being translated may take the orr
 /// alone.
 ///
 /// # Safety
@@ -2499,87 +2222,68 @@ pub(super) unsafe fn lowspec_insn(insn: *const X86Insn) -> i32 {
     1
 }
 
-/// C `static int g_lowstack` (src/jit.c:1836).
 pub(super) static G_LOWSTACK: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lowstack_from` (src/jit.c:1836).
 pub(super) static G_LOWSTACK_FROM: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lowstack_check` (src/jit.c:1836).
 pub(super) static G_LOWSTACK_CHECK: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_m32low` (src/jit.c:1836).
 pub(super) static G_M32LOW: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lowptr` (src/jit.c:1850).
 pub(super) static G_LOWPTR: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lowptr_process` (src/jit.c:1851).
 pub(super) static G_LOWPTR_PROCESS: AtomicI32 = AtomicI32::new(0);
 
-/// C `LOW_DELTA_OFF` (src/jit.c:1852): the offset of the cpu's `low_stack_delta`, which translated code addresses off x20.
+/// The offset of the cpu's `low_stack_delta`, which translated code addresses off x20.
 pub(super) const LOW_DELTA_OFF: u32 = core::mem::offset_of!(Cpu, low_stack_delta) as u32;
 
-/// Port of C `lowptr_on` (src/jit.c:1856): the Wine layout keeps rsp as a host pointer, unless
+/// The Wine layout keeps rsp as a host pointer, unless
 /// OCERZ_NO_LOW_STACK_PTR.
 pub(super) fn lowptr_on() -> i32 {
     i32::from(!env_set!(c"OCERZ_NO_LOW_STACK_PTR"))
 }
 
-/// Port of C `stack_plain_ok` (src/jit.c:1864): stack accesses stay plain in ordered code, unless
+/// Stack accesses stay plain in ordered code, unless
 /// OCERZ_TSO_STRICT.
 pub(super) fn stack_plain_ok() -> i32 {
     i32::from(!env_set!(c"OCERZ_TSO_STRICT"))
 }
 
-/// C `static uint64_t[262144] g_al_marks` (src/jit.c:1871).
 pub(super) static G_AL_MARKS: crate::util::RacyCell<[u64; 262144]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 262144]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 262144]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t jit_lock` (src/jit.c:1872).
 pub(super) static JIT_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static int g_jl_log` (src/jit.c:1874).
 pub(super) static G_JL_LOG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static unsigned long long g_jl_acq` (src/jit.c:1875).
 pub(super) static G_JL_ACQ: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long g_jl_waits` (src/jit.c:1875).
 pub(super) static G_JL_WAITS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long g_jl_xlat_null` (src/jit.c:1875).
 pub(super) static G_JL_XLAT_NULL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_jl_owner` (src/jit.c:1876).
 pub(super) static G_JL_OWNER: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_jl_since` (src/jit.c:1876).
 pub(super) static G_JL_SINCE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_jl_rip` (src/jit.c:1876).
 pub(super) static G_JL_RIP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_jl_phase` (src/jit.c:1877).
 pub(super) static G_JL_PHASE: AtomicI32 = AtomicI32::new(0);
 
 thread_local! {
-    /// C `static __thread int jl_held` (src/jit.c:1878).
     pub(super) static JL_HELD: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// C `static OcerzCPU *volatile g_jl_owner_cpu` (src/jit.c:1879).
 pub(super) static G_JL_OWNER_CPU: core::sync::atomic::AtomicPtr<Cpu> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_jit_lock_held_self` (src/jit.c:1881).
 pub fn jit_lock_held_self() -> i32 {
     JL_HELD.get()
 }
 
-/// Port of C `ocerz_jit_lock_depth_ptr` (src/jit.c:1886): the calling thread's critical depth, for the signal
+/// The calling thread's critical depth, for the signal
 /// handlers.
 ///
 /// # Safety
@@ -2589,8 +2293,6 @@ pub unsafe fn jit_lock_depth_ptr() -> *const i32 {
     crate::globals::CRITICAL_DEPTH.with(|c| c.as_ptr().cast_const())
 }
 
-/// Port of C `ocerz_jit_lock_owner_cpu` (src/jit.c:1891).
-///
 /// # Safety
 ///
 /// The cpu may have gone by the time it is used.
@@ -2598,8 +2300,6 @@ pub unsafe fn jit_lock_owner_cpu() -> *mut Cpu {
     G_JL_OWNER_CPU.load(Relaxed)
 }
 
-/// Port of C `jl_recursive_warn` (src/jit.c:1898).
-///
 /// # Safety
 ///
 /// `where_` a C string.
@@ -2623,7 +2323,6 @@ pub(super) unsafe fn jl_recursive_warn(where_: *const c_char) {
     crate::util::backtrace_stderr(24);
 }
 
-/// Port of C `jl_tid` (src/jit.c:1912).
 pub(super) fn jl_tid() -> u64 {
     let mut t = 0u64;
     // SAFETY: pthread_threadid_np(3) of the calling thread into a local.
@@ -2631,7 +2330,7 @@ pub(super) fn jl_tid() -> u64 {
     t
 }
 
-/// Port of C `jl_dump` (src/jit.c:1919): OCERZ_JITLOCKLOG's report of a long wait for the JIT lock.
+/// OCERZ_JITLOCKLOG's report of a long wait for the JIT lock.
 ///
 /// # Safety
 ///
@@ -2698,10 +2397,9 @@ pub(super) unsafe fn jl_dump(tag: *const c_char, wait_ns: u64) {
     }
 }
 
-/// C `static int g_jl_waiting` (src/jit.c:1958).
 pub(super) static G_JL_WAITING: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `jl_wait` (src/jit.c:1960): the JIT lock taken after the first try failed, yielding, then sleeping
+/// The JIT lock taken after the first try failed, yielding, then sleeping
 /// 0.2 ms and later 2 ms between tries.
 pub(super) fn jl_wait() {
     G_JL_WAITING.fetch_add(1, Relaxed);
@@ -2743,13 +2441,13 @@ pub(super) fn jl_wait() {
     G_JL_WAITING.fetch_sub(1, Relaxed);
 }
 
-/// Port of C `jl_acquire` (src/jit.c:1986): the JIT lock, which guards the arena, the block cache and every
+/// The JIT lock, which guards the arena, the block cache and every
 /// translation's state.  `site` is the caller's line, for OCERZ_JITLOCKLOG.
 pub(super) fn jl_acquire(site: i32) {
     jl_take(site, 0, c"jl_acquire");
 }
 
-/// Port of C `jl_try_acquire` (src/jit.c:2006): the JIT lock if it is free, else 0 with nothing taken (the tcache
+/// The JIT lock if it is free, else 0 with nothing taken (the tcache
 /// installer).
 pub(super) fn jl_try_acquire() -> i32 {
     crate::globals::CRITICAL_DEPTH.with(|d| d.set(d.get() + 1));
@@ -2762,7 +2460,6 @@ pub(super) fn jl_try_acquire() -> i32 {
     1
 }
 
-/// Port of C `jl_release` (src/jit.c:2017).
 pub(super) fn jl_release() {
     if jl_log() {
         G_JL_PHASE.store(0, Relaxed);
@@ -2772,15 +2469,13 @@ pub(super) fn jl_release() {
     jl_give();
 }
 
-/// C `XLP_SIZE` (src/jit.c:2030).
 pub(super) const XLP_SIZE: u64 = 1u64 << 17u64;
 
-/// C `static uint64_t[131072] g_xlp` (src/jit.c:2031).
 pub(super) static G_XLP: crate::util::RacyCell<[u64; 131072]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 131072]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 131072]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `xlatpage_note` (src/jit.c:2033): OCERZ_XLATPAGES prints each guest page code is first translated
+/// OCERZ_XLATPAGES prints each guest page code is first translated
 /// from.
 pub(super) fn xlatpage_note(rip: u64) {
     if !env_set!(c"OCERZ_XLATPAGES") {
@@ -2808,12 +2503,11 @@ pub(super) fn xlatpage_note(rip: u64) {
     }
 }
 
-/// Port of C `jl_lock_step` (src/jit.c:2055): the JIT lock for a translation of `rip`.
+/// The JIT lock for a translation of `rip`.
 pub(super) fn jl_lock_step(rip: u64) {
     jl_take(1, rip, c"jl_lock_step");
 }
 
-/// Port of C `jl_unlock_step` (src/jit.c:2074).
 pub(super) fn jl_unlock_step() {
     let log = jl_log();
     if log {
@@ -2827,19 +2521,17 @@ pub(super) fn jl_unlock_step() {
     }
 }
 
-/// C `static int g_align_guard` (src/jit.c:2088).
 pub(super) static G_ALIGN_GUARD: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `vec_tso_relaxed` (src/jit.c:2089): vector accesses stay plain in ordered code, unless
+/// Vector accesses stay plain in ordered code, unless
 /// OCERZ_TSO_VECTOR.
 pub(super) fn vec_tso_relaxed() -> i32 {
     i32::from(!env_set!(c"OCERZ_TSO_VECTOR"))
 }
 
-/// C `static int g_vec_int_move` (src/jit.c:2095).
 pub(super) static G_VEC_INT_MOVE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `vec_plain_size` (src/jit.c:2096): a vector access of `size` bytes stays plain (OCERZ_TSO_NARROW
+/// A vector access of `size` bytes stays plain (OCERZ_TSO_NARROW
 /// orders movd and movq at 1, every access of 8 bytes or fewer at 2).
 pub(super) fn vec_plain_size(size: i32) -> i32 {
     if hw_tso_ordered() != 0 {
@@ -2852,28 +2544,21 @@ pub(super) fn vec_plain_size(size: i32) -> i32 {
     i32::from(mode == 1 && G_VEC_INT_MOVE.load(Relaxed) == 0)
 }
 
-/// C `static unsigned long long ps_align_patches` (src/jit.c:2104).
 pub(super) static PS_ALIGN_PATCHES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_blk_ordered_loads` (src/jit.c:2105).
 pub(super) static G_BLK_ORDERED_LOADS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_al_all` (src/jit.c:2106).
 pub(super) static G_AL_ALL: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_al_n` (src/jit.c:2106).
 pub(super) static G_AL_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_align_blk` (src/jit.c:2106).
 pub(super) static G_ALIGN_BLK: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_align_any` (src/jit.c:2106).
 pub(super) static G_ALIGN_ANY: AtomicI32 = AtomicI32::new(0);
 
-/// C `AL_BLK_TAG` (src/jit.c:2107).
 pub(super) const AL_BLK_TAG: u64 = 1u64 << 62u64;
 
-/// Port of C `al_marked` (src/jit.c:2108): an instruction (or, with AL_BLK_TAG, a block) whose ordered accesses
+/// An instruction (or, with AL_BLK_TAG, a block) whose ordered accesses
 /// have faulted for alignment.
 pub(super) fn al_marked(key: u64) -> i32 {
     if G_AL_ALL.load(Relaxed) != 0 {
@@ -2886,7 +2571,6 @@ pub(super) fn al_marked(key: u64) -> i32 {
     i32::from(mark_has(unsafe { &*G_AL_MARKS.get() }, key))
 }
 
-/// Port of C `al_mark` (src/jit.c:2120).
 pub(super) fn al_mark(key: u64) {
     if G_AL_ALL.load(Relaxed) != 0 || key == 0 {
         return;
@@ -2901,16 +2585,14 @@ pub(super) fn al_mark(key: u64) {
     }
 }
 
-/// Port of C `stack_plain_access_ok` (src/jit.c:2131).
 pub(super) fn stack_plain_access_ok() -> i32 {
     i32::from(G_PLAIN_MEM.load(Relaxed) != 0 || hw_tso_ordered() != 0 || stack_plain_ok() != 0)
 }
 
-/// C `static const X86Operand * g_dep_plain_op` (src/jit.c:2133).
 pub(super) static G_DEP_PLAIN_OP: core::sync::atomic::AtomicPtr<X86Operand> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `rbp_local` (src/jit.c:2145): a frame-pointer local, `[rbp - N]` without an index, which ordered code
+/// A frame-pointer local, `[rbp - N]` without an index, which ordered code
 /// leaves plain as it does the stack (OCERZ_NO_RBP_PLAIN orders them; a Wine process always does).
 ///
 /// # Safety
@@ -2926,7 +2608,7 @@ pub(super) unsafe fn rbp_local(m: *const X86Operand) -> i32 {
     i32::from(on && u32::from(m.base) == crate::cpu::RBP && u32::from(m.index) == crate::cpu::REG_NONE && m.disp < 0)
 }
 
-/// Port of C `mem_plain_access_ok` (src/jit.c:2152): an access ordered code may leave plain.
+/// An access ordered code may leave plain.
 ///
 /// # Safety
 ///
@@ -2946,26 +2628,21 @@ pub(super) unsafe fn mem_plain_access_ok(m: *const X86Operand) -> i32 {
     }
 }
 
-/// Port of C `mem_fast_forms_ok` (src/jit.c:2159).
 pub(super) fn mem_fast_forms_ok() -> i32 {
     i32::from(jgb_usable() != 0 && mem_guard_needed() == 0)
 }
 
-/// Port of C `stack_guard_needed` (src/jit.c:2160).
 pub(super) fn stack_guard_needed() -> i32 {
     i32::from(crate::mem::LOW_BASE.load(Relaxed) != 0)
 }
 
-/// Port of C `stack_plain_now` (src/jit.c:2161).
 pub(super) fn stack_plain_now() -> i32 {
     i32::from(crate::mem::LOW_BASE.load(Relaxed) != 0 && stack_plain_ok() != 0)
 }
 
-/// C `static const uint32_t * g_push_entry` (src/jit.c:2162).
 pub(super) static G_PUSH_ENTRY: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2163:8)` (jit.c:2163).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GStopExtraT {
@@ -2988,15 +2665,13 @@ impl Default for GStopExtraT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2163:8)[6] g_stop_extra` (src/jit.c:2163).
 pub(super) static G_STOP_EXTRA: crate::util::RacyCell<[GStopExtraT; 6]> =
-    // SAFETY: all-zero bytes are a valid `[GStopExtraT; 6]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GStopExtraT; 6]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_stop_extra` (src/jit.c:2164).
 pub(super) static G_N_STOP_EXTRA: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `stop_extra_add` (src/jit.c:2165): another branch the block's stop patches.
+/// Another branch the block's stop patches.
 ///
 /// # Safety
 ///
@@ -3010,11 +2685,10 @@ pub(super) unsafe fn stop_extra_add(site: *mut u32, target: *mut u32) {
     }
 }
 
-/// C `static uint32_t * g_stop_target` (src/jit.c:2169).
 pub(super) static G_STOP_TARGET: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `stop_retarget` (src/jit.c:2171): the branch word `insn` at `site` aimed at `target` instead, in its
+/// The branch word `insn` at `site` aimed at `target` instead, in its
 /// own form (b, b.cond, cbz/cbnz, tbz/tbnz); anything else becomes a b.
 ///
 /// # Safety
@@ -3038,120 +2712,86 @@ pub(super) unsafe fn stop_retarget(insn: u32, site: *const u32, target: *const u
     0x1400_0000 | (off & 0x03ff_ffff)
 }
 
-/// C `static int g_mem_hoist_greg` (src/jit.c:2185).
 pub(super) static G_MEM_HOIST_GREG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_ea_lowhoisted` (src/jit.c:2186).
 pub(super) static G_EA_LOWHOISTED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ea_lowhoisted_reg` (src/jit.c:2186).
 pub(super) static G_EA_LOWHOISTED_REG: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ea_target` (src/jit.c:2188).
 pub(super) static G_EA_TARGET: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_mem_hoist_aux_disp` (src/jit.c:2189).
 pub(super) static G_MEM_HOIST_AUX_DISP: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_mem_hoist_aux_index` (src/jit.c:2190).
 pub(super) static G_MEM_HOIST_AUX_INDEX: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_mem_hoist_aux_scale` (src/jit.c:2191).
 pub(super) static G_MEM_HOIST_AUX_SCALE: AtomicI32 = AtomicI32::new(0);
 
-/// C `JMEMBASE` (src/jit.c:2192).
 pub(super) const JMEMBASE: i32 = 17;
 
-/// C `JMEMAUX` (src/jit.c:2193).
 pub(super) const JMEMAUX: i32 = 29;
 
-/// C `WLIM` (src/jit.c:2195).
 pub(super) const WLIM: i32 = 29;
 
-/// C `JMEMBASE2` (src/jit.c:2197).
 pub(super) const JMEMBASE2: i32 = 16;
 
-/// C `JMEMBASE3` (src/jit.c:2198).
 pub(super) const JMEMBASE3: i32 = 30;
 
-/// C `LLH_MAX` (src/jit.c:2232).
 pub(super) const LLH_MAX: usize = 3;
 
-/// C `LLH_REACH` (src/jit.c:2233).
 pub(super) const LLH_REACH: u64 = 1u64 << 31u64;
 
-/// C `static int g_llh_n` (src/jit.c:2235).
 pub(super) static G_LLH_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_llh_live` (src/jit.c:2235).
 pub(super) static G_LLH_LIVE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_llh_wide` (src/jit.c:2235).
 pub(super) static G_LLH_WIDE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_llh_index` (src/jit.c:2235).
 pub(super) static G_LLH_INDEX: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:2235
-/// C `static int g_llh_scale` (src/jit.c:2235).
 pub(super) static G_LLH_SCALE: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:2235
-/// C `static int g_llh_ninsn` (src/jit.c:2235).
 pub(super) static G_LLH_NINSN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static const OcerzCPU * g_xlat_cpu` (src/jit.c:2236).
 pub(super) static G_XLAT_CPU: core::sync::atomic::AtomicPtr<Cpu> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static const X86Insn * g_llh_insns` (src/jit.c:2237).
 pub(super) static G_LLH_INSNS: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int[3] g_llh_greg` (src/jit.c:2238).
 pub(super) static G_LLH_GREG: crate::util::RacyCell<[i32; 3]> =
-    // SAFETY: all-zero bytes are a valid `[i32; 3]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i32; 3]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int64_t[3] g_llh_lo` (src/jit.c:2239).
 pub(super) static G_LLH_LO: crate::util::RacyCell<[i64; 3]> =
-    // SAFETY: all-zero bytes are a valid `[i64; 3]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i64; 3]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int64_t[3] g_llh_hi` (src/jit.c:2239).
 pub(super) static G_LLH_HI: crate::util::RacyCell<[i64; 3]> =
-    // SAFETY: all-zero bytes are a valid `[i64; 3]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i64; 3]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[3] g_llh_ix` (src/jit.c:2240).
 pub(super) static G_LLH_IX: crate::util::RacyCell<[u8; 3]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 3]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 3]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[3] g_llh_pre` (src/jit.c:2240).
 pub(super) static G_LLH_PRE: crate::util::RacyCell<[u8; 3]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 3]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 3]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[3] g_llh_quick` (src/jit.c:2240).
 pub(super) static G_LLH_QUICK: crate::util::RacyCell<[u8; 3]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 3]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 3]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_llh_cov` (src/jit.c:2241).
 pub(super) static G_LLH_COV: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_llh_loose` (src/jit.c:2242).
 pub(super) static G_LLH_LOOSE: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `LLH_ARMS_MAX` (src/jit.c:2243).
 pub(super) const LLH_ARMS_MAX: u64 = 64u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2244:8)` (jit.c:2244).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GLarmT {
@@ -3192,31 +2832,25 @@ impl Default for GLarmT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2244:8)[64] g_larm` (src/jit.c:2250).
 pub(super) static G_LARM: crate::util::RacyCell<[GLarmT; 64]> =
-    // SAFETY: all-zero bytes are a valid `[GLarmT; 64]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GLarmT; 64]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_larm` (src/jit.c:2251).
 pub(super) static G_N_LARM: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint32_t *[9] g_llh_bail_tb` (src/jit.c:2252).
 pub(super) static G_LLH_BAIL_TB: crate::util::RacyCell<[*mut u32; 9]> =
-    // SAFETY: all-zero bytes are a valid `[*mut u32; 9]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut u32; 9]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t *[7] g_llh_bail_cb` (src/jit.c:2252).
 pub(super) static G_LLH_BAIL_CB: crate::util::RacyCell<[*mut u32; 7]> =
-    // SAFETY: all-zero bytes are a valid `[*mut u32; 7]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut u32; 7]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_llh_bail_tb` (src/jit.c:2253).
 pub(super) static G_N_LLH_BAIL_TB: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_n_llh_bail_cb` (src/jit.c:2253).
 pub(super) static G_N_LLH_BAIL_CB: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `llh_slot_ex` (src/jit.c:2255): the hoist's slot for an operand it covers, or -1; `loose` says the
+/// The hoist's slot for an operand it covers, or -1; `loose` says the
 /// operand checks its own index.
 ///
 /// # Safety
@@ -3248,7 +2882,7 @@ pub(super) unsafe fn llh_slot_ex(insn: *const X86Insn, op: *const X86Operand, lo
     }
 }
 
-/// Port of C `llh_slot` (src/jit.c:2267): the slot of an operand the block's own checks cover entirely, or -1.
+/// The slot of an operand the block's own checks cover entirely, or -1.
 ///
 /// # Safety
 ///
@@ -3260,13 +2894,12 @@ pub(super) unsafe fn llh_slot(insn: *const X86Insn, op: *const X86Operand) -> i3
     if loose != 0 { -1 } else { k }
 }
 
-/// Port of C `llh_uses` (src/jit.c:2272).
 pub(super) fn llh_uses(hreg: i32) -> i32 {
     let n = G_LLH_N.load(Relaxed) as usize;
     i32::from(LLH_HREG[..n.min(3)].contains(&hreg))
 }
 
-/// Port of C `low_hoist_reg` (src/jit.c:2278): the register an unindexed covered operand is addressed off, or -1.
+/// The register an unindexed covered operand is addressed off, or -1.
 ///
 /// # Safety
 ///
@@ -3283,7 +2916,7 @@ pub(super) unsafe fn low_hoist_reg(insn: *const X86Insn, op: *const X86Operand) 
     if k >= 0 { LLH_HREG[k as usize] } else { -1 }
 }
 
-/// Port of C `llh_other` (src/jit.c:2284): the other register of an indexed operand in slot k: its index, or its
+/// The other register of an indexed operand in slot k: its index, or its
 /// base when the two swapped roles.
 ///
 /// # Safety
@@ -3301,13 +2934,11 @@ pub(super) unsafe fn llh_other(op: *const X86Operand, k: i32) -> u32 {
     }
 }
 
-/// C `static int g_mem_hoist_greg2` (src/jit.c:2290).
 pub(super) static G_MEM_HOIST_GREG2: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_mem_hoist_greg3` (src/jit.c:2291).
 pub(super) static G_MEM_HOIST_GREG3: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `hoist_signature` (src/jit.c:2293): the hoist this block's body expects, published so a chained
+/// The hoist this block's body expects, published so a chained
 /// predecessor with the same one enters past the reload.  The scale counts only beside an index.
 pub(super) fn hoist_signature() -> u64 {
     let g1 = G_MEM_HOIST_GREG.load(Relaxed);
@@ -3328,7 +2959,7 @@ pub(super) fn hoist_signature() -> u64 {
         | u64::from((G_MEM_HOIST_AUX_DISP.load(Relaxed) + 0x8000) as u32 & 0xffff) << 44
 }
 
-/// Port of C `hoist_reg_for` (src/jit.c:2305): the host register a base is hoisted into, or that holds it as an
+/// The host register a base is hoisted into, or that holds it as an
 /// address in identity mode, or -1.
 pub(super) fn hoist_reg_for(base: u32) -> i32 {
     let b = base as i32;
@@ -3351,7 +2982,7 @@ pub(super) fn hoist_reg_for(base: u32) -> i32 {
     -1
 }
 
-/// Port of C `mem_hoist_view` (src/jit.c:2316): an indexed operand of scale 1 with its base and index swapped
+/// An indexed operand of scale 1 with its base and index swapped
 /// when it is the index that is hoisted.
 ///
 /// # Safety
@@ -3375,21 +3006,19 @@ pub(super) unsafe fn mem_hoist_view(m: *const X86Operand, tmp: *mut X86Operand) 
     }
 }
 
-/// C `JGB` (src/jit.c:2323).
 pub(super) const JGB: i32 = 0;
 
-/// Port of C `jgb_usable` (src/jit.c:2324): JGB (x0) holds guest_base, which only the Wine layout uses otherwise.
+/// JGB (x0) holds guest_base, which only the Wine layout uses otherwise.
 pub(super) fn jgb_usable() -> i32 {
     i32::from(crate::mem::LOW_BASE.load(Relaxed) == 0)
 }
 
-/// Port of C `jgb_zero` (src/jit.c:2326): JGB is usable and holds zero (identity mode): adding or subtracting it
+/// JGB is usable and holds zero (identity mode): adding or subtracting it
 /// is a mov at most.
 pub(super) fn jgb_zero() -> i32 {
     i32::from(jgb_usable() != 0 && crate::mem::GUEST_BASE.load(Relaxed) == 0)
 }
 
-/// Port of C `stack_identity` (src/jit.c:2327).
 pub(super) fn stack_identity() -> i32 {
     i32::from(
         !env_set!(c"OCERZ_NO_STACK_IDX")
@@ -3398,7 +3027,7 @@ pub(super) fn stack_identity() -> i32 {
     )
 }
 
-/// Port of C `ocerz_jgb_trap` (src/jit.c:2336): a debug build's check that a body was entered with JGB wrong.
+/// A debug build's check that a body was entered with JGB wrong.
 pub extern "C" fn jgb_trap(rip: u64, x0: u64) {
     diag!(
         "ocerz: JGB TRAP entering body of block {} with x0={} (gbase={})\n",
@@ -3409,7 +3038,7 @@ pub extern "C" fn jgb_trap(rip: u64, x0: u64) {
     std::process::abort();
 }
 
-/// Port of C `emit_reload_jgb` (src/jit.c:2342): JGB set again: guest_base, or in the Wine layout the stack delta.
+/// JGB set again: guest_base, or in the Wine layout the stack delta.
 ///
 /// # Safety
 ///
@@ -3430,7 +3059,6 @@ pub(super) unsafe fn emit_reload_jgb(b: *mut A64Buf) {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2355:8)` (jit.c:2355).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GJccEdgeT {
@@ -3459,15 +3087,12 @@ impl Default for GJccEdgeT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2355:8)[2] g_jcc_edge` (src/jit.c:2361).
 pub(super) static G_JCC_EDGE: crate::util::RacyCell<[GJccEdgeT; 2]> =
-    // SAFETY: all-zero bytes are a valid `[GJccEdgeT; 2]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GJccEdgeT; 2]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_jcc_edges` (src/jit.c:2362).
 pub(super) static G_N_JCC_EDGES: AtomicI32 = AtomicI32::new(0);
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2364:8)` (jit.c:2364).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GCallEdgeT {
@@ -3494,63 +3119,50 @@ impl Default for GCallEdgeT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2364:8)[2] g_call_edge` (src/jit.c:2369).
 pub(super) static G_CALL_EDGE: crate::util::RacyCell<[GCallEdgeT; 2]> =
-    // SAFETY: all-zero bytes are a valid `[GCallEdgeT; 2]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GCallEdgeT; 2]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_call_edges` (src/jit.c:2370).
 pub(super) static G_N_CALL_EDGES: AtomicI32 = AtomicI32::new(0);
 
-/// C `static OcerzJit * g_xlat_jit` (src/jit.c:2372).
 pub(super) static G_XLAT_JIT: core::sync::atomic::AtomicPtr<Jit> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static OcerzJit * g_arena_jit` (src/jit.c:2373).
 pub(super) static G_ARENA_JIT: core::sync::atomic::AtomicPtr<Jit> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_xlat_mode32` (src/jit.c:2374).
 pub(super) static G_XLAT_MODE32: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `g_xlat_mode32_fwd` (src/jit.c:2375).
 pub(super) fn g_xlat_mode32_fwd() -> i32 {
     G_XLAT_MODE32.load(Relaxed)
 }
 
-/// C `static uint64_t g_xlat_kbit` (src/jit.c:2376).
 pub(super) static G_XLAT_KBIT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int8_t * g_pin` (src/jit.c:2378).
 pub(super) static G_PIN: core::sync::atomic::AtomicPtr<i8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_pin_hold` (src/jit.c:2379).
 pub(super) static G_PIN_HOLD: core::sync::atomic::AtomicPtr<u8> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_n_pinned` (src/jit.c:2380).
 pub(super) static G_N_PINNED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_pin_class` (src/jit.c:2381).
 pub(super) static G_PIN_CLASS: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `rsp_ptr3` (src/jit.c:2382): pin class 3 keeps rsp as a host pointer, unless OCERZ_RSP_VALUE.
+/// Pin class 3 keeps rsp as a host pointer, unless OCERZ_RSP_VALUE.
 pub(super) fn rsp_ptr3() -> i32 {
     i32::from(!env_set!(c"OCERZ_RSP_VALUE"))
 }
 
-/// Port of C `rsp_is_ptr` (src/jit.c:2389).
 pub(super) fn rsp_is_ptr() -> i32 {
     let pc = G_PIN_CLASS.load(Relaxed);
     i32::from(pc == 2 || (pc == 3 && g_xlat_mode32_fwd() == 0 && rsp_ptr3() != 0))
 }
 
-/// Port of C `g_pin_class_fwd` (src/jit.c:2394).
 pub fn g_pin_class_fwd() -> i32 {
     G_PIN_CLASS.load(Relaxed)
 }
 
-/// Port of C `val_slot` (src/jit.c:2402): the pinned slot a guest register's 64-bit value can be read from, or -1
+/// The pinned slot a guest register's 64-bit value can be read from, or -1
 /// when its register holds something else: rsp's holds rsp plus guest_base in offset mode and plus the stack
 /// delta in the Wine layout (g_lowptr), and is read through emit_gpr_rd, which takes that off.
 pub(super) fn val_slot(reg: u32) -> i32 {
@@ -3564,37 +3176,29 @@ pub(super) fn val_slot(reg: u32) -> i32 {
     pin_slot(reg)
 }
 
-/// C `int ocerz_jit_time_xlat`.
 pub static JIT_TIME_XLAT: AtomicI32 = AtomicI32::new(0);
 
-/// C `uint64_t ocerz_jit_xlat_ns`.
 pub static JIT_XLAT_NS: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_jit_retire_ns`.
 pub static JIT_RETIRE_NS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_defer` (src/jit.c:2412).
 pub(super) static G_DEFER: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int16_t[256] g_mov_sink_at` (src/jit.c:2413).
 pub(super) static G_MOV_SINK_AT: crate::util::RacyCell<[i16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_mov_skip` (src/jit.c:2414).
 pub(super) static G_MOV_SKIP: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static _Atomic(unsigned long long)[560] ps_ops` (src/jit.c:2415).
 pub(super) static PS_OPS: [AtomicU64; 560] = [const { AtomicU64::new(0) }; 560];
 
-/// C `static char[560][3][96] ps_shapes` (src/jit.c:2416).
 pub(super) static PS_SHAPES: crate::util::RacyCell<[[[c_char; 96]; 3]; 560]> =
-    // SAFETY: all-zero bytes are a valid `[[[c_char; 96]; 3]; 560]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[[[c_char; 96]; 3]; 560]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `ps_note_shape` (src/jit.c:2417): OCERZ_PERFSTAT keeps up to three forms of each operation it saw
+/// OCERZ_PERFSTAT keeps up to three forms of each operation it saw
 /// interpreted.
 ///
 /// # Safety
@@ -3623,19 +3227,14 @@ pub(super) unsafe fn ps_note_shape(insn: *const X86Insn) {
     }
 }
 
-/// C `static _Atomic(unsigned long long) ps_slow_insns` (src/jit.c:2428).
 pub(super) static PS_SLOW_INSNS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) ps_steps` (src/jit.c:2429).
 pub(super) static PS_STEPS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) ps_hits` (src/jit.c:2429).
 pub(super) static PS_HITS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) ps_misses` (src/jit.c:2429).
 pub(super) static PS_MISSES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long)[9][2] ps_shape` (src/jit.c:2431).
 pub(super) static PS_SHAPE: [[AtomicU64; 2]; 9] = [const { [const { AtomicU64::new(0) }; 2] }; 9];
 
 /// What [`PS_SHAPE`] counts, by name.
@@ -3643,31 +3242,22 @@ pub(super) const PS_SHAPE_NAME: [&str; 9] = [
     "push", "pop", "test", "movsxd", "call", "ret", "jmp", "jmpind", "jmpmem",
 ];
 
-/// C `static _Atomic(unsigned long long) ps_chain_ok` (src/jit.c:2435).
 pub(super) static PS_CHAIN_OK: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) ps_chain_far` (src/jit.c:2435).
 pub(super) static PS_CHAIN_FAR: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_ras_miss` (src/jit.c:2436).
 pub(super) static PS_RAS_MISS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_ras_stale` (src/jit.c:2436).
 pub(super) static PS_RAS_STALE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_ras_null` (src/jit.c:2436).
 pub(super) static PS_RAS_NULL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_ras_sentinel` (src/jit.c:2436).
 pub(super) static PS_RAS_SENTINEL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_ras_noslot` (src/jit.c:2436).
 pub(super) static PS_RAS_NOSLOT: AtomicU64 = AtomicU64::new(0);
 
-/// C `PS_RETSITE_N` (src/jit.c:2437).
 pub(super) const PS_RETSITE_N: u64 = 65536u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2438:8)` (jit.c:2438).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PsRetsiteT {
@@ -3690,13 +3280,10 @@ impl Default for PsRetsiteT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2438:8)[65536] ps_retsite` (src/jit.c:2438).
 pub(super) static PS_RETSITE: crate::util::RacyCell<[PsRetsiteT; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[PsRetsiteT; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[PsRetsiteT; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `ps_retsite_counter` (src/jit.c:2439).
-///
 /// # Safety
 ///
 /// The counter is the profile's, racy as in C.
@@ -3718,40 +3305,29 @@ pub(super) unsafe fn ps_retsite_counter(rip: u64) -> *mut u64 {
     &raw mut t[0].n
 }
 
-/// C `static unsigned long long ps_chain_veneer` (src/jit.c:2448).
 pub(super) static PS_CHAIN_VENEER: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_res` (src/jit.c:2449).
 pub(super) static PS_CONT_RES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_res_words` (src/jit.c:2449).
 pub(super) static PS_CONT_RES_WORDS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_place` (src/jit.c:2449).
 pub(super) static PS_CONT_PLACE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_waste` (src/jit.c:2449).
 pub(super) static PS_CONT_WASTE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_over` (src/jit.c:2449).
 pub(super) static PS_CONT_OVER: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_skip` (src/jit.c:2450).
 pub(super) static PS_CONT_SKIP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_detach` (src/jit.c:2450).
 pub(super) static PS_CONT_DETACH: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_replace` (src/jit.c:2450).
 pub(super) static PS_CONT_REPLACE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long ps_cont_promote` (src/jit.c:2450).
 pub(super) static PS_CONT_PROMOTE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t ps_t0` (src/jit.c:2451).
 pub(super) static PS_T0: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `jit_trace_one` (src/jit.c:2453): OCERZ_TRACE's line for an interpreted instruction.
+/// OCERZ_TRACE's line for an interpreted instruction.
 ///
 /// # Safety
 ///
@@ -3767,7 +3343,7 @@ pub(super) unsafe fn jit_trace_one(insn: *const X86Insn) {
     }
 }
 
-/// Port of C `jit_perfstat_one` (src/jit.c:2460): OCERZ_PERFSTAT's counts of the instructions blocks hand to the
+/// OCERZ_PERFSTAT's counts of the instructions blocks hand to the
 /// interpreter, by operation and by form.
 ///
 /// # Safety
@@ -3826,7 +3402,6 @@ pub(super) unsafe fn jit_perfstat_one(insn: *const X86Insn) {
     }
 }
 
-/// C `JitThr` (jit.c:2497).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitThr {
@@ -3859,68 +3434,50 @@ impl Default for JitThr {
     }
 }
 
-/// C `static JitThr * g_jit_thr` (src/jit.c:2504).
 pub(super) static G_JIT_THR: core::sync::atomic::AtomicPtr<JitThr> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 thread_local! {
-    /// C `static __thread JitThr * t_jit_thr` (src/jit.c:2505).
     pub(super) static T_JIT_THR: core::cell::Cell<*mut JitThr> = const { core::cell::Cell::new(core::ptr::null_mut()) };
 }
 
-/// C `static pthread_key_t g_jit_thr_key` (src/jit.c:2506).
 pub(super) static G_JIT_THR_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// C `static pthread_once_t g_jit_thr_once` (src/jit.c:2507).
 pub(super) static G_JIT_THR_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
-/// C `static uint64_t g_flush_gen` (src/jit.c:2508).
 pub(super) static G_FLUSH_GEN: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_sr_plain` (src/jit.c:2509).
 pub(super) static G_SR_PLAIN: AtomicI32 = AtomicI32::new(1);
 
-// TODO(port): initializer at src/jit.c:2509
-/// C `static int g_sr_sticky` (src/jit.c:2509).
 pub(super) static G_SR_STICKY: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:2509
-/// C `static int g_sr_runners` (src/jit.c:2509).
 pub(super) static G_SR_RUNNERS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_sr_gen` (src/jit.c:2510).
 pub(super) static G_SR_GEN: AtomicU64 = AtomicU64::new(2);
 
 thread_local! {
-    /// C `static __thread int t_sr_counted` (src/jit.c:2511).
     pub(super) static T_SR_COUNTED: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
 thread_local! {
-    /// C `static __thread uint64_t t_sr_gen` (src/jit.c:2512).
     pub(super) static T_SR_GEN: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
-/// C `static struct OcerzVM * g_sr_vm` (src/jit.c:2513).
 pub(super) static G_SR_VM: core::sync::atomic::AtomicPtr<Vm> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_flush_req` (src/jit.c:2516).
 pub(super) static G_FLUSH_REQ: AtomicI32 = AtomicI32::new(0);
 
 thread_local! {
-    /// C `static __thread int t_xlat_overflow` (src/jit.c:2517).
     pub(super) static T_XLAT_OVERFLOW: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// C `static uint64_t g_flush_mark` (src/jit.c:2518).
 pub(super) static G_FLUSH_MARK: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// C `static uint64_t g_flush_retry_ns` (src/jit.c:2519).
 pub(super) static G_FLUSH_RETRY_NS: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `jit_thr_release` (src/jit.c:2520): a thread's record given up when it ends, for another to take.
+/// A thread's record given up when it ends, for another to take.
 ///
 /// # Safety
 ///
@@ -3935,7 +3492,6 @@ pub(super) unsafe extern "C" fn jit_thr_release(p: *mut c_void) {
     }
 }
 
-/// Port of C `jit_thr_key_init` (src/jit.c:2527).
 pub(super) extern "C" fn jit_thr_key_init() {
     let mut k: libc::pthread_key_t = 0;
     // SAFETY: pthread_key_create(3) with a destructor that takes the record.
@@ -3943,7 +3499,7 @@ pub(super) extern "C" fn jit_thr_key_init() {
     G_JIT_THR_KEY.store(k as u64, Relaxed);
 }
 
-/// Port of C `jit_thr` (src/jit.c:2528): the calling thread's record (frames it runs translated code in, frames
+/// The calling thread's record (frames it runs translated code in, frames
 /// parked in a system call, the single runner's generation), a dead thread's taken over or a new one.
 ///
 /// # Safety
@@ -3989,7 +3545,7 @@ pub(super) unsafe fn jit_thr() -> *mut JitThr {
     t
 }
 
-/// Port of C `ocerz_jit_thread_mark` (src/jit.c:2552): the thread's frame and parked counts, to put back after a
+/// The thread's frame and parked counts, to put back after a
 /// recovery that left frames behind.
 pub fn jit_thread_mark() -> u64 {
     // SAFETY: the thread's own record.
@@ -4000,7 +3556,6 @@ pub fn jit_thread_mark() -> u64 {
     }
 }
 
-/// Port of C `ocerz_jit_thread_restore` (src/jit.c:2558).
 pub fn jit_thread_restore(mark: u64) {
     // SAFETY: the thread's own record.
     unsafe {
@@ -4011,11 +3566,10 @@ pub fn jit_thread_restore(mark: u64) {
 }
 
 thread_local! {
-    /// C `__thread int ocerz_jit_exec_state`.
     pub static JIT_EXEC_STATE: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// Port of C `jit_exec_one_parked` (src/jit.c:2567): an interpreted instruction of translated code; a system call
+/// An interpreted instruction of translated code; a system call
 /// made from a block is parked (jit_flush and the single runner do not wait for it), and the block is left if the
 /// arena was flushed or the memory model switched meanwhile.
 ///
@@ -4047,7 +3601,7 @@ pub(super) unsafe fn jit_exec_one_parked(vm: *mut Vm, cpu: *mut Cpu, insn: *cons
     }
 }
 
-/// Port of C `ocerz_jit_exec_one` (src/jit.c:2584): the interpreter call translated code makes for an instruction
+/// The interpreter call translated code makes for an instruction
 /// it does not encode, with its return address (a trampoline, since Rust has no return_address).
 ///
 /// # Safety
@@ -4058,7 +3612,7 @@ pub unsafe extern "C" fn jit_exec_one(vm: *mut Vm, cpu: *mut Cpu, insn: *const X
     core::arch::naked_asm!("mov x3, x30", "b {f}", f = sym exec_one_ret);
 }
 
-/// Port of C `jit_exec_one` (src/jit.c:2589): one instruction through the interpreter, as translated code asks.
+/// One instruction through the interpreter, as translated code asks.
 /// A 64-bit fork (syscall 2) goes back to the dispatcher, which makes it.
 ///
 /// # Safety
@@ -4114,7 +3668,7 @@ pub(super) unsafe fn jit_exec_one_local(vm: *mut Vm, cpu: *mut Cpu, insn: *const
     }
 }
 
-/// Port of C `ocerz_jit_exec_one_at` (src/jit.c:2625): instruction `idx` of a block through the interpreter, with
+/// Instruction `idx` of a block through the interpreter, with
 /// the caller's return address (a trampoline).
 ///
 /// # Safety
@@ -4125,7 +3679,7 @@ pub(super) unsafe extern "C" fn jit_exec_one_at(vm: *mut Vm, cpu: *mut Cpu, b: *
     core::arch::naked_asm!("mov x4, x30", "b {f}", f = sym exec_one_at_ret);
 }
 
-/// Port of C `ocerz_jit_exec_run_at` (src/jit.c:2632): the interpreter side of an x87 run: instructions idx..last,
+/// The interpreter side of an x87 run: instructions idx..last,
 /// stopping at the first that does not step.
 ///
 /// # Safety
@@ -4150,23 +3704,18 @@ pub(super) unsafe extern "C" fn jit_exec_run_at(
     }
 }
 
-/// C `static JitBlock * g_cur_blk` (src/jit.c:2642).
 pub(super) static G_CUR_BLK: core::sync::atomic::AtomicPtr<JitBlock> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_keep` (src/jit.c:2643).
 pub(super) static G_KEEP: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_keep_cap` (src/jit.c:2644).
 pub(super) static G_KEEP_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_keep_n` (src/jit.c:2644).
 pub(super) static G_KEEP_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_no_compact` (src/jit.c:2644).
 pub(super) static G_NO_COMPACT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `is_terminator` (src/jit.c:2646): an operation that ends a block.
+/// An operation that ends a block.
 pub(super) fn is_terminator(op: u32) -> i32 {
     use crate::decode::*;
     i32::from(matches!(
@@ -4192,15 +3741,11 @@ pub(super) fn is_terminator(op: u32) -> i32 {
     ))
 }
 
-/// Port of C `term_may_switch_mode` (src/jit.c:2674).
 pub(super) fn term_may_switch_mode(op: u32) -> i32 {
     use crate::decode::{OP_CALLF, OP_IRET, OP_JMPF, OP_RETF};
     i32::from(matches!(op, OP_IRET | OP_JMPF | OP_CALLF | OP_RETF))
 }
 
-// TODO(port): C function-like macro `ENV_ON` at src/jit.c:2680
-
-/// Port of C `hash_key` (src/jit.c:2684).
 pub(super) fn hash_key(key: u64) -> u32 {
     let mut k = key;
     k ^= k >> 33;
@@ -4209,8 +3754,6 @@ pub(super) fn hash_key(key: u64) -> u32 {
     (k & JIT_HASH_MASK) as u32
 }
 
-/// Port of C `cache_lookup_k` (src/jit.c:2692).
-///
 /// # Safety
 ///
 /// `jit` valid.
@@ -4228,7 +3771,7 @@ pub(super) unsafe fn cache_lookup_k(jit: *mut Jit, key: u64) -> *mut JitBlock {
     core::ptr::null_mut()
 }
 
-/// Port of C `cache_lookup` (src/jit.c:2700): the block for `rip` in the thread's mode; OCERZ_WILDLOG reports a
+/// The block for `rip` in the thread's mode; OCERZ_WILDLOG reports a
 /// miss on an address no code is at.
 ///
 /// # Safety
@@ -4268,13 +3811,12 @@ pub(super) unsafe fn cache_lookup(jit: *mut Jit, rip: u64, mode32: i32) -> *mut 
     core::ptr::null_mut()
 }
 
-/// Port of C `invmap_slot` (src/jit.c:2726).
 pub(super) fn invmap_slot(tag: u64) -> u32 {
     let h = tag.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     ((h >> 40) & (INVMAP_SLOTS - 1)) as u32
 }
 
-/// Port of C `invmap_mask` (src/jit.c:2732): the granules of [lo, hi) within a region.
+/// The granules of [lo, hi) within a region.
 pub(super) fn invmap_mask(region: u64, lo: u64, hi: u64) -> u64 {
     let rlo = region << INVMAP_RSHIFT;
     let rhi = rlo + (1 << INVMAP_RSHIFT);
@@ -4289,7 +3831,7 @@ pub(super) fn invmap_mask(region: u64, lo: u64, hi: u64) -> u64 {
     }
 }
 
-/// Port of C `invmap_add` (src/jit.c:2742): the granules a block covers, by region.
+/// The granules a block covers, by region.
 ///
 /// # Safety
 ///
@@ -4339,7 +3881,7 @@ pub(super) unsafe fn invmap_add(jit: *mut Jit, lo: u64, hi: u64) {
     }
 }
 
-/// Port of C `invmap_clear_range` (src/jit.c:2766): whole granules of [lo, hi) no longer hold code.
+/// Whole granules of [lo, hi) no longer hold code.
 ///
 /// # Safety
 ///
@@ -4378,7 +3920,7 @@ pub(super) unsafe fn invmap_clear_range(jit: *mut Jit, lo: u64, hi: u64) {
     }
 }
 
-/// Port of C `invmap_may_hold` (src/jit.c:2789): whether any block may cover [lo, hi).
+/// Whether any block may cover [lo, hi).
 ///
 /// # Safety
 ///
@@ -4413,13 +3955,10 @@ pub(super) unsafe fn invmap_may_hold(jit: *const Jit, lo: u64, hi: u64) -> i32 {
     0
 }
 
-/// C `GRAN_SLOTS` (src/jit.c:2809).
 pub(super) const GRAN_SLOTS: u64 = 65536u64;
 
-/// C `GRAN4_SLOTS` (src/jit.c:2810).
 pub(super) const GRAN4_SLOTS: u64 = 16384u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2811:8)` (jit.c:2811).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GGranT {
@@ -4442,12 +3981,10 @@ impl Default for GGranT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2811:8)[65536] g_gran` (src/jit.c:2811).
 pub(super) static G_GRAN: crate::util::RacyCell<[GGranT; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[GGranT; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GGranT; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2812:8)` (jit.c:2812).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GGran4T {
@@ -4470,15 +4007,12 @@ impl Default for GGran4T {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2812:8)[16384] g_gran4` (src/jit.c:2812).
 pub(super) static G_GRAN4: crate::util::RacyCell<[GGran4T; 16384]> =
-    // SAFETY: all-zero bytes are a valid `[GGran4T; 16384]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GGran4T; 16384]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_gran_degenerate` (src/jit.c:2813).
 pub(super) static G_GRAN_DEGENERATE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `gran4_bump` (src/jit.c:2814).
 pub(super) fn gran4_bump(row: u64, d: i32) {
     let t = gran4();
     let mask = GRAN4_SLOTS as usize - 1;
@@ -4494,7 +4028,6 @@ pub(super) fn gran4_bump(row: u64, d: i32) {
     G_GRAN_DEGENERATE.store(1, Relaxed);
 }
 
-/// Port of C `gran4_count` (src/jit.c:2826).
 pub(super) fn gran4_count(row: u64) -> i32 {
     let t = gran4();
     let mask = GRAN4_SLOTS as usize - 1;
@@ -4511,7 +4044,6 @@ pub(super) fn gran4_count(row: u64) -> i32 {
     1
 }
 
-/// Port of C `gran_bump` (src/jit.c:2835).
 pub(super) fn gran_bump(rip: u64, d: i32) {
     let page = rip >> INVMAP_GSHIFT;
     gran4_bump(page >> 6, d);
@@ -4529,7 +4061,6 @@ pub(super) fn gran_bump(rip: u64, d: i32) {
     G_GRAN_DEGENERATE.store(1, Relaxed);
 }
 
-/// Port of C `gran_fine_any` (src/jit.c:2849).
 pub(super) fn gran_fine_any(p0: u64, p1: u64) -> i32 {
     let t = gran();
     let mask = GRAN_SLOTS as usize - 1;
@@ -4551,7 +4082,7 @@ pub(super) fn gran_fine_any(p0: u64, p1: u64) -> i32 {
     0
 }
 
-/// Port of C `gran_any` (src/jit.c:2860): whether any block covers a granule of [lo, hi).
+/// Whether any block covers a granule of [lo, hi).
 pub(super) fn gran_any(lo: u64, hi: u64) -> i32 {
     if G_GRAN_DEGENERATE.load(Relaxed) != 0 {
         return 1;
@@ -4574,10 +4105,8 @@ pub(super) fn gran_any(lo: u64, hi: u64) -> i32 {
     0
 }
 
-/// C `GBLK_SLOTS` (src/jit.c:2875).
 pub(super) const GBLK_SLOTS: u64 = 65536u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2876:8)` (jit.c:2876).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GGblkT {
@@ -4604,18 +4133,14 @@ impl Default for GGblkT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2876:8)[65536] g_gblk` (src/jit.c:2876).
 pub(super) static G_GBLK: crate::util::RacyCell<[GGblkT; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[GGblkT; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GGblkT; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_gblk_off` (src/jit.c:2877).
 pub(super) static G_GBLK_OFF: AtomicI32 = AtomicI32::new(-1);
 
-/// C `GBLK_OVF` (src/jit.c:2878).
 pub(super) const GBLK_OVF: u64 = 4096u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:2879:8)` (jit.c:2879).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GGblkOvfT {
@@ -4638,15 +4163,13 @@ impl Default for GGblkOvfT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:2879:8)[4096] g_gblk_ovf` (src/jit.c:2879).
 pub(super) static G_GBLK_OVF: crate::util::RacyCell<[GGblkOvfT; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[GGblkOvfT; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GGblkOvfT; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t g_gblk_novf` (src/jit.c:2880).
 pub(super) static G_GBLK_NOVF: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `gblk_slot` (src/jit.c:2881): a granule's list slot; -1 none (not creating), -2 no room.
+/// A granule's list slot; -1 none (not creating), -2 no room.
 pub(super) fn gblk_slot(page: u64, create: i32) -> i32 {
     let t = gblk();
     let mask = GBLK_SLOTS as usize - 1;
@@ -4677,7 +4200,7 @@ pub(super) fn gblk_slot(page: u64, create: i32) -> i32 {
     f
 }
 
-/// Port of C `gblk_note` (src/jit.c:2895): a block added to (d > 0) or taken from a granule's list.
+/// A block added to (d > 0) or taken from a granule's list.
 ///
 /// # Safety
 ///
@@ -4740,7 +4263,7 @@ pub(super) unsafe fn gblk_note(page: u64, b: *mut JitBlock, d: i32) {
     }
 }
 
-/// Port of C `gran_block` (src/jit.c:2923): a block's runs of instructions counted in (d > 0) or out of the
+/// A block's runs of instructions counted in (d > 0) or out of the
 /// granule tables.
 ///
 /// # Safety
@@ -4775,7 +4298,6 @@ pub(super) unsafe fn gran_block(b: *mut JitBlock, d: i32) {
     }
 }
 
-/// Port of C `gran_clear_all` (src/jit.c:2937).
 pub(super) fn gran_clear_all() {
     gran().iter_mut().for_each(|e| *e = GGranT { page: 0, count: 0 });
     gran4().iter_mut().for_each(|e| *e = GGran4T { row: 0, count: 0 });
@@ -4792,8 +4314,6 @@ pub(super) fn gran_clear_all() {
     G_GBLK_OFF.store(i32::from(getenv(c"OCERZ_INV_SCAN").is_some()), Relaxed);
 }
 
-/// Port of C `shrink_edges` (src/jit.c:2949).
-///
 /// # Safety
 ///
 /// `b` valid.
@@ -4810,7 +4330,7 @@ pub(super) unsafe fn shrink_edges(b: *mut JitBlock) {
     }
 }
 
-/// Port of C `block_gspan` (src/jit.c:2967): the least and the end of the greatest guest address b's
+/// The least and the end of the greatest guest address b's
 /// instructions cover (a spliced callee lies anywhere).
 ///
 /// # Safety
@@ -4831,7 +4351,7 @@ pub(super) unsafe fn block_gspan(b: *mut JitBlock) {
     }
 }
 
-/// Port of C `cache_insert` (src/jit.c:2979): a translated block published in the hash table, the live list, the
+/// A translated block published in the hash table, the live list, the
 /// granule tables and the invalidation map, its code ranges armed against writes.
 ///
 /// # Safety
@@ -4888,10 +4408,9 @@ pub(super) unsafe fn cache_insert(jit: *mut Jit, b: *mut JitBlock) {
     }
 }
 
-/// C `static int g_flush_want` (src/jit.c:3014).
 pub(super) static G_FLUSH_WANT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `jit_table_full` (src/jit.c:3016): a JIT table is used up, so the arena is flushed at the next
+/// A JIT table is used up, so the arena is flushed at the next
 /// translation.
 pub(super) fn jit_table_full(what: &str) {
     static SAID: AtomicI32 = AtomicI32::new(0);
@@ -4900,7 +4419,7 @@ pub(super) fn jit_table_full(what: &str) {
     }
 }
 
-/// Port of C `xlive_icall_dead` (src/jit.c:3038): an indirect call ends a block with its flags dead, as the
+/// An indirect call ends a block with its flags dead, as the
 /// translator's own exit liveness has it (OCERZ_NO_XLIVE_ICALL=1 keeps them live).
 ///
 /// # Safety
@@ -4918,13 +4437,11 @@ pub(super) unsafe fn xlive_icall_dead(t: *const X86Insn) -> i32 {
     )
 }
 
-/// C `static int g_xlive_log` (src/jit.c:3045).
 pub(super) static G_XLIVE_LOG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `XLIVE_RETDEP` (src/jit.c:3058).
 pub(super) const XLIVE_RETDEP: u64 = 0x8000u64;
 
-/// Port of C `slot_guest_target` (src/jit.c:3074): the guest function a jmp or call through a rip-relative slot
+/// The guest function a jmp or call through a rip-relative slot
 /// reaches, when the slot holds one now (in native mode only one the guest has run and the JIT has a block for).
 ///
 /// # Safety
@@ -4945,7 +4462,7 @@ pub(super) unsafe fn slot_guest_target(o: *const X86Operand, out: *mut u64) -> i
     }
 }
 
-/// Port of C `slot_flow_target` (src/jit.c:3097): where a jmp through a rip-relative slot goes, for judging the
+/// Where a jmp through a rip-relative slot goes, for judging the
 /// flags the block before it leaves: 1 guest code, 2 a host function or the bridge's trap (flags dead), 0 unknown.
 ///
 /// # Safety
@@ -4984,7 +4501,7 @@ pub(super) unsafe fn slot_flow_target(o: *const X86Operand, out: *mut u64) -> i3
     }
 }
 
-/// Port of C `slot_read_now` (src/jit.c:3124): what a rip-relative 8-byte slot holds while the block is
+/// What a rip-relative 8-byte slot holds while the block is
 /// translated, when it and what it points to can be read and it is a canonical address.
 ///
 /// # Safety
@@ -5015,13 +4532,10 @@ pub(super) unsafe fn slot_read_now(o: *const X86Operand, out: *mut u64) -> i32 {
     1
 }
 
-/// C `XLIVE_MEMO_SLOTS` (src/jit.c:3141).
 pub(super) const XLIVE_MEMO_SLOTS: u64 = 8192u64;
 
-/// C `XLIVE_MEMO_DEPS` (src/jit.c:3142).
 pub(super) const XLIVE_MEMO_DEPS: u64 = 6u64;
 
-/// C `XliveDep` (jit.c:3144).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct XliveDep {
@@ -5044,7 +4558,6 @@ impl Default for XliveDep {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:3145:8)` (jit.c:3145).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GXliveMemoT {
@@ -5077,18 +4590,16 @@ impl Default for GXliveMemoT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:3145:8)[8192] g_xlive_memo` (src/jit.c:3150).
 pub(super) static G_XLIVE_MEMO: crate::util::RacyCell<[GXliveMemoT; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[GXliveMemoT; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GXliveMemoT; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `xlive_dep_mix` (src/jit.c:3152).
 pub(super) fn xlive_dep_mix(h: u64, w: u64) -> u64 {
     let h = (h ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     h ^ (h >> 29)
 }
 
-/// Port of C `xlive_dep_hash` (src/jit.c:3158): a hash of the dependencies and the bytes they cover (laid end to
+/// A hash of the dependencies and the bytes they cover (laid end to
 /// end in `bytes`).
 pub(super) fn xlive_dep_hash(d: &[XliveDep], bytes: &[u8]) -> u64 {
     let mut h = 0x1319_8a2e_0370_7344u64;
@@ -5107,12 +4618,11 @@ pub(super) fn xlive_dep_hash(d: &[XliveDep], bytes: &[u8]) -> u64 {
     h
 }
 
-/// C `static uint8_t[65536] g_xlive_dbuf` (src/jit.c:3176).
 pub(super) static G_XLIVE_DBUF: crate::util::RacyCell<[u8; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `xlive_deps_fetch` (src/jit.c:3178): the bytes the dependencies cover, end to end in `dst`; false
+/// The bytes the dependencies cover, end to end in `dst`; false
 /// when they do not fit or cannot be read.
 pub(super) fn xlive_deps_fetch(d: &[XliveDep], dst: &mut [u8]) -> bool {
     let room = dst.len();
@@ -5135,7 +4645,7 @@ pub(super) fn xlive_deps_fetch(d: &[XliveDep], dst: &mut [u8]) -> bool {
     .unwrap_or(false)
 }
 
-/// Port of C `xlive_deps_since` (src/jit.c:3207): the guest code read since decode-log entry `start`, merged into
+/// The guest code read since decode-log entry `start`, merged into
 /// at most XLIVE_MEMO_DEPS ranges, with a hash of their bytes; XLIVE_NO_DEPS when that cannot be said.
 ///
 /// # Safety
@@ -5182,7 +4692,7 @@ pub(super) unsafe fn xlive_deps_since(
     nd as u8
 }
 
-/// Port of C `xlive_deps_replay` (src/jit.c:3237): a memo entry's dependencies logged again as if decoded now,
+/// A memo entry's dependencies logged again as if decoded now,
 /// when their bytes still hash to `want`.
 ///
 /// # Safety
@@ -5212,7 +4722,7 @@ pub(super) unsafe fn xlive_deps_replay(d: &[XliveDep], want: u64) -> bool {
     true
 }
 
-/// Port of C `xlive_decode_entry_d` (src/jit.c:3252): the flags live on entry to the code at `rip`, found by
+/// The flags live on entry to the code at `rip`, found by
 /// decoding it (and, up to OCERZ_XLIVE_DEPTH, its successors), memoized by address and first bytes.
 pub(super) fn xlive_decode_entry_d(rip: u64, depth: i32) -> u64 {
     let maxd = cached!(i64, crate::util::env_int(c"OCERZ_XLIVE_DEPTH").unwrap_or(3));
@@ -5392,13 +4902,13 @@ pub(super) fn xlive_decode_entry_d(rip: u64, depth: i32) -> u64 {
     live
 }
 
-/// Port of C `canonical_body_successor` (src/jit.c:3383): whether the code at `rip` ends in a jcc or jmp.
+/// Whether the code at `rip` ends in a jcc or jmp.
 pub(super) fn canonical_body_successor(rip: u64) -> i32 {
     let term = decoded_terminator(rip);
     i32::from(term == crate::decode::OP_JCC || term == crate::decode::OP_JMP)
 }
 
-/// Port of C `decoded_terminator` (src/jit.c:3407): the op of the instruction ending the block at `rip`, 0 if
+/// The op of the instruction ending the block at `rip`, 0 if
 /// none is found.
 pub(super) fn decoded_terminator(rip: u64) -> u32 {
     let mut term = 0u32;
@@ -5415,13 +4925,12 @@ pub(super) fn decoded_terminator(rip: u64) -> u32 {
     unsafe { tp.read_volatile() }
 }
 
-/// Port of C `call_body_successor` (src/jit.c:3430).
 pub(super) fn call_body_successor(rip: u64) -> i32 {
     let term = decoded_terminator(rip);
     i32::from(term == crate::decode::OP_CALL || term == crate::decode::OP_RET)
 }
 
-/// Port of C `decoded_call_region_entry` (src/jit.c:3436): whether the block at `rip` leaves rsp alone (but for
+/// Whether the block at `rip` leaves rsp alone (but for
 /// reading it into a register) and ends in a call or ret, or in a jcc whose two successors do.
 pub(super) fn decoded_call_region_entry(rip: u64) -> i32 {
     let mut compatible = 0i32;
@@ -5456,7 +4965,7 @@ pub(super) fn decoded_call_region_entry(rip: u64) -> i32 {
     unsafe { cp.read_volatile() }
 }
 
-/// Port of C `xlive_succ_live_d` (src/jit.c:3492): the flags live on entry to a successor.  A block of a disk image
+/// The flags live on entry to a successor.  A block of a disk image
 /// being recorded takes a successor outside the image as live rather than decoding it, so that it keeps only deps
 /// it can (OCERZ_NO_TCACHE_XIMG_LIVE=1 decodes it).
 ///
@@ -5496,8 +5005,6 @@ pub(super) unsafe fn xlive_succ_live_d(jit: *mut Jit, rip: u64, depth: i32) -> u
     xlive_decode_entry_d(rip, depth)
 }
 
-/// Port of C `xlive_succ_live` (src/jit.c:3503).
-///
 /// # Safety
 ///
 /// As [`xlive_succ_live_d`].
@@ -5506,7 +5013,7 @@ pub(super) unsafe fn xlive_succ_live(jit: *mut Jit, rip: u64) -> u64 {
     unsafe { xlive_succ_live_d(jit, rip, 0) }
 }
 
-/// Port of C `probe_wanted` (src/jit.c:3505): whether a jcc's direction should be probed.
+/// Whether a jcc's direction should be probed.
 pub(super) fn probe_wanted(jcc_rip: u64, ft_rip: u64) -> i32 {
     if flip_disabled() != 0 {
         return 0;
@@ -5523,62 +5030,57 @@ pub(super) fn probe_wanted(jcc_rip: u64, ft_rip: u64) -> i32 {
     1
 }
 
-/// C `RF_OFF` (src/jit.c:3521): the offset of the cpu's `rflags`, which translated code addresses off x20.
+/// The offset of the cpu's `rflags`, which translated code addresses off x20.
 pub(super) const RF_OFF: u32 = core::mem::offset_of!(Cpu, rflags) as u32;
 
-/// C `RIP_OFF` (src/jit.c:3522): the offset of the cpu's `rip`, which translated code addresses off x20.
+/// The offset of the cpu's `rip`, which translated code addresses off x20.
 pub(super) const RIP_OFF: u32 = core::mem::offset_of!(Cpu, rip) as u32;
 
-/// C `SIDE_BLK_OFF` (src/jit.c:3523): the offset of the cpu's `side_blk`, which translated code addresses off x20.
+/// The offset of the cpu's `side_blk`, which translated code addresses off x20.
 pub(super) const SIDE_BLK_OFF: u32 = core::mem::offset_of!(Cpu, side_blk) as u32;
 
-/// C `SIDE_IDX_OFF` (src/jit.c:3524): the offset of the cpu's `side_idx`, which translated code addresses off x20.
+/// The offset of the cpu's `side_idx`, which translated code addresses off x20.
 pub(super) const SIDE_IDX_OFF: u32 = core::mem::offset_of!(Cpu, side_idx) as u32;
 
-/// C `INT_OFF` (src/jit.c:3526): the offset of the cpu's `interrupt`, which translated code addresses off x20.
+/// The offset of the cpu's `interrupt`, which translated code addresses off x20.
 pub(super) const INT_OFF: u32 = core::mem::offset_of!(Cpu, interrupt) as u32;
 
-/// C `GPR_OFF` (src/jit.c:3527): the offset of guest register `r` in the cpu (gpr is its first field).
+/// The offset of guest register `r` in the cpu (gpr is its first field).
 pub(super) const fn gpr_off(r: u32) -> u32 {
     r * 8
 }
 
-/// C `CC_SRC_OFF` (src/jit.c:3529): the offset of the cpu's `cc_src`, which translated code addresses off x20.
+/// The offset of the cpu's `cc_src`, which translated code addresses off x20.
 pub(super) const CC_SRC_OFF: u32 = core::mem::offset_of!(Cpu, cc_src) as u32;
 
-/// C `CC_DST_OFF` (src/jit.c:3530): the offset of the cpu's `cc_dst`, which translated code addresses off x20.
+/// The offset of the cpu's `cc_dst`, which translated code addresses off x20.
 pub(super) const CC_DST_OFF: u32 = core::mem::offset_of!(Cpu, cc_dst) as u32;
 
-/// C `CC_OP_OFF` (src/jit.c:3531): the offset of the cpu's `cc_op`, which translated code addresses off x20.
+/// The offset of the cpu's `cc_op`, which translated code addresses off x20.
 pub(super) const CC_OP_OFF: u32 = core::mem::offset_of!(Cpu, cc_op) as u32;
 
-/// C `RAS_TOP_OFF` (src/jit.c:3533): the offset of the cpu's `ras_top`, which translated code addresses off x20.
+/// The offset of the cpu's `ras_top`, which translated code addresses off x20.
 pub(super) const RAS_TOP_OFF: u32 = core::mem::offset_of!(Cpu, ras_top) as u32;
 
-/// C `FCMP_MEM_OFF` (src/jit.c:3534): the offset of the cpu's `jit_fcmp_mem`, which translated code addresses off x20.
+/// The offset of the cpu's `jit_fcmp_mem`, which translated code addresses off x20.
 pub(super) const FCMP_MEM_OFF: u32 = core::mem::offset_of!(Cpu, jit_fcmp_mem) as u32;
 
-/// C `RAS_OFF` (src/jit.c:3535): the offset of the cpu's `ras`, which translated code addresses off x20.
+/// The offset of the cpu's `ras`, which translated code addresses off x20.
 pub(super) const RAS_OFF: u32 = core::mem::offset_of!(Cpu, ras) as u32;
 
-/// C `JIT_FP_OFF` (src/jit.c:3536): the offset of the cpu's `jit_fp`, which translated code addresses off x20.
+/// The offset of the cpu's `jit_fp`, which translated code addresses off x20.
 pub(super) const JIT_FP_OFF: u32 = core::mem::offset_of!(Cpu, jit_fp) as u32;
 
-/// C `RAS_SENTINEL` (src/jit.c:3546).
 pub(super) const RAS_SENTINEL: u64 = 0x8000000000000000u64;
 
-/// Port of C `host_ras_enabled` (src/jit.c:3547).
 pub(super) fn host_ras_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_HOST_RAS").is_none()))
 }
 
-/// Port of C `ocerz_jit_ras_wraps` (src/jit.c:3553).
 pub fn jit_ras_wraps() -> i32 {
     i32::from(host_ras_enabled() == 0)
 }
 
-/// Port of C `emit_frame_sp_reset` (src/jit.c:3557).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer.
@@ -5592,28 +5094,21 @@ pub(super) unsafe fn emit_frame_sp_reset(b: *mut A64Buf) {
     }
 }
 
-/// C `JT0` (src/jit.c).
 pub(super) const JT0: i32 = 9;
 
-/// C `JT1` (src/jit.c).
 pub(super) const JT1: i32 = 10;
 
-/// C `JT2` (src/jit.c).
 pub(super) const JT2: i32 = 11;
 
-/// C `JTF` (src/jit.c).
 pub(super) const JTF: i32 = 12;
 
-/// C `JTT` (src/jit.c).
 pub(super) const JTT: i32 = 13;
 
-/// C `JTU` (src/jit.c).
 pub(super) const JTU: i32 = 14;
 
-/// C `JTA` (src/jit.c).
 pub(super) const JTA: i32 = 15;
 
-/// Port of C `emit_push_pinned` (src/jit.c:3566): push `rv` through the pinned guest rsp `hs`.
+/// Push `rv` through the pinned guest rsp `hs`.
 ///
 /// # Safety
 ///
@@ -5640,7 +5135,6 @@ pub(super) unsafe fn emit_push_pinned(b: *mut A64Buf, hs: i32, rv: i32) {
     }
 }
 
-/// Port of C `low_stack_fast` (src/jit.c:3582).
 pub(super) fn low_stack_fast() -> i32 {
     let off = cached!(bool, getenv(c"OCERZ_NO_LOW_RAS").is_some());
     i32::from(
@@ -5651,13 +5145,10 @@ pub(super) fn low_stack_fast() -> i32 {
     )
 }
 
-/// Port of C `stack_fast` (src/jit.c:3588).
 pub(super) fn stack_fast() -> i32 {
     i32::from((jgb_usable() != 0 && stack_guard_needed() == 0) || low_stack_fast() != 0)
 }
 
-/// Port of C `emit_stack_push64` (src/jit.c:3595).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
@@ -5687,8 +5178,6 @@ pub(super) unsafe fn emit_stack_push64(b: *mut A64Buf, insn: *const X86Insn, hs:
     }
 }
 
-/// Port of C `emit_stack_pop64` (src/jit.c:3615).
-///
 /// # Safety
 ///
 /// As [`emit_stack_push64`].
@@ -5725,8 +5214,6 @@ pub(super) unsafe fn emit_stack_pop64(b: *mut A64Buf, insn: *const X86Insn, hs: 
     }
 }
 
-/// Port of C `a64_and_imm_or_mov` (src/jit.c:3642).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer.
@@ -5740,13 +5227,11 @@ pub(super) unsafe fn a64_and_imm_or_mov(b: *mut A64Buf, sf: i32, rd: i32, rn: i3
     }
 }
 
-/// C `JRET_GUEST` (src/jit.c:3647).
 pub(super) const JRET_GUEST: i32 = 27;
 
-/// C `JRET_HOST` (src/jit.c:3648).
 pub(super) const JRET_HOST: i32 = 28;
 
-/// Port of C `emit_pf` (src/jit.c:3650): x86 PF of the low byte of `res` into JTF.
+/// x86 PF of the low byte of `res` into JTF.
 ///
 /// # Safety
 ///
@@ -5768,7 +5253,7 @@ pub(super) unsafe fn emit_pf(b: *mut A64Buf, res: i32) {
     }
 }
 
-/// Port of C `emit_zf_sf` (src/jit.c:3665): ZF and SF, as `m` asks, from the host's NZCV into JTF.
+/// ZF and SF, as `m` asks, from the host's NZCV into JTF.
 ///
 /// # Safety
 ///
@@ -5789,7 +5274,7 @@ pub(super) unsafe fn emit_zf_sf(b: *mut A64Buf, m: u64) {
     }
 }
 
-/// Port of C `emit_commit_flags` (src/jit.c:3679): the bits of `clear_mask` in rflags replaced by JTF's.
+/// The bits of `clear_mask` in rflags replaced by JTF's.
 ///
 /// # Safety
 ///
@@ -5805,11 +5290,10 @@ pub(super) unsafe fn emit_commit_flags(b: *mut A64Buf, clear_mask: u64) {
     }
 }
 
-/// C `JIT_ARITH_FLAGS` (src/jit.c:3688).
 pub(super) const JIT_ARITH_FLAGS: u64 =
     crate::cpu::CF | crate::cpu::PF | crate::cpu::AF | crate::cpu::ZF | crate::cpu::SF | crate::cpu::OF;
 
-/// Port of C `emit_defer_flags` (src/jit.c:3690): a lazy-flags record.
+/// A lazy-flags record.
 ///
 /// # Safety
 ///
@@ -5829,10 +5313,9 @@ pub(super) unsafe fn emit_defer_flags(b: *mut A64Buf, ccop: u32, src_reg: i32, d
     }
 }
 
-/// C `static uint16_t g_lane_used` (src/jit.c:3703).
 pub(super) static G_LANE_USED: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `materialize_guess` (src/jit.c:3712): the record most likely pending at the instruction being
+/// The record most likely pending at the instruction being
 /// translated (a LOGIC record of the size of the block's last and, or, xor or test), 0 when there is nothing to
 /// guess (OCERZ_NO_MAT_GUESS=1 always calls out).
 pub(super) fn materialize_guess() -> u32 {
@@ -5868,7 +5351,7 @@ pub(super) fn materialize_guess() -> u32 {
     0
 }
 
-/// Port of C `emit_materialize` (src/jit.c:3730): any pending lazy-flags record settled into rflags, inline when
+/// Any pending lazy-flags record settled into rflags, inline when
 /// it is the guessed one, else by a callout.
 ///
 /// # Safety
@@ -5886,7 +5369,7 @@ pub(super) unsafe fn emit_materialize(b: *mut A64Buf) {
         a64_cbz(b, 0, JT0, 0);
         let mut hit_done: *mut u32 = core::ptr::null_mut();
         if guess != 0 {
-            // ZF, SF and PF of the result, CF, OF and AF clear: ocerz_flags_logic.
+            // ZF, SF and PF of the result, CF, OF and AF clear: flags_logic.
             let size = (guess >> 8) & 0xff;
             a64_subs_imm(b, 0, A64_ZR as i32, JT0, guess);
             let miss = a64_label(b);
@@ -5938,7 +5421,7 @@ pub(super) unsafe fn emit_materialize(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `pin_slot` (src/jit.c:3779): the pin slot of a guest register, -1 if it is not pinned.
+/// The pin slot of a guest register, -1 if it is not pinned.
 pub(super) fn pin_slot(greg: u32) -> i32 {
     let pin = G_PIN.load(Relaxed);
     if pin.is_null() || greg >= 16 {
@@ -5948,7 +5431,7 @@ pub(super) fn pin_slot(greg: u32) -> i32 {
     i32::from(unsafe { *pin.add(greg as usize) })
 }
 
-/// Port of C `wlim_on` (src/jit.c:3794): whether x29 holds OCERZ_LOW_LIMIT through translated code (a Wine-layout
+/// Whether x29 holds OCERZ_LOW_LIMIT through translated code (a Wine-layout
 /// process); fixed for its life.
 pub(super) fn wlim_on() -> i32 {
     cached!(
@@ -5962,12 +5445,11 @@ pub(super) fn wlim_on() -> i32 {
     )
 }
 
-/// Port of C `fullpin_enabled` (src/jit.c:3800).
 pub(super) fn fullpin_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_FULLPIN").is_none()))
 }
 
-/// Port of C `pin_hreg` (src/jit.c:3806): the host register of a pin slot.
+/// The host register of a pin slot.
 pub(super) fn pin_hreg(slot: i32) -> i32 {
     if slot < 8 {
         21 + slot
@@ -5983,7 +5465,6 @@ pub fn jit_pin_hreg(slot: i32) -> i32 {
     pin_hreg(slot)
 }
 
-/// Port of C `body_edge_pin_class` (src/jit.c:3813).
 pub(super) fn body_edge_pin_class() -> i32 {
     let class = G_PIN_CLASS.load(Relaxed);
     if class != 0 {
@@ -5995,7 +5476,7 @@ pub(super) fn body_edge_pin_class() -> i32 {
     }
 }
 
-/// Port of C `emit_gpr_rd` (src/jit.c:3820): guest register `greg` into `dst`.
+/// Guest register `greg` into `dst`.
 ///
 /// # Safety
 ///
@@ -6025,7 +5506,7 @@ pub(super) unsafe fn emit_gpr_rd(b: *mut A64Buf, sf: i32, dst: i32, greg: u32) {
     }
 }
 
-/// Port of C `emit_gpr_rd_sw` (src/jit.c:3840): guest register `greg`'s low half, sign-extended, into `dst`.
+/// Guest register `greg`'s low half, sign-extended, into `dst`.
 ///
 /// # Safety
 ///
@@ -6042,7 +5523,7 @@ pub(super) unsafe fn emit_gpr_rd_sw(b: *mut A64Buf, dst: i32, greg: u32) {
     }
 }
 
-/// Port of C `emit_gpr_wr` (src/jit.c:3849): `src` into guest register `greg`.
+/// `src` into guest register `greg`.
 ///
 /// # Safety
 ///
@@ -6074,7 +5555,7 @@ pub(super) unsafe fn emit_gpr_wr(b: *mut A64Buf, src: i32, greg: u32) {
     }
 }
 
-/// Port of C `emit_spill_pinned` (src/jit.c:3872): every pinned register back into the CPU state.
+/// Every pinned register back into the CPU state.
 ///
 /// # Safety
 ///
@@ -6098,8 +5579,6 @@ pub(super) unsafe fn emit_spill_pinned(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_spill_pinned_callersaved` (src/jit.c:3886).
-///
 /// # Safety
 ///
 /// As [`emit_spill_pinned`].
@@ -6110,8 +5589,6 @@ pub(super) unsafe fn emit_spill_pinned_callersaved(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_fill_pinned_callersaved` (src/jit.c:3891).
-///
 /// # Safety
 ///
 /// As [`emit_spill_pinned`].
@@ -6122,7 +5599,7 @@ pub(super) unsafe fn emit_fill_pinned_callersaved(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_fill_pinned` (src/jit.c:3897): every pinned register from the CPU state.
+/// Every pinned register from the CPU state.
 ///
 /// # Safety
 ///
@@ -6144,13 +5621,11 @@ pub(super) unsafe fn emit_fill_pinned(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `pin_saved_count` (src/jit.c:3911): how many pinned registers live in callee-saved host registers.
+/// How many pinned registers live in callee-saved host registers.
 pub(super) fn pin_saved_count() -> i32 {
     G_N_PINNED.load(Relaxed).min(8)
 }
 
-/// Port of C `emit_pin_prologue` (src/jit.c:3913).
-///
 /// # Safety
 ///
 /// As [`emit_spill_pinned`].
@@ -6174,8 +5649,6 @@ pub(super) unsafe fn emit_pin_prologue(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_pin_epilogue_restore` (src/jit.c:3928).
-///
 /// # Safety
 ///
 /// As [`emit_spill_pinned`].
@@ -6198,7 +5671,7 @@ pub(super) unsafe fn emit_pin_epilogue_restore(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_load_operand` (src/jit.c:3940): a register or immediate operand into `dst`; 0 for others.
+/// A register or immediate operand into `dst`; 0 for others.
 ///
 /// # Safety
 ///
@@ -6223,11 +5696,10 @@ pub(super) unsafe fn emit_load_operand(b: *mut A64Buf, op: *const X86Operand, sf
     0
 }
 
-/// C `static const uint32_t * g_cur_insn_start` (src/jit.c:3958).
 pub(super) static G_CUR_INSN_START: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `fuse_prev_mov` (src/jit.c:3960): when the previous instruction was `mov dreg, src` and its host move
+/// When the previous instruction was `mov dreg, src` and its host move
 /// is the last word emitted, takes that word back and answers dreg's host register, with src's in `hs_out`, so the
 /// operation can use src directly; -1 otherwise (OCERZ_NO_MOVFUSE=1 always).
 ///
@@ -6293,7 +5765,7 @@ pub(super) unsafe fn fuse_prev_mov(b: *mut A64Buf, dreg: u32, size: i32, hs_out:
     }
 }
 
-/// Port of C `emit_arith_eager` (src/jit.c:3987): an add, sub, cmp, and, or, xor or test on a register, its flags
+/// An add, sub, cmp, and, or, xor or test on a register, its flags
 /// computed into rflags; 0 when this form is not handled.
 ///
 /// # Safety
@@ -6376,7 +5848,7 @@ pub(super) unsafe fn emit_arith_eager(b: *mut A64Buf, insn: *const X86Insn, need
     1
 }
 
-/// Port of C `emit_arith` (src/jit.c:4057): an add, sub, cmp, and, or, xor or test on a register, its flags left as
+/// An add, sub, cmp, and, or, xor or test on a register, its flags left as
 /// the host's NZCV when a consumer wants them there, or as a lazy-flags record; 0 when this form is not handled.
 ///
 /// # Safety
@@ -6725,7 +6197,7 @@ pub(super) unsafe fn emit_arith(b: *mut A64Buf, insn: *const X86Insn, need: u64)
     1
 }
 
-/// Port of C `emit_cmp_test_high8` (src/jit.c:4341): cmp and test of a byte with ah, ch, dh or bh on either side:
+/// Cmp and test of a byte with ah, ch, dh or bh on either side:
 /// the operands are taken as bytes and the result becomes a flag record (OCERZ_NO_HIGH8_ARITH=1 interprets them).
 ///
 /// # Safety
@@ -6779,7 +6251,7 @@ pub(super) unsafe fn emit_cmp_test_high8(b: *mut A64Buf, insn: *const X86Insn, n
     1
 }
 
-/// Port of C `emit_cmp_test_narrow` (src/jit.c:4378): cmp and test of bytes and words, on registers, memory and
+/// Cmp and test of bytes and words, on registers, memory and
 /// immediates (OCERZ_NO_INLINE_NARROW=1 interprets them).
 ///
 /// # Safety
@@ -6961,7 +6433,7 @@ pub(super) unsafe fn emit_cmp_test_narrow(
     1
 }
 
-/// Port of C `emit_incdec_eager` (src/jit.c:4544): inc or dec of a 32- or 64-bit register, flags into rflags.
+/// Inc or dec of a 32- or 64-bit register, flags into rflags.
 ///
 /// # Safety
 ///
@@ -7023,17 +6495,15 @@ pub(super) unsafe fn emit_incdec_eager(b: *mut A64Buf, insn: *const X86Insn, nee
     1
 }
 
-// TODO(port): initializer at src/jit.c:4599
-/// C `static uint64_t g_cur_live_after` (src/jit.c:4599).
 pub(super) static G_CUR_LIVE_AFTER: AtomicU64 = AtomicU64::new(crate::flags_live::FL_ALL);
 
-/// Port of C `incdec_cf_live` (src/jit.c:4600): whether CF is live after the instruction being emitted: inc and
+/// Whether CF is live after the instruction being emitted: inc and
 /// dec leave it alone, and rebuild the old one only if a later instruction reads it.
 pub(super) fn incdec_cf_live() -> i32 {
     i32::from(G_CUR_LIVE_AFTER.load(Relaxed) & crate::cpu::CF != 0)
 }
 
-/// Port of C `emit_incdec_narrow` (src/jit.c:4604): inc or dec of a pinned byte or word register.
+/// Inc or dec of a pinned byte or word register.
 ///
 /// # Safety
 ///
@@ -7077,8 +6547,6 @@ pub(super) unsafe fn emit_incdec_narrow(b: *mut A64Buf, insn: *const X86Insn, ne
     1
 }
 
-/// Port of C `emit_incdec` (src/jit.c:4631).
-///
 /// # Safety
 ///
 /// As [`emit_incdec_eager`].
@@ -7139,7 +6607,7 @@ pub(super) unsafe fn emit_incdec(b: *mut A64Buf, insn: *const X86Insn, need: u64
     1
 }
 
-/// Port of C `emit_mov_logic_pair` (src/jit.c:4679): `mov r, s` and an and, or or xor of r with flags dead, as one
+/// `mov r, s` and an and, or or xor of r with flags dead, as one
 /// three-operand instruction.
 ///
 /// # Safety
@@ -7247,7 +6715,7 @@ pub(super) unsafe fn emit_mov_logic_pair(
     1
 }
 
-/// Port of C `emit_add_inc_pair` (src/jit.c:4758): an add whose only live flag is the CF the following inc keeps,
+/// An add whose only live flag is the CF the following inc keeps,
 /// and that inc, as one sequence.
 ///
 /// # Safety
@@ -7358,7 +6826,7 @@ pub(super) unsafe fn emit_add_inc_pair(
     1
 }
 
-/// Port of C `emit_zero_count_write` (src/jit.c:4830): a 32-bit shift or rotate by a count that masks to 0 still
+/// A 32-bit shift or rotate by a count that masks to 0 still
 /// writes its register, clearing the upper half.
 ///
 /// # Safety
@@ -7383,7 +6851,7 @@ pub(super) unsafe fn emit_zero_count_write(b: *mut A64Buf, insn: *const X86Insn)
     }
 }
 
-/// Port of C `emit_shift_eager` (src/jit.c:4844): shl, shr or sar of a register by an immediate, flags into rflags.
+/// Shl, shr or sar of a register by an immediate, flags into rflags.
 ///
 /// # Safety
 ///
@@ -7483,7 +6951,7 @@ pub(super) unsafe fn emit_shift_eager(b: *mut A64Buf, insn: *const X86Insn, need
     1
 }
 
-/// Port of C `emit_shift_mem_imm` (src/jit.c:4942): a shift of memory by an immediate with its flags dead, as a
+/// A shift of memory by an immediate with its flags dead, as a
 /// load, the shift and a store (OCERZ_NO_SHIFT_MEM_IMM=1 interprets it).
 ///
 /// # Safety
@@ -7549,7 +7017,7 @@ pub(super) unsafe fn emit_shift_mem_imm(b: *mut A64Buf, insn: *const X86Insn, ne
     1
 }
 
-/// Port of C `shift_cf_nzcv` (src/jit.c:4981): CF for the consumer that asked for it (g_nzcv_want) from a shift by
+/// CF for the consumer that asked for it (g_nzcv_want) from a shift by
 /// `cnt` of the value in `src`: the last bit the shift will move out, tested before it does, in bt's NZCV.
 ///
 /// # Safety
@@ -7575,7 +7043,7 @@ pub(super) unsafe fn shift_cf_nzcv(b: *mut A64Buf, sf: i32, src: i32, op: u32, c
     G_NZCV_FROM.store(G_CUR_INSN_IDX.load(Relaxed), Relaxed);
 }
 
-/// Port of C `emit_shift` (src/jit.c:4993): shl, shr or sar by an immediate.
+/// Shl, shr or sar by an immediate.
 ///
 /// # Safety
 ///
@@ -7697,12 +7165,11 @@ pub(super) unsafe fn emit_shift(b: *mut A64Buf, insn: *const X86Insn, need: u64)
     1
 }
 
-/// Port of C `imul_inline_enabled` (src/jit.c:5081).
 pub(super) fn imul_inline_enabled() -> i32 {
     cached!(i32, i32::from(!env_set!(c"OCERZ_NO_INLINE_IMUL")))
 }
 
-/// Port of C `emit_imul_src` (src/jit.c:5090): an imul source, sign-extended to 64 bits, into `dst`.
+/// An imul source, sign-extended to 64 bits, into `dst`.
 ///
 /// # Safety
 ///
@@ -7746,7 +7213,7 @@ pub(super) unsafe fn emit_imul_src(b: *mut A64Buf, insn: *const X86Insn, op: *co
     0
 }
 
-/// Port of C `emit_mul_wide` (src/jit.c:5119): one-operand mul and imul of 32 or 64 bits with rax and rdx pinned.
+/// One-operand mul and imul of 32 or 64 bits with rax and rdx pinned.
 ///
 /// # Safety
 ///
@@ -7814,7 +7281,7 @@ pub(super) unsafe fn emit_mul_wide(b: *mut A64Buf, insn: *const X86Insn, need: u
     1
 }
 
-/// Port of C `emit_imul` (src/jit.c:5152): two- and three-operand imul of 32 or 64 bits.
+/// Two- and three-operand imul of 32 or 64 bits.
 ///
 /// # Safety
 ///
@@ -7949,12 +7416,12 @@ pub(super) unsafe fn emit_imul(b: *mut A64Buf, insn: *const X86Insn, need: u64) 
     1
 }
 
-/// Port of C `mem_native_store_ok` (src/jit.c:5264): whether stores may be native (no memory watch is set).
+/// Whether stores may be native (no memory watch is set).
 pub(super) fn mem_native_store_ok() -> i32 {
     i32::from(crate::vm::WATCH_ADDR.load(Relaxed) == 0 && crate::vm::WATCH_VAL.load(Relaxed) == 0)
 }
 
-/// Port of C `ea_fold` (src/jit.c:5269): what is added to guest addresses as they are formed (the guest base,
+/// What is added to guest addresses as they are formed (the guest base,
 /// except in the Wine layout where the guard adds it).
 pub(super) fn ea_fold() -> u64 {
     if crate::mem::LOW_BASE.load(Relaxed) != 0 {
@@ -7964,8 +7431,6 @@ pub(super) fn ea_fold() -> u64 {
     }
 }
 
-/// Port of C `emit_add_const` (src/jit.c:5274).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer.
@@ -7979,7 +7444,7 @@ pub(super) unsafe fn emit_add_const(b: *mut A64Buf, reg: i32, c: u64) {
     }
 }
 
-/// Port of C `m32_addr_src` (src/jit.c:5282): the host register holding a 32-bit address register.
+/// The host register holding a 32-bit address register.
 ///
 /// # Safety
 ///
@@ -7994,7 +7459,7 @@ pub(super) unsafe fn m32_addr_src(b: *mut A64Buf, greg: u32, scratch: i32) -> i3
     scratch
 }
 
-/// Port of C `emit_mem_ea32` (src/jit.c:5291): the address of a 32-bit code operand into `addr_reg`; 0 when it
+/// The address of a 32-bit code operand into `addr_reg`; 0 when it
 /// cannot be formed here.
 ///
 /// # Safety
@@ -8088,7 +7553,7 @@ pub(super) unsafe fn emit_mem_ea32(b: *mut A64Buf, _insn: *const X86Insn, op: *c
     1
 }
 
-/// Port of C `emit_mem_ea` (src/jit.c:5358): the address of a memory operand into `addr_reg`, folded with
+/// The address of a memory operand into `addr_reg`, folded with
 /// [`ea_fold`], noting in the g_ea globals what is known about it; 0 when it cannot be formed here.
 ///
 /// # Safety
@@ -8448,7 +7913,7 @@ fn jl_give() {
     crate::globals::CRITICAL_DEPTH.with(|d| d.set(d.get() - 1));
 }
 
-/// C `g_llh_hreg` (src/jit.c:2234): the host register each slot of the Wine layout's hoist holds its base in.
+/// The host register each slot of the Wine layout's hoist holds its base in.
 pub(super) const LLH_HREG: [i32; 3] = [JMEMBASE, JMEMBASE2, JMEMBASE3];
 
 /// jit_exec_one's body, given its caller's return address.
@@ -8496,7 +7961,7 @@ fn vm_read(from: u64, to: *mut u8, n: u64) -> bool {
     kr == mach2::kern_return::KERN_SUCCESS && got == n
 }
 
-/// C `XLIVE_NO_DEPS` (src/jit.c:3143): a memo entry whose dependencies could not be recorded.
+/// A memo entry whose dependencies could not be recorded.
 pub(super) const XLIVE_NO_DEPS: u8 = 0xff;
 
 /// Runs `f` with this thread's decode recovery point set, so a fault reading guest code inside it answers None

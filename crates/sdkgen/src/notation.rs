@@ -1,4 +1,4 @@
-//! Writing the notation of include/ocerz/abi.h for a type: what becomes a fn, a structure by value, a callback or
+//! Writing the notation of abi.rs for a type: what becomes a fn, a structure by value, a callback or
 //! a block, and the refusals (the stub reasons) when a type cannot be written.  See the header comment of the
 //! sdkgen binary for the rules this implements.
 

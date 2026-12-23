@@ -1,4 +1,4 @@
-//! i386 Mach-O images for m32 (include/ocerz/m32.h).
+//! i386 Mach-O images for m32 (m32.rs).
 //!
 //! The main executable of an i386 game is non-PIE and linked at 0x1000; the window is ours, so it maps at its own
 //! addresses and needs no rebase.  Dylibs slide to wherever ocerz_map_anywhere puts them.  Every bind (lazy ones
@@ -322,7 +322,7 @@ fn weak_definition(name: &[u8]) -> u32 {
         .unwrap_or(0)
 }
 
-/// bind, weak bind and lazy bind share one walker; lazy streams keep going after each DONE.
+/// Bind, weak bind and lazy bind share one walker; lazy streams keep going after each DONE.
 fn bind_stream(img: &M32Image, boff: u32, bsize: u32, lazy: bool, weak_stream: bool) -> i32 {
     if bsize == 0 {
         return 0;
@@ -613,7 +613,7 @@ fn section<'a>(img: &'a M32Image, seg: &[u8], sect: &[u8]) -> Option<&'a M32Sect
         .find(|s| name_matches(&s.seg, seg) && name_matches(&s.name, sect))
 }
 
-/// Port of C `m32_section` (src/m32_dyld.c): the section of that name, or null.
+/// The section of that name, or null.
 ///
 /// # Safety
 ///
@@ -726,8 +726,6 @@ fn image_load(path: &[u8], is_main: bool) -> Option<&'static mut M32Image> {
     Some(unsafe { &mut *at })
 }
 
-/// Port of C `m32_image_load` (src/m32_dyld.c).
-///
 /// # Safety
 ///
 /// `path` a C string.
@@ -916,8 +914,6 @@ fn image_fixup(img: &mut M32Image) -> i32 {
     bad
 }
 
-/// Port of C `m32_image_fixup` (src/m32_dyld.c).
-///
 /// # Safety
 ///
 /// `img` a loaded image not yet fixed up.
@@ -1142,7 +1138,7 @@ fn resolve_path(loader: Option<&M32Image>, name: &[u8]) -> Option<Vec<u8>> {
     leaf.filter(|l| !l.is_empty()).and_then(fallback_path)
 }
 
-/// Port of C `m32_resolve_path` (src/m32_dyld.c): 0 with `out` filled, empty for a system library, or -1.
+/// 0 with `out` filled, empty for a system library, or -1.
 ///
 /// # Safety
 ///
@@ -1376,7 +1372,7 @@ fn lookup_in(img: &M32Image, name: &[u8], depth: u32) -> u32 {
     v
 }
 
-/// Port of C `m32_image_symbol` (src/m32_dyld.c): the address of an export of the image, or 0.
+/// The address of an export of the image, or 0.
 ///
 /// # Safety
 ///
@@ -1420,8 +1416,6 @@ fn resolve(img: &M32Image, ordinal: i32, name: &[u8], weak_import: bool) -> u32 
     v
 }
 
-/// Port of C `m32_resolve` (src/m32_dyld.c).
-///
 /// # Safety
 ///
 /// `img` a loaded image, `name` a C string.
@@ -1430,7 +1424,7 @@ pub unsafe fn m32_resolve(img: *mut M32Image, ordinal: i32, name: *const c_char,
     unsafe { resolve(&*img, ordinal, cstr_bytes(name), weak_import != 0) }
 }
 
-/// Port of C `m32_load_program` (src/m32_dyld.c): the main executable and everything it needs: loaded, not yet fixed
+/// The main executable and everything it needs: loaded, not yet fixed
 /// up.
 ///
 /// # Safety
@@ -1447,7 +1441,7 @@ pub unsafe fn m32_load_program(path: *const c_char) -> *mut M32Image {
     if load_deps(main) { main } else { core::ptr::null_mut() }
 }
 
-/// Port of C `m32_adopt_program` (src/m32_dyld.c): a program that loaded itself (m32_selfload.rs) has its segments in
+/// A program that loaded itself (m32_selfload.rs) has its segments in
 /// the window already, `mh` being its mapped mach header: at their own addresses (UPX 3), or all slid by the same
 /// amount, wherever the stub found room (UPX 5, which relies on the program being position-independent, as i386
 /// programs for 10.7 and later are).  Its file is put back together from them, each segment's bytes at its file
@@ -1561,7 +1555,7 @@ fn dep_order(from: usize) -> Vec<*mut M32Image> {
     out
 }
 
-/// Port of C `m32_dep_order` (src/m32_dyld.c): fills `out` and returns the count.
+/// Fills `out` and returns the count.
 ///
 /// # Safety
 ///
@@ -1573,7 +1567,7 @@ pub unsafe fn m32_dep_order(from: i32, out: *mut *mut M32Image) -> i32 {
     order.len() as i32
 }
 
-/// Port of C `m32_fixup_all` (src/m32_dyld.c): fix up the images from `from`, dependencies first.
+/// Fix up the images from `from`, dependencies first.
 pub fn m32_fixup_all(from: i32) -> i32 {
     // SAFETY: loaded images not yet fixed up.
     dep_order(from.max(0) as usize)
@@ -1582,7 +1576,7 @@ pub fn m32_fixup_all(from: i32) -> i32 {
         .sum()
 }
 
-/// Port of C `m32_run_initializers` (src/m32_dyld.c): __mod_init_func holds 4-byte function pointers, called as
+/// __mod_init_func holds 4-byte function pointers, called as
 /// fn(argc, argv, envp, apple, vars).
 ///
 /// # Safety
@@ -2006,7 +2000,7 @@ m32_handlers! {
         m32_ok(cpu, 0)
     }
 
-    /// int _dyld_func_lookup(const char *name, void **address): how code linked for 10.4 and before finds dyld's
+    /// Int _dyld_func_lookup(const char *name, void **address): how code linked for 10.4 and before finds dyld's
     /// functions (dyld_section).  crt1.o asks for two, which do nothing here because m32 runs the initializers and
     /// terminators itself; a dyld API m32 answers comes back as its export, anything else as 0.
     fn sp_dyld_func_lookup(_vm, cpu) {

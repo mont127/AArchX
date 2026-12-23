@@ -1,5 +1,5 @@
 //! m32's variadic stdio (printf and scanf families), the guest heap's entry points and errno
-//! (include/ocerz/m32.h).
+//! (m32.rs).
 //!
 //! An i386 variadic call leaves its arguments on the stack in order, and an i386 va_list is just a pointer to the
 //! next one.  An Apple arm64 va_list is a pointer to 8-byte slots, one per argument.  m32_printf_slots walks a
@@ -48,8 +48,6 @@ fn set_errno(e: c_int) {
     unsafe { *libc::__error() = e };
 }
 
-/// Port of C `m32_save_errno` (src/m32_stdio.c:41).
-///
 /// # Safety
 ///
 /// Called after a host call, on its thread.
@@ -58,7 +56,7 @@ pub unsafe fn m32_save_errno(_cpu: *mut Cpu) {
     m32_wr(errno_slot(), e as u32);
 }
 
-/// Port of C `m32_load_errno` (src/m32_stdio.c:51).  Before a call: the host's errno is the guest's, so a call that
+/// Before a call: the host's errno is the guest's, so a call that
 /// sets no errno leaves the guest's as it was, as on a Mac.  m32_save_errno after it had copied whatever the host's
 /// errno last was: libvorbisfile clears errno, reads, and takes 0 bytes with a non-zero errno for a read error, and
 /// SuperTuxKart's music never loaded.
@@ -401,7 +399,7 @@ fn printf_slots(f: &[u8], mut ap: u32, slots: &mut [u64], who: &[u8]) -> Option<
     Some(n)
 }
 
-/// Port of C `m32_printf_slots` (src/m32_stdio.c:207): the number of slots written, or -1 when the format uses
+/// The number of slots written, or -1 when the format uses
 /// something this does not handle (logged).
 ///
 /// # Safety
@@ -795,7 +793,7 @@ fn static_code(code: &[u8]) -> u32 {
     g
 }
 
-/// push ebp; mov ebp,esp; and esp,-16; sub esp,16; copy three args; `[esp]`=zone; call `[zone+off]`; leave; ret
+/// Push ebp; mov ebp,esp; and esp,-16; sub esp,16; copy three args; `[esp]`=zone; call `[zone+off]`; leave; ret
 fn zone_thunk(off: u32) -> u32 {
     let cell = &G_THUNK[off as usize / 4];
     if cell.load(Acquire) != 0 {
@@ -897,8 +895,6 @@ unsafe fn guest_zone_arg(cpu: *const Cpu) -> bool {
 /// fp->_file (offset 14) of a file it opened for writing, and on a handle (fd 0) gave up with the file already
 /// truncated.  The twin is an i386 __sFILE (88 bytes) aliased to the host stream with only _file kept current; the rest
 /// reads 0, so the getc/putc macros fall through to __srget/__swbuf.  libc reuses closed FILEs, and their twins.
-///
-/// Port of C `m32_file` (src/m32_stdio.c:797).
 ///
 /// # Safety
 ///
@@ -1313,7 +1309,7 @@ m32_handlers! {
     }
 }
 
-/// errno, printf and scanf, the heap and a few string functions.
+/// Errno, printf and scanf, the heap and a few string functions.
 pub static M32_STDIO_SPECIALS: &[crate::m32::M32SpecialEntry] = m32_table! {
     c"___error" => sp_error,
     c"___srget" => sp_srget,

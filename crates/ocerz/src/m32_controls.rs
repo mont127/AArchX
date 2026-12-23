@@ -1,4 +1,4 @@
-//! Carbon menus and controls for i386 guests (include/ocerz/m32.h), on what Apple silicon's HIToolbox keeps.  The menu
+//! Carbon menus and controls for i386 guests (m32.rs), on what Apple silicon's HIToolbox keeps.  The menu
 //! and control calls that arm64 HIToolbox still exports cross through the databases (tools/sdkgen, declare_hidden);
 //! these are the ones it dropped, made from their HIView and menu successors, with Carbon's documented contracts:
 //!
@@ -19,7 +19,7 @@
 //!              HIWindowSetBounds and, answered 0 and left at the size it was made with, sat there
 //!   user panes a view of a class of m32's own (CreateUserPaneControl) that keeps the guest's draw, hit-test,
 //!              tracking, activate and focus procedures (SetControlData's kControlUserPane...ProcTag) and calls them;
-//!              a draw procedure draws with QuickDraw into the window's port (src/m32_qd.c), which the pane then
+//!              a draw procedure draws with QuickDraw into the window's port (m32_qd.rs), which the pane then
 //!              shows
 //!
 //! Most of the old control kinds (radio buttons, bevel buttons, sliders, tabs, pop-up buttons, edit text, scroll bars,

@@ -130,12 +130,12 @@ fn readable(a: u64) -> bool {
     addr_readable(a) != 0
 }
 
-/// `ocerz_addr_readable(a) ? ocerz_ld(a, 8) : 0`.
+/// `addr_readable(a) ? ld(a, 8) : 0`.
 fn ld8_or0(a: u64) -> u64 {
     if readable(a) { ld(a, 8) } else { 0 }
 }
 
-/// Port of C `dump_raw_bytes` (src/interp.c:81), always to stderr.
+/// Always to stderr.
 unsafe fn dump_raw_bytes(rip: u64, mut len: u32) {
     // SAFETY: translating a guest address has no preconditions beyond the guest arena being set up.
     let p = unsafe { ocerz_g2h(rip) } as *const u8;
@@ -143,13 +143,11 @@ unsafe fn dump_raw_bytes(rip: u64, mut len: u32) {
         len = 15;
     }
     for i in 0..len as usize {
-        // SAFETY: the guest code at `rip` is mapped for at least `len` bytes, as in the C tree.
+        // SAFETY: the guest code at `rip` is mapped for at least `len` bytes.
         diag!("{:02x} ", unsafe { *p.add(i) });
     }
 }
 
-/// Port of C `ocerz_unimpl` (src/interp.c:90).
-///
 /// # Safety
 ///
 /// `insn` must be valid, and `why` null or a NUL-terminated string.
@@ -174,11 +172,8 @@ pub unsafe fn unimpl(_vm: *mut Vm, _cpu: *mut Cpu, insn: *const X86Insn, why: *c
     STEP_FATAL as i32
 }
 
-/// C `int ocerz_cftrap_on`.
 pub static CFTRAP_ON: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_cftrap` (src/interp.c:103).
-///
 /// # Safety
 ///
 /// `cpu` must be valid and `kind` a NUL-terminated string.
@@ -204,8 +199,6 @@ pub unsafe fn cftrap(cpu: *const Cpu, src: u64, target: u64, kind: *const c_char
     }
 }
 
-/// Port of C `trap_fatal` (src/interp.c:115).
-///
 /// # Safety
 ///
 /// `insn` must be valid.
@@ -219,8 +212,6 @@ unsafe fn trap_fatal(insn: *const X86Insn, msg: &str) -> i32 {
     STEP_FATAL as i32
 }
 
-/// Port of C `div_trap` (src/interp.c:124).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` must be valid.
@@ -237,8 +228,6 @@ unsafe fn div_trap(cpu: *mut Cpu, insn: *const X86Insn, code: i32, msg: &str) ->
     }
 }
 
-/// Port of C `lea_addr` (src/interp.c:134).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -263,8 +252,6 @@ unsafe fn lea_addr(cpu: *const Cpu, insn: *const X86Insn, op: *const X86Operand)
     a
 }
 
-/// Port of C `read_acc` (src/interp.c:150).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -273,8 +260,6 @@ unsafe fn read_acc(cpu: *const Cpu, size: i32) -> u64 {
     unsafe { read_gpr(cpu, RAX, size, 0) }
 }
 
-/// Port of C `write_acc` (src/interp.c:155).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -283,19 +268,15 @@ unsafe fn write_acc(cpu: *mut Cpu, size: i32, v: u64) {
     unsafe { write_gpr(cpu, RAX, size, 0, v) }
 }
 
-/// C `static uint32_t[256] g_unal_lock` (src/interp.c:160).
 static G_UNAL_LOCK: crate::util::RacyCell<[u32; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `unal_lock_for` (src/interp.c:162).
 fn unal_lock_for(gaddr: u64) -> *mut u32 {
     // SAFETY: the index is masked to the table; the table is only touched through atomics.
     unsafe { (G_UNAL_LOCK.get() as *mut u32).add(((gaddr >> 3) & 255) as usize) }
 }
 
-/// Port of C `unal_lock` (src/interp.c:166).
-///
 /// # Safety
 ///
 /// `l` must point into the lock table.
@@ -309,8 +290,6 @@ unsafe fn unal_lock(l: *mut u32) {
     }
 }
 
-/// Port of C `unal_unlock` (src/interp.c:171).
-///
 /// # Safety
 ///
 /// `l` must point into the lock table.
@@ -319,13 +298,10 @@ unsafe fn unal_unlock(l: *mut u32) {
     unsafe { AtomicU32::from_ptr(l) }.store(0, Ordering::Release);
 }
 
-/// Port of C `unal_misaligned` (src/interp.c:172).
 fn unal_misaligned(gaddr: u64, size: i32) -> i32 {
     ((gaddr & (size as u64).wrapping_sub(1)) != 0) as i32
 }
 
-/// Port of C `unal_load` (src/interp.c:173).
-///
 /// # Safety
 ///
 /// `p` must be readable for `size` bytes.
@@ -336,8 +312,6 @@ unsafe fn unal_load(p: *const c_void, size: i32) -> u64 {
     v
 }
 
-/// Port of C `unal_store` (src/interp.c:179).
-///
 /// # Safety
 ///
 /// `p` must be writable for `size` bytes.
@@ -352,13 +326,12 @@ fn watch_overlaps(gaddr: u64, size: i32) -> bool {
     wa != 0 && gaddr < wa.wrapping_add(WATCH_LEN.load(Ordering::Relaxed)) && gaddr.wrapping_add(size as u64) > wa
 }
 
-/// Port of C `ocerz_atomic_xchg` (src/interp.c:184).
 fn atomic_xchg(gaddr: u64, size: i32, v: u64) -> u64 {
     // SAFETY: translating a guest address has no preconditions beyond the guest arena being set up.
     let p = unsafe { ocerz_g2h(gaddr) };
     let old;
     // SAFETY: `p` is the host address of mapped guest memory of `size` bytes; the aligned cases use host atomics
-    // and the misaligned one the striped lock, as in the C tree.
+    // and the misaligned one the striped lock.
     unsafe {
         if unal_misaligned(gaddr, size) != 0 {
             let l = unal_lock_for(gaddr);
@@ -381,7 +354,6 @@ fn atomic_xchg(gaddr: u64, size: i32, v: u64) -> u64 {
     old
 }
 
-/// Port of C `ocerz_atomic_fetch_add` (src/interp.c:206).
 fn atomic_fetch_add(gaddr: u64, size: i32, v: u64) -> u64 {
     // SAFETY: translating a guest address has no preconditions beyond the guest arena being set up.
     let p = unsafe { ocerz_g2h(gaddr) };
@@ -409,8 +381,6 @@ fn atomic_fetch_add(gaddr: u64, size: i32, v: u64) -> u64 {
     old
 }
 
-/// Port of C `ocerz_atomic_cmpxchg` (src/interp.c:228).
-///
 /// # Safety
 ///
 /// `expected` must be valid for reads and writes.
@@ -459,7 +429,6 @@ unsafe fn atomic_cmpxchg(gaddr: u64, size: i32, expected: *mut u64, desired: u64
     ok as i32
 }
 
-/// Port of C `ocerz_atomic_load` (src/interp.c:252).
 fn atomic_load(gaddr: u64, size: i32) -> u64 {
     // SAFETY: translating a guest address has no preconditions beyond the guest arena being set up.
     let p = unsafe { ocerz_g2h(gaddr) };
@@ -481,8 +450,6 @@ fn atomic_load(gaddr: u64, size: i32) -> u64 {
     }
 }
 
-/// Port of C `op_arith` (src/interp.c:270).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -592,8 +559,6 @@ unsafe fn op_arith(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_incdecnegnot` (src/interp.c:352).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -659,8 +624,6 @@ unsafe fn op_incdecnegnot(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i
     }
 }
 
-/// Port of C `op_mul` (src/interp.c:402).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -745,8 +708,6 @@ unsafe fn op_mul(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_div` (src/interp.c:480).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -843,8 +804,6 @@ unsafe fn op_div(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
 // hardware and Rosetta both do.  Code goes on to use the whole register: a
 // bit buffer shifted by a count that happens to be 0 kept its stale upper
 // half here.
-/// Port of C `zero_count_write` (src/interp.c:564).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -858,8 +817,6 @@ unsafe fn zero_count_write(cpu: *mut Cpu, insn: *const X86Insn, val: u64) {
     }
 }
 
-/// Port of C `op_shift` (src/interp.c:570).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -896,8 +853,6 @@ unsafe fn op_shift(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_rotate` (src/interp.c:604).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -979,8 +934,6 @@ unsafe fn op_rotate(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_shiftd` (src/interp.c:675).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1015,8 +968,6 @@ unsafe fn op_shiftd(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_mov_family` (src/interp.c:702).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1094,8 +1045,6 @@ unsafe fn op_mov_family(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32
     }
 }
 
-/// Port of C `op_stack` (src/interp.c:772).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1171,8 +1120,6 @@ unsafe fn op_stack(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_cbw_cwd` (src/interp.c:839).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1208,8 +1155,6 @@ unsafe fn op_cbw_cwd(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_branch` (src/interp.c:868).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1403,7 +1348,6 @@ unsafe fn op_branch(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `cs_is_32bit` (src/interp.c:1029).
 fn cs_is_32bit(sel: u32) -> i32 {
     if crate::syscall::ldt_is_long(sel) != 0 {
         return 0;
@@ -1411,8 +1355,6 @@ fn cs_is_32bit(sel: u32) -> i32 {
     (crate::syscall::ldt_is_big(sel) != 0) as i32
 }
 
-/// Port of C `far_transfer` (src/interp.c:1036).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1443,8 +1385,6 @@ unsafe fn far_transfer(cpu: *mut Cpu, sel: u32, off: u64) -> i32 {
     STEP_OK as i32
 }
 
-/// Port of C `get_al` (src/interp.c:1051).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1453,8 +1393,6 @@ unsafe fn get_al(cpu: *const Cpu) -> u8 {
     unsafe { (*cpu).gpr[RAX as usize] as u8 }
 }
 
-/// Port of C `get_ah` (src/interp.c:1052).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1463,8 +1401,6 @@ unsafe fn get_ah(cpu: *const Cpu) -> u8 {
     unsafe { ((*cpu).gpr[RAX as usize] >> 8) as u8 }
 }
 
-/// Port of C `get_ax` (src/interp.c:1053).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1473,8 +1409,6 @@ unsafe fn get_ax(cpu: *const Cpu) -> u16 {
     unsafe { (*cpu).gpr[RAX as usize] as u16 }
 }
 
-/// Port of C `set_al` (src/interp.c:1054).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1483,8 +1417,6 @@ unsafe fn set_al(cpu: *mut Cpu, v: u8) {
     unsafe { write_gpr(cpu, RAX, 1, 0, v as u64) }
 }
 
-/// Port of C `set_ah` (src/interp.c:1055).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1493,8 +1425,6 @@ unsafe fn set_ah(cpu: *mut Cpu, v: u8) {
     unsafe { write_gpr(cpu, RAX, 1, 1, v as u64) }
 }
 
-/// Port of C `set_ax` (src/interp.c:1056).
-///
 /// # Safety
 ///
 /// `cpu` must be valid.
@@ -1503,8 +1433,6 @@ unsafe fn set_ax(cpu: *mut Cpu, v: u16) {
     unsafe { write_gpr(cpu, RAX, 2, 0, v as u64) }
 }
 
-/// Port of C `i386_trap` (src/interp.c:1058).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` must be valid.
@@ -1521,8 +1449,6 @@ unsafe fn i386_trap(cpu: *mut Cpu, insn: *const X86Insn, msg: &str) -> i32 {
     }
 }
 
-/// Port of C `op_pusha` (src/interp.c:1068).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` must be valid.
@@ -1541,8 +1467,6 @@ unsafe fn op_pusha(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     STEP_OK as i32
 }
 
-/// Port of C `op_popa` (src/interp.c:1083).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` must be valid.
@@ -1563,8 +1487,6 @@ unsafe fn op_popa(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     STEP_OK as i32
 }
 
-/// Port of C `op_i386` (src/interp.c:1099).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1741,34 +1663,23 @@ unsafe fn op_i386(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// C `OCERZ_STEP_OK`.
 pub const STEP_OK: u32 = 0;
 
-/// C `OCERZ_STEP_EXIT`.
 pub const STEP_EXIT: u32 = 1;
 
-/// C `OCERZ_STEP_FATAL`.
 pub const STEP_FATAL: u32 = 2;
 
-/// C `OCERZ_STEP_REDIRECT`.
 pub const STEP_REDIRECT: u32 = 3;
 
-/// C `OCERZ_STEP_PROFILE`.
 pub const STEP_PROFILE: u32 = 4;
 
-/// C `enum OcerzStep`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
-    /// C `OCERZ_STEP_OK`.
     Ok = 0,
-    /// C `OCERZ_STEP_EXIT`.
     Exit = 1,
-    /// C `OCERZ_STEP_FATAL`.
     Fatal = 2,
-    /// C `OCERZ_STEP_REDIRECT`.
     Redirect = 3,
-    /// C `OCERZ_STEP_PROFILE`.
     Profile = 4,
 }
 
@@ -1852,8 +1763,6 @@ unsafe fn cas128(p: *mut u128, expected: &mut u128, desired: u128) -> bool {
     }
 }
 
-/// Port of C `op_atomic` (src/interp.c:1264).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -1994,8 +1903,6 @@ unsafe fn op_atomic(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `op_flagctl` (src/interp.c:1375).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -2014,7 +1921,7 @@ unsafe fn op_flagctl(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     STEP_OK as i32
 }
 
-/// Port of C `ocerz_exc_read_cfstr` (src/interp.c:1399): the printable text of the CFString-like object in `slot`.
+/// The printable text of the CFString-like object in `slot`.
 fn exc_read_cfstr(slot: u64, cap: usize) -> Option<Vec<u8>> {
     if !readable(slot) {
         return None;
@@ -2083,11 +1990,11 @@ fn parse_trap_list(name: &core::ffi::CStr, out: &mut [u64; 8]) -> usize {
     n
 }
 
-/// C `static uint64_t rtr[8]` and friends of the OCERZ_REGTRAP block in `ocerz_interp_step`.
+/// And friends of the OCERZ_REGTRAP block in `interp_step`.
 static RTR: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 static NRTR: AtomicI32 = AtomicI32::new(-1);
 static RTR_LEFT: AtomicI64 = AtomicI64::new(-1);
-/// C `static uint64_t traps[8]` of the OCERZ_RIPTRAP block.
+/// Of the OCERZ_RIPTRAP block.
 static TRAPS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 static NTRAPS: AtomicI32 = AtomicI32::new(-1);
 static EXCLOG: AtomicI32 = AtomicI32::new(-1);
@@ -2228,7 +2135,7 @@ unsafe fn exclog_hooks(cpu: *mut Cpu) {
     }
 }
 
-/// The OCERZ_REGTRAP block of `ocerz_interp_step`.
+/// The OCERZ_REGTRAP block of `interp_step`.
 ///
 /// # Safety
 ///
@@ -2312,7 +2219,7 @@ unsafe fn regtrap(cpu: *mut Cpu) {
     }
 }
 
-/// The OCERZ_RIPTRAP block of `ocerz_interp_step`.
+/// The OCERZ_RIPTRAP block of `interp_step`.
 ///
 /// # Safety
 ///
@@ -2402,7 +2309,7 @@ unsafe fn riptrap(vm: *mut Vm, cpu: *mut Cpu) {
     }
 }
 
-/// The report `ocerz_interp_step` prints when the bytes at rip do not decode.
+/// The report `interp_step` prints when the bytes at rip do not decode.
 ///
 /// # Safety
 ///
@@ -2525,8 +2432,6 @@ impl PipeHx for u64 {
     }
 }
 
-/// Port of C `ocerz_interp_step` (src/interp.c:1431).
-///
 /// # Safety
 ///
 /// `vm` and `cpu` must be valid.
@@ -2584,8 +2489,6 @@ pub unsafe fn interp_step(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_interp_exec` (src/interp.c:1742).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` and `insnp` must be valid.

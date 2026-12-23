@@ -1,4 +1,4 @@
-//! CoreAudio render callbacks for i386 guests (include/ocerz/m32.h).
+//! CoreAudio render callbacks for i386 guests (m32.rs).
 //!
 //! AudioUnitSetProperty's render and input callbacks (kAudioUnitProperty_SetRenderCallback,
 //! kAudioOutputUnitProperty_SetInputCallback) are an AURenderCallbackStruct, two 4-byte words in i386 code: the host
@@ -606,7 +606,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_audio_specials`.
 pub static M32_AUDIO_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_FindNextComponent" => sp_find_next_component, c"_CountComponents" => sp_count_components,
     c"_OpenComponent" => sp_open_component, c"_OpenAComponent" => sp_open_a_component,

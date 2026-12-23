@@ -47,15 +47,15 @@
 //! are the routine itself; others are a six-byte jump through a pointer the
 //! library fills in with the variant it chose for the processor, and for those
 //! the pointer is read when the question is asked, never the stub's enclosing
-//! function, which is eight kilobytes of unrelated stubs.  ocerz_dyldapi_memfn
+//! function, which is eight kilobytes of unrelated stubs.  dyldapi_memfn
 //! answers whether an address lies inside one of those routines, which are
 //! translated with plain accesses even where ordered accesses are required:
 //! they move bytes at arbitrary alignments, nearly half of their eight-byte
 //! accesses straddle a sixteen-byte boundary at random offsets, and each one
 //! that does costs a barrier, which made a copy four and a half times slower
 //! than Rosetta's.  OCERZ_NO_MEMFN_PLAIN=1 turns that off.
-//! ocerz_dyldapi_leaf_entry answers, for an address that is exactly the
-//! exported entry of one of ten of them, the routine in src/leaf.s that does
+//! dyldapi_leaf_entry answers, for an address that is exactly the
+//! exported entry of one of ten of them, the routine in asm/leaf.s that does
 //! the same work with the guest's registers in place, and whether it writes;
 //! the translator puts a call to it at the head of that block, ahead of the
 //! x86 code it keeps translating for the cases the routine declines.
@@ -107,116 +107,77 @@ use crate::types::{ENOMEM, EUNSUP, Hx, OK};
 use crate::util::{cbuf, cstr_bytes, getenv};
 use crate::vm::Vm;
 
-// TODO(port): C macro OCERZ_DYLDAPI_LO = 0x00000000dda00000ull
-
-// TODO(port): C macro OCERZ_DYLDAPI_HI = 0x00000000dda10000ull
-
-/// C `OCERZ_BRIDGE_OFF`.
 pub const BRIDGE_OFF: u64 = 0x8000u64;
 
-/// C `OCERZ_DYLDAPI_LO` (dyldapi.h:10): the guest page the dyld API trampolines live in.
+/// The guest page the dyld API trampolines live in.
 pub const DYLDAPI_LO: u64 = 0x0000_0000_dda0_0000;
-/// C `OCERZ_DYLDAPI_HI` (dyldapi.h:11).
 pub const DYLDAPI_HI: u64 = 0x0000_0000_dda1_0000;
 
-/// C `DYLDAPI_VTABLE_SIZE` (src/dyldapi.c:120).
 const DYLDAPI_VTABLE_SIZE: u64 = 0x2000u64;
 
-/// C `PRELOAD_MAX` (src/dyldapi.c:122).
 const PRELOAD_MAX: u64 = 8192u64;
 
-/// C `static uint64_t g_apis_global` (src/dyldapi.c:124).
 static G_APIS_GLOBAL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static struct OcerzCache * g_cache` (src/dyldapi.c:125).
 static G_CACHE: core::sync::atomic::AtomicPtr<Cache> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t g_headeropt_rw` (src/dyldapi.c:126).
 static G_HEADEROPT_RW: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_headeropt_ro` (src/dyldapi.c:127).
 static G_HEADEROPT_RO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_sel_pool` (src/dyldapi.c:128).
 static G_SEL_POOL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_selopt` (src/dyldapi.c:129).
 static G_SELOPT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_clsopt` (src/dyldapi.c:130).
 static G_CLSOPT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_protoopt` (src/dyldapi.c:131).
 static G_PROTOOPT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_block_scratch` (src/dyldapi.c:132).
 static G_BLOCK_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_objc_make_mutable` (src/dyldapi.c:133).
 static G_OBJC_MAKE_MUTABLE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_cache_start` (src/dyldapi.c:134).
 static G_CACHE_START: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_cache_size` (src/dyldapi.c:135).
 static G_CACHE_SIZE: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t g_main_path`.
 pub static G_MAIN_PATH: AtomicU64 = AtomicU64::new(0);
 
-/// C `DYLDAPI_NOOP_OFF` (src/dyldapi.c:138).
 const DYLDAPI_NOOP_OFF: u64 = 0x2000u64;
 
-/// C `static uint64_t * g_closure_mh` (src/dyldapi.c:139).
 static G_CLOSURE_MH: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_closure_n` (src/dyldapi.c:140).
 static G_CLOSURE_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_closure_cap` (src/dyldapi.c:141).
 static G_CLOSURE_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t * g_closure_hash` (src/dyldapi.c:142).
 static G_CLOSURE_HASH: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static unsigned int g_closure_hash_mask` (src/dyldapi.c:143).
 static G_CLOSURE_HASH_MASK: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint64_t g_objc_mapped_cb` (src/dyldapi.c:145).
 static G_OBJC_MAPPED_CB: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_objc_init_cb` (src/dyldapi.c:147).
 static G_OBJC_INIT_CB: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_objc_init_info` (src/dyldapi.c:149).
 static G_OBJC_INIT_INFO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t * g_objc_dlopen_mapped` (src/dyldapi.c:150).
 static G_OBJC_DLOPEN_MAPPED: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_objc_dlopen_mapped_n` (src/dyldapi.c:151).
 static G_OBJC_DLOPEN_MAPPED_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t * g_objc_mapped_hash` (src/dyldapi.c:156).
 static G_OBJC_MAPPED_HASH: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t * g_objc_cdone_hash` (src/dyldapi.c:156).
 static G_OBJC_CDONE_HASH: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_main_bv_platform` (src/dyldapi.c:158).
 static G_MAIN_BV_PLATFORM: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint32_t g_main_bv_minos` (src/dyldapi.c:158).
 static G_MAIN_BV_MINOS: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint32_t g_main_bv_sdk` (src/dyldapi.c:158).
 static G_MAIN_BV_SDK: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `methdump_diag` (src/dyldapi.c:170).
-///
 /// # Safety
 ///
 /// `tag` a C string.
@@ -239,8 +200,6 @@ unsafe fn methdump_diag(tag: *const c_char) {
     }
 }
 
-/// Port of C `parse_build_version` (src/dyldapi.c:186).
-///
 /// # Safety
 ///
 /// The out pointers writable.
@@ -268,7 +227,6 @@ unsafe fn parse_build_version(mh: u64, plat: *mut u32, minos: *mut u32, sdk: *mu
     }
 }
 
-/// Port of C `build_version_at_least` (src/dyldapi.c:213).
 fn build_version_at_least(plat: u32, have: u32, q: u64) -> u64 {
     let (qplat, qver) = (q as u32, (q >> 32) as u32);
     if qplat == u32::MAX {
@@ -277,8 +235,6 @@ fn build_version_at_least(plat: u32, have: u32, q: u64) -> u64 {
     u64::from(qplat == plat && have >= qver)
 }
 
-/// Port of C `dylib_name_matches` (src/dyldapi.c:224).
-///
 /// # Safety
 ///
 /// Both C strings.
@@ -299,8 +255,6 @@ unsafe fn dylib_name_matches(install_name: *const c_char, library_name: *const c
     i32::from(leaf[name.len() + 3] == b'.')
 }
 
-/// Port of C `link_time_library_version` (src/dyldapi.c:240).
-///
 /// # Safety
 ///
 /// `library_name` null or a C string.
@@ -317,8 +271,6 @@ unsafe fn link_time_library_version(library_name: *const c_char) -> i32 {
     }
 }
 
-/// Port of C `runtime_library_version` (src/dyldapi.c:277).
-///
 /// # Safety
 ///
 /// `library_name` null or a C string.
@@ -339,24 +291,18 @@ unsafe fn runtime_library_version(library_name: *const c_char) -> i32 {
     -1
 }
 
-/// C `DYLDAPI_DISK_MAX` (src/dyldapi.c:312).
 const DYLDAPI_DISK_MAX: u64 = 256u64;
 
-/// C `static uint64_t[256] g_disk_mh` (src/dyldapi.c:313).
 static G_DISK_MH: crate::util::RacyCell<[u64; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t[256] g_disk_path` (src/dyldapi.c:314).
 static G_DISK_PATH: crate::util::RacyCell<[u64; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_disk_n` (src/dyldapi.c:315).
 static G_DISK_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_dyldapi_register_image` (src/dyldapi.c:317).
-///
 /// # Safety
 ///
 /// `path` null or a C string.
@@ -395,7 +341,6 @@ pub unsafe fn dyldapi_register_image(mh: u64, path: *const c_char) {
     closure_add(mh);
 }
 
-/// Port of C `disk_gpath_for_mh` (src/dyldapi.c:340).
 fn disk_gpath_for_mh(mh: u64) -> u64 {
     let n = G_DISK_N.load(Acquire) as usize;
     // SAFETY: the first `n` entries are written.
@@ -403,8 +348,6 @@ fn disk_gpath_for_mh(mh: u64) -> u64 {
     mhs[..n].iter().position(|&m| m == mh).map_or(0, |i| paths[i])
 }
 
-/// Port of C `disk_path_for_mh` (src/dyldapi.c:348).
-///
 /// # Safety
 ///
 /// None.
@@ -413,8 +356,6 @@ unsafe fn disk_path_for_mh(mh: u64) -> *const c_char {
     if g != 0 { c_at(g) } else { core::ptr::null() }
 }
 
-/// Port of C `find_section_sz` (src/dyldapi.c:354).
-///
 /// # Safety
 ///
 /// `mh` 0 or mapped, `sect` a C string, `size_out` null or writable.
@@ -444,8 +385,6 @@ unsafe fn find_section_sz(mh: u64, sect: *const c_char, size_out: *mut u64) -> u
     0
 }
 
-/// Port of C `find_section_any` (src/dyldapi.c:390).
-///
 /// # Safety
 ///
 /// As [`find_section_sz`].
@@ -454,7 +393,6 @@ unsafe fn find_section_any(mh: u64, sect: *const c_char) -> u64 {
     unsafe { find_section_sz(mh, sect, core::ptr::null_mut()) }
 }
 
-/// Port of C `image_slide` (src/dyldapi.c:395).
 fn image_slide(mh: u64) -> u64 {
     if mh == 0 {
         return 0;
@@ -480,17 +418,14 @@ fn image_slide(mh: u64) -> u64 {
     0
 }
 
-/// C `CACHE_HDR_OBJC_OPTS` (src/dyldapi.c:413).
 const CACHE_HDR_OBJC_OPTS: u64 = 0x1d0u64;
 
-/// C `OBJC_OPTS_SEL_TABLE` (src/dyldapi.c:414).
 const OBJC_OPTS_SEL_TABLE: u64 = 0x18u64;
 
-/// C `OBJC_OPTS_SEL_BASE` (src/dyldapi.c:415).
 const OBJC_OPTS_SEL_BASE: u64 = 0x30u64;
 
-/// Port of C `cache_find_path_ex` (src/dyldapi.c:418): the cache's image of a path, by its own index
-/// (ocerz_cache_image_of_path), then an alias.
+/// The cache's image of a path, by its own index
+/// (cache_image_of_path), then an alias.
 ///
 /// # Safety
 ///
@@ -521,8 +456,6 @@ unsafe fn cache_find_path_ex(cache: *mut Cache, path: *const c_char, cache_path:
     }
 }
 
-/// Port of C `cache_find_path` (src/dyldapi.c:437).
-///
 /// # Safety
 ///
 /// `cache` valid and `path` a C string.
@@ -531,8 +464,6 @@ unsafe fn cache_find_path(cache: *mut Cache, path: *const c_char) -> u64 {
     unsafe { cache_find_path_ex(cache, path, core::ptr::null_mut()) }
 }
 
-/// Port of C `cache_find_canonical` (src/dyldapi.c:442).
-///
 /// # Safety
 ///
 /// `path` null or a C string, `cache_path` null or writable.
@@ -556,7 +487,6 @@ unsafe fn cache_find_canonical(path: *const c_char, cache_path: *mut *const c_ch
     }
 }
 
-/// C `PcRange` (dyldapi.c:459).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PcRange {
@@ -581,7 +511,6 @@ impl Default for PcRange {
     }
 }
 
-/// C `PcIndex` (dyldapi.c:463).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PcIndex {
@@ -610,14 +539,12 @@ impl Default for PcIndex {
     }
 }
 
-/// C `static PcIndex * g_pcidx` (src/dyldapi.c:471).
 static G_PCIDX: core::sync::atomic::AtomicPtr<PcIndex> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static pthread_mutex_t g_pcidx_lock` (src/dyldapi.c:472).
 static G_PCIDX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `pcidx_add_image` (src/dyldapi.c:480): the image's mapped segments, onto the malloc'd array `r`.
+/// The image's mapped segments, onto the malloc'd array `r`.
 ///
 /// # Safety
 ///
@@ -655,8 +582,6 @@ unsafe fn pcidx_add_image(r: *mut *mut PcRange, mut n: usize, cap: *mut usize, m
     n
 }
 
-/// Port of C `pcidx_finish` (src/dyldapi.c:509).
-///
 /// # Safety
 ///
 /// `ni` writable, `r` holds `n` entries and is given to it.
@@ -681,11 +606,10 @@ unsafe fn pcidx_finish(ni: *mut PcIndex, r: *mut PcRange, n: usize) {
     }
 }
 
-/// C `static PcIndex * g_pcidx_cache` (src/dyldapi.c:529).
 static G_PCIDX_CACHE: core::sync::atomic::AtomicPtr<PcIndex> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `pcidx_cache` (src/dyldapi.c:529): the index of every image of the shared cache, made once.
+/// The index of every image of the shared cache, made once.
 ///
 /// Two indexes: every image of the shared cache, made once (they never move), and the closure's images outside the
 /// cache (the program, its disk dylibs and bundles), made again whenever the closure grows.  It was one index of both,
@@ -723,7 +647,7 @@ unsafe fn pcidx_cache() -> *const PcIndex {
     }
 }
 
-/// Port of C `pcidx_current` (src/dyldapi.c:549): the index of the closure's images outside the cache.
+/// The index of the closure's images outside the cache.
 ///
 /// # Safety
 ///
@@ -766,8 +690,6 @@ unsafe fn pcidx_current() -> *const PcIndex {
     }
 }
 
-/// Port of C `pcidx_find` (src/dyldapi.c:571).
-///
 /// # Safety
 ///
 /// `ix` null or a finished index.
@@ -790,7 +712,6 @@ unsafe fn pcidx_find(ix: *const PcIndex, pc: u64) -> u64 {
     0
 }
 
-/// Port of C `image_for_pc` (src/dyldapi.c:590).
 fn image_for_pc(pc: u64) -> u64 {
     // SAFETY: published indexes.
     unsafe {
@@ -799,7 +720,7 @@ fn image_for_pc(pc: u64) -> u64 {
     }
 }
 
-/// Port of C `image_nearest_symbol` (src/dyldapi.c:596): the symbol of the image at `mh` at or below `addr`.
+/// The symbol of the image at `mh` at or below `addr`.
 ///
 /// # Safety
 ///
@@ -866,8 +787,6 @@ unsafe fn image_nearest_symbol(mh: u64, addr: u64, sname_out: *mut u64, saddr_ou
     }
 }
 
-/// Port of C `cache_path_for_mh` (src/dyldapi.c:654).
-///
 /// # Safety
 ///
 /// `cache` valid.
@@ -883,7 +802,7 @@ unsafe fn cache_path_for_mh(cache: *mut Cache, mh: u64) -> *const c_char {
     }
 }
 
-/// Port of C `set_add` (src/dyldapi.c:662): appends the image at `mh` to `out` unless `seen` has it.
+/// Appends the image at `mh` to `out` unless `seen` has it.
 ///
 /// # Safety
 ///
@@ -914,8 +833,6 @@ unsafe fn set_add(out: *mut u64, mut n: i32, cap: i32, seen: *mut u64, mask: u32
     n
 }
 
-/// Port of C `set_has` (src/dyldapi.c:683).
-///
 /// # Safety
 ///
 /// `seen` null or `mask + 1` entries.
@@ -936,7 +853,6 @@ unsafe fn set_has(seen: *const u64, mask: u32, mh: u64) -> i32 {
     0
 }
 
-/// Port of C `closure_add` (src/dyldapi.c:694).
 fn closure_add(mh: u64) {
     // SAFETY: the closure's arrays, sized by dyldapi_setup, or null.
     let n = unsafe {
@@ -952,8 +868,6 @@ fn closure_add(mh: u64) {
     G_CLOSURE_N.store(n, Release);
 }
 
-/// Port of C `ocerz_dylib_dep_delayed` (src/dyldapi.c:712).
-///
 /// A dependency marked delayed-init (DYLIB_USE_DELAYED_INIT, macOS 15) is no part of the launch.  dyld maps and binds
 /// it, which for a cache image is free, but keeps it off the image list, runs none of its initializers and does not
 /// tell libobjc about it, unless an ordinary link reaches it as well.  A client that needs it dlopens it first, which
@@ -983,7 +897,7 @@ pub unsafe fn dylib_dep_delayed(lc: *const u8) -> i32 {
     }
 }
 
-/// Port of C `image_closure_walk` (src/dyldapi.c:728): appends `root` and everything it links, the array being the work
+/// Appends `root` and everything it links, the array being the work
 /// list.
 ///
 /// # Safety
@@ -1020,8 +934,6 @@ unsafe fn image_closure_walk(
     }
 }
 
-/// Port of C `compute_closure` (src/dyldapi.c:753).
-///
 /// # Safety
 ///
 /// As [`closure_walk`].
@@ -1041,7 +953,6 @@ unsafe fn compute_closure(cache: *mut Cache, main_mh: u64) {
     }
 }
 
-/// Port of C `ocerz_dyldapi_cache_image_loaded` (src/dyldapi.c:764).
 pub fn dyldapi_cache_image_loaded(mh: u64) -> i32 {
     if G_CLOSURE_MH.load(Acquire).is_null() {
         return 1;
@@ -1050,8 +961,6 @@ pub fn dyldapi_cache_image_loaded(mh: u64) -> i32 {
     unsafe { set_has(G_CLOSURE_HASH.load(Acquire), G_CLOSURE_HASH_MASK.load(Relaxed), mh) }
 }
 
-/// Port of C `ocerz_dyldapi_loaded_images` (src/dyldapi.c:773).
-///
 /// The images the guest has loaded, in load order: the main image's closure breadth first, the disk images, then what
 /// dlopen added.  The array never moves, and grows only at its end.
 ///
@@ -1065,7 +974,6 @@ pub unsafe fn dyldapi_loaded_images(mh: *mut *const u64) -> i32 {
     if p.is_null() { 0 } else { G_CLOSURE_N.load(Acquire) }
 }
 
-/// Port of C `ocerz_dyldapi_register_cache_image` (src/dyldapi.c:779).
 pub fn dyldapi_register_cache_image(mh: u64) {
     let cache = G_CACHE.load(Acquire);
     if mh == 0 || cache.is_null() || G_CLOSURE_MH.load(Acquire).is_null() {
@@ -1087,8 +995,6 @@ pub fn dyldapi_register_cache_image(mh: u64) {
     }
 }
 
-/// Port of C `lazy_load_path` (src/dyldapi.c:791).
-///
 /// # Safety
 ///
 /// `mh` 0 or mapped, `weak` null or writable.
@@ -1158,8 +1064,6 @@ unsafe fn lazy_load_path(mh: u64, flag: u64, weak: *mut i32) -> *const c_char {
     none
 }
 
-/// Port of C `api_lazy_load` (src/dyldapi.c:841).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid; on a guest thread.
@@ -1195,8 +1099,6 @@ unsafe fn api_lazy_load(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK
 }
 
-/// Port of C `ocerz_dyldapi_setup` (src/dyldapi.c:867).
-///
 /// # Safety
 ///
 /// `cache` the mapped shared cache, which outlives the process.
@@ -1349,7 +1251,7 @@ pub unsafe fn dyldapi_setup(cache: *mut Cache) -> i32 {
     OK
 }
 
-/// Port of C `api_return` (src/dyldapi.c:976): returns `result` from the slot.
+/// Returns `result` from the slot.
 ///
 /// # Safety
 ///
@@ -1364,8 +1266,6 @@ unsafe fn api_return(cpu: *mut Cpu, result: u64) {
     }
 }
 
-/// Port of C `fast_const` (src/dyldapi.c:992).
-///
 /// # Safety
 ///
 /// Six bytes writable at `p`.
@@ -1378,8 +1278,6 @@ unsafe fn fast_const(p: *mut u8, v: u32) -> usize {
     code.len()
 }
 
-/// Port of C `fast_at_least` (src/dyldapi.c:1000).
-///
 /// # Safety
 ///
 /// 37 bytes writable at `p`.
@@ -1404,8 +1302,6 @@ unsafe fn fast_at_least(p: *mut u8, plat: u32, have: u32) -> usize {
     code.len()
 }
 
-/// Port of C `dyldapi_fast_slots` (src/dyldapi.c:1020).
-///
 /// Slots whose answer is fixed for the process get real x86 code, which the JIT translates and chains into like any
 /// guest function.  Through the trap window every call left translated code for ocerz_dyldapi_dispatch and came back
 /// through a lookup of its return address, and CoreFoundation asks +0x238 (dyld_program_sdk_at_least) and +0x210 in
@@ -1440,25 +1336,20 @@ fn dyldapi_fast_slots(vtable: u64) {
     }
 }
 
-/// C `BULK_CB_MAX` (src/dyldapi.c:1074).
 const BULK_CB_MAX: u64 = 16u64;
 
-/// C `static uint64_t[16] g_bulk_cb` (src/dyldapi.c:1075).
 static G_BULK_CB: crate::util::RacyCell<[u64; 16]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_bulk_n` (src/dyldapi.c:1076).
 static G_BULK_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_bulk_reported` (src/dyldapi.c:1077).
 static G_BULK_REPORTED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static pthread_mutex_t g_bulk_lock` (src/dyldapi.c:1078).
 static G_BULK_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `bulk_call` (src/dyldapi.c:1038): calls a bulk image load callback with closure entries `from..to`.
+/// Calls a bulk image load callback with closure entries `from..to`.
 ///
 /// # Safety
 ///
@@ -1494,8 +1385,6 @@ unsafe fn bulk_call(vm: *mut Vm, func: u64, from: i32, to: i32, stack_top: u64) 
     }
 }
 
-/// Port of C `bulk_take_new` (src/dyldapi.c:1062).
-///
 /// # Safety
 ///
 /// `cbs` holds `BULK_CB_MAX` entries; the others writable.
@@ -1515,8 +1404,6 @@ unsafe fn bulk_take_new(cbs: *mut u64, nc: *mut i32, from: *mut i32, to: *mut i3
     }
 }
 
-/// Port of C `ocerz_dyldapi_notify_added` (src/dyldapi.c:1074).
-///
 /// # Safety
 ///
 /// `vm` null or valid; on a guest thread.
@@ -1540,8 +1427,6 @@ pub unsafe fn dyldapi_notify_added(vm: *mut Vm, stack_top: u64) {
     }
 }
 
-/// Port of C `api_register_for_bulk_image_loads` (src/dyldapi.c:1086).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid; on a guest thread.
@@ -1572,7 +1457,7 @@ unsafe fn api_register_for_bulk_image_loads(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK
 }
 
-/// Port of C `objc_preload_append` (src/dyldapi.c:1107): OCERZ_PRELOAD_OBJC, the closures of named cache images put
+/// OCERZ_PRELOAD_OBJC, the closures of named cache images put
 /// into the initial batch as (header, path, image info).
 ///
 /// # Safety
@@ -1645,11 +1530,8 @@ unsafe fn objc_preload_append(batch: &mut Vec<(u64, u64, u64)>, max: usize) {
     }
 }
 
-/// C `static int g_objc_preload_added` (src/dyldapi.c:1221).
 static G_OBJC_PRELOAD_ADDED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `api_objc_register_callbacks` (src/dyldapi.c:1170).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid; on a guest thread.
@@ -1760,14 +1642,11 @@ unsafe fn api_objc_register_callbacks(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK
 }
 
-/// Port of C `objc_image_already_loaded` (src/dyldapi.c:1301).
 fn objc_image_already_loaded(mh: u64) -> i32 {
     // SAFETY: the set sized with the closure's, or null.
     unsafe { set_has(G_OBJC_MAPPED_HASH.load(Acquire), G_CLOSURE_HASH_MASK.load(Relaxed), mh) }
 }
 
-/// Port of C `hash_put` (src/dyldapi.c:1306).
-///
 /// # Safety
 ///
 /// `seen` null or `mask + 1` entries, not full.
@@ -1785,7 +1664,6 @@ unsafe fn hash_put(seen: *mut u64, mask: u32, mh: u64) {
     }
 }
 
-/// Port of C `objc_note_mapped` (src/dyldapi.c:1316).
 fn objc_note_mapped(mh: u64) {
     let n = G_OBJC_DLOPEN_MAPPED_N.load(Relaxed);
     let list = G_OBJC_DLOPEN_MAPPED.load(Acquire);
@@ -1799,10 +1677,8 @@ fn objc_note_mapped(mh: u64) {
     }
 }
 
-/// Port of C `objc_closure_done` (src/dyldapi.c:1333).
-///
 /// An image whose closure libobjc has seen in full: every image with ObjC metadata it reaches has been mapped, so
-/// ocerz_dyldapi_objc_map_one has nothing to send for it.  That holds for each cache image of the launch's closure once
+/// dyldapi_objc_map_one has nothing to send for it.  That holds for each cache image of the launch's closure once
 /// the initial batch went (disk images are added to the closure without their links, so they never count), and for each
 /// image of a walk once its batch went.  The load phase asked for every image of a launch in turn, and each walked its
 /// whole closure, a few hundred images of path lookups, to find nothing: 7 ms of a tclsh start.
@@ -1815,13 +1691,11 @@ fn objc_closure_done(mh: u64) -> i32 {
     unsafe { set_has(G_OBJC_CDONE_HASH.load(Acquire), G_CLOSURE_HASH_MASK.load(Relaxed), mh) }
 }
 
-/// Port of C `objc_note_closure_done` (src/dyldapi.c:1340).
 fn objc_note_closure_done(mh: u64) {
     // SAFETY: the set sized with the closure's, or null.
     unsafe { hash_put(G_OBJC_CDONE_HASH.load(Acquire), G_CLOSURE_HASH_MASK.load(Relaxed), mh) };
 }
 
-/// Port of C `hinfo_ro_index` (src/dyldapi.c:1347).
 fn hinfo_ro_index(mh: u64) -> i32 {
     let ro = G_HEADEROPT_RO.load(Relaxed);
     if ro == 0 {
@@ -1840,8 +1714,6 @@ fn hinfo_ro_index(mh: u64) -> i32 {
         .map_or(-1, |i| i as i32)
 }
 
-/// Port of C `hinfo_diag` (src/dyldapi.c:1365).
-///
 /// # Safety
 ///
 /// `tag` a C string.
@@ -1868,8 +1740,6 @@ unsafe fn hinfo_diag(tag: *const c_char, mh: u64) {
     }
 }
 
-/// Port of C `objc_drive_map_images` (src/dyldapi.c:1377).
-///
 /// # Safety
 ///
 /// `vm` valid, `mhs` `n` mapped images; on a guest thread.
@@ -1922,8 +1792,6 @@ unsafe fn objc_drive_map_images(vm: *mut Vm, mhs: *const u64, n: i32) {
     }
 }
 
-/// Port of C `ocerz_dyldapi_objc_map_one` (src/dyldapi.c:1407).
-///
 /// # Safety
 ///
 /// `vm` valid; on a guest thread.
@@ -1985,9 +1853,7 @@ pub unsafe fn dyldapi_objc_map_one(vm: *mut Vm, mh: u64) {
     }
 }
 
-// TODO(port): C function-like macro `CLSHASH_MIX` at src/dyldapi.c:1493
-
-/// Port of C `clshash_lookup8` (src/dyldapi.c:1473): the hash of the cache's Objective-C tables.
+/// The hash of the cache's Objective-C tables.
 ///
 /// # Safety
 ///
@@ -2027,11 +1893,8 @@ unsafe fn clshash_lookup8(k: *const u8, length: usize, level: u64) -> u64 {
     c
 }
 
-/// C `CLSOPT_MAX_HITS` (src/dyldapi.c:1546).
 const CLSOPT_MAX_HITS: u64 = 16u64;
 
-/// Port of C `stringhash_find_raw` (src/dyldapi.c:1531).
-///
 /// # Safety
 ///
 /// `table` 0 or a string hash table, `key` null or a C string, the outs writable.
@@ -2056,8 +1919,6 @@ unsafe fn stringhash_find_raw(table: u64, key: *const c_char, od_out: *mut u64, 
     1
 }
 
-/// Port of C `stringhash_lookup` (src/dyldapi.c:1572).
-///
 /// # Safety
 ///
 /// As [`stringhash_find_raw`]; `out` holds `max` entries.
@@ -2088,8 +1949,6 @@ unsafe fn stringhash_lookup(table: u64, key: *const c_char, out: *mut u64, max: 
     }
 }
 
-/// Port of C `clsopt_lookup` (src/dyldapi.c:1596).
-///
 /// # Safety
 ///
 /// As [`stringhash_lookup`].
@@ -2098,19 +1957,14 @@ unsafe fn clsopt_lookup(key: *const c_char, out: *mut u64, max: i32) -> i32 {
     unsafe { stringhash_lookup(G_CLSOPT.load(Relaxed), key, out, max) }
 }
 
-/// C `static const char ** g_selidx` (src/dyldapi.c:1611).
 static G_SELIDX: core::sync::atomic::AtomicPtr<*const c_char> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t g_selidx_cap` (src/dyldapi.c:1612).
 static G_SELIDX_CAP: AtomicU32 = AtomicU32::new(0);
 
-/// C `static pthread_mutex_t g_selidx_lock` (src/dyldapi.c:1613).
 static G_SELIDX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `selhash` (src/dyldapi.c:1615).
-///
 /// # Safety
 ///
 /// `n` bytes readable at `s`.
@@ -2129,7 +1983,7 @@ unsafe fn selhash(s: *const c_char, n: usize) -> u64 {
     h ^ (h >> 29)
 }
 
-/// Port of C `selpool_build` (src/dyldapi.c:1630): an index of the selector string pool, when the cache has no table of
+/// An index of the selector string pool, when the cache has no table of
 /// its own.
 fn selpool_build() {
     let pool = G_SEL_POOL.load(Relaxed);
@@ -2200,7 +2054,7 @@ fn selpool_build() {
     }
 }
 
-/// Port of C `selopt_canonical` (src/dyldapi.c:1681): the cache's selector table.
+/// The cache's selector table.
 ///
 /// # Safety
 ///
@@ -2226,7 +2080,7 @@ unsafe fn selopt_canonical(want: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `selpool_canonical` (src/dyldapi.c:1717): the one address of the selector `want`.
+/// The one address of the selector `want`.
 ///
 /// # Safety
 ///
@@ -2261,13 +2115,10 @@ unsafe fn selpool_canonical(want: *const c_char) -> u64 {
     }
 }
 
-/// C `MEMFN_MAX` (src/dyldapi.c:1767).
 const MEMFN_MAX: u64 = 128u64;
 
-/// C `MEMFN_BYTES_MAX` (src/dyldapi.c:1768).
 const MEMFN_BYTES_MAX: u64 = 0x4000u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyldapi.c:1770:8)` (dyldapi.c:1770).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GMemfnT {
@@ -2290,45 +2141,33 @@ impl Default for GMemfnT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/dyldapi.c:1770:8)[128] g_memfn` (src/dyldapi.c:1772).
 static G_MEMFN: crate::util::RacyCell<[GMemfnT; 128]> =
-    // SAFETY: all-zero bytes are a valid `[GMemfnT; 128]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GMemfnT; 128]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static _Atomic(int) g_memfn_n` (src/dyldapi.c:1773).
 static G_MEMFN_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t[128] g_memfn_slot` (src/dyldapi.c:1774).
 static G_MEMFN_SLOT: crate::util::RacyCell<[u64; 128]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 128]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 128]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_memfn_slots` (src/dyldapi.c:1775).
 static G_MEMFN_SLOTS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t * g_memfn_starts` (src/dyldapi.c:1776).
 static G_MEMFN_STARTS: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_memfn_nstarts` (src/dyldapi.c:1777).
 static G_MEMFN_NSTARTS: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static uint64_t g_memfn_text_lo` (src/dyldapi.c:1778).
 static G_MEMFN_TEXT_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_memfn_text_hi` (src/dyldapi.c:1778).
 static G_MEMFN_TEXT_HI: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(int) g_memfn_built` (src/dyldapi.c:1779).
 static G_MEMFN_BUILT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static pthread_mutex_t g_memfn_lock` (src/dyldapi.c:1780).
 static G_MEMFN_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `LEAF_ENTRY_MAX` (src/dyldapi.c:1793).
 const LEAF_ENTRY_MAX: u64 = 16u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyldapi.c:1794:8)` (dyldapi.c:1794).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GLeafEntryT {
@@ -2353,15 +2192,13 @@ impl Default for GLeafEntryT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/dyldapi.c:1794:8)[16] g_leaf_entry` (src/dyldapi.c:1798).
 static G_LEAF_ENTRY: crate::util::RacyCell<[GLeafEntryT; 16]> =
-    // SAFETY: all-zero bytes are a valid `[GLeafEntryT; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GLeafEntryT; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_leaf_entries` (src/dyldapi.c:1799).
 static G_LEAF_ENTRIES: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `memfn_function` (src/dyldapi.c:1807): the bounds of the function of libsystem_platform's text that holds
+/// The bounds of the function of libsystem_platform's text that holds
 /// `addr`, if it is small enough to be one of the routines.
 ///
 /// # Safety
@@ -2391,7 +2228,7 @@ unsafe fn memfn_function(addr: u64, lo_out: *mut u64, hi_out: *mut u64) -> i32 {
     1
 }
 
-/// Port of C `memfn_confirm_locked` (src/dyldapi.c:1829): records a routine's bounds; under `G_MEMFN_LOCK`.
+/// Records a routine's bounds; under `G_MEMFN_LOCK`.
 fn memfn_confirm_locked(lo: u64, hi: u64) {
     let count = &G_MEMFN_N;
     let n = count.load(SeqCst) as usize;
@@ -2409,7 +2246,7 @@ fn memfn_confirm_locked(lo: u64, hi: u64) {
     }
 }
 
-/// Port of C `memfn_build` (src/dyldapi.c:1842): reads libsystem_platform's function starts and resolves the routines'
+/// Reads libsystem_platform's function starts and resolves the routines'
 /// names.
 fn memfn_build() {
     let cache = G_CACHE.load(Acquire);
@@ -2506,7 +2343,6 @@ fn memfn_build() {
     );
 }
 
-/// Port of C `memfn_ensure` (src/dyldapi.c:1927).
 fn memfn_ensure() {
     if G_MEMFN_BUILT.load(SeqCst) != 0 {
         return;
@@ -2519,8 +2355,6 @@ fn memfn_ensure() {
     });
 }
 
-/// Port of C `ocerz_dyldapi_leaf_entry` (src/dyldapi.c:1939).
-///
 /// # Safety
 ///
 /// `writes` null or writable.
@@ -2540,7 +2374,7 @@ pub unsafe fn dyldapi_leaf_entry(rip: u64, writes: *mut i32) -> *const c_void {
     }
 }
 
-/// Port of C `ocerz_dyldapi_memfn` (src/dyldapi.c:1954): whether `rip` is inside one of the string and memory routines.
+/// Whether `rip` is inside one of the string and memory routines.
 pub fn dyldapi_memfn(rip: u64) -> i32 {
     if cached!(bool, getenv(c"OCERZ_NO_MEMFN_PLAIN").is_some()) || !memfn_text(rip) {
         return 0;
@@ -2567,8 +2401,6 @@ pub fn dyldapi_memfn(rip: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_dyldapi_canonical_selector` (src/dyldapi.c:1983).
-///
 /// # Safety
 ///
 /// `name` null or a C string.
@@ -2577,7 +2409,6 @@ pub unsafe fn dyldapi_canonical_selector(name: *const c_char) -> u64 {
     unsafe { selpool_canonical(name) }
 }
 
-/// Port of C `objc_index_loaded` (src/dyldapi.c:1988).
 fn objc_index_loaded(idx: u32) -> u64 {
     let rw = G_HEADEROPT_RW.load(Relaxed);
     if rw == 0 {
@@ -2591,8 +2422,6 @@ fn objc_index_loaded(idx: u32) -> u64 {
     crate::mem::ld(rw + 8 + u64::from(idx) * u64::from(entsize), 8) & 1
 }
 
-/// Port of C `api_for_each_objc_class` (src/dyldapi.c:2000).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid; on a guest thread.
@@ -2641,8 +2470,6 @@ unsafe fn api_for_each_objc_class(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK
 }
 
-/// Port of C `api_for_each_objc_protocol` (src/dyldapi.c:2039).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid; on a guest thread.
@@ -2698,20 +2525,17 @@ unsafe fn api_for_each_objc_protocol(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK
 }
 
-/// Port of C `in_cache` (src/dyldapi.c:2085).
 fn in_cache(a: u64) -> i32 {
     let start = G_CACHE_START.load(Relaxed);
     i32::from(a >= start && a < start + G_CACHE_SIZE.load(Relaxed))
 }
 
-/// Port of C `load_in_plain_list` (src/dyldapi.c:2090).
 fn load_in_plain_list(ml: u64) -> u64 {
     method_entries(ml)
         .find(|&(_, name, _)| name_is(name, b"load"))
         .map_or(0, |(ent, _, rel)| method_imp(ent, rel))
 }
 
-/// Port of C `load_in_method_list` (src/dyldapi.c:2118).
 fn load_in_method_list(raw: u64) -> u64 {
     let ptr = raw & !0x7;
     if raw == 0 || in_cache(ptr) == 0 {
@@ -2734,7 +2558,6 @@ fn load_in_method_list(raw: u64) -> u64 {
         .unwrap_or(0)
 }
 
-/// Port of C `metaclass_load_imp` (src/dyldapi.c:2141).
 fn metaclass_load_imp(cls: u64) -> u64 {
     if in_cache(cls) == 0 {
         return 0;
@@ -2750,8 +2573,6 @@ fn metaclass_load_imp(cls: u64) -> u64 {
     load_in_method_list(crate::mem::ld(data + 0x20, 8))
 }
 
-/// Port of C `meth_list_has` (src/dyldapi.c:2154).
-///
 /// # Safety
 ///
 /// `want` a C string.
@@ -2761,8 +2582,6 @@ unsafe fn meth_list_has(ml: u64, want: *const c_char) -> i32 {
     i32::from(method_entries(ml).any(|(_, name, _)| name_is(name, want)))
 }
 
-/// Port of C `meth_list_print_substr` (src/dyldapi.c:2179).
-///
 /// # Safety
 ///
 /// `substr` a C string.
@@ -2785,8 +2604,6 @@ unsafe fn meth_list_print_substr(ml: u64, substr: *const c_char) {
     }
 }
 
-/// Port of C `ocerz_dyldapi_dump_method` (src/dyldapi.c:2203).
-///
 /// # Safety
 ///
 /// `sel` a C string.
@@ -2854,7 +2671,7 @@ pub unsafe fn dyldapi_dump_method(cls: u64, sel: *const c_char) {
     );
 }
 
-/// Port of C `ocerz_dyldapi_run_image_loads` (src/dyldapi.c:2254): the +load methods of the image at `mh`.
+/// The +load methods of the image at `mh`.
 ///
 /// # Safety
 ///
@@ -2939,7 +2756,6 @@ pub unsafe fn dyldapi_run_image_loads(vm: *mut Vm, mh: u64, stack_top: u64) {
     }
 }
 
-/// Port of C `mh_copy_uuid` (src/dyldapi.c:2310).
 fn mh_copy_uuid(mh: u64, out: u64) -> i32 {
     use crate::mem::{ld, ocerz_st};
     if mh == 0 || out == 0 || crate::mem::addr_readable(mh + 32) == 0 {
@@ -2966,7 +2782,7 @@ fn mh_copy_uuid(mh: u64, out: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_dyldapi_dispatch` (src/dyldapi.c:2330): a guest call into the dyld API trampolines.
+/// A guest call into the dyld API trampolines.
 ///
 /// # Safety
 ///
@@ -3275,10 +3091,8 @@ pub unsafe extern "C" fn ocerz_dyldapi_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i
     STEP_OK
 }
 
-/// C `LC_FUNCTION_STARTS`.
 const LC_FUNCTION_STARTS: u32 = 0x26;
 
-/// C `struct linkedit_data_command`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct LinkeditDataCommand {
@@ -3572,7 +3386,7 @@ unsafe fn closure_walk(cache: *mut Cache, root: u64) {
     G_CLOSURE_N.store(n, Release);
 }
 
-/// Calls `ocerz_dlopen_from` from a dyld API slot, keeping the caller's registers.
+/// Calls `dlopen_from` from a dyld API slot, keeping the caller's registers.
 ///
 /// # Safety
 ///

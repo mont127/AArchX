@@ -1,4 +1,4 @@
-//! ATS fonts and ATSUI text for i386 guests (include/ocerz/m32.h), on CoreText.  Left 4 Dead 2's vgui finds and
+//! ATS fonts and ATSUI text for i386 guests (m32.rs), on CoreText.  Left 4 Dead 2's vgui finds and
 //! activates its fonts, lays out and draws each glyph into a bitmap context and measures glyphs with them.  On today's
 //! macOS both are shells: ATSUI rejects every font (kATSUInvalidFontErr) and ATS traps on purpose in
 //! Crash__Please_File_a_Radar_against_ATS..., and the SDK declares none of ATSUI's functions any more.  These specials

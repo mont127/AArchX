@@ -1,11 +1,9 @@
-//! m32's parsed notations (src/m32_cross.c), shared by the crossing and the callbacks.
+//! m32's parsed notations (m32_cross.rs), shared by the crossing and the callbacks.
 
 use core::ffi::c_char;
 
-/// C `M32_MAX_MEMBERS`.
 pub const M32_MAX_MEMBERS: u64 = 16u64;
 
-/// C `M32Type` (m32_sig.h:11).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Type {
@@ -42,7 +40,6 @@ impl Default for M32Type {
     }
 }
 
-/// C `M32Sig` (m32_sig.h:22).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Sig {

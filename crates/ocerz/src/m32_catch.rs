@@ -1,4 +1,4 @@
-//! Calling host code from m32 with Objective-C exceptions caught (was src/m32_catch.m).
+//! Calling host code from m32 with Objective-C exceptions caught (was m32_catch.rs).
 
 use core::ffi::{c_char, c_void};
 
@@ -21,7 +21,7 @@ unsafe extern "C-unwind" fn call_body(ctx: *mut c_void) {
     }
 }
 
-/// Port of C `m32_call_native_catching` (src/m32_catch.m:16): the host call, an NSException stopped at the crossing.
+/// The host call, an NSException stopped at the crossing.
 /// 1 with the retained exception stored through `exception` when one was raised.
 ///
 /// # Safety
@@ -62,7 +62,7 @@ unsafe extern "C" {
     fn object_getClassName(obj: *mut c_void) -> *const c_char;
 }
 
-/// Port of C `m32_describe_exception` (src/m32_catch.m:29): "name: reason" of a host exception, for
+/// "name: reason" of a host exception, for
 /// OCERZ_M32LOG=throws (ocerz links no Foundation: by message).
 ///
 /// # Safety

@@ -1,4 +1,4 @@
-//! Running an i386 Mach-O program (include/ocerz/m32.h).
+//! Running an i386 Mach-O program (m32.rs).
 //!
 //! m32_run reserves the 4 GB window, loads the program, builds the initial stack the way the kernel and dyld leave
 //! it, starts a 32-bit cpu and runs it.  An LC_MAIN program starts at main with dyld's frame (argc, argv, envp,
@@ -20,89 +20,55 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::ffi::CString;
 
-/// C `M32_LEAF_I32`.
 pub const M32_LEAF_I32: u32 = 0;
 
-/// C `M32_LEAF_I64`.
 pub const M32_LEAF_I64: u32 = 1;
 
-/// C `M32_LEAF_ARG0`.
 pub const M32_LEAF_ARG0: u32 = 2;
 
-/// C `M32_LEAF_VOID`.
 pub const M32_LEAF_VOID: u32 = 3;
 
-/// C `M32_GL_NONE`.
 pub const M32_GL_NONE: u32 = 0;
 
-/// C `M32_GL_ARRAY`.
 pub const M32_GL_ARRAY: u32 = 1;
 
-/// C `M32_GL_ELEMENT`.
 pub const M32_GL_ELEMENT: u32 = 2;
 
-/// C `M32_GL_BIND`.
 pub const M32_GL_BIND: u32 = 3;
 
-/// C `M32_GL_BIND_VAO`.
 pub const M32_GL_BIND_VAO: u32 = 4;
 
-/// C `M32_EX_UNRESOLVED`.
 pub const M32_EX_UNRESOLVED: u32 = 0;
 
-/// C `M32_EX_SPECIAL`.
 pub const M32_EX_SPECIAL: u32 = 1;
 
-/// C `M32_EX_FN`.
 pub const M32_EX_FN: u32 = 2;
 
-/// C `M32_EX_BAD`.
 pub const M32_EX_BAD: u32 = 3;
 
-/// C `M32_EX_DATA`.
 pub const M32_EX_DATA: u32 = 4;
 
-/// C `M32_WINDOW`.
 pub const M32_WINDOW: u64 = 0x100000000u64;
 
-/// C `M32_CS`.
 pub const M32_CS: u64 = 0x0fu64;
 
-/// C `M32_HANDLE_LO`.
 pub const M32_HANDLE_LO: u64 = 0xE0000000u64;
 
-/// C `M32_HANDLE_HI`.
 pub const M32_HANDLE_HI: u64 = 0xF0000000u64;
 
-/// C `M32_TOP_LO`.
 pub const M32_TOP_LO: u64 = 0xF0000000u64;
 
-/// C `M32_WINE_FLOOR`.
 pub const M32_WINE_FLOOR: u64 = 0x82000000u64;
 
-// TODO(port): C macro M32_ID_SENTINEL = 0xfff0
-
-// TODO(port): C macro M32_ID_EXIT = 0xfff4
-
-// TODO(port): C macro M32_ID_TLV = 0xfff8
-
-// TODO(port): C macro M32_ID_DYLD = 0xfffc
-
-// TODO(port): C macro M32_ID_SIGRETURN = 0xffec
-
-/// C `M32_ID_FIRST`.
 pub const M32_ID_FIRST: u64 = 0x0010u64;
 
-/// C `M32_ID_LIMIT`.
 pub const M32_ID_LIMIT: u64 = 0xfff0;
 
-/// C `M32_TSD_KEYS`.
 pub const M32_TSD_KEYS: u64 = 768u64;
 
 /// C typedef `M32Special`.
 pub type M32Special = Option<unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32>;
 
-/// C `M32SpecialEntry` (m32.h:36).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32SpecialEntry {
@@ -128,7 +94,6 @@ impl Default for M32SpecialEntry {
     }
 }
 
-/// C `M32Leaf` (m32.h:83).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Leaf {
@@ -167,7 +132,6 @@ impl Default for M32Leaf {
     }
 }
 
-/// C `M32Export` (m32.h:111).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Export {
@@ -222,18 +186,18 @@ impl Default for M32Export {
     }
 }
 
-/// C `M32_ID_SENTINEL`: return address of calls into the guest.
+/// Return address of calls into the guest.
 pub const M32_ID_SENTINEL: u64 = 0xfff0;
-/// C `M32_ID_EXIT`: main()'s return address: exit(eax).
+/// main()'s return address: exit(eax).
 pub const M32_ID_EXIT: u64 = 0xfff4;
-/// C `M32_ID_TLV`: the __tlv_bootstrap thunk.
+/// The __tlv_bootstrap thunk.
 pub const M32_ID_TLV: u64 = 0xfff8;
-/// C `M32_ID_DYLD`: the entry of the dyld a self-loading program maps.
+/// The entry of the dyld a self-loading program maps.
 pub const M32_ID_DYLD: u64 = 0xfffc;
-/// C `M32_ID_SIGRETURN`: a fault handler's return address: its context loaded back.
+/// A fault handler's return address: its context loaded back.
 pub const M32_ID_SIGRETURN: u64 = 0xffec;
 
-/// C `M32_TRAP(id)`: the guest address whose execution traps to `id`.
+/// The guest address whose execution traps to `id`.
 pub const fn m32_trap_addr(id: u64) -> u32 {
     (crate::dyldapi::DYLDAPI_LO + id) as u32
 }
@@ -344,7 +308,7 @@ pub unsafe fn m32_ret64(cpu: *mut Cpu, v: u64) {
     unsafe { m32_ret(cpu, v as u32, (v >> 32) as u32, 0) }
 }
 
-/// Port of C `m32_ret` (src/m32.c:19): returns from an i386 call, popping `pop_extra` bytes of arguments.
+/// Returns from an i386 call, popping `pop_extra` bytes of arguments.
 ///
 /// # Safety
 ///
@@ -360,7 +324,7 @@ pub unsafe fn m32_ret(cpu: *mut Cpu, eax: u32, edx: u32, pop_extra: i32) {
     }
 }
 
-/// Port of C `m32_ret_st0` (src/m32.c:29): returns with `v` pushed on the x87 stack.
+/// Returns with `v` pushed on the x87 stack.
 ///
 /// # Safety
 ///
@@ -485,7 +449,6 @@ unsafe extern "C" {
     fn dispatch_time(when: u64, delta: i64) -> u64;
 }
 
-/// Port of C `m32_activate_soon` (src/m32.c:101).
 pub fn m32_activate_soon() {
     // SAFETY: the main queue and a function that takes no context.
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, core::ptr::null_mut(), activate_now) };
@@ -494,7 +457,7 @@ pub fn m32_activate_soon() {
 /// Set by [`m32_run`]: the process is an i386 Mach-O program, not Wine's WoW64.
 pub static M32_ACTIVE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `m32_start_program` (src/m32.c:110).  Start the program from the kernel's frame at `sp`: its entry state
+/// Start the program from the kernel's frame at `sp`: its entry state
 /// set on the main cpu, then the initializers of every image, dependencies first.  Returns the exit code when an
 /// initializer ended the process, else -1.
 ///
@@ -565,7 +528,7 @@ pub unsafe fn m32_start_program(vm: *mut Vm, img: *mut M32Image, sp: u32, path: 
     -1
 }
 
-/// Port of C `m32_run` (src/m32.c:155): loads and runs an i386 program.
+/// Loads and runs an i386 program.
 ///
 /// # Safety
 ///

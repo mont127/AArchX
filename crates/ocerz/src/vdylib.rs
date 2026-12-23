@@ -1,13 +1,13 @@
 //! Building the synthesized x86_64 system libraries.
 //!
 //! ---- what an image is made of ----
-//! Nothing about a library is compiled in here.  ocerz_apidb_library hands back
+//! Nothing about a library is compiled in here.  apidb_library hands back
 //! the parsed database file for an install name, and the builder walks its
 //! entries in file order: a fn, special or stub record becomes a function stub,
 //! a var record becomes a slot in __DATA filled by a filler this file knows by
 //! name, and a data record becomes an absolute export naming the host's own
 //! variable.  shape and struct records are the bridge's business and never reach
-//! the image.  ocerz_vdylib_have is exactly the question whether native mode has
+//! the image.  vdylib_have is exactly the question whether native mode has
 //! a database file for the install name, so a library is synthesized precisely
 //! when there is a file describing it.
 //!
@@ -133,7 +133,7 @@
 //! 0, and MXCSR 0x1f80, or 0x9fc0 with flush-to-zero and denormals-are-zero,
 //! the values x86 libm's own copies hold under Rosetta.  The host's are arm64
 //! fenv_t objects, a different structure, and fesetenv here is ocerz's
-//! (src/sysbridge.c), which reads the guest's copy.
+//! (sysbridge.rs), which reads the guest's copy.
 //!
 //! ---- GSS object identifiers ----
 //! On x86 the GSS and Kerberos headers lay their structures out under
@@ -181,7 +181,7 @@
 //! points at the host's environment, not at the one on the guest's initial
 //! stack.  ___progname is what native getprogname, err and warn print, and ocerz
 //! points it at the last component of the guest's `argv[0]` before the guest runs,
-//! as it does NXArgv and NXArgc (bridge.c).  ___stdoutp and ___stderrp are the
+//! as it does NXArgv and NXArgc (bridge.rs).  ___stdoutp and ___stderrp are the
 //! streams native printf, puts
 //! and perror write through; a program that assigns stdout expects printf to
 //! follow it, and a slot holding anything but the native stream hands native
@@ -210,7 +210,7 @@
 //!
 //! So a data record's trie terminal is the host variable's own address with
 //! EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE set.  The address is what the host lookup,
-//! ocerz_bridge_host_symbol unless the caller supplies another, answers for the
+//! bridge_host_symbol unless the caller supplies another, answers for the
 //! record's host symbol in the library whose install name the file names.  The
 //! trie walker returns an absolute terminal's value as it stands instead of
 //! adding the load address, so every bind path that asks it - bind opcodes and
@@ -243,7 +243,7 @@
 //! stub.
 //!
 //! ---- what happens after the trap ----
-//! The trap lands in ocerz_vdylib_dispatch, which splits the export id into the
+//! The trap lands in vdylib_dispatch, which splits the export id into the
 //! library and the entry it was minted from and asks the bridge whether it
 //! knows how to perform that call for real.  If it does, the call is made there
 //! and the guest goes on with the result in the registers x86 code expects.  If
@@ -259,7 +259,7 @@
 //! the same pointer, because the bridge makes each descriptor once.
 //!
 //! Translated code reaches the same dispatch without the trap, through
-//! ocerz_vdylib_fastcall.  What it has to decide on top is whether translated
+//! vdylib_fastcall.  What it has to decide on top is whether translated
 //! code may carry on as though a function had returned.  It notes rsp and the
 //! JIT's retirement count, performs the dispatch, and answers zero only if the
 //! result is an ordinary step, rip is the word just below the new rsp and rsp
@@ -293,7 +293,7 @@
 //! that has to be x86 code that traps, with nothing any library exports behind
 //! it.  So the last library ordinal belongs to no file: vd_lib refuses a
 //! database file that would take it, and its entry indices name handlers in a
-//! table here.  ocerz_vdylib_trampoline writes one page of guest memory the
+//! table here.  vdylib_trampoline writes one page of guest memory the
 //! first time it is asked, a stub of an export's shape per handler with its
 //! jump slot at the page's middle, and makes the page read-only and executable,
 //! so the dispatcher, the JIT's fast call and the xmm contract meet an id they
@@ -305,7 +305,7 @@
 //! not it ever reaches it: its __stub_helper entries jump there to bind a lazy
 //! pointer on first call.  The loader applies lazy binds eagerly, so a helper
 //! runs only for a lazy flat-namespace import nothing loaded at launch defined,
-//! and the special (bridge.c, ocerz_dyld_lazy_bind) binds that on its first call
+//! and the special (bridge.rs, dyld_lazy_bind) binds that on its first call
 //! as dyld does.  Its name is the one symbol with no leading underscore, because
 //! dyld defines it in assembly rather than in C.
 
@@ -329,22 +329,14 @@ use crate::util::{cbuf, cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{diag, ocerz_fatal, ocerz_log};
 
-/// C `OCERZ_VDYLIB_TRAMP_BLOCK_INVOKE`.
 pub const VDYLIB_TRAMP_BLOCK_INVOKE: u32 = 0;
-/// C `OCERZ_VDYLIB_TRAMP_NATIVE_IMP`.
 pub const VDYLIB_TRAMP_NATIVE_IMP: u32 = 1;
-/// C `OCERZ_VDYLIB_TRAMP_NATIVE_FN`.
 pub const VDYLIB_TRAMP_NATIVE_FN: u32 = 2;
-/// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_FALSE`.
 pub const VDYLIB_TRAMP_OBJC_EH_FALSE: u32 = 3;
-/// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_DO_CATCH`.
 pub const VDYLIB_TRAMP_OBJC_EH_DO_CATCH: u32 = 4;
-/// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_DESTROY`.
 pub const VDYLIB_TRAMP_OBJC_EH_DESTROY: u32 = 5;
-/// C `OCERZ_VDYLIB_TRAMP_OBJC_EH_TERMINATE`.
 pub const VDYLIB_TRAMP_OBJC_EH_TERMINATE: u32 = 6;
 
-/// C `OCERZ_BRIDGE_UNIMPL_EXIT`.
 pub const BRIDGE_UNIMPL_EXIT: u64 = 72;
 
 /// Looks a host symbol up in the host library of an install name.
@@ -712,7 +704,6 @@ static G_VD_LIBS: [AtomicPtr<VdLib>; VD_LIBS_MAX] = [const { AtomicPtr::new(core
 static G_VD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ocerz_vdylib_postfork_child` (src/vdylib.c:600).
 pub fn vdylib_postfork_child() {
     // SAFETY: the forking thread is the only one in the child.
     unsafe { *G_VD_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
@@ -807,8 +798,6 @@ unsafe fn vd_lib(install_name: *const c_char) -> Option<&'static VdLib> {
     }
 }
 
-/// Port of C `ocerz_vdylib_have` (src/vdylib.c:692).
-///
 /// # Safety
 ///
 /// `install_name` null or a C string.
@@ -839,8 +828,6 @@ fn vd_internal_of_id(id: u64) -> Option<(&'static CStr, Handler)> {
     VD_INTERNAL.get((id & VD_INDEX_MASK) as usize).copied()
 }
 
-/// Port of C `ocerz_vdylib_export_name` (src/vdylib.c:723).
-///
 /// # Safety
 ///
 /// `lib_out`, `sym_out` null or writable.
@@ -1086,7 +1073,7 @@ fn vd_kept_identity(lib: &VdLib) -> Option<[u8; VD_KEPT_HDR]> {
 // lookups alone took 2 ms, and the builds were about half of what a native launch spent before the guest ran.  Nothing
 // in an image changes from one launch to the next but its var slots and its host addresses, and the host addresses are
 // the arm64 shared cache's, which stays in one place until the Mac restarts.  So an image built with
-// ocerz_bridge_host_symbol is written, var slots zeroed, beside the translation cache's store
+// bridge_host_symbol is written, var slots zeroed, beside the translation cache's store
 // (<store>/vdylib/<leaf>.<hash of the install name>.bin), under the identity of its database file, its ordinal and the
 // shared cache's UUID and address, with the var slots' entries and offsets.  A later launch that finds the same identity
 // reads the image back and runs only the fillers, so ___stack_chk_guard is still drawn per process.  A host value
@@ -1526,8 +1513,6 @@ unsafe fn vd_give(image: Option<Vec<u8>>, len_out: *mut usize) -> *mut u8 {
     }
 }
 
-/// Port of C `ocerz_vdylib_image_with` (src/vdylib.c:1388).
-///
 /// # Safety
 ///
 /// `install_name` a C string, `len_out` null or writable.
@@ -1539,7 +1524,7 @@ pub unsafe fn vdylib_image_with(install_name: *const c_char, host_sym: VdylibHos
     }
 }
 
-/// Port of C `ocerz_vdylib_image` (src/vdylib.c:1394): the synthesized library for `install_name`.
+/// The synthesized library for `install_name`.
 ///
 /// # Safety
 ///
@@ -1588,8 +1573,6 @@ static G_VD_COUNTING: AtomicU8 = AtomicU8::new(0);
 static G_VD_IN_BLOCK: AtomicU64 = AtomicU64::new(0);
 static G_VD_TRAPPED: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ocerz_vdylib_ways` (src/vdylib.c:1420).
-///
 /// # Safety
 ///
 /// Both writable.
@@ -1683,8 +1666,6 @@ unsafe fn vd_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_vdylib_dispatch` (src/vdylib.c:1509).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at a stub's trap.
@@ -1696,8 +1677,6 @@ pub unsafe fn vdylib_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     unsafe { vd_dispatch(vm, cpu) }
 }
 
-/// Port of C `ocerz_vdylib_xmm_contract` (src/vdylib.c:1516).
-///
 /// # Safety
 ///
 /// `in_`, `out` null or writable.
@@ -1754,8 +1733,6 @@ fn vd_leaves() -> [(&'static str, &'static str, &'static str, unsafe extern "C" 
     ]
 }
 
-/// Port of C `ocerz_vdylib_leaf` (src/vdylib.c:1581).
-///
 /// # Safety
 ///
 /// `rdx_limit` null or writable.
@@ -1790,13 +1767,10 @@ fn is_special(e: &ApiEntry, handler: &[u8]) -> bool {
     e.kind == ApiKind::Special && !e.handler.is_null() && text(e.handler) == handler
 }
 
-/// Port of C `ocerz_vdylib_trap_only` (src/vdylib.c:1593).
 pub fn vdylib_trap_only(id: u64) -> i32 {
     i32::from(vd_lib_of_id(id).is_some_and(|(_, e)| is_special(e, b"fork")))
 }
 
-/// Port of C `ocerz_vdylib_fastcall_answer` (src/vdylib.c:1599).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` this thread's.
@@ -1823,7 +1797,7 @@ pub unsafe fn vdylib_fastcall_answer(vm: *mut Vm, cpu: *mut Cpu, rc: i32, rsp0: 
     STEP_OK as i32 + 1
 }
 
-/// Port of C `ocerz_vdylib_fastcall` (src/vdylib.c:1612): a crossing made from inside a translated block.
+/// A crossing made from inside a translated block.
 ///
 /// # Safety
 ///
@@ -1845,8 +1819,6 @@ pub unsafe extern "C" fn vdylib_fastcall(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_vdylib_is_handler` (src/vdylib.c:1626).
-///
 /// # Safety
 ///
 /// `handler` a C string.
@@ -1856,7 +1828,7 @@ pub unsafe fn vdylib_is_handler(id: u64, handler: *const c_char) -> i32 {
     i32::from(vd_lib_of_id(id).is_some_and(|(_, e)| is_special(e, handler)))
 }
 
-/// Port of C `ocerz_vdylib_late_fill` (src/vdylib.c:1633): runs the fillers that need the loaded image.
+/// Runs the fillers that need the loaded image.
 ///
 /// # Safety
 ///
@@ -1917,7 +1889,7 @@ fn vd_tramp_page() -> u64 {
     }
 }
 
-/// Port of C `ocerz_vdylib_trampoline` (src/vdylib.c:1655): the guest address of trampoline `which`, or 0.
+/// The guest address of trampoline `which`, or 0.
 pub fn vdylib_trampoline(which: u32) -> u64 {
     if which as usize >= VD_INTERNAL.len() {
         return 0;

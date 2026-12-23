@@ -1,5 +1,5 @@
-//! Application bundles (include/ocerz/bundle.h): a bundle's executable and the strings of its Info.plist, which is
-//! XML or a binary property list.  main.c runs the executable of a bundle it is given; ocerz -report (report.c)
+//! Application bundles (bundle.rs): a bundle's executable and the strings of its Info.plist, which is
+//! XML or a binary property list.  cli.rs runs the executable of a bundle it is given; ocerz -report (report.rs)
 //! names the bundle's identifier and versions.
 
 use std::ffi::OsStr;
@@ -136,7 +136,7 @@ fn bplist_string(buf: &[u8], key: &[u8], n: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// Port of C `ocerz_bundle_plist` (src/bundle.c:109): the string under `key` in a bundle's
+/// The string under `key` in a bundle's
 /// Contents/Info.plist, XML or binary, when it is shorter than `n` bytes.
 pub fn bundle_plist(dir: &[u8], key: &str, n: usize) -> Option<Vec<u8>> {
     let mut plist = dir.to_vec();
@@ -164,7 +164,7 @@ fn is_dir(p: &[u8]) -> bool {
     std::fs::metadata(OsStr::from_bytes(p)).is_ok_and(|m| m.is_dir())
 }
 
-/// Port of C `ocerz_bundle_executable` (src/bundle.c:132): the path of a bundle's executable when `dir` is a
+/// The path of a bundle's executable when `dir` is a
 /// bundle whose executable exists, and the path is shorter than `n` bytes.
 pub fn bundle_executable(dir: &[u8], n: usize) -> Option<Vec<u8>> {
     if !is_dir(dir) {

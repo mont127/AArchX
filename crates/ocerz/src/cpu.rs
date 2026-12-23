@@ -14,12 +14,12 @@
 //! negative default NaN x86 calls the real indefinite, and when both operands
 //! are NaNs the first one is returned, quieted, whichever of them was
 //! signalling, where arm64 otherwise lets a signalling NaN win and answers with
-//! a positive default.  src/jit.c
+//! a positive default.  jit
 //! then emits add, subtract, multiply, divide and square root bare, with none of
 //! the checks and replays that keep those results exact on a processor without
-//! the bit.  ocerz_afp_enable decides once, from main, so a unit harness that
+//! the bit.  afp_enable decides once, from main, so a unit harness that
 //! runs translated code on a thread nothing prepared never gets translations
-//! that rely on it, and ocerz_afp answers what it decided.  Native mode leaves
+//! that rely on it, and afp answers what it decided.  Native mode leaves
 //! the bit alone: the host's own code runs on guest threads there, a crossing
 //! would have to clear the bit and set it again, and two FPCR writes cost about
 //! sixteen nanoseconds on an M5, as much as the rest of the crossing.
@@ -27,13 +27,13 @@
 //! setting it at every crossing more than doubled a call into the host (18 to
 //! 41-52 ns for pthread_self) while reading FPCR costs nothing: a translated
 //! block with SSE arithmetic reads FPCR at its body entry and sets the bit only
-//! when it is clear (src/jit.c, emit_ah_check), an entry into the bridge
-//! (ocerz_vdylib_dispatch, ocerz_vdylib_fastcall) clears it only when it is set
+//! when it is clear (jit, emit_ah_check), an entry into the bridge
+//! (vdylib_dispatch, vdylib_fastcall) clears it only when it is set
 //! and leaves it clear, and a callback into guest code (vm_call_core) gives the
 //! host its FPCR back when it returns.  A thread that crosses often and computes
 //! little floating point then writes FPCR almost never (ocerz_afp_crossing says
 //! the mode is on).  libm's functions run with the bit as translated code left
-//! it (src/bridge.c, ocerz_bridge_fn_keeps_ah): it changes only the NaNs they
+//! it (bridge.rs, bridge_fn_keeps_ah): it changes only the NaNs they
 //! return, to x86's, and a loop of additions and sin calls would otherwise
 //! write FPCR twice a round.  Each write is followed by an isb, since a write
 //! to FPCR need not reach instructions already behind it.  OCERZ_NO_AFP=1
@@ -41,7 +41,7 @@
 //!
 //! Hardware TSO is the same kind of switch for memory order.  Translated code
 //! that more than one thread runs keeps x86's total store order itself, with
-//! acquire loads and release stores (src/jit.c, "memory ordering"), at about
+//! acquire loads and release stores (jit, "memory ordering"), at about
 //! 17% of 7-Zip's compression under Wine.  Apple's processors keep that order
 //! in hardware, and a translator turns it on one thread at a time with
 //! thread_set_x86_64_compat(1) (mach/mach_traps.h).  The kernel grants it only
@@ -51,17 +51,17 @@
 //! an ocerz signed by a developer team as the main executable of an application
 //! bundle whose embedded provisioning profile grants the entitlement.  Nothing
 //! in this tree signs that way, and without it everything below answers "off".
-//! ocerz_hwtso_enable decides once, from main and on the main thread, as
-//! ocerz_afp_enable does: OCERZ_NO_HW_TSO=1 never asks, a kernel that says it
+//! hwtso_enable decides once, from main and on the main thread, as
+//! afp_enable does: OCERZ_NO_HW_TSO=1 never asks, a kernel that says it
 //! has no cross-architecture support (os_cross_arch_is_supported) is not asked,
 //! and otherwise the main thread asks for itself and ocerz_hwtso_on records the
 //! answer.  Both calls are looked up by name, because an import a macOS lacks
-//! loads as NULL and sends the launch to ocerz-umbrella (src/syslink.c), which
+//! loads as NULL and sends the launch to ocerz-umbrella (syslink.rs), which
 //! could not start on that macOS either.  Every other thread asks for itself,
-//! once, through ocerz_hwtso_thread before it runs guest code (the run loop,
-//! ocerz_thread_attach, and the dispatcher for whatever else gets there); one
+//! once, through hwtso_thread before it runs guest code (the run loop,
+//! thread_attach, and the dispatcher for whatever else gets there); one
 //! the kernel refuses while the process relies on the order makes it give the
-//! order up for good (ocerz_jit_hwtso_lost) before that thread runs anything.
+//! order up for good (jit_hwtso_lost) before that thread runs anything.
 //! A forked child asks again for its one thread.  -v logs every answer.
 //! OCERZ_PRETEND_HW_TSO=1 grants every thread without asking the kernel.  It
 //! is UNSAFE and only for measuring what the order is worth on a Mac without
@@ -81,105 +81,71 @@ use core::sync::atomic::AtomicI32;
 use crate::types::Vec128;
 use crate::vm::Vm;
 
-/// C `OCERZ_RAX`.
 pub const RAX: u32 = 0;
 
-/// C `OCERZ_RCX`.
 pub const RCX: u32 = 1;
 
-/// C `OCERZ_RDX`.
 pub const RDX: u32 = 2;
 
-/// C `OCERZ_RBX`.
 pub const RBX: u32 = 3;
 
-/// C `OCERZ_RSP`.
 pub const RSP: u32 = 4;
 
-/// C `OCERZ_RBP`.
 pub const RBP: u32 = 5;
 
-/// C `OCERZ_RSI`.
 pub const RSI: u32 = 6;
 
-/// C `OCERZ_RDI`.
 pub const RDI: u32 = 7;
 
-/// C `OCERZ_R8`.
 pub const R8: u32 = 8;
 
-/// C `OCERZ_R9`.
 pub const R9: u32 = 9;
 
-/// C `OCERZ_R10`.
 pub const R10: u32 = 10;
 
-/// C `OCERZ_R11`.
 pub const R11: u32 = 11;
 
-/// C `OCERZ_R12`.
 pub const R12: u32 = 12;
 
-/// C `OCERZ_R13`.
 pub const R13: u32 = 13;
 
-/// C `OCERZ_R14`.
 pub const R14: u32 = 14;
 
-/// C `OCERZ_R15`.
 pub const R15: u32 = 15;
 
-/// C `OCERZ_SEG_NONE`.
 pub const SEG_NONE: u32 = 0;
 
-/// C `OCERZ_REG_NONE` (cpu.h:56): an operand's base or index that is no register.
+/// An operand's base or index that is no register.
 pub const REG_NONE: u32 = 0xff;
 
-/// C `OCERZ_SEG_FS`.
 pub const SEG_FS: u32 = 1;
 
-/// C `OCERZ_SEG_GS`.
 pub const SEG_GS: u32 = 2;
 
-// TODO(port): C macro OCERZ_REG_NONE = 0xff
-
-/// C `OCERZ_CF`.
 pub const CF: u64 = 1u64 << 0u64;
 
-/// C `OCERZ_FLAG_FIXED1`.
 pub const FLAG_FIXED1: u64 = 1u64 << 1u64;
 
-/// C `OCERZ_PF`.
 pub const PF: u64 = 1u64 << 2u64;
 
-/// C `OCERZ_AF`.
 pub const AF: u64 = 1u64 << 4u64;
 
-/// C `OCERZ_ZF`.
 pub const ZF: u64 = 1u64 << 6u64;
 
-/// C `OCERZ_SF`.
 pub const SF: u64 = 1u64 << 7u64;
 
-/// C `OCERZ_TF`.
 pub const TF: u64 = 1u64 << 8u64;
 
-/// C `OCERZ_IF`.
 pub const IF_: u64 = 1u64 << 9u64;
 
-/// C `OCERZ_DF`.
 pub const DF: u64 = 1u64 << 10u64;
 
-/// C `OCERZ_OF`.
 pub const OF: u64 = 1u64 << 11u64;
 
-/// C `OCERZ_SIG_STOP_MAX`.
 pub const SIG_STOP_MAX: u64 = 8u64;
 
-/// C `OCERZ_RAS_SIZE`.
 pub const RAS_SIZE: u64 = 256u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/include/ocerz/cpu.h:94:5)` (cpu.h:94).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CpuRas {
@@ -202,7 +168,6 @@ impl Default for CpuRas {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/include/ocerz/cpu.h:168:5)` (cpu.h:168).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CpuSysring {
@@ -241,7 +206,6 @@ impl Default for CpuSysring {
     }
 }
 
-/// C `OcerzCPU` (cpu.h:77).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Cpu {
@@ -448,7 +412,6 @@ impl Default for Cpu {
     }
 }
 
-/// Port of C `ocerz_gs_is_teb_band` (include/ocerz/cpu.h).
 pub fn gs_is_teb_band(gs: u64) -> i32 {
     i32::from((0x10000..0x3_8000_0000).contains(&gs))
 }
@@ -461,16 +424,12 @@ use crate::mem::{addr_readable, ld, ocerz_addr_committed};
 use crate::mode::MODE_NATIVE;
 use crate::util::getenv;
 
-/// C `CPU_FPCR_AH` (src/cpu.c:93).
 const CPU_FPCR_AH: u64 = 0x2u64;
 
-/// C `static int g_afp` (src/cpu.c:95).
 static G_AFP: AtomicI32 = AtomicI32::new(0);
 
-/// C `int ocerz_afp_crossing`.
 pub static AFP_CROSSING: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_afp_enable` (src/cpu.c:98).
 pub fn afp_enable() {
     let mut have: i32 = 0;
     let mut len = core::mem::size_of::<i32>();
@@ -504,44 +463,34 @@ pub fn afp_enable() {
     );
 }
 
-/// Port of C `ocerz_afp` (src/cpu.c:110).
 pub fn afp() -> i32 {
     G_AFP.load(Relaxed)
 }
 
-/// Port of C `ocerz_afp_off_i386` (src/cpu.c:117).
 pub fn afp_off_i386() {
     G_AFP.store(0, Relaxed);
     AFP_CROSSING.store(0, Relaxed);
     ocerz_log!("cpu: NaN results come from translated checks (an i386 program)\n");
 }
 
-/// C `int ocerz_hwtso_on`.
 pub static HWTSO_ON: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_hwtso_decided` (src/cpu.c:125).
 static G_HWTSO_DECIDED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_hwtso_pretend` (src/cpu.c:125).
 static G_HWTSO_PRETEND: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_hwtso_refuse_at` (src/cpu.c:125).
 static G_HWTSO_REFUSE_AT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_hwtso_asks` (src/cpu.c:125).
 static G_HWTSO_ASKS: AtomicI32 = AtomicI32::new(0);
 
-/// C `static kern_return_t (*)(uint32_t) g_hwtso_set` (src/cpu.c:126).
 static G_HWTSO_SET: crate::util::RacyCell<Option<unsafe extern "C" fn(u32) -> i32>> =
-    // SAFETY: all-zero bytes are a valid `Option<unsafe extern "C" fn(u32) -> i32>`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `Option<unsafe extern "C" fn(u32) -> i32>`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
 thread_local! {
-    /// C `static __thread int t_hwtso` (src/cpu.c:127).
     static T_HWTSO: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// Port of C `hwtso_ask` (src/cpu.c:129).
 fn hwtso_ask() -> i32 {
     let n = G_HWTSO_ASKS.fetch_add(1, Relaxed) + 1;
     if G_HWTSO_PRETEND.load(Relaxed) != 0 {
@@ -559,7 +508,6 @@ fn hwtso_ask() -> i32 {
     }
 }
 
-/// Port of C `ocerz_hwtso_enable` (src/cpu.c:137).
 pub fn hwtso_enable() {
     if G_HWTSO_DECIDED.swap(1, Relaxed) != 0 {
         return;
@@ -611,7 +559,6 @@ pub fn hwtso_enable() {
     }
 }
 
-/// Port of C `ocerz_hwtso_thread` (src/cpu.c:171).
 pub fn hwtso_thread() -> i32 {
     if HWTSO_ON.load(Acquire) == 0 {
         return 1;
@@ -629,18 +576,15 @@ pub fn hwtso_thread() -> i32 {
     i32::from(T_HWTSO.get() > 0)
 }
 
-/// Port of C `ocerz_hwtso_off` (src/cpu.c:187).
 pub fn hwtso_off() {
     HWTSO_ON.store(0, Release);
 }
 
-/// Port of C `ocerz_hwtso_postfork_child` (src/cpu.c:193).
 pub fn hwtso_postfork_child() {
     T_HWTSO.set(0);
     hwtso_thread();
 }
 
-/// Port of C `ocerz_afp_host` (src/cpu.c:202).
 pub fn afp_host() -> u64 {
     let fpcr = if afp() != 0 { fpcr_read() } else { 0 };
     if fpcr & CPU_FPCR_AH != 0 {
@@ -649,7 +593,6 @@ pub fn afp_host() -> u64 {
     fpcr
 }
 
-/// Port of C `ocerz_afp_native_clear` (src/cpu.c:212).
 pub fn afp_native_clear() {
     let fpcr = fpcr_read();
     if fpcr & CPU_FPCR_AH != 0 {
@@ -658,7 +601,6 @@ pub fn afp_native_clear() {
     }
 }
 
-/// Port of C `ocerz_afp_native_restore` (src/cpu.c:221).
 pub fn afp_native_restore(fpcr: u64) {
     if fpcr_read() != fpcr {
         fpcr_write(fpcr);
@@ -666,7 +608,6 @@ pub fn afp_native_restore(fpcr: u64) {
     }
 }
 
-/// Port of C `ocerz_afp_guest` (src/cpu.c:229).
 pub fn afp_guest() -> u64 {
     let on = afp() != 0;
     let fpcr = if on { fpcr_read() } else { 0 };
@@ -676,14 +617,12 @@ pub fn afp_guest() -> u64 {
     fpcr
 }
 
-/// Port of C `ocerz_afp_restore` (src/cpu.c:237).
 pub fn afp_restore(fpcr: u64) {
     if afp() != 0 && fpcr_read() != fpcr {
         fpcr_write(fpcr);
     }
 }
 
-/// Port of C `ocerz_apply_mxcsr_round` (src/cpu.c:245).
 pub fn apply_mxcsr_round(mxcsr: u32) {
     const RMODE: [u64; 4] = [0, 0x80_0000, 0x40_0000, 0xc0_0000];
     let fpcr = fpcr_read();
@@ -724,11 +663,9 @@ fn atoi(s: &core::ffi::CStr) -> i32 {
     unsafe { libc::atoi(s.as_ptr()) }
 }
 
-/// Port of C `ocerz_cpu_reset` (src/cpu.c:256).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Pointer arguments must be valid, or null where the function checks for it.
 pub unsafe fn cpu_reset(cpu: *mut Cpu) {
     // SAFETY: the caller passes a valid, exclusive `cpu`; all-zero is a valid `Cpu`.
     unsafe {
@@ -745,9 +682,6 @@ pub unsafe fn cpu_reset(cpu: *mut Cpu) {
     }
 }
 
-/// Port of C `ocerz_cpu_dump` (src/cpu.c:269).
-///
-///
 pub fn cpu_dump(cpu: &Cpu) {
     use core::fmt::Write;
     const NAMES: [&str; 16] = [

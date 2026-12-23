@@ -1,4 +1,4 @@
-//! The Objective-C 1 runtime of i386 guests (include/ocerz/m32_objc.h).
+//! The Objective-C 1 runtime of i386 guests (m32_objc.rs).
 //!
 //! Guest classes stay the structures the guest's compiler wrote (fragile ivars, 4-byte fields); their method lists
 //! are searched here.  A host class is stood for by a *proxy* old_class in the window, flagged OC_CLS_HOST.  A guest
@@ -35,29 +35,18 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-/// C `OC_ISA`: the i386 old_class fields.
+/// The i386 old_class fields.
 pub const OC_ISA: u32 = 0;
-/// C `OC_SUPER`.
 pub const OC_SUPER: u32 = 4;
-/// C `OC_NAME`.
 pub const OC_NAME: u32 = 8;
-/// C `OC_INFO`.
 pub const OC_INFO: u32 = 16;
-/// C `OC_ISIZE`.
 pub const OC_ISIZE: u32 = 20;
-/// C `OC_IVARS`.
 pub const OC_IVARS: u32 = 24;
-/// C `OC_METHODS`.
 pub const OC_METHODS: u32 = 28;
-/// C `OC_PROTOCOLS`.
 pub const OC_PROTOCOLS: u32 = 36;
-/// C `OC_SIZE`.
 pub const OC_SIZE: u32 = 48;
-/// C `OC_CLS_CLASS`.
 pub const OC_CLS_CLASS: u32 = 0x1;
-/// C `OC_CLS_META`.
 pub const OC_CLS_META: u32 = 0x2;
-/// C `OC_CLS_HOST`.
 pub const OC_CLS_HOST: u32 = 0x4000_0000;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -164,8 +153,6 @@ fn sel_intern(name: &[u8], candidate: u32) -> u32 {
     v
 }
 
-/// Port of C `m32_sel_guest` (src/m32_objc.c:101).
-///
 /// # Safety
 ///
 /// `host_sel` null or a selector.
@@ -194,8 +181,6 @@ fn sel_host_locked(v: u32) -> Obj {
     }
 }
 
-/// Port of C `m32_sel_host` (src/m32_objc.c:123).
-///
 /// # Safety
 ///
 /// `v` 0 or a guest selector.
@@ -259,7 +244,7 @@ fn class_by_name(name: &[u8]) -> u32 {
     if hc.is_null() { 0 } else { proxy_for(hc) }
 }
 
-/// Port of C `m32_class_host` (src/m32_objc.c:201): the host class of a guest class or proxy, pairing on demand.
+/// The host class of a guest class or proxy, pairing on demand.
 ///
 /// # Safety
 ///
@@ -278,8 +263,6 @@ pub unsafe fn m32_class_host(c: u32) -> *mut c_void {
     g().host_of.get(&c).copied().unwrap_or(0) as Obj
 }
 
-/// Port of C `m32_class_guest` (src/m32_objc.c:216).
-///
 /// # Safety
 ///
 /// `h` null or a class.
@@ -302,7 +285,7 @@ fn guest_class_of(obj: u32) -> u32 {
     if is_guest_class(isa) { isa } else { 0 }
 }
 
-/// Port of C `m32_objc_to_host` (src/m32_objc.c:244): the host object for a guest value.
+/// The host object for a guest value.
 ///
 /// # Safety
 ///
@@ -412,7 +395,7 @@ unsafe fn reap_with(host: Obj, twin: u32) {
     }
 }
 
-/// Port of C `m32_objc_to_guest` (src/m32_objc.c:307): the guest value for a host object.
+/// The guest value for a host object.
 ///
 /// # Safety
 ///
@@ -1064,7 +1047,7 @@ unsafe fn host_protocols(img: &M32Image, slide: u32) {
     }
 }
 
-/// Port of C `m32_objc_load` (src/m32_objc.c:756): an image's selectors, protocols, classes and categories.
+/// An image's selectors, protocols, classes and categories.
 ///
 /// # Safety
 ///
@@ -1198,7 +1181,7 @@ unsafe fn call_load(vm: *mut Vm, imp: u32, a: u32, s: u32) {
     unsafe { crate::m32_callback::m32_call(vm, imp, args.as_ptr(), 2, none, core::ptr::null_mut()) };
 }
 
-/// Port of C `m32_objc_run_loads` (src/m32_objc.c:880): +load of an image's classes and categories, when its
+/// +load of an image's classes and categories, when its
 /// initializers run.
 ///
 /// # Safety
@@ -2986,7 +2969,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_objc_specials`.
 pub static M32_OBJC_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_NSApplicationMain" => sp_application_main,
     c"_NSCreateMapTable" => sp_create_map_table, c"_NSCreateMapTableWithZone" => sp_create_map_table_with_zone,

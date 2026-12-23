@@ -54,7 +54,7 @@
 //! ---- memory ----
 //! mmap, munmap, mprotect and madvise, and mach_vm_allocate, mach_vm_deallocate
 //! and mach_vm_protect with their vm_ spellings, which are the same calls on a
-//! 64-bit task, go to the entry points src/syscall.c exports for exactly this.
+//! 64-bit task, go to the entry points syscall exports for exactly this.
 //! Each is the body the cache-mode syscall or Mach trap runs, so guest memory is
 //! handed out of the guest arena and accounted for in 4 KB pages, a mapping or
 //! protection change retires the translations made from it, a page the guest
@@ -77,7 +77,7 @@
 //! always give the protection the guest set on one 4 KB page of four.  Electron
 //! protects a page read-only, asks mach_vm_region whether it is, and executes an
 //! int3 when the answer is anything else, which killed Discord's renderers in
-//! native mode as it once did in cache mode (src/syscall.c).  So after the host
+//! native mode as it once did in cache mode (syscall).  So after the host
 //! answers a basic-info query about the process's own task, the region,
 //! protection and maximum protection are taken from ocerz's own map when that
 //! map has a region holding the address asked about, or else the first region
@@ -120,7 +120,7 @@
 //! own cleanup exactly as the guest's jump skips its frames, and a native
 //! function is not written to be abandoned.  So such a jump is refused by name,
 //! naming the native call whose frames it would skip, and stops with 72.  To
-//! know, setjmp writes the bridge level it runs at (bridge.h) into the unused
+//! know, setjmp writes the bridge level it runs at (bridge.rs) into the unused
 //! tail of the buffer at 104, behind a marker at 96, and a jump compares it with
 //! the level it runs at: equal is performed, a level still open further out is
 //! the refusal above, and anything else is a jump to a setjmp whose call has
@@ -133,9 +133,9 @@
 //! fork and vfork are the fork syscall's body, so ocerz's fork handlers run and
 //! the child keeps only the forking thread's cpu and starts without translations,
 //! and vfork is a fork, as it is in cache mode.  The JIT never calls them from
-//! inside a block (vdylib.h).  A fork inside a callback is performed too, though
+//! inside a block (vdylib.rs).  A fork inside a callback is performed too, though
 //! a translated block's frame may lie underneath the callback on the host stack:
-//! the child forgets the JIT without unmapping its code (ocerz_jit_forget) and
+//! the child forgets the JIT without unmapping its code (jit_forget) and
 //! translates into a fresh arena, so the code that frame returns into is still
 //! there, unchanged, and its exits come back to the child's own JIT.  It used to
 //! be refused by name, and Qt apps start every QProcess that way from an AppKit
@@ -151,7 +151,7 @@
 //!
 //! execve, execv, execvp, execvP, execl, execle and execlp, and posix_spawn and
 //! posix_spawnp, start the new program the way the syscalls do in cache mode,
-//! through src/syscall.c: the program ocerz runs is ocerz itself, told with
+//! through syscall: the program ocerz runs is ocerz itself, told with
 //! -path which image to load and handed the guest's argv whole, `argv[0]`
 //! included, and a script is started as its #! line's interpreter under ocerz
 //! with the script's path after the interpreter's argument.  Its environment is
@@ -239,7 +239,7 @@
 //! ldmxcsr and the earlier handlers left there.  Arithmetic in a native call
 //! raises them too, as x86 libm's own arithmetic would.  An exception the guest
 //! unmasked does not trap.  _FE_DFL_ENV and _FE_DFL_DISABLE_SSE_DENORMS_ENV are
-//! var records holding the x86 defaults (src/vdylib.c).
+//! var records holding the x86 defaults (vdylib.rs).
 
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
@@ -256,17 +256,12 @@ use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{diag, env_set};
 
-/// C `OCERZ_JB_MASK`: the offset of the signal mask in the guest's jmp_buf.
+/// The offset of the signal mask in the guest's jmp_buf.
 pub const JB_MASK: u64 = 80;
-/// C `OCERZ_JB_SAVEMASK`.
 pub const JB_SAVEMASK: u64 = 84;
-/// C `OCERZ_JB_ONSSTACK`.
 pub const JB_ONSSTACK: u64 = 88;
-/// C `OCERZ_JB_OCERZ_MAGIC`.
 pub const JB_OCERZ_MAGIC: u64 = 96;
-/// C `OCERZ_JB_OCERZ_LEVEL`.
 pub const JB_OCERZ_LEVEL: u64 = 104;
-/// C `OCERZ_JB_MAGIC`.
 pub const JB_MAGIC: u64 = 0x4a4d_5042_7a65_636f;
 
 const SB_LIB: &CStr = BRIDGE_LIBSYSTEM;
@@ -2274,7 +2269,7 @@ pub unsafe fn sys_pthread_exit(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
 // lock inside the translator, where a thread that died would take the lock with it; and it then runs the thread's cleanup
 // handlers, which the guest's pthread_cleanup_push links onto the host's own list as x86 routines.
 //
-// So the host's cancel state stays disabled on every thread that runs guest code (ocerz_thread_attach, the thread's first
+// So the host's cancel state stays disabled on every thread that runs guest code (thread_attach, the thread's first
 // instruction and main), and the guest's own state and type are kept here, per thread, by the handlers of
 // pthread_setcancelstate and pthread_setcanceltype.  A bridged call that waits in the kernel (bridge.rs,
 // br_cross_waiting) is where a guest thread is at a cancellation point and nowhere inside ocerz: if the guest's state
@@ -2294,7 +2289,6 @@ thread_local! {
     static T_CANCEL_ASYNC: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Port of C `ocerz_sys_cancel_enabled` (src/sysbridge.c:1630).
 pub fn sys_cancel_enabled() -> i32 {
     i32::from(!T_CANCEL_OFF.get())
 }
@@ -2314,8 +2308,6 @@ unsafe extern "C" fn sb_cancel_unwind(arg: *mut c_void) {
     }
 }
 
-/// Port of C `ocerz_sys_cancel_open` (src/sysbridge.c:1661).
-///
 /// # Safety
 ///
 /// `s` writable and alive until [`sys_cancel_close`].
@@ -2338,8 +2330,6 @@ pub unsafe fn sys_cancel_open(vm: *mut Vm, cpu: *mut Cpu, s: *mut CancelScope) {
     }
 }
 
-/// Port of C `ocerz_sys_cancel_close` (src/sysbridge.c:1674).
-///
 /// # Safety
 ///
 /// `s` the scope [`sys_cancel_open`] filled.

@@ -1,4 +1,4 @@
-//! The Steam bridge for i386 programs (include/ocerz/m32.h).
+//! The Steam bridge for i386 programs (m32.rs).
 //!
 //! A 32-bit Mac game ships Valve's i386 libsteam_api.dylib, which asks the running Steam where its client lives (Steam
 //! answers the processes it launched itself, so the game starts from Steam with `ocerz -native %command%` as its
@@ -571,7 +571,7 @@ struct CallbackMsg {
 }
 
 m32_handlers! {
-    /// void *CreateInterface(const char *version, int *return_code).
+    /// Void *CreateInterface(const char *version, int *return_code).
     fn sp_create_interface(vm, cpu) {
         type Create = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
         let create = fn_ptr::<Create>(client_symbol(c"CreateInterface"));
@@ -586,7 +586,7 @@ m32_handlers! {
         m32_ok(cpu, proxy)
     }
 
-    /// bool Steam_BGetCallback(HSteamPipe, CallbackMsg_t *): the i386 message is {user, id, param, size}, 16 bytes.  The
+    /// Bool Steam_BGetCallback(HSteamPipe, CallbackMsg_t *): the i386 message is {user, id, param, size}, 16 bytes.  The
     /// payload is copied as it is: since SDK 1.23 the Mac's callback structures are pack(4) and hold no pointers, so the
     /// client's bytes are the i386 game's; a game built with an older SDK may read them differently (OCERZ_M32LOG=steam
     /// names the SDK its SteamClient version comes from).  ponytail: one static buffer, as a game drains callbacks from

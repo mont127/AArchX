@@ -1,4 +1,4 @@
-//! i386 guest blocks and host blocks (include/ocerz/m32_objc.h).
+//! i386 guest blocks and host blocks (m32_objc.rs).
 //!
 //! An i386 block is `{isa, flags, reserved, invoke, descriptor}`; its descriptor `{reserved, size, [copy, dispose],
 //! [signature]}`.  A guest block crossing to the host becomes a global host block (never copied or freed by the host)
@@ -118,7 +118,6 @@ unsafe fn block_copy(blk: u32) -> u32 {
     heap
 }
 
-/// Port of C `m32_is_guest_block` (src/m32_blocks.c:81).
 pub fn m32_is_guest_block(g: u32) -> i32 {
     if g == 0 || crate::m32_handle::m32_is_handle(g) != 0 {
         return 0;
@@ -131,7 +130,7 @@ fn leak(s: &[u8]) -> *const c_char {
     CString::new(s).unwrap_or_default().into_raw()
 }
 
-/// Port of C `m32_block_to_host` (src/m32_blocks.c:89): the host block for a guest one.
+/// The host block for a guest one.
 ///
 /// # Safety
 ///
@@ -224,7 +223,7 @@ pub unsafe fn m32_block_to_host(mut blk: u32, guest_sig: *const c_char, host_sig
     }
 }
 
-/// Port of C `m32_block_to_guest` (src/m32_blocks.c:139): a host block handed to the guest: a window block whose invoke
+/// A host block handed to the guest: a window block whose invoke
 /// calls the host block's.
 ///
 /// # Safety
@@ -348,7 +347,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[5] m32_block_specials`.
 pub static M32_BLOCK_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"__Block_copy" => sp_block_copy, c"__Block_release" => sp_block_release,
     c"__Block_object_assign" => sp_block_object_assign, c"__Block_object_dispose" => sp_block_object_dispose,

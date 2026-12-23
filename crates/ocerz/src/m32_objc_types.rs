@@ -1,4 +1,4 @@
-//! Objective-C type encodings for m32 (include/ocerz/m32_objc.h).
+//! Objective-C type encodings for m32 (m32_objc.rs).
 //!
 //! m32_encoding_notation turns an encoding ("v24@0:4{_NSRect={_NSPoint=ff}{_NSSize=ff}}8") into m32's notation
 //! ("v(@:{ffff})") for either side: the letters mean the same on i386 and arm64 except that 'l' is always a 32-bit
@@ -175,7 +175,7 @@ fn one<'a>(e: &'a [u8], out: &mut Vec<u8>, n: usize, in_struct: bool) -> Option<
     Some(skip_digits(e))
 }
 
-/// Port of C `m32_encoding_notation` (src/m32_objc_types.c:132): an encoding in m32's notation, in under `n` bytes.
+/// An encoding in m32's notation, in under `n` bytes.
 /// The letters carry the size difference: 'l' 32-bit, 'q' 64-bit, '@' a pointer each side.
 pub fn encoding_notation(enc: &[u8], n: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
@@ -231,7 +231,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Port of C `m32_notation_pointers` (src/m32_objc_types.c:173): the guest's and host's notations of a method whose
+/// The guest's and host's notations of a method whose
 /// selector's parts name the pointers it takes (an NSError **, an NSRange *), `None` where they do not pair up.
 pub fn notation_pointers(
     sel: &[u8],
@@ -361,7 +361,7 @@ fn find(cls: &[u8], kind: u8, sel: &[u8]) -> Option<&'static CStr> {
     Some(&r.enc)
 }
 
-/// Port of C `m32_objc_last_variadic` (src/m32_objc_types.c:321): whether the last [`guest_encoding`] hit is a variadic
+/// Whether the last [`guest_encoding`] hit is a variadic
 /// method.
 pub fn last_variadic() -> bool {
     T_VARIADIC.get()
@@ -413,7 +413,7 @@ thread_local! {
     };
 }
 
-/// Port of C `m32_objc_guest_encoding` (src/m32_objc_types.c:352): the i386 encoding of a host class's method.
+/// The i386 encoding of a host class's method.
 ///
 /// # Safety
 ///

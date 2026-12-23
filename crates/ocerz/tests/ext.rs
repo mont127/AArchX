@@ -32,7 +32,7 @@ fn scratch() -> u64 {
     SCRATCH.load(Relaxed)
 }
 
-/// Records a failed check and goes on, as the C harness did.
+/// Records a failed check and goes on.
 macro_rules! check {
     ($c:expr) => {{
         CHECKS.fetch_add(1, Relaxed);
@@ -88,7 +88,7 @@ fn insn() -> X86Insn {
     unsafe { core::mem::zeroed() }
 }
 
-/// A zeroed VM and reset CPU, as the C harness's `setup`.
+/// A zeroed VM and reset CPU.
 fn setup() {
     // SAFETY: the harness VM, zeroed and reset.
     unsafe {

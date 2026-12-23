@@ -60,13 +60,13 @@
 //! images are zero.
 //!
 //! ---- the translated forms ----
-//! src/jit.c translates the common forms with this file as their
+//! jit translates the common forms with this file as their
 //! specification.  A translated instruction leaves every value, image, image
 //! bit, tag, TOP and fsw bit that this file would, exception flags included -
 //! it computes them rather than reading FPSR - and comes here for whatever it
 //! cannot reproduce: NaNs, infinite results, tiny products and quotients,
 //! rounding other than to nearest, integer stores out of range or from a valid
-//! image.  tests/diff32.c compares the two bit for bit, so a change to the
+//! image.  crates/ocerz-devtools's diff32 compares the two bit for bit, so a change to the
 //! semantics here is a change there.
 
 use crate::cpu::{AF, CF, Cpu, OF, PF, SF, ZF};
@@ -567,8 +567,6 @@ unsafe fn exchange(cpu: *mut Cpu, i: i32) {
     }
 }
 
-/// Port of C `ocerz_x87_fsw`.
-///
 /// # Safety
 ///
 /// `cpu` points to a valid CPU.
@@ -583,8 +581,6 @@ unsafe fn set_cc(cpu: *mut Cpu, cc: u32) {
     unsafe { (*cpu).fsw = (((*cpu).fsw as u32 & !X87_CC) | cc) as u16 };
 }
 
-/// Port of C `ocerz_x87_push`.
-///
 /// # Safety
 ///
 /// `cpu` points to a valid CPU.
@@ -593,8 +589,6 @@ pub unsafe fn x87_push(cpu: *mut Cpu, v: f64) {
     unsafe { push_d(cpu, v) }
 }
 
-/// Port of C `ocerz_x87_reset`.
-///
 /// # Safety
 ///
 /// `cpu` points to a valid CPU.
@@ -608,7 +602,7 @@ pub unsafe fn x87_reset(cpu: *mut Cpu) {
     }
 }
 
-/// Port of C `ocerz_x87_to_f80`: an 80-bit register image of physical register `p`.
+/// An 80-bit register image of physical register `p`.
 ///
 /// # Safety
 ///
@@ -650,7 +644,7 @@ pub unsafe fn x87_to_f80(cpu: *const Cpu, p: i32, out: *mut [u8; 10]) {
     }
 }
 
-/// Port of C `ocerz_x87_from_f80`: loads an 80-bit image into physical register `p`.
+/// Loads an 80-bit image into physical register `p`.
 ///
 /// # Safety
 ///
@@ -664,7 +658,6 @@ pub unsafe fn x87_from_f80(cpu: *mut Cpu, p: i32, in_: *const [u8; 10]) {
     }
 }
 
-/// Port of C `ocerz_x87_f80_dbits`.
 pub fn x87_f80_dbits(mant: u64, se: u32) -> u64 {
     f80_to_dbits(mant, se)
 }
@@ -805,7 +798,7 @@ unsafe fn store_int(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand, 
 
 unsafe fn fbld(cpu: *mut Cpu, ea: u64) {
     let mut b = [0u8; 10];
-    // SAFETY: the guest address maps ten readable bytes, as the C did; `cpu` is valid.
+    // SAFETY: the guest address maps ten readable bytes; `cpu` is valid.
     unsafe {
         core::ptr::copy_nonoverlapping(ocerz_g2h(ea) as *const u8, b.as_mut_ptr(), 10);
         let mut x: i64 = 0;
@@ -830,7 +823,7 @@ unsafe fn fbld(cpu: *mut Cpu, ea: u64) {
 unsafe fn fbstp(cpu: *mut Cpu, ea: u64) {
     let mut x: i64 = 0;
     let mut inexact: i32 = 0;
-    // SAFETY: `cpu` is valid and the guest address maps ten writable bytes, as the C did.
+    // SAFETY: `cpu` is valid and the guest address maps ten writable bytes.
     unsafe {
         let neg = st(cpu, 0).is_sign_negative();
         let mut ok = st0_to_int(cpu, ((*cpu).fcw >> 10) as i32 & 3, &mut x, &mut inexact) != 0;
@@ -1406,8 +1399,6 @@ unsafe fn load_env(cpu: *mut Cpu, ea: u64, image16: bool) {
     }
 }
 
-/// Port of C `ocerz_x87_fxsave`.
-///
 /// # Safety
 ///
 /// `cpu` points to a valid CPU and `ea` maps a writable FXSAVE image.
@@ -1429,8 +1420,6 @@ pub unsafe fn x87_fxsave(cpu: *const Cpu, ea: u64) {
     }
 }
 
-/// Port of C `ocerz_x87_fxrstor`.
-///
 /// # Safety
 ///
 /// `cpu` points to a valid CPU and `ea` maps a readable FXSAVE image.
@@ -1478,8 +1467,6 @@ unsafe fn frstor(cpu: *mut Cpu, ea: u64, image16: bool) {
 
 // ---- dispatch ----
 
-/// Port of C `ocerz_x87_exec`.
-///
 /// # Safety
 ///
 /// `cpu` and `insn` point to a valid CPU and decoded instruction.

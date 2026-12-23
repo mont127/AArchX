@@ -1,6 +1,6 @@
 //! Blocks in both directions between x86 guest code and native arm64 code.
 //!
-//! ocerz/blocks.h states what each conversion builds and why; what follows is
+//! blocks.rs states what each conversion builds and why; what follows is
 //! what this file knows that the header does not.
 //!
 //! ---- one layout, two instruction sets ----
@@ -49,7 +49,7 @@
 //! A stack block cannot be wrapped as it is, because the wrapper may outlive the
 //! guest frame the block lives in, and it cannot be handed to the native
 //! _Block_copy, which would call its x86 copy helper as arm64 code.  So
-//! ocerz_block_copy_guest does what _Block_copy does, in the same order: copy
+//! block_copy_guest does what _Block_copy does, in the same order: copy
 //! the block's bytes to the heap, reset its count to one, and run the copy
 //! helper from the old block to the new, then set the new block's isa.  The
 //! helper runs through a callback slot, the same way native code runs a guest
@@ -71,7 +71,7 @@
 //! ---- calling a guest view ----
 //! A guest view's invoke is a trampoline ocerz wrote into a guest page, twelve
 //! bytes of the same shape as a synthesized library's stubs, so the JIT's fast
-//! call reaches ocerz_block_invoke_trap from inside translated code as it
+//! call reaches block_invoke_trap from inside translated code as it
 //! reaches any bridged function.  The view is in rdi, or in rsi behind a
 //! structure result's pointer, and it is found by its invoke word.  The call
 //! goes to the native block's invoke under the notation in the view's
@@ -94,7 +94,6 @@ use crate::util::{cbuf, cstr_bytes};
 use crate::vm::Vm;
 use crate::{diag, objcbridge};
 
-/// C `OCERZ_BLOCK_NOTATION_MAX`.
 pub const BLOCK_NOTATION_MAX: u64 = 256;
 
 const BLK_DEALLOCATING: i32 = 0x0001;
@@ -287,8 +286,6 @@ unsafe fn wrapper_inner(b: &BlkLayout) -> Option<u64> {
     (dispose == ours as usize as u64).then_some(b.inner)
 }
 
-/// Port of C `ocerz_block_native_wrapper` (src/blocks.c:187).
-///
 /// # Safety
 ///
 /// `block` 0 or a block, `inner` null or writable.
@@ -307,8 +304,6 @@ pub unsafe fn block_native_wrapper(block: u64, inner: *mut u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_block_guest_view` (src/blocks.c:205).
-///
 /// # Safety
 ///
 /// `block` 0 or a block, `inner` null or writable.
@@ -327,7 +322,6 @@ pub unsafe fn block_guest_view(block: u64, inner: *mut u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_block_is_guest_object` (src/blocks.c:218).
 pub fn block_is_guest_object(obj: u64) -> i32 {
     if obj == 0 || obj & 7 != 0 {
         return 0;
@@ -340,7 +334,6 @@ pub fn block_is_guest_object(obj: u64) -> i32 {
     i32::from(!blk_is_view(b) && is_guest_code(b.invoke))
 }
 
-/// Port of C `ocerz_block_is_guest` (src/blocks.c:230).
 pub fn block_is_guest(block: u64) -> i32 {
     // SAFETY: a block.
     i32::from(block != 0 && is_guest_code(unsafe { blk_host(block) }.invoke))
@@ -407,8 +400,6 @@ unsafe fn invoke_notation(encoding: *const c_char, declared: &[u8], out: &mut [c
     Ok(sig)
 }
 
-/// Port of C `ocerz_block_invoke_notation` (src/blocks.c:259).
-///
 /// # Safety
 ///
 /// `encoding` and `declared` null or C strings, `out` writable for `outlen`.
@@ -632,8 +623,6 @@ unsafe fn blk_wrap_guest(gblock: u64, declared: *const c_char, out: &mut u64, ow
     OK
 }
 
-/// Port of C `ocerz_block_to_native` (src/blocks.c:496).
-///
 /// # Safety
 ///
 /// `gblock` 0 or a block, `declared` null or a C string, `out` and `owned` null or writable.
@@ -720,8 +709,6 @@ unsafe fn blk_view_native(nblock: u64, declared: *const c_char, out: &mut u64, o
     OK
 }
 
-/// Port of C `ocerz_block_to_guest` (src/blocks.c:570).
-///
 /// # Safety
 ///
 /// `nblock` 0 or a native block, `declared` null or a C string, `out` and `owned` null or writable.
@@ -759,7 +746,6 @@ pub unsafe fn block_to_guest(nblock: u64, declared: *const c_char, out: *mut u64
     }
 }
 
-/// Port of C `ocerz_block_release` (src/blocks.c:645).
 pub fn block_release(block: u64) {
     if block != 0 {
         // SAFETY: a reference the caller owns.
@@ -781,8 +767,6 @@ fn blk_autorelease(block: u64) {
     }
 }
 
-/// Port of C `ocerz_block_result_to_guest` (src/blocks.c:663).
-///
 /// # Safety
 ///
 /// As [`block_to_guest`].
@@ -813,8 +797,6 @@ pub unsafe fn block_result_to_guest(nblock: u64, declared: *const c_char, borrow
     OK
 }
 
-/// Port of C `ocerz_block_result_to_native` (src/blocks.c:685).
-///
 /// # Safety
 ///
 /// As [`block_to_native`].
@@ -917,7 +899,7 @@ fn blk_stop(msg: std::fmt::Arguments<'_>) -> ! {
     unsafe { libc::exit(crate::vdylib::BRIDGE_UNIMPL_EXIT as i32) }
 }
 
-/// Port of C `ocerz_block_copy_guest` (src/blocks.c:771): _Block_copy, a guest stack block done guest-side.
+/// _Block_copy, a guest stack block done guest-side.
 pub fn block_copy_guest(gblock: u64) -> u64 {
     if gblock == 0 {
         return 0;
@@ -1060,8 +1042,6 @@ unsafe fn blk_settle(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK as i32
 }
 
-/// Port of C `ocerz_block_special_copy` (src/blocks.c:865).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid, at the call.
@@ -1073,8 +1053,6 @@ pub unsafe fn block_special_copy(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_block_special_object_assign` (src/blocks.c:871).
-///
 /// # Safety
 ///
 /// As [`block_special_copy`].
@@ -1102,7 +1080,7 @@ pub unsafe fn block_special_object_assign(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_block_invoke_trap` (src/blocks.c:893): the guest called a native block's view.
+/// The guest called a native block's view.
 ///
 /// # Safety
 ///

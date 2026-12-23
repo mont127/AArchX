@@ -1,5 +1,5 @@
 //! The host Objective-C runtime for m32, resolved on first use (ocerz links no framework, as
-//! src/objcbridge.c's OB_SYM does).  Include after <objc/runtime.h>: the names below then call these wrappers.
+//! objcbridge.rs's OB_SYM does).  Include after <objc/runtime.h>: the names below then call these wrappers.
 
 use core::ffi::{CStr, c_char, c_void};
 use std::sync::LazyLock;
@@ -7,8 +7,6 @@ use std::sync::LazyLock;
 /// A host Objective-C object, class, selector, method or protocol.
 pub type Obj = *mut c_void;
 
-/// Port of C `m32rt_sym` (include/ocerz/m32_objcrt.h).
-///
 /// # Safety
 ///
 /// `name` a C string.

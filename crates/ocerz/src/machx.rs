@@ -63,7 +63,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    /// `thread_suspend(3)`, which `mach2` deprecates for the token-based `thread_suspend2`; the C tree used it.
+    /// `thread_suspend(3)`, which `mach2` deprecates for the token-based `thread_suspend2`.
     pub fn thread_suspend(target_act: mach_port_t) -> kern_return_t;
     /// `thread_resume(3)`.
     pub fn thread_resume(target_act: mach_port_t) -> kern_return_t;
@@ -87,7 +87,6 @@ pub struct ArmThreadState64 {
     pub pad: u32,
 }
 
-/// C `ARM_THREAD_STATE64`.
 pub const ARM_THREAD_STATE64: i32 = 6;
 
 /// `thread_get_state(ARM_THREAD_STATE64)` of a (suspended) thread.

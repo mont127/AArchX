@@ -153,7 +153,7 @@ fn rax() -> u64 {
     reg(RAX)
 }
 
-/// rax and up to six arguments, CF clear.
+/// Rax and up to six arguments, CF clear.
 fn set_args(num: u64, a: &[u64]) {
     let mut v = [0u64; 6];
     v[..a.len()].copy_from_slice(a);

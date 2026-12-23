@@ -1,4 +1,4 @@
-//! ocerz -report `[flags]` program `[args...]`: a field report a tester can send (include/ocerz/report.h).
+//! ocerz -report `[flags]` program `[args...]`: a field report a tester can send (report.rs).
 //!
 //! A tester's log used to be whatever the terminal kept, from a command line built for that one bug, and it said
 //! nothing about the Mac, the AArchX build or the program.  The report gathers that once and the same way for
@@ -29,12 +29,10 @@ use std::os::unix::ffi::OsStrExt as _;
 /// A growing text: the report, or what a child printed.
 type Buf = Vec<u8>;
 
-/// Port of C `bput` (src/report.c:52).
 fn bput(b: &mut Buf, s: &[u8]) {
     b.extend_from_slice(s);
 }
 
-/// Port of C `bprintf` (src/report.c:69).
 macro_rules! bprintf {
     ($b:expr, $($a:tt)*) => {{
         let s = format!($($a)*);
@@ -50,7 +48,6 @@ struct Anon {
     host: Vec<u8>,
 }
 
-/// Port of C `anon_init` (src/report.c:84).
 fn anon_init() -> Anon {
     // SAFETY: getpwuid(3) answers a static record or null; its strings are NUL-terminated.
     let (pw_dir, pw_name, pw_gecos) = unsafe {
@@ -95,7 +92,7 @@ fn anon_init() -> Anon {
     Anon { home, user, name, host }
 }
 
-/// Port of C `word_at` (src/report.c:103): the length of `w` when it stands as a word at `s[i..]`, else 0.
+/// The length of `w` when it stands as a word at `s[i..]`, else 0.
 fn word_at(s: &[u8], i: usize, w: &[u8]) -> usize {
     let k = w.len();
     if k < 2 || i + k > s.len() || &s[i..i + k] != w {
@@ -106,7 +103,7 @@ fn word_at(s: &[u8], i: usize, w: &[u8]) -> usize {
     if before && after { k } else { 0 }
 }
 
-/// Port of C `anon` (src/report.c:114): s with the home directory, user directories, the login, the full name and
+/// S with the home directory, user directories, the login, the full name and
 /// the host name replaced.
 fn anon(a: &Anon, out: &mut Buf, s: &[u8]) {
     let n = s.len();
@@ -154,12 +151,10 @@ fn anon(a: &Anon, out: &mut Buf, s: &[u8]) {
     }
 }
 
-/// Port of C `anon_str` (src/report.c:144).
 fn anon_str(a: &Anon, out: &mut Buf, s: impl AsRef<[u8]>) {
     anon(a, out, s.as_ref());
 }
 
-/// Port of C `sysctl_text` (src/report.c:148).
 fn sysctl_text(name: &core::ffi::CStr) -> Option<String> {
     let mut out = [0u8; 256];
     let mut len = out.len();
@@ -182,7 +177,6 @@ fn sysctl_text(name: &core::ffi::CStr) -> Option<String> {
     Some(String::from_utf8_lossy(t).into_owned())
 }
 
-/// Port of C `sysctl_num` (src/report.c:157).
 fn sysctl_num(name: &core::ffi::CStr) -> u64 {
     let mut v = 0u64;
     let mut len = size_of::<u64>();
@@ -203,7 +197,7 @@ fn sysctl_num(name: &core::ffi::CStr) -> u64 {
     }
 }
 
-/// Port of C `plist_file_string` (src/report.c:164): a string value from the first 16 KB of an XML plist.
+/// A string value from the first 16 KB of an XML plist.
 fn plist_file_string(path: &str, key: &str) -> Option<String> {
     use std::io::Read as _;
     let mut buf = vec![0u8; 16383];
@@ -217,7 +211,6 @@ fn plist_file_string(path: &str, key: &str) -> Option<String> {
     (s.len() < 256).then(|| String::from_utf8_lossy(s).into_owned())
 }
 
-/// Port of C `exists` (src/report.c:184).
 fn exists(path: &str) -> bool {
     std::fs::metadata(path).is_ok()
 }
@@ -234,7 +227,6 @@ fn utc_text(t: libc::time_t, fmt: &core::ffi::CStr) -> String {
     String::from_utf8_lossy(cbuf(&out)).into_owned()
 }
 
-/// Port of C `mac_facts` (src/report.c:190).
 fn mac_facts(a: &Anon, r: &mut Buf, self_: &[u8]) {
     use std::os::unix::fs::MetadataExt;
     bprintf!(r, "AArchX {}", crate::version::VERSION.to_string_lossy());
@@ -285,7 +277,6 @@ fn mac_facts(a: &Anon, r: &mut Buf, self_: &[u8]) {
     );
 }
 
-/// Port of C `cpu_name` (src/report.c:229).
 fn cpu_name(type_: i32, sub: i32) -> &'static str {
     const CPU_TYPE_X86: i32 = 7;
     const CPU_TYPE_ARM: i32 = 12;
@@ -309,7 +300,6 @@ fn cpu_name(type_: i32, sub: i32) -> &'static str {
     }
 }
 
-/// Port of C `version_text` (src/report.c:241).
 fn version_text(v: u32) -> String {
     if v & 0xff != 0 {
         format!("{}.{}.{}", v >> 16, (v >> 8) & 0xff, v & 0xff)
@@ -318,7 +308,7 @@ fn version_text(v: u32) -> String {
     }
 }
 
-/// Port of C `slice_versions` (src/report.c:250): the macOS a slice was built for and against, from its load
+/// The macOS a slice was built for and against, from its load
 /// commands.
 fn slice_versions(f: &std::fs::File, off: u64, r: &mut Buf) {
     use std::os::unix::fs::FileExt;
@@ -358,7 +348,7 @@ fn slice_versions(f: &std::fs::File, off: u64, r: &mut Buf) {
     }
 }
 
-/// Port of C `slices` (src/report.c:286): the executable's architectures; answers whether it has x86_64 and i386.
+/// The executable's architectures; answers whether it has x86_64 and i386.
 fn slices(a: &Anon, path: &[u8], r: &mut Buf) -> (bool, bool) {
     use std::os::unix::fs::FileExt;
     let (mut x86_64, mut i386) = (false, false);
@@ -420,7 +410,7 @@ fn slices(a: &Anon, path: &[u8], r: &mut Buf) -> (bool, bool) {
     (x86_64, i386)
 }
 
-/// Port of C `run_capture` (src/report.c:342): argv run as a child of ours with OCERZ_ABORT_REPORT=1, its standard
+/// Argv run as a child of ours with OCERZ_ABORT_REPORT=1, its standard
 /// error kept in err (and shown when tee), and its standard output too when both; answers the wait status, or None
 /// if it did not start, and how long it ran.
 fn run_capture(
@@ -537,7 +527,6 @@ fn run_capture(
     (Some(st), t0.elapsed().as_secs_f64())
 }
 
-/// Port of C `signal_name` (src/report.c:419).
 fn signal_name(sig: i32) -> String {
     unsafe extern "C" {
         static sys_signame: [*const c_char; 32];
@@ -551,7 +540,6 @@ fn signal_name(sig: i32) -> String {
     format!("SIG{}", n.to_ascii_uppercase())
 }
 
-/// Port of C `status_text` (src/report.c:426).
 fn status_text(st: i32, r: &mut Buf) {
     let code = libc::WEXITSTATUS(st);
     if libc::WIFSIGNALED(st) {
@@ -568,7 +556,7 @@ fn status_text(st: i32, r: &mut Buf) {
     }
 }
 
-/// Port of C `log_sections` (src/report.c:445): ocerz's lines (and the indented lines a crash report continues
+/// ocerz's lines (and the indented lines a crash report continues
 /// with), repeats counted, then the program's own.
 fn log_sections(a: &Anon, r: &mut Buf, err: &[u8]) {
     const OCERZ_MAX: usize = 3000;
@@ -626,7 +614,7 @@ fn log_sections(a: &Anon, r: &mut Buf, err: &[u8]) {
     }
 }
 
-/// Port of C `file_name_part` (src/report.c:503): the program's name, safe for a file name, without .app.
+/// The program's name, safe for a file name, without .app.
 fn file_name_part(path: &[u8]) -> String {
     let b = match path.iter().rposition(|&c| c == b'/') {
         Some(i) if i + 1 < path.len() => &path[i + 1..],
@@ -658,7 +646,7 @@ fn real_path(p: &[u8]) -> Option<Vec<u8>> {
         .map(|p| p.into_os_string().into_encoded_bytes())
 }
 
-/// Port of C `ocerz_report_main` (src/report.c:516): ocerz -report `[flags]` program `[args...]`.
+/// ocerz -report `[flags]` program `[args...]`.
 ///
 /// # Safety
 ///

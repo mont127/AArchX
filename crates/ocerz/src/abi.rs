@@ -1,7 +1,7 @@
 //! The signature-driven half of the crossing: guest registers in, host call
 //! frame out, result back.
 //!
-//! ocerz/abi.h states the notation and why a signature is needed at all; what
+//! abi.rs states the notation and why a signature is needed at all; what
 //! follows is what this file knows that the header does not, and that the code
 //! below cannot say for itself.
 //!
@@ -36,7 +36,7 @@
 //! 4.  clang bears this out on both sides - it emits `pushq $101; pushq $102`
 //! for the x86 pair and `mov x8,#101; movk x8,#102,lsl #32; str x8,[sp]` for the
 //! arm64 one, and strb, strh, strb for the narrow three, which the callee reads
-//! back with ldrsb and ldrsh at the same offsets; ocerz/abi.h lists the layouts
+//! back with ldrsb and ldrsh at the same offsets; abi.rs lists the layouts
 //! that were checked.  Size and alignment are the same number for every scalar
 //! class, so abi_host_stack_at takes only the one.  A stacked structure is a
 //! block with its own two numbers: an aggregate of floats or doubles is its
@@ -87,7 +87,7 @@
 //!
 //! ---- the rounding mode ----
 //! The guest's MXCSR rounding control is mirrored into the host FPCR, by
-//! ocerz_apply_mxcsr_round, so that emulated SSE rounds the way the guest asked.
+//! apply_mxcsr_round, so that emulated SSE rounds the way the guest asked.
 //! A host libm compiled for the default mode inherits that FPCR when called, and
 //! would quietly return a differently rounded result; so the crossing saves the
 //! live mode, puts the host back to round-to-nearest for the duration, and
@@ -108,13 +108,13 @@
 //! ---- a crossing of registers only ----
 //! A signature of scalars that fit System V's argument registers fits Apple's
 //! too, since arm64 has two more integer registers and as many floating-point
-//! ones, and nothing about it touches either stack.  ocerz_abi_perform_registers
+//! ones, and nothing about it touches either stack.  abi_perform_registers
 //! makes that crossing with eight words for each register bank and nothing else:
 //! no OcerzAbiCall, which at over five kilobytes costs a stack probe on every
 //! call, no zeroing of it, and no class checks, which the signature passed when
 //! it was parsed.  Every narrowing, pointer conversion and result rule is the
 //! general path's, through the same abi_narrow and the same result writer.
-//! ocerz_abi_perform chooses between the two paths on every call and the bridge
+//! abi_perform chooses between the two paths on every call and the bridge
 //! chooses once per descriptor; the general path lives in its own function so
 //! that its frame is not paid for by the register path.
 //!
@@ -130,11 +130,11 @@
 //! guest passed in rdi, which is what rax then holds.  The guest's pointer is
 //! never handed to native code as x8: the native callee writes into ocerz's own
 //! buffer, and only the copy touches guest memory.  Pointers convert in both
-//! directions with null passing through untouched, for the reasons src/bridge.c
-//! sets out.  ocerz_abi_parse and ocerz_abi_read_guest report OCERZ_OK or a
-//! negative OCERZ_E*, while ocerz_abi_perform is on the dispatch path and
-//! reports an OCERZ_STEP_* the way ocerz_bridge_invoke does; the two agree that
-//! success is zero.  ocerz_abi_read_guest zeroes OcerzAbiCall only up to the
+//! directions with null passing through untouched, for the reasons bridge.rs
+//! sets out.  abi_parse and abi_read_guest report OCERZ_OK or a
+//! negative OCERZ_E*, while abi_perform is on the dispatch path and
+//! reports an OCERZ_STEP_* the way bridge_invoke does; the two agree that
+//! success is zero.  abi_read_guest zeroes OcerzAbiCall only up to the
 //! result buffer, because the two buffers are most of its size and every byte
 //! of them that is read has been written first.
 //!
@@ -155,7 +155,7 @@
 //! structure inside it closes its own.
 //!
 //! The bank has 65536 slots, because every method of every Objective-C class a
-//! guest defines is one (src/objcclass.c), and a real application has thousands.
+//! guest defines is one (objcclass.rs), and a real application has thousands.
 //! So an entry is small: the guest function, a pointer to a parsed signature, a
 //! hash chain link and the used flag, 24 bytes, where embedding the parsed
 //! signature made it 1464 and the table six megabytes at a sixteenth of the
@@ -167,12 +167,12 @@
 //! notation may be up to OCERZ_ABI_CALLBACK_NOTATION_MAX characters, since a
 //! method's signature is often longer than a nested one may be.  The search is a
 //! hash of the function and the shape into 16384 chains of entry indices, so
-//! interning stays constant-time as the bank fills.  ocerz_abi_callback_sig
+//! interning stays constant-time as the bank fills.  abi_callback_sig
 //! answers the signature and guest function a slot address is bound to, and
 //! two slots of one notation answer the same signature.
 //!
 //! ---- a function pointer that is already native ----
-//! ocerz_abi_is_guest_code asks the cheap questions first, because it runs on
+//! abi_is_guest_code asks the cheap questions first, because it runs on
 //! every crossing that carries a callback.  The guest reservation is a range
 //! compare and covers what ocerz maps for the guest, its images and stacks
 //! among it, so the common case never leaves it.  The host shared cache is one
@@ -246,7 +246,7 @@
 //! them.  Such a thread has no x86 register state and no guest stack to run on,
 //! and borrowing another thread's cpu would overwrite the state of a guest
 //! thread that is running.  So the dispatcher gives it a cpu of its own, through
-//! ocerz_thread_attach, the first time such a thread calls a guest function, and
+//! thread_attach, the first time such a thread calls a guest function, and
 //! the same cpu on every call after; it is refused by name only when no
 //! personality can be attached at all, which means there is no guest process to
 //! attach it to.  Every refusal of the dispatcher's returns zero in x0, x1 and
@@ -271,41 +271,31 @@ use crate::util::cstr_bytes;
 use crate::vm::{GuestCall, Vm};
 use crate::{diag, env_set, ocerz_fatal, ocerz_log};
 
-/// C `OCERZ_ABI_MAX_ARGS`.
 pub const ABI_MAX_ARGS: u64 = 16u64;
 
-/// C `OCERZ_ABI_MAX_STACK`.
 pub const ABI_MAX_STACK: u64 = 64u64;
 
-/// C `OCERZ_ABI_CB_MAX`.
 pub const ABI_CB_MAX: u64 = 48u64;
 
-/// C `OCERZ_ABI_CALLBACK_SLOTS`.
 pub const ABI_CALLBACK_SLOTS: u64 = 65536u64;
 
-/// C `OCERZ_ABI_CALLBACK_NOTATION_MAX`.
 pub const ABI_CALLBACK_NOTATION_MAX: u64 = 256u64;
 
-/// C `OCERZ_ABI_CALLBACK_STRIDE`.
 pub const ABI_CALLBACK_STRIDE: u64 = 8u64;
 
-/// C `OCERZ_ABI_STRUCT_MEMBERS`.
 pub const ABI_STRUCT_MEMBERS: u64 = 16u64;
 
-/// C `OCERZ_ABI_STRUCT_BYTES`.
 pub const ABI_STRUCT_BYTES: u64 = 256u64;
 
-/// C `OCERZ_ABI_ROUND_MASK`: the rounding bits of FPCR.
+/// The rounding bits of FPCR.
 pub const ABI_ROUND_MASK: u64 = 0xc00000;
 
-/// C `OCERZ_ABI_ROUND_NEAREST`.
 pub const ABI_ROUND_NEAREST: u64 = 0u64;
 
 /// C typedef `OcerzAbiForeignDispatch`.
 pub type AbiForeignDispatch =
     Option<unsafe extern "C" fn(u32, *const u64, *const u64, *const u8, *mut c_void, *mut u64, *mut u64)>;
 
-/// C `OcerzAbiStruct` (abi.h:385).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AbiStruct {
@@ -334,7 +324,6 @@ impl Default for AbiStruct {
     }
 }
 
-/// C `OcerzAbiSig` (abi.h:393).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AbiSig {
@@ -367,7 +356,6 @@ impl Default for AbiSig {
     }
 }
 
-/// C `OcerzAbiCall` (abi.h:403).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AbiCall {
@@ -418,7 +406,6 @@ impl Default for AbiCall {
     }
 }
 
-/// C `OcerzAbiVaList` (abi.h:422).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AbiVaList {
@@ -443,7 +430,7 @@ impl Default for AbiVaList {
     }
 }
 
-/// Port of C `ocerz_abi_round_swap` (include/ocerz/abi.h): sets FPCR's rounding bits, writing only when they differ,
+/// Sets FPCR's rounding bits, writing only when they differ,
 /// and returns the FPCR read.
 pub fn abi_round_swap(mode: u64) -> u64 {
     let fpcr: u64;
@@ -457,7 +444,7 @@ pub fn abi_round_swap(mode: u64) -> u64 {
     fpcr
 }
 
-/// Port of C `ocerz_abi_round_of_mxcsr` (include/ocerz/abi.h): the FPCR rounding bits for an MXCSR.
+/// The FPCR rounding bits for an MXCSR.
 pub fn abi_round_of_mxcsr(mxcsr: u32) -> u64 {
     const MODE: [u64; 4] = [0, 0x80_0000, 0x40_0000, 0xc0_0000];
     MODE[(mxcsr >> 13 & 3) as usize]
@@ -829,8 +816,6 @@ fn parse(notation: &[u8]) -> Result<AbiSig, i32> {
     Ok(sig)
 }
 
-/// Port of C `ocerz_abi_parse` (src/abi.c:570).
-///
 /// # Safety
 ///
 /// `notation` null or a C string, `out` null or writable.
@@ -1034,12 +1019,10 @@ fn abi_dtime(t: u64, host: bool) -> u64 {
     s | clock
 }
 
-/// Port of C `ocerz_abi_dtime_to_host` (src/abi.c:841).
 pub fn abi_dtime_to_host(t: u64) -> u64 {
     abi_dtime(t, true)
 }
 
-/// Port of C `ocerz_abi_dtime_to_guest` (src/abi.c:846).
 pub fn abi_dtime_to_guest(t: u64) -> u64 {
     abi_dtime(t, false)
 }
@@ -1309,8 +1292,6 @@ unsafe fn read_guest(sig: &AbiSig, cpu: &Cpu, call: &mut AbiCall) -> Result<(), 
     Ok(())
 }
 
-/// Port of C `ocerz_abi_read_guest` (src/abi.c:1096).
-///
 /// # Safety
 ///
 /// Each null or valid; the guest's arguments readable.
@@ -1331,8 +1312,6 @@ pub unsafe fn abi_read_guest(sig: *const AbiSig, cpu: *const Cpu, call: *mut Abi
     }
 }
 
-/// Port of C `ocerz_abi_release_owned` (src/abi.c:1108).
-///
 /// # Safety
 ///
 /// `call` null or a call record.
@@ -1345,8 +1324,6 @@ pub unsafe fn abi_release_owned(call: *mut AbiCall) {
     call.nowned = 0;
 }
 
-/// Port of C `ocerz_abi_va_start` (src/abi.c:1117).
-///
 /// # Safety
 ///
 /// Each null or valid.
@@ -1386,8 +1363,6 @@ pub unsafe fn abi_va_start(named: *const AbiSig, cpu: *const Cpu, va: *mut AbiVa
     OK
 }
 
-/// Port of C `ocerz_abi_va_arg` (src/abi.c:1149).
-///
 /// # Safety
 ///
 /// Each null or valid.
@@ -1516,8 +1491,6 @@ unsafe fn abi_function_to_guest(native: u64, notation: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `ocerz_abi_write_result` (src/abi.c:1223).
-///
 /// # Safety
 ///
 /// Each null or valid; a structure result's guest pointer writable.
@@ -1582,8 +1555,6 @@ fn register_only(sig: &AbiSig) -> bool {
     })
 }
 
-/// Port of C `ocerz_abi_register_only` (src/abi.c:1281).
-///
 /// # Safety
 ///
 /// `sig` null or valid.
@@ -1592,7 +1563,7 @@ pub unsafe fn abi_register_only(sig: *const AbiSig) -> i32 {
     i32::from(unsafe { sig.as_ref() }.is_some_and(register_only))
 }
 
-/// Port of C `ocerz_abi_xmm_contract` (src/abi.c:1299): the xmm registers the arguments are read from and the result
+/// The xmm registers the arguments are read from and the result
 /// is written to.
 ///
 /// # Safety
@@ -1626,8 +1597,6 @@ pub unsafe fn abi_xmm_contract(sig: *const AbiSig, in_: *mut u16, out: *mut u16)
     }
 }
 
-/// Port of C `ocerz_abi_perform_registers` (src/abi.c:1321).
-///
 /// # Safety
 ///
 /// `sig` one [`abi_register_only`] accepts, `func` a native function of it, `cpu` valid.
@@ -1720,7 +1689,7 @@ unsafe fn perform(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu, borrow
     }
 }
 
-/// Port of C `ocerz_abi_perform` (src/abi.c:1370): the guest's call made into the native `func`.
+/// The guest's call made into the native `func`.
 ///
 /// # Safety
 ///
@@ -1730,7 +1699,7 @@ pub unsafe fn abi_perform(sig: *const AbiSig, func: *const c_void, cpu: *mut Cpu
     unsafe { perform(sig, func, cpu, 0) }
 }
 
-/// Port of C `ocerz_abi_perform_borrowed` (src/abi.c:1381): [`abi_perform`] for a call whose block result the caller
+/// [`abi_perform`] for a call whose block result the caller
 /// borrows.
 ///
 /// # Safety
@@ -1786,7 +1755,6 @@ fn abi_locked<T>(f: impl FnOnce() -> T) -> T {
     }
 }
 
-/// Port of C `ocerz_abi_postfork_child` (src/abi.c:1421).
 pub fn abi_postfork_child() {
     // SAFETY: the child has one thread.
     unsafe { *G_ABI_CB_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
@@ -1852,7 +1820,7 @@ fn abi_shape_locked(guest_fn: u64, notation: &[u8]) -> Option<*const AbiShape> {
     Some(made)
 }
 
-/// Port of C `ocerz_abi_callback_intern` (src/abi.c:1488): the bank slot bound to guest function `guest_fn` under
+/// The bank slot bound to guest function `guest_fn` under
 /// `notation`.
 ///
 /// # Safety
@@ -1909,7 +1877,7 @@ pub unsafe fn abi_callback_intern(guest_fn: u64, notation: *const c_char) -> *mu
     })
 }
 
-/// Port of C `ocerz_abi_callback_sig` (src/abi.c:1542): the signature and guest function a slot address is bound to.
+/// The signature and guest function a slot address is bound to.
 ///
 /// # Safety
 ///
@@ -1969,7 +1937,7 @@ unsafe fn run_callback(vm: *mut Vm, cpu: *mut Cpu, func: u64, call: &mut GuestCa
     }
 }
 
-/// Port of C `ocerz_abi_bounce` (src/abi.c:1578): where a native call into guest code is resumed.
+/// Where a native call into guest code is resumed.
 pub extern "C" fn abi_bounce(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     let target = T_BOUNCE_TARGET.get();
     let cpu = current_or_attached_cpu();
@@ -1986,12 +1954,10 @@ pub extern "C" fn abi_bounce(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u6
     }
 }
 
-/// Port of C `ocerz_abi_bounce_from_fault` (src/abi.c:1609).
-///
 /// Native code that calls a guest function directly.  A crossing converts every guest function a signature says it
 /// passes, but a program can also store an x86 function pointer where native code reads one: HandBrake points
 /// stderr->_write at its own function to collect its log, and in native mode stderr is the host's FILE, so libc's
-/// _swrite jumped into x86 code.  The fault that jump takes resumes the thread in ocerz_abi_bounce with the native
+/// _swrite jumped into x86 code.  The fault that jump takes resumes the thread in abi_bounce with the native
 /// call's registers as they were, so the guest function runs as a callback with x0 to x5 as rdi to r9, and its rax goes
 /// back to the native caller as x0.  That is right for a function taking only integers and pointers, which is every
 /// libc hook of this kind; one taking floating point or a structure by value cannot be told apart and gets garbage
@@ -2024,7 +1990,6 @@ pub unsafe fn abi_bounce_from_fault(guest_fn: u64, pc_out: *mut u64) -> i32 {
     1
 }
 
-/// Port of C `ocerz_abi_is_guest_code` (src/abi.c:1634).
 pub fn abi_is_guest_code(gptr: u64) -> i32 {
     unsafe extern "C" {
         fn _dyld_get_shared_cache_range(length: *mut usize) -> *const c_void;
@@ -2054,7 +2019,7 @@ pub fn abi_is_guest_code(gptr: u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_abi_callback_convert` (src/abi.c:1658): what native code is to be handed for guest function `gptr`.
+/// What native code is to be handed for guest function `gptr`.
 ///
 /// # Safety
 ///
@@ -2236,8 +2201,6 @@ struct NativeCall<'a> {
     out_v: &'a mut [u64; 4],
 }
 
-/// Port of C `abi_callback_dispatch` (src/abi.c:1777).
-///
 /// # Safety
 ///
 /// The native caller's registers and stack.
@@ -2454,7 +2417,7 @@ unsafe fn dispatch_callback(slot: u32, n: NativeCall<'_>, entered_errno: i32, gs
 /// The dispatcher of the reserved slots.
 static G_ABI_FOREIGN: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_abi_callback_reserve` (src/abi.c:1945): a slot whose calls go to `dispatch`.
+/// A slot whose calls go to `dispatch`.
 ///
 /// # Safety
 ///
@@ -2476,7 +2439,7 @@ pub unsafe fn abi_callback_reserve(dispatch: AbiForeignDispatch, slot_out: *mut 
     })
 }
 
-/// Port of C `ocerz_abi_callback_dispatch` (src/abi.c:1964): where the bank's trampolines arrive.
+/// Where the bank's trampolines arrive.
 ///
 /// # Safety
 ///

@@ -12,7 +12,7 @@
 //! crossing whose signature is not known until the send arrives, and the runtime
 //! that is about to run the method is asked for it.  A class the guest itself
 //! defines is made the native runtime's own before any guest code runs
-//! (src/objcclass.c), so a send to a guest object is the same crossing, and the
+//! (objcclass.rs), so a send to a guest object is the same crossing, and the
 //! native objc_msg_send it ends in reaches the guest's method through a callback
 //! slot.
 //!
@@ -21,7 +21,7 @@
 //! its __objc_selrefs pointing at the string "length" inside its own image, and
 //! the native runtime's SEL for the same name is a different address, so a guest
 //! that compared _cmd against its own selref, or handed its selref to native code
-//! that keys a table by SEL, would see two selectors.  ocerz_objcbridge_fix_selrefs
+//! that keys a table by SEL, would see two selectors.  objcbridge_fix_selrefs
 //! rewrites every selref of an image to sel_registerName of its string after the
 //! image's fixups and before any guest code runs, which makes every selector the
 //! guest holds the native one.  A sel_registerName copies the name, so nothing
@@ -98,7 +98,7 @@
 //! k{}, because an encoding says nothing about a block's own arguments and the
 //! block carries its signature itself; the ABI engine hands native code a
 //! wrapper of a guest block and guest code a view of a native one
-//! (ocerz/blocks.h), and the same notation is what a guest method's
+//! (blocks.rs), and the same notation is what a guest method's
 //! implementation is bound under, so a native caller's block reaches a guest
 //! method as a block the guest can call.  A @? inside a structure stays a
 //! pointer.  A block result of a send is borrowed, as a getter's is.  A function
@@ -187,7 +187,7 @@
 //! comes from where System V put a double, in the XMM save area or on the stack.
 //! The engine gathers
 //! them from wherever System V put them, continuing after the named arguments
-//! through ocerz_abi_va_start and ocerz_abi_va_arg, and they go on the native
+//! through abi_va_start and abi_va_arg, and they go on the native
 //! stack after the named arguments' own, one slot each.  A selector in the list
 //! whose method does not have the listed argument as an object is some other
 //! class's fixed method of the same name, and is sent as one.
@@ -229,7 +229,7 @@
 //! frames on the guest's stack, which only an x86 unwinder can walk, so the
 //! guest's exceptions are the guest's C++ runtime's: runtime/guest's libc++abi
 //! and libunwind, which binding any of libobjc's exception calls loads
-//! (src/dyld.c).  Apple's open-source libobjc builds its exceptions on the C++
+//! (dyld).  Apple's open-source libobjc builds its exceptions on the C++
 //! runtime in the same way, and these follow it.  objc_exception_throw retains
 //! the object, allocates a 32-byte exception, the object and then a type_info
 //! naming its class, with __cxa_allocate_exception, and enters __cxa_throw with a
@@ -245,7 +245,7 @@
 //! for a guest's own classes at, and _OBJC_EHTYPE_id and the _OBJC_EHTYPE_$_
 //! exports of CoreFoundation and CloudKit, which are variables of the
 //! synthesized images built around one shared vtable page, since the host's are
-//! arm64 objects with arm64 entries (src/vdylib.c).  Their entries lead to
+//! arm64 objects with arm64 entries (vdylib.rs).  Their entries lead to
 //! ocerz's trampolines: can_catch answers whether the thrown object's class is
 //! the clause's or a subclass of it, a class of zero meaning id, and the rest
 //! answer false.  A thrown type is recognized by that vtable, so a C++
@@ -254,7 +254,7 @@
 //!
 //! An exception native code raises unwinds the host stack, where above the
 //! native frames lie the send handler and ocerz's own frames.  Each send runs
-//! its native call inside ocerz_objc_guarded (src/objcguard.s) whenever the
+//! its native call inside ocerz_objc_guarded (asm/objcguard.s) whenever the
 //! guest's C++ runtime is loaded, a frame whose personality claims any
 //! exception, so the native frames' cleanups run on the way to it, and
 //! ocerz_objc_guard_landed takes an Objective-C one's object with the host
@@ -268,7 +268,7 @@
 //! Without runtime/guest the exception calls name themselves, as before.
 //!
 //! The native runtime's own uncaught-exception path is still there for a native
-//! exception raised where nothing guards it.  ocerz_objcbridge_install_uncaught puts ocerz's handler there,
+//! exception raised where nothing guards it.  objcbridge_install_uncaught puts ocerz's handler there,
 //! once, when a guest that links libobjc is loaded: it prints the exception's name
 //! and reason and the innermost crossing, which for a send is the selector, as
 //! "ocerz: bridge: uncaught Objective-C exception `<name>`: `<reason>` during `<sym>`",
@@ -302,8 +302,8 @@
 //! Classes the runtime builds while running, generic instantiations and classes
 //! whose metadata initializer has to run first, reach libobjc through
 //! objc_read_class_pair and _objc_realizeClassFromSwift.  Both specials hand the
-//! class to ocerz_objcbridge_prepare_class first, which gives it the method list
-//! and class_ro_t copies an image's classes get (src/objcclass.c), and only then
+//! class to objcbridge_prepare_class first, which gives it the method list
+//! and class_ro_t copies an image's classes get (objcclass.rs), and only then
 //! make the native call.  _objc_realizeClassFromSwift also takes the address the
 //! class was known at before, and that is passed on only when the class had
 //! been defined already: one prepared just now was never known to the native
@@ -319,7 +319,7 @@
 //! takes an NSString, so its answer is checked by the class's name after the
 //! call instead of its argument before.  Any other answer is the native one,
 //! except that a native class is swapped for the guest class of the same name
-//! when src/objcclass.c has recorded one, because the native runtime keeps the
+//! when objcclass.rs has recorded one, because the native runtime keeps the
 //! native Swift runtime's class for every name the two runtimes share.
 //! class_setSuperclass, with which the guest runtime moves its
 //! __SwiftNativeNS*Base classes under Foundation's, retires every cached send
@@ -327,16 +327,16 @@
 //!
 //! objc_opt_self, objc_opt_class, objc_alloc, objc_alloc_init,
 //! objc_alloc_with_zone and every plain send make sure the receiver's class is
-//! defined before the native runtime sees it (ocerz_objcbridge_ensure_object),
-//! for the reason src/objcclass.c gives under Swift classes.
+//! defined before the native runtime sees it (objcbridge_ensure_object),
+//! for the reason objcclass.rs gives under Swift classes.
 //!
 //! objc_release is a special too.  On Darwin the Swift runtime frees an
 //! AnyObject value with a plain objc_release, and every element of an array of
 //! class instances is stored as one; libobjc hands a Swift object on to
 //! swift_release.  In native mode that is the native swift_release, which at a
-//! count of zero calls the class's destroy function, x86 code.  src/objcclass.c
+//! count of zero calls the class's destroy function, x86 code.  objcclass.rs
 //! makes that call work through a fault, at a few microseconds each, so a
-//! guest's own objc_release of an object ocerz_objcbridge_guest_swift_object
+//! guest's own objc_release of an object objcbridge_guest_swift_object
 //! recognizes jumps to the guest libswiftCore's swift_release instead, with the
 //! guest's return address left where it is, and every other object takes the
 //! native call.  A million objects freed through arrays took 5.5 s through the
@@ -1080,8 +1080,6 @@ unsafe fn opt_bytes<'a>(p: *const c_char) -> Option<&'a [u8]> {
     (!p.is_null()).then(|| unsafe { cstr_bytes(p) })
 }
 
-/// Port of C `ocerz_objc_notation` (src/objcbridge.c:848).
-///
 /// # Safety
 ///
 /// `encoding` null or a C string, `out` null or writable for `outlen` bytes, the rest null or writable.
@@ -1135,8 +1133,6 @@ fn refusal(code: u32) -> &'static CStr {
     }
 }
 
-/// Port of C `ocerz_objc_refusal` (src/objcbridge.c:854).
-///
 /// # Safety
 ///
 /// None beyond the call.
@@ -1354,8 +1350,6 @@ fn format_classes(fmt: Option<&[u8]>, dialect: u32, outlen: usize) -> Result<Vec
     Ok(out)
 }
 
-/// Port of C `ocerz_objc_format_classes` (src/objcbridge.c:878).
-///
 /// # Safety
 ///
 /// `fmt` null or a C string, `out` null or writable for `outlen` bytes, `why` null or writable.
@@ -1452,97 +1446,66 @@ static OB_VARIADIC: [ObjcVariadic; 34] = variadics! {
     c"expressionWithFormat:arguments:" VA_L 2 D_PR, 0 3;
 };
 
-/// C `OCERZ_OBJC_OK`.
 pub const OBJC_OK: u32 = 0;
 
-/// C `OCERZ_OBJC_UNION`.
 pub const OBJC_UNION: u32 = 1;
 
-/// C `OCERZ_OBJC_BITFIELD`.
 pub const OBJC_BITFIELD: u32 = 2;
 
-/// C `OCERZ_OBJC_LONG_DOUBLE`.
 pub const OBJC_LONG_DOUBLE: u32 = 3;
 
-/// C `OCERZ_OBJC_COMPLEX`.
 pub const OBJC_COMPLEX: u32 = 4;
 
-/// C `OCERZ_OBJC_INT128`.
 pub const OBJC_INT128: u32 = 5;
 
-/// C `OCERZ_OBJC_UNKNOWN`.
 pub const OBJC_UNKNOWN: u32 = 6;
 
-/// C `OCERZ_OBJC_OPAQUE`.
 pub const OBJC_OPAQUE: u32 = 7;
 
-/// C `OCERZ_OBJC_VOID_VALUE`.
 pub const OBJC_VOID_VALUE: u32 = 8;
 
-/// C `OCERZ_OBJC_TOO_MANY_ARGS`.
 pub const OBJC_TOO_MANY_ARGS: u32 = 9;
 
-/// C `OCERZ_OBJC_TOO_LONG`.
 pub const OBJC_TOO_LONG: u32 = 10;
 
-/// C `OCERZ_OBJC_ENGINE`.
 pub const OBJC_ENGINE: u32 = 11;
 
-/// C `OCERZ_OBJC_MALFORMED`.
 pub const OBJC_MALFORMED: u32 = 12;
 
-/// C `OCERZ_OBJC_NOT_METHOD`.
 pub const OBJC_NOT_METHOD: u32 = 13;
 
-/// C `OCERZ_OBJC_NULL`.
 pub const OBJC_NULL: u32 = 14;
 
-/// C `OCERZ_OBJC_BAD_LIST`.
 pub const OBJC_BAD_LIST: u32 = 15;
 
-/// C `OCERZ_OBJC_CYCLE`.
 pub const OBJC_CYCLE: u32 = 16;
 
-/// C `OCERZ_OBJC_FMT_C`.
 pub const OBJC_FMT_C: u32 = 1;
 
-/// C `OCERZ_OBJC_FMT_CF`.
 pub const OBJC_FMT_CF: u32 = 2;
 
-/// C `OCERZ_OBJC_FMT_PREDICATE`.
 pub const OBJC_FMT_PREDICATE: u32 = 3;
 
-/// C `OCERZ_OBJC_FMT_TYPES`.
 pub const OBJC_FMT_TYPES: u32 = 4;
 
-/// C `OCERZ_OBJC_FMT_WIDE`.
 pub const OBJC_FMT_WIDE: u32 = 5;
 
-/// C `OCERZ_OBJC_VA_FORMAT`.
 pub const OBJC_VA_FORMAT: u32 = 1;
 
-/// C `OCERZ_OBJC_VA_NIL_TERMINATED`.
 pub const OBJC_VA_NIL_TERMINATED: u32 = 2;
 
-/// C `OCERZ_OBJC_VA_LIST`.
 pub const OBJC_VA_LIST: u32 = 3;
 
-/// C `OCERZ_OBJC_VA_OBJECT_DOUBLE`.
 pub const OBJC_VA_OBJECT_DOUBLE: u32 = 4;
 
-/// C `OCERZ_OBJC_LIBOBJC`.
 pub const OBJC_LIBOBJC: &core::ffi::CStr = c"/usr/lib/libobjc.A.dylib";
 
-/// C `OCERZ_OBJC_FOUNDATION`.
 pub const OBJC_FOUNDATION: &core::ffi::CStr = c"/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation";
 
-/// C `OCERZ_OBJC_NOTATION_MAX`.
 pub const OBJC_NOTATION_MAX: u64 = 256u64;
 
-/// C `OCERZ_OBJC_VARIADIC_MAX`.
 pub const OBJC_VARIADIC_MAX: u64 = 256u64;
 
-/// C `OcerzObjcVariadic` (objcbridge.h:204).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcVariadic {
@@ -1573,7 +1536,6 @@ impl Default for ObjcVariadic {
     }
 }
 
-/// C `OcerzObjcClass` (objcbridge.h:213).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcClass {
@@ -1604,7 +1566,6 @@ impl Default for ObjcClass {
     }
 }
 
-/// C `OcerzObjcRo` (objcbridge.h:222).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcRo {
@@ -1647,7 +1608,6 @@ impl Default for ObjcRo {
     }
 }
 
-/// C `OcerzObjcList` (objcbridge.h:237).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcList {
@@ -1674,7 +1634,6 @@ impl Default for ObjcList {
     }
 }
 
-/// C `OcerzObjcMethod` (objcbridge.h:244).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcMethod {
@@ -1699,7 +1658,6 @@ impl Default for ObjcMethod {
     }
 }
 
-/// C `OcerzObjcIvar` (objcbridge.h:250).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcIvar {
@@ -1728,7 +1686,6 @@ impl Default for ObjcIvar {
     }
 }
 
-/// C `OcerzObjcProperty` (objcbridge.h:258).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcProperty {
@@ -1751,7 +1708,6 @@ impl Default for ObjcProperty {
     }
 }
 
-/// C `OcerzObjcCategory` (objcbridge.h:263).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcCategory {
@@ -1784,7 +1740,6 @@ impl Default for ObjcCategory {
     }
 }
 
-/// C `OcerzObjcProtocol` (objcbridge.h:273).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcProtocol {
@@ -1827,7 +1782,6 @@ impl Default for ObjcProtocol {
     }
 }
 
-/// C `OcerzObjcAttribute` (objcbridge.h:288).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ObjcAttribute {
@@ -1909,8 +1863,6 @@ fn variadic_for(sel: &[u8]) -> Option<&'static ObjcVariadic> {
     OB_VARIADIC.iter().find(|v| unsafe { cstr_bytes(v.sel) } == sel)
 }
 
-/// Port of C `ocerz_objc_variadic` (src/objcbridge.c:1102).
-///
 /// # Safety
 ///
 /// `sel` null or a C string.
@@ -2179,8 +2131,6 @@ unsafe fn ob_answer(vm: *mut Vm, cpu: *mut Cpu, rax: u64) -> i32 {
 
 // ---- changing a class's methods ----
 
-/// Port of C `ocerz_objc_allocateClassPair` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -2242,8 +2192,6 @@ unsafe fn ob_imp_from_guest_or_bind(
     }
 }
 
-/// Port of C `ocerz_objc_class_addMethod` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -2278,8 +2226,6 @@ pub unsafe fn objc_class_add_method(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objc_methodSetImplementation` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -2315,8 +2261,6 @@ pub unsafe fn objc_method_set_implementation(vm: *mut Vm, cpu: *mut Cpu) -> i32 
     }
 }
 
-/// Port of C `ocerz_objc_class_replaceMethod` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -2350,8 +2294,6 @@ pub unsafe fn objc_class_replace_method(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objc_method_getImplementation` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -2383,8 +2325,6 @@ pub unsafe fn objc_method_get_implementation(vm: *mut Vm, cpu: *mut Cpu) -> i32 
     }
 }
 
-/// Port of C `ocerz_objc_class_getMethodImplementation` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -2999,8 +2939,6 @@ fn ob_imp_page(page: usize) -> u64 {
     made
 }
 
-/// Port of C `ocerz_objc_imp_for_guest` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `types` null or a C string.
@@ -3062,8 +3000,6 @@ pub unsafe fn objc_imp_for_guest(native_imp: *mut c_void, types: *const c_char) 
     }
 }
 
-/// Port of C `ocerz_objc_imp_from_guest` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// None beyond the call.
@@ -3635,32 +3571,20 @@ macro_rules! sends {
 }
 
 sends! {
-    /// Port of C `ocerz_objc_msgSend`.
     objc_msg_send = ob_send(Plain, false);
-    /// Port of C `ocerz_objc_msgSendSuper`.
     objc_msg_send_super = ob_send(Super, false);
-    /// Port of C `ocerz_objc_msgSendSuper2`.
     objc_msg_send_super2 = ob_send(Super2, false);
-    /// Port of C `ocerz_objc_msgSend_stret`.
     objc_msg_send_stret = ob_send(Plain, true);
-    /// Port of C `ocerz_objc_msgSendSuper_stret`.
     objc_msg_send_super_stret = ob_send(Super, true);
-    /// Port of C `ocerz_objc_msgSendSuper2_stret`.
     objc_msg_send_super2_stret = ob_send(Super2, true);
-    /// Port of C `ocerz_objc_msgSend_fixup`.
     objc_msg_send_fixup = ob_send_msgref(Plain, false);
-    /// Port of C `ocerz_objc_msgSend_stret_fixup`.
     objc_msg_send_stret_fixup = ob_send_msgref(Plain, true);
-    /// Port of C `ocerz_objc_msgSendSuper2_fixup`.
     objc_msg_send_super2_fixup = ob_send_msgref(Super2, false);
-    /// Port of C `ocerz_objc_msgSendSuper2_stret_fixup`.
     objc_msg_send_super2_stret_fixup = ob_send_msgref(Super2, true);
 }
 
 static G_OB_GUEST_PREPROCESSOR: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ocerz_objc_setExceptionPreprocessor` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -3687,8 +3611,6 @@ pub unsafe fn objc_set_exception_preprocessor(vm: *mut Vm, cpu: *mut Cpu) -> i32
     }
 }
 
-/// Port of C `ocerz_objc_imp_trap` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -3720,8 +3642,6 @@ unsafe fn ob_long_double_send(cpu: *mut Cpu, export: &str, what: &str) -> ! {
     }
 }
 
-/// Port of C `ocerz_objc_msgSend_fpret` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -3730,8 +3650,6 @@ pub unsafe fn objc_msg_send_fpret(_vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     unsafe { ob_long_double_send(cpu, "objc_msgSend_fpret", "long double") }
 }
 
-/// Port of C `ocerz_objc_msgSend_fp2ret` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4146,7 +4064,6 @@ unsafe extern "C" fn ob_uncaught(exc: *mut c_void) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_install_uncaught` (src/objcbridge.c).
 pub fn objcbridge_install_uncaught() {
     G_OB_UNCAUGHT_ONCE.call_once(|| {
         let set = ob_sym(&OB_SET_UNCAUGHT);
@@ -4163,8 +4080,6 @@ pub fn objcbridge_install_uncaught() {
     });
 }
 
-/// Port of C `ocerz_objc_setUncaughtExceptionHandler` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4331,8 +4246,6 @@ fn ob_eh_vtable() -> u64 {
     page
 }
 
-/// Port of C `ocerz_objc_fill_ehtype_vtable` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `slot` the guest address of `size` writable bytes.
@@ -4347,8 +4260,6 @@ pub unsafe fn objc_fill_ehtype_vtable(
     unsafe { ob_eh_vtable_words(g2h(slot).cast(), size) };
 }
 
-/// Port of C `ocerz_objc_fill_ehtype` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `slot` the guest address of `size` writable bytes, the names C strings that stay.
@@ -4458,8 +4369,6 @@ unsafe fn ob_eh_throw(vm: *mut Vm, cpu: *mut Cpu, mut gobj: u64, owned: bool) ->
     }
 }
 
-/// Port of C `ocerz_objc_exception_throw` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4494,8 +4403,6 @@ eh_jumps! {
     objc_personality_v0 = personality, "___objc_personality_v0";
 }
 
-/// Port of C `ocerz_objc_eh_false` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4504,8 +4411,6 @@ pub unsafe fn objc_eh_false(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     unsafe { ob_answer(vm, cpu, 0) }
 }
 
-/// Port of C `ocerz_objc_eh_do_catch` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4536,8 +4441,6 @@ pub unsafe fn objc_eh_do_catch(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objc_eh_destroy` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4553,8 +4456,6 @@ pub unsafe fn objc_eh_destroy(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objc_eh_terminate` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4805,8 +4706,6 @@ static OB_BLOCK_IMP: Mutex<ObBlockImps> = Mutex::new(ObBlockImps {
     made: Vec::new(),
 });
 
-/// Port of C `ocerz_objc_imp_implementationWithBlock` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4867,8 +4766,6 @@ pub unsafe fn objc_imp_implementation_with_block(vm: *mut Vm, cpu: *mut Cpu) -> 
     }
 }
 
-/// Port of C `ocerz_objc_imp_getBlock` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4889,8 +4786,6 @@ pub unsafe fn objc_imp_get_block(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objc_imp_removeBlock` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4966,8 +4861,6 @@ unsafe fn ob_register_class(vm: *mut Vm, cpu: *mut Cpu, sym: &ObSym, export: &CS
     }
 }
 
-/// Port of C `ocerz_objc_realizeClassFromSwift` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -4976,8 +4869,6 @@ pub unsafe fn objc_realize_class_from_swift(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     unsafe { ob_register_class(vm, cpu, &OB_REALIZE_SWIFT, c"__objc_realizeClassFromSwift", true) }
 }
 
-/// Port of C `ocerz_objc_readClassPair` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -5056,8 +4947,6 @@ lookups! {
     objc_nsclass_from_string = OB_NS_CLASS_FROM_STRING, c"_NSClassFromString", NsString;
 }
 
-/// Port of C `ocerz_objc_class_setSuperclass` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -5286,8 +5175,6 @@ fn ob_guest_swift_release() -> u64 {
     a
 }
 
-/// Port of C `ocerz_objc_release` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` at the call.
@@ -5309,8 +5196,6 @@ pub unsafe fn objc_release(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objcbridge_fix_selrefs` (src/objcbridge.c).
-///
 /// # Safety
 ///
 /// `mh` null or a mapped Mach-O image slid by `slide`.

@@ -1,4 +1,4 @@
-//! m32's generic crossing from an i386 cdecl call to an arm64 AAPCS64 one (include/ocerz/m32.h).
+//! m32's generic crossing from an i386 cdecl call to an arm64 AAPCS64 one (m32.rs).
 //!
 //! A function's two notations (runtime/apis32) are parsed once: the guest one with i386 sizes (4-byte long and
 //! pointer, 8-byte members aligned to 4 in structures), the host one with arm64 sizes.  Arguments are read from the
@@ -235,7 +235,7 @@ fn sig_parse(notation: &[u8], guest: bool) -> Option<Box<M32Sig>> {
     (at(s, 0) == b')').then_some(g)
 }
 
-/// Port of C `m32_sig_parse` (src/m32_cross.c:128): `guest` gives i386 sizes and layout.  Null when it does not parse.
+/// `guest` gives i386 sizes and layout.  Null when it does not parse.
 ///
 /// # Safety
 ///
@@ -383,8 +383,6 @@ fn hfa(t: &M32Type) -> bool {
         && t.mcls[1..n].iter().all(|&c| c == t.mcls[0])
 }
 
-/// Port of C `m32_is_hfa` (src/m32_cross.c:189).
-///
 /// # Safety
 ///
 /// `t` readable.
@@ -399,8 +397,6 @@ fn in_regs(t: &M32Type) -> bool {
     matches!(t.size, 1 | 2 | 4 | 8)
 }
 
-/// Port of C `m32_struct_in_regs` (src/m32_cross.c:326).
-///
 /// # Safety
 ///
 /// `t` readable.
@@ -425,7 +421,6 @@ NSTrackingRectTag to 32bit".  The guest gets a small number for each (class G), 
 /// Guest number n is `[n - 1]`; 0 is a free slot.
 static G_TAGS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
-/// Port of C `m32_tag_guest` (src/m32_cross.c:347).
 pub fn m32_tag_guest(host: u64) -> u32 {
     if host == 0 {
         return 0;
@@ -442,7 +437,6 @@ pub fn m32_tag_guest(host: u64) -> u32 {
     tags.len() as u32
 }
 
-/// Port of C `m32_tag_host` (src/m32_cross.c:378).
 pub fn m32_tag_host(guest: u32) -> u64 {
     let tags = lock(&G_TAGS);
     if guest != 0 && guest as usize <= tags.len() {
@@ -452,7 +446,7 @@ pub fn m32_tag_host(guest: u32) -> u64 {
     }
 }
 
-/// Port of C `m32_tag_free` (src/m32_cross.c:386): after the tag is removed.
+/// After the tag is removed.
 pub fn m32_tag_free(guest: u32) {
     let mut tags = lock(&G_TAGS);
     if guest != 0 && guest as usize <= tags.len() {
@@ -460,7 +454,7 @@ pub fn m32_tag_free(guest: u32) {
     }
 }
 
-/// Port of C `m32_scalar_in` (src/m32_cross.c:395): one scalar value from guest class `g` to host class `h`.
+/// One scalar value from guest class `g` to host class `h`.
 ///
 /// # Safety
 ///
@@ -520,7 +514,7 @@ pub unsafe fn m32_scalar_in(g: c_char, h: c_char, raw: u64, fn_: *const c_char, 
     }
 }
 
-/// Port of C `m32_scalar_out` (src/m32_cross.c:441): one scalar value from host class `h` back to guest class `g`, as
+/// One scalar value from host class `h` back to guest class `g`, as
 /// the bits the guest stores.
 pub fn m32_scalar_out(g: c_char, h: c_char, raw: u64) -> u64 {
     let (g, h) = (g as u8, h as u8);
@@ -1318,7 +1312,7 @@ unsafe fn export_sigs(e: *mut M32Export) -> Option<(&'static M32Sig, &'static M3
     }
 }
 
-/// Port of C `m32_export_sigs` (src/m32_cross.c:955): parses the export's notations once; 0 when they do not parse.
+/// Parses the export's notations once; 0 when they do not parse.
 ///
 /// # Safety
 ///
@@ -1439,7 +1433,7 @@ unsafe fn log_call(e: &M32Export, g: &M32Sig, cpu: *const Cpu, x: &[u64; 8]) {
     }
 }
 
-/// Port of C `m32_cross` (src/m32_cross.c:980): an i386 call made into the host function `e` names.
+/// An i386 call made into the host function `e` names.
 ///
 /// # Safety
 ///

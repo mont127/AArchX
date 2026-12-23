@@ -1,4 +1,4 @@
-//! Apple's layout of std::ofstream and std::fstream, on the runtime's GCC libstdc++ (include/ocerz/m32_image.h).
+//! Apple's layout of std::ofstream and std::fstream, on the runtime's GCC libstdc++ (m32_image.rs).
 //!
 //! Programs built for i386 with Apple's GCC 4 put a file stream's basic_filebuf on an 8-byte boundary, as Apple's
 //! libstdc++.6.dylib did: an ofstream's filebuf at 8 and its basic_ios virtual base at 0x20c, where the GCC 15
@@ -284,7 +284,7 @@ unsafe fn ready(img: *mut M32Image) -> bool {
     state().checked == Checked::Ready
 }
 
-/// Port of C `m32_fstream_symbol` (src/m32_fstream.c:190): the trap answering `name`, when `img` is the runtime's
+/// The trap answering `name`, when `img` is the runtime's
 /// libstdc++ and `name` one of the members above; else 0.
 ///
 /// # Safety
@@ -338,7 +338,7 @@ fn move_offset(at: u32, ios: u32, moved: &mut Vec<u32>) {
     }
 }
 
-/// Port of C `m32_fstream_fixup` (src/m32_fstream.c:232): Apple's offsets in the vtables of the runtime's libstdc++, once
+/// Apple's offsets in the vtables of the runtime's libstdc++, once
 /// it is bound and before it is protected.
 ///
 /// # Safety

@@ -6,9 +6,6 @@
 //! native mode bridges into the Mac's own arm64 frameworks ([`bridge`], [`objcbridge`], [`abi`]). The 32-bit
 //! side lives in the `m32*` modules. `docs/architecture.md` gives the whole picture; every module opens with the
 //! prose explaining what it does and why it has the shape it has.
-//!
-//! This crate is a port of the C tree, module for module: `src/<name>.c` became `src/<name>.rs` (`main.c` became
-//! [`cli`]), and `port-map.tsv` lists where each C symbol went.
 #![allow(clippy::missing_safety_doc, clippy::not_unsafe_ptr_arg_deref)]
 
 pub mod a64emit;

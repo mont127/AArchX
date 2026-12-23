@@ -80,1630 +80,1088 @@ use crate::flags::sext;
 use crate::types::{ETOOLONG, ETRUNC, EUNDEF, OK};
 use core::sync::atomic::AtomicI32;
 
-/// C `OCERZ_OPK_NONE`.
 pub const OPK_NONE: u32 = 0;
 
-/// C `OCERZ_OPK_REG`.
 pub const OPK_REG: u32 = 1;
 
-/// C `OCERZ_OPK_XMM`.
 pub const OPK_XMM: u32 = 2;
 
-/// C `OCERZ_OPK_ST`.
 pub const OPK_ST: u32 = 3;
 
-/// C `OCERZ_OPK_MEM`.
 pub const OPK_MEM: u32 = 4;
 
-/// C `OCERZ_OPK_IMM`.
 pub const OPK_IMM: u32 = 5;
 
-/// C `OCERZ_OPK_MMX`.
 pub const OPK_MMX: u32 = 6;
 
-/// C `OCERZ_REP_NONE`.
 pub const REP_NONE: u32 = 0;
 
-/// C `OCERZ_REP_REP`.
 pub const REP_REP: u32 = 1;
 
-/// C `OCERZ_REP_REPNE`.
 pub const REP_REPNE: u32 = 2;
 
-/// C `OCERZ_CC_O`.
 pub const CC_O: u32 = 0;
 
-/// C `OCERZ_CC_NO`.
 pub const CC_NO: u32 = 1;
 
-/// C `OCERZ_CC_B`.
 pub const CC_B: u32 = 2;
 
-/// C `OCERZ_CC_AE`.
 pub const CC_AE: u32 = 3;
 
-/// C `OCERZ_CC_E`.
 pub const CC_E: u32 = 4;
 
-/// C `OCERZ_CC_NE`.
 pub const CC_NE: u32 = 5;
 
-/// C `OCERZ_CC_BE`.
 pub const CC_BE: u32 = 6;
 
-/// C `OCERZ_CC_A`.
 pub const CC_A: u32 = 7;
 
-/// C `OCERZ_CC_S`.
 pub const CC_S: u32 = 8;
 
-/// C `OCERZ_CC_NS`.
 pub const CC_NS: u32 = 9;
 
-/// C `OCERZ_CC_P`.
 pub const CC_P: u32 = 10;
 
-/// C `OCERZ_CC_NP`.
 pub const CC_NP: u32 = 11;
 
-/// C `OCERZ_CC_L`.
 pub const CC_L: u32 = 12;
 
-/// C `OCERZ_CC_GE`.
 pub const CC_GE: u32 = 13;
 
-/// C `OCERZ_CC_LE`.
 pub const CC_LE: u32 = 14;
 
-/// C `OCERZ_CC_G`.
 pub const CC_G: u32 = 15;
 
-/// C `OCERZ_OP_INVALID`.
 pub const OP_INVALID: u32 = 0;
 
-/// C `OCERZ_OP_MOV`.
 pub const OP_MOV: u32 = 1;
 
-/// C `OCERZ_OP_MOVZX`.
 pub const OP_MOVZX: u32 = 2;
 
-/// C `OCERZ_OP_MOVSX`.
 pub const OP_MOVSX: u32 = 3;
 
-/// C `OCERZ_OP_MOVSXD`.
 pub const OP_MOVSXD: u32 = 4;
 
-/// C `OCERZ_OP_LEA`.
 pub const OP_LEA: u32 = 5;
 
-/// C `OCERZ_OP_XCHG`.
 pub const OP_XCHG: u32 = 6;
 
-/// C `OCERZ_OP_BSWAP`.
 pub const OP_BSWAP: u32 = 7;
 
-/// C `OCERZ_OP_PUSH`.
 pub const OP_PUSH: u32 = 8;
 
-/// C `OCERZ_OP_POP`.
 pub const OP_POP: u32 = 9;
 
-/// C `OCERZ_OP_PUSHF`.
 pub const OP_PUSHF: u32 = 10;
 
-/// C `OCERZ_OP_POPF`.
 pub const OP_POPF: u32 = 11;
 
-/// C `OCERZ_OP_LAHF`.
 pub const OP_LAHF: u32 = 12;
 
-/// C `OCERZ_OP_SAHF`.
 pub const OP_SAHF: u32 = 13;
 
-/// C `OCERZ_OP_CBW`.
 pub const OP_CBW: u32 = 14;
 
-/// C `OCERZ_OP_CWD`.
 pub const OP_CWD: u32 = 15;
 
-/// C `OCERZ_OP_CMOVCC`.
 pub const OP_CMOVCC: u32 = 16;
 
-/// C `OCERZ_OP_SETCC`.
 pub const OP_SETCC: u32 = 17;
 
-/// C `OCERZ_OP_ADD`.
 pub const OP_ADD: u32 = 18;
 
-/// C `OCERZ_OP_ADC`.
 pub const OP_ADC: u32 = 19;
 
-/// C `OCERZ_OP_SUB`.
 pub const OP_SUB: u32 = 20;
 
-/// C `OCERZ_OP_SBB`.
 pub const OP_SBB: u32 = 21;
 
-/// C `OCERZ_OP_AND`.
 pub const OP_AND: u32 = 22;
 
-/// C `OCERZ_OP_OR`.
 pub const OP_OR: u32 = 23;
 
-/// C `OCERZ_OP_XOR`.
 pub const OP_XOR: u32 = 24;
 
-/// C `OCERZ_OP_CMP`.
 pub const OP_CMP: u32 = 25;
 
-/// C `OCERZ_OP_TEST`.
 pub const OP_TEST: u32 = 26;
 
-/// C `OCERZ_OP_INC`.
 pub const OP_INC: u32 = 27;
 
-/// C `OCERZ_OP_DEC`.
 pub const OP_DEC: u32 = 28;
 
-/// C `OCERZ_OP_NEG`.
 pub const OP_NEG: u32 = 29;
 
-/// C `OCERZ_OP_NOT`.
 pub const OP_NOT: u32 = 30;
 
-/// C `OCERZ_OP_MUL`.
 pub const OP_MUL: u32 = 31;
 
-/// C `OCERZ_OP_IMUL`.
 pub const OP_IMUL: u32 = 32;
 
-/// C `OCERZ_OP_DIV`.
 pub const OP_DIV: u32 = 33;
 
-/// C `OCERZ_OP_IDIV`.
 pub const OP_IDIV: u32 = 34;
 
-/// C `OCERZ_OP_SHL`.
 pub const OP_SHL: u32 = 35;
 
-/// C `OCERZ_OP_SHR`.
 pub const OP_SHR: u32 = 36;
 
-/// C `OCERZ_OP_SAR`.
 pub const OP_SAR: u32 = 37;
 
-/// C `OCERZ_OP_ROL`.
 pub const OP_ROL: u32 = 38;
 
-/// C `OCERZ_OP_ROR`.
 pub const OP_ROR: u32 = 39;
 
-/// C `OCERZ_OP_RCL`.
 pub const OP_RCL: u32 = 40;
 
-/// C `OCERZ_OP_RCR`.
 pub const OP_RCR: u32 = 41;
 
-/// C `OCERZ_OP_SHLD`.
 pub const OP_SHLD: u32 = 42;
 
-/// C `OCERZ_OP_SHRD`.
 pub const OP_SHRD: u32 = 43;
 
-/// C `OCERZ_OP_BT`.
 pub const OP_BT: u32 = 44;
 
-/// C `OCERZ_OP_BTS`.
 pub const OP_BTS: u32 = 45;
 
-/// C `OCERZ_OP_BTR`.
 pub const OP_BTR: u32 = 46;
 
-/// C `OCERZ_OP_BTC`.
 pub const OP_BTC: u32 = 47;
 
-/// C `OCERZ_OP_BSF`.
 pub const OP_BSF: u32 = 48;
 
-/// C `OCERZ_OP_BSR`.
 pub const OP_BSR: u32 = 49;
 
-/// C `OCERZ_OP_POPCNT`.
 pub const OP_POPCNT: u32 = 50;
 
-/// C `OCERZ_OP_TZCNT`.
 pub const OP_TZCNT: u32 = 51;
 
-/// C `OCERZ_OP_LZCNT`.
 pub const OP_LZCNT: u32 = 52;
 
-/// C `OCERZ_OP_JMP`.
 pub const OP_JMP: u32 = 53;
 
-/// C `OCERZ_OP_JCC`.
 pub const OP_JCC: u32 = 54;
 
-/// C `OCERZ_OP_JRCXZ`.
 pub const OP_JRCXZ: u32 = 55;
 
-/// C `OCERZ_OP_LOOP`.
 pub const OP_LOOP: u32 = 56;
 
-/// C `OCERZ_OP_LOOPE`.
 pub const OP_LOOPE: u32 = 57;
 
-/// C `OCERZ_OP_LOOPNE`.
 pub const OP_LOOPNE: u32 = 58;
 
-/// C `OCERZ_OP_CALL`.
 pub const OP_CALL: u32 = 59;
 
-/// C `OCERZ_OP_RET`.
 pub const OP_RET: u32 = 60;
 
-/// C `OCERZ_OP_IRET`.
 pub const OP_IRET: u32 = 61;
 
-/// C `OCERZ_OP_JMPF`.
 pub const OP_JMPF: u32 = 62;
 
-/// C `OCERZ_OP_CALLF`.
 pub const OP_CALLF: u32 = 63;
 
-/// C `OCERZ_OP_RETF`.
 pub const OP_RETF: u32 = 64;
 
-/// C `OCERZ_OP_MOVSEG`.
 pub const OP_MOVSEG: u32 = 65;
 
-/// C `OCERZ_OP_LEAVE`.
 pub const OP_LEAVE: u32 = 66;
 
-/// C `OCERZ_OP_INT3`.
 pub const OP_INT3: u32 = 67;
 
-/// C `OCERZ_OP_INT`.
 pub const OP_INT: u32 = 68;
 
-/// C `OCERZ_OP_UD2`.
 pub const OP_UD2: u32 = 69;
 
-/// C `OCERZ_OP_HLT`.
 pub const OP_HLT: u32 = 70;
 
-/// C `OCERZ_OP_MOVS`.
 pub const OP_MOVS: u32 = 71;
 
-/// C `OCERZ_OP_STOS`.
 pub const OP_STOS: u32 = 72;
 
-/// C `OCERZ_OP_LODS`.
 pub const OP_LODS: u32 = 73;
 
-/// C `OCERZ_OP_SCAS`.
 pub const OP_SCAS: u32 = 74;
 
-/// C `OCERZ_OP_CMPS`.
 pub const OP_CMPS: u32 = 75;
 
-/// C `OCERZ_OP_XADD`.
 pub const OP_XADD: u32 = 76;
 
-/// C `OCERZ_OP_CMPXCHG`.
 pub const OP_CMPXCHG: u32 = 77;
 
-/// C `OCERZ_OP_CMPXCHGXB`.
 pub const OP_CMPXCHGXB: u32 = 78;
 
-/// C `OCERZ_OP_CLC`.
 pub const OP_CLC: u32 = 79;
 
-/// C `OCERZ_OP_STC`.
 pub const OP_STC: u32 = 80;
 
-/// C `OCERZ_OP_CMC`.
 pub const OP_CMC: u32 = 81;
 
-/// C `OCERZ_OP_CLD`.
 pub const OP_CLD: u32 = 82;
 
-/// C `OCERZ_OP_STD`.
 pub const OP_STD: u32 = 83;
 
-/// C `OCERZ_OP_SYSCALL`.
 pub const OP_SYSCALL: u32 = 84;
 
-/// C `OCERZ_OP_CPUID`.
 pub const OP_CPUID: u32 = 85;
 
-/// C `OCERZ_OP_RDTSC`.
 pub const OP_RDTSC: u32 = 86;
 
-/// C `OCERZ_OP_RDTSCP`.
 pub const OP_RDTSCP: u32 = 87;
 
-/// C `OCERZ_OP_PAUSE`.
 pub const OP_PAUSE: u32 = 88;
 
-/// C `OCERZ_OP_NOP`.
 pub const OP_NOP: u32 = 89;
 
-/// C `OCERZ_OP_MFENCE`.
 pub const OP_MFENCE: u32 = 90;
 
-/// C `OCERZ_OP_LFENCE`.
 pub const OP_LFENCE: u32 = 91;
 
-/// C `OCERZ_OP_SFENCE`.
 pub const OP_SFENCE: u32 = 92;
 
-/// C `OCERZ_OP_XGETBV`.
 pub const OP_XGETBV: u32 = 93;
 
-/// C `OCERZ_OP_SGDT`.
 pub const OP_SGDT: u32 = 94;
 
-/// C `OCERZ_OP_SIDT`.
 pub const OP_SIDT: u32 = 95;
 
-/// C `OCERZ_OP_FXSAVE`.
 pub const OP_FXSAVE: u32 = 96;
 
-/// C `OCERZ_OP_FXRSTOR`.
 pub const OP_FXRSTOR: u32 = 97;
 
-/// C `OCERZ_OP_LDMXCSR`.
 pub const OP_LDMXCSR: u32 = 98;
 
-/// C `OCERZ_OP_STMXCSR`.
 pub const OP_STMXCSR: u32 = 99;
 
-/// C `OCERZ_OP_PREFETCH`.
 pub const OP_PREFETCH: u32 = 100;
 
-/// C `OCERZ_OP_CLFLUSH`.
 pub const OP_CLFLUSH: u32 = 101;
 
-/// C `OCERZ_OP_EMMS`.
 pub const OP_EMMS: u32 = 102;
 
-/// C `OCERZ_OP_X87_FIRST`.
 pub const OP_X87_FIRST: u32 = 103;
 
-/// C `OCERZ_OP_FLD`.
 pub const OP_FLD: u32 = 104;
 
-/// C `OCERZ_OP_FST`.
 pub const OP_FST: u32 = 105;
 
-/// C `OCERZ_OP_FSTP`.
 pub const OP_FSTP: u32 = 106;
 
-/// C `OCERZ_OP_FILD`.
 pub const OP_FILD: u32 = 107;
 
-/// C `OCERZ_OP_FIST`.
 pub const OP_FIST: u32 = 108;
 
-/// C `OCERZ_OP_FISTP`.
 pub const OP_FISTP: u32 = 109;
 
-/// C `OCERZ_OP_FLDCW`.
 pub const OP_FLDCW: u32 = 110;
 
-/// C `OCERZ_OP_FNSTCW`.
 pub const OP_FNSTCW: u32 = 111;
 
-/// C `OCERZ_OP_FNSTSW`.
 pub const OP_FNSTSW: u32 = 112;
 
-/// C `OCERZ_OP_FNSTENV`.
 pub const OP_FNSTENV: u32 = 113;
 
-/// C `OCERZ_OP_FLDENV`.
 pub const OP_FLDENV: u32 = 114;
 
-/// C `OCERZ_OP_FXCH`.
 pub const OP_FXCH: u32 = 115;
 
-/// C `OCERZ_OP_FCHS`.
 pub const OP_FCHS: u32 = 116;
 
-/// C `OCERZ_OP_FABS`.
 pub const OP_FABS: u32 = 117;
 
-/// C `OCERZ_OP_FADD`.
 pub const OP_FADD: u32 = 118;
 
-/// C `OCERZ_OP_FADDP`.
 pub const OP_FADDP: u32 = 119;
 
-/// C `OCERZ_OP_FIADD`.
 pub const OP_FIADD: u32 = 120;
 
-/// C `OCERZ_OP_FSUB`.
 pub const OP_FSUB: u32 = 121;
 
-/// C `OCERZ_OP_FSUBR`.
 pub const OP_FSUBR: u32 = 122;
 
-/// C `OCERZ_OP_FSUBP`.
 pub const OP_FSUBP: u32 = 123;
 
-/// C `OCERZ_OP_FSUBRP`.
 pub const OP_FSUBRP: u32 = 124;
 
-/// C `OCERZ_OP_FISUB`.
 pub const OP_FISUB: u32 = 125;
 
-/// C `OCERZ_OP_FISUBR`.
 pub const OP_FISUBR: u32 = 126;
 
-/// C `OCERZ_OP_FMUL`.
 pub const OP_FMUL: u32 = 127;
 
-/// C `OCERZ_OP_FMULP`.
 pub const OP_FMULP: u32 = 128;
 
-/// C `OCERZ_OP_FIMUL`.
 pub const OP_FIMUL: u32 = 129;
 
-/// C `OCERZ_OP_FDIV`.
 pub const OP_FDIV: u32 = 130;
 
-/// C `OCERZ_OP_FDIVR`.
 pub const OP_FDIVR: u32 = 131;
 
-/// C `OCERZ_OP_FDIVP`.
 pub const OP_FDIVP: u32 = 132;
 
-/// C `OCERZ_OP_FDIVRP`.
 pub const OP_FDIVRP: u32 = 133;
 
-/// C `OCERZ_OP_FIDIV`.
 pub const OP_FIDIV: u32 = 134;
 
-/// C `OCERZ_OP_FIDIVR`.
 pub const OP_FIDIVR: u32 = 135;
 
-/// C `OCERZ_OP_FCOM`.
 pub const OP_FCOM: u32 = 136;
 
-/// C `OCERZ_OP_FCOMP`.
 pub const OP_FCOMP: u32 = 137;
 
-/// C `OCERZ_OP_FCOMPP`.
 pub const OP_FCOMPP: u32 = 138;
 
-/// C `OCERZ_OP_FCOMI`.
 pub const OP_FCOMI: u32 = 139;
 
-/// C `OCERZ_OP_FCOMIP`.
 pub const OP_FCOMIP: u32 = 140;
 
-/// C `OCERZ_OP_FUCOM`.
 pub const OP_FUCOM: u32 = 141;
 
-/// C `OCERZ_OP_FUCOMP`.
 pub const OP_FUCOMP: u32 = 142;
 
-/// C `OCERZ_OP_FUCOMPP`.
 pub const OP_FUCOMPP: u32 = 143;
 
-/// C `OCERZ_OP_FUCOMI`.
 pub const OP_FUCOMI: u32 = 144;
 
-/// C `OCERZ_OP_FUCOMIP`.
 pub const OP_FUCOMIP: u32 = 145;
 
-/// C `OCERZ_OP_FCMOVCC`.
 pub const OP_FCMOVCC: u32 = 146;
 
-/// C `OCERZ_OP_FTST`.
 pub const OP_FTST: u32 = 147;
 
-/// C `OCERZ_OP_FLDZ`.
 pub const OP_FLDZ: u32 = 148;
 
-/// C `OCERZ_OP_FLD1`.
 pub const OP_FLD1: u32 = 149;
 
-/// C `OCERZ_OP_FLDPI`.
 pub const OP_FLDPI: u32 = 150;
 
-/// C `OCERZ_OP_FLDL2E`.
 pub const OP_FLDL2E: u32 = 151;
 
-/// C `OCERZ_OP_FLDL2T`.
 pub const OP_FLDL2T: u32 = 152;
 
-/// C `OCERZ_OP_FLDLG2`.
 pub const OP_FLDLG2: u32 = 153;
 
-/// C `OCERZ_OP_FLDLN2`.
 pub const OP_FLDLN2: u32 = 154;
 
-/// C `OCERZ_OP_FSQRT`.
 pub const OP_FSQRT: u32 = 155;
 
-/// C `OCERZ_OP_FRNDINT`.
 pub const OP_FRNDINT: u32 = 156;
 
-/// C `OCERZ_OP_F2XM1`.
 pub const OP_F2XM1: u32 = 157;
 
-/// C `OCERZ_OP_FYL2X`.
 pub const OP_FYL2X: u32 = 158;
 
-/// C `OCERZ_OP_FPTAN`.
 pub const OP_FPTAN: u32 = 159;
 
-/// C `OCERZ_OP_FPATAN`.
 pub const OP_FPATAN: u32 = 160;
 
-/// C `OCERZ_OP_FPREM`.
 pub const OP_FPREM: u32 = 161;
 
-/// C `OCERZ_OP_FPREM1`.
 pub const OP_FPREM1: u32 = 162;
 
-/// C `OCERZ_OP_FSCALE`.
 pub const OP_FSCALE: u32 = 163;
 
-/// C `OCERZ_OP_FSIN`.
 pub const OP_FSIN: u32 = 164;
 
-/// C `OCERZ_OP_FCOS`.
 pub const OP_FCOS: u32 = 165;
 
-/// C `OCERZ_OP_FSINCOS`.
 pub const OP_FSINCOS: u32 = 166;
 
-/// C `OCERZ_OP_FNINIT`.
 pub const OP_FNINIT: u32 = 167;
 
-/// C `OCERZ_OP_FNCLEX`.
 pub const OP_FNCLEX: u32 = 168;
 
-/// C `OCERZ_OP_FFREE`.
 pub const OP_FFREE: u32 = 169;
 
-/// C `OCERZ_OP_FINCSTP`.
 pub const OP_FINCSTP: u32 = 170;
 
-/// C `OCERZ_OP_FDECSTP`.
 pub const OP_FDECSTP: u32 = 171;
 
-/// C `OCERZ_OP_FWAIT`.
 pub const OP_FWAIT: u32 = 172;
 
-/// C `OCERZ_OP_FICOM`.
 pub const OP_FICOM: u32 = 173;
 
-/// C `OCERZ_OP_FICOMP`.
 pub const OP_FICOMP: u32 = 174;
 
-/// C `OCERZ_OP_FISTTP`.
 pub const OP_FISTTP: u32 = 175;
 
-/// C `OCERZ_OP_FBLD`.
 pub const OP_FBLD: u32 = 176;
 
-/// C `OCERZ_OP_FBSTP`.
 pub const OP_FBSTP: u32 = 177;
 
-/// C `OCERZ_OP_FXAM`.
 pub const OP_FXAM: u32 = 178;
 
-/// C `OCERZ_OP_FXTRACT`.
 pub const OP_FXTRACT: u32 = 179;
 
-/// C `OCERZ_OP_FYL2XP1`.
 pub const OP_FYL2XP1: u32 = 180;
 
-/// C `OCERZ_OP_FNSAVE`.
 pub const OP_FNSAVE: u32 = 181;
 
-/// C `OCERZ_OP_FRSTOR`.
 pub const OP_FRSTOR: u32 = 182;
 
-/// C `OCERZ_OP_FFREEP`.
 pub const OP_FFREEP: u32 = 183;
 
-/// C `OCERZ_OP_SSE_FIRST`.
 pub const OP_SSE_FIRST: u32 = 184;
 
-/// C `OCERZ_OP_MOVUPS`.
 pub const OP_MOVUPS: u32 = 185;
 
-/// C `OCERZ_OP_MOVAPS`.
 pub const OP_MOVAPS: u32 = 186;
 
-/// C `OCERZ_OP_MOVDQA`.
 pub const OP_MOVDQA: u32 = 187;
 
-/// C `OCERZ_OP_MOVDQU`.
 pub const OP_MOVDQU: u32 = 188;
 
-/// C `OCERZ_OP_MOVSS`.
 pub const OP_MOVSS: u32 = 189;
 
-/// C `OCERZ_OP_MOVSDX`.
 pub const OP_MOVSDX: u32 = 190;
 
-/// C `OCERZ_OP_MOVD`.
 pub const OP_MOVD: u32 = 191;
 
-/// C `OCERZ_OP_MOVQX`.
 pub const OP_MOVQX: u32 = 192;
 
-/// C `OCERZ_OP_MOVLPS`.
 pub const OP_MOVLPS: u32 = 193;
 
-/// C `OCERZ_OP_MOVHPS`.
 pub const OP_MOVHPS: u32 = 194;
 
-/// C `OCERZ_OP_MOVLHPS`.
 pub const OP_MOVLHPS: u32 = 195;
 
-/// C `OCERZ_OP_MOVHLPS`.
 pub const OP_MOVHLPS: u32 = 196;
 
-/// C `OCERZ_OP_MOVMSKPS`.
 pub const OP_MOVMSKPS: u32 = 197;
 
-/// C `OCERZ_OP_MOVMSKPD`.
 pub const OP_MOVMSKPD: u32 = 198;
 
-/// C `OCERZ_OP_PMOVMSKB`.
 pub const OP_PMOVMSKB: u32 = 199;
 
-/// C `OCERZ_OP_MOVSHDUP`.
 pub const OP_MOVSHDUP: u32 = 200;
 
-/// C `OCERZ_OP_MOVSLDUP`.
 pub const OP_MOVSLDUP: u32 = 201;
 
-/// C `OCERZ_OP_MOVDDUP`.
 pub const OP_MOVDDUP: u32 = 202;
 
-/// C `OCERZ_OP_MOVNTI`.
 pub const OP_MOVNTI: u32 = 203;
 
-/// C `OCERZ_OP_ADDPS`.
 pub const OP_ADDPS: u32 = 204;
 
-/// C `OCERZ_OP_ADDPD`.
 pub const OP_ADDPD: u32 = 205;
 
-/// C `OCERZ_OP_ADDSS`.
 pub const OP_ADDSS: u32 = 206;
 
-/// C `OCERZ_OP_ADDSD`.
 pub const OP_ADDSD: u32 = 207;
 
-/// C `OCERZ_OP_SUBPS`.
 pub const OP_SUBPS: u32 = 208;
 
-/// C `OCERZ_OP_SUBPD`.
 pub const OP_SUBPD: u32 = 209;
 
-/// C `OCERZ_OP_SUBSS`.
 pub const OP_SUBSS: u32 = 210;
 
-/// C `OCERZ_OP_SUBSD`.
 pub const OP_SUBSD: u32 = 211;
 
-/// C `OCERZ_OP_MULPS`.
 pub const OP_MULPS: u32 = 212;
 
-/// C `OCERZ_OP_MULPD`.
 pub const OP_MULPD: u32 = 213;
 
-/// C `OCERZ_OP_MULSS`.
 pub const OP_MULSS: u32 = 214;
 
-/// C `OCERZ_OP_MULSD`.
 pub const OP_MULSD: u32 = 215;
 
-/// C `OCERZ_OP_DIVPS`.
 pub const OP_DIVPS: u32 = 216;
 
-/// C `OCERZ_OP_DIVPD`.
 pub const OP_DIVPD: u32 = 217;
 
-/// C `OCERZ_OP_DIVSS`.
 pub const OP_DIVSS: u32 = 218;
 
-/// C `OCERZ_OP_DIVSD`.
 pub const OP_DIVSD: u32 = 219;
 
-/// C `OCERZ_OP_MINPS`.
 pub const OP_MINPS: u32 = 220;
 
-/// C `OCERZ_OP_MINPD`.
 pub const OP_MINPD: u32 = 221;
 
-/// C `OCERZ_OP_MINSS`.
 pub const OP_MINSS: u32 = 222;
 
-/// C `OCERZ_OP_MINSD`.
 pub const OP_MINSD: u32 = 223;
 
-/// C `OCERZ_OP_MAXPS`.
 pub const OP_MAXPS: u32 = 224;
 
-/// C `OCERZ_OP_MAXPD`.
 pub const OP_MAXPD: u32 = 225;
 
-/// C `OCERZ_OP_MAXSS`.
 pub const OP_MAXSS: u32 = 226;
 
-/// C `OCERZ_OP_MAXSD`.
 pub const OP_MAXSD: u32 = 227;
 
-/// C `OCERZ_OP_SQRTPS`.
 pub const OP_SQRTPS: u32 = 228;
 
-/// C `OCERZ_OP_SQRTPD`.
 pub const OP_SQRTPD: u32 = 229;
 
-/// C `OCERZ_OP_SQRTSS`.
 pub const OP_SQRTSS: u32 = 230;
 
-/// C `OCERZ_OP_SQRTSD`.
 pub const OP_SQRTSD: u32 = 231;
 
-/// C `OCERZ_OP_HADDPS`.
 pub const OP_HADDPS: u32 = 232;
 
-/// C `OCERZ_OP_HADDPD`.
 pub const OP_HADDPD: u32 = 233;
 
-/// C `OCERZ_OP_HSUBPS`.
 pub const OP_HSUBPS: u32 = 234;
 
-/// C `OCERZ_OP_HSUBPD`.
 pub const OP_HSUBPD: u32 = 235;
 
-/// C `OCERZ_OP_ADDSUBPS`.
 pub const OP_ADDSUBPS: u32 = 236;
 
-/// C `OCERZ_OP_ADDSUBPD`.
 pub const OP_ADDSUBPD: u32 = 237;
 
-/// C `OCERZ_OP_RSQRTPS`.
 pub const OP_RSQRTPS: u32 = 238;
 
-/// C `OCERZ_OP_RSQRTSS`.
 pub const OP_RSQRTSS: u32 = 239;
 
-/// C `OCERZ_OP_RCPPS`.
 pub const OP_RCPPS: u32 = 240;
 
-/// C `OCERZ_OP_RCPSS`.
 pub const OP_RCPSS: u32 = 241;
 
-/// C `OCERZ_OP_ANDPS`.
 pub const OP_ANDPS: u32 = 242;
 
-/// C `OCERZ_OP_ANDNPS`.
 pub const OP_ANDNPS: u32 = 243;
 
-/// C `OCERZ_OP_ORPS`.
 pub const OP_ORPS: u32 = 244;
 
-/// C `OCERZ_OP_XORPS`.
 pub const OP_XORPS: u32 = 245;
 
-/// C `OCERZ_OP_PAND`.
 pub const OP_PAND: u32 = 246;
 
-/// C `OCERZ_OP_PANDN`.
 pub const OP_PANDN: u32 = 247;
 
-/// C `OCERZ_OP_POR`.
 pub const OP_POR: u32 = 248;
 
-/// C `OCERZ_OP_PXOR`.
 pub const OP_PXOR: u32 = 249;
 
-/// C `OCERZ_OP_CMPPS`.
 pub const OP_CMPPS: u32 = 250;
 
-/// C `OCERZ_OP_CMPPD`.
 pub const OP_CMPPD: u32 = 251;
 
-/// C `OCERZ_OP_CMPSS`.
 pub const OP_CMPSS: u32 = 252;
 
-/// C `OCERZ_OP_CMPSDX`.
 pub const OP_CMPSDX: u32 = 253;
 
-/// C `OCERZ_OP_COMISS`.
 pub const OP_COMISS: u32 = 254;
 
-/// C `OCERZ_OP_COMISD`.
 pub const OP_COMISD: u32 = 255;
 
-/// C `OCERZ_OP_UCOMISS`.
 pub const OP_UCOMISS: u32 = 256;
 
-/// C `OCERZ_OP_UCOMISD`.
 pub const OP_UCOMISD: u32 = 257;
 
-/// C `OCERZ_OP_PCMPEQB`.
 pub const OP_PCMPEQB: u32 = 258;
 
-/// C `OCERZ_OP_PCMPEQW`.
 pub const OP_PCMPEQW: u32 = 259;
 
-/// C `OCERZ_OP_PCMPEQD`.
 pub const OP_PCMPEQD: u32 = 260;
 
-/// C `OCERZ_OP_PCMPEQQ`.
 pub const OP_PCMPEQQ: u32 = 261;
 
-/// C `OCERZ_OP_PCMPGTB`.
 pub const OP_PCMPGTB: u32 = 262;
 
-/// C `OCERZ_OP_PCMPGTW`.
 pub const OP_PCMPGTW: u32 = 263;
 
-/// C `OCERZ_OP_PCMPGTD`.
 pub const OP_PCMPGTD: u32 = 264;
 
-/// C `OCERZ_OP_PCMPGTQ`.
 pub const OP_PCMPGTQ: u32 = 265;
 
-/// C `OCERZ_OP_CVTSI2SS`.
 pub const OP_CVTSI2SS: u32 = 266;
 
-/// C `OCERZ_OP_CVTSI2SD`.
 pub const OP_CVTSI2SD: u32 = 267;
 
-/// C `OCERZ_OP_CVTSS2SI`.
 pub const OP_CVTSS2SI: u32 = 268;
 
-/// C `OCERZ_OP_CVTSD2SI`.
 pub const OP_CVTSD2SI: u32 = 269;
 
-/// C `OCERZ_OP_CVTTSS2SI`.
 pub const OP_CVTTSS2SI: u32 = 270;
 
-/// C `OCERZ_OP_CVTTSD2SI`.
 pub const OP_CVTTSD2SI: u32 = 271;
 
-/// C `OCERZ_OP_CVTSS2SD`.
 pub const OP_CVTSS2SD: u32 = 272;
 
-/// C `OCERZ_OP_CVTSD2SS`.
 pub const OP_CVTSD2SS: u32 = 273;
 
-/// C `OCERZ_OP_CVTPS2PD`.
 pub const OP_CVTPS2PD: u32 = 274;
 
-/// C `OCERZ_OP_CVTPD2PS`.
 pub const OP_CVTPD2PS: u32 = 275;
 
-/// C `OCERZ_OP_CVTDQ2PS`.
 pub const OP_CVTDQ2PS: u32 = 276;
 
-/// C `OCERZ_OP_CVTPS2DQ`.
 pub const OP_CVTPS2DQ: u32 = 277;
 
-/// C `OCERZ_OP_CVTTPS2DQ`.
 pub const OP_CVTTPS2DQ: u32 = 278;
 
-/// C `OCERZ_OP_CVTDQ2PD`.
 pub const OP_CVTDQ2PD: u32 = 279;
 
-/// C `OCERZ_OP_CVTPD2DQ`.
 pub const OP_CVTPD2DQ: u32 = 280;
 
-/// C `OCERZ_OP_CVTTPD2DQ`.
 pub const OP_CVTTPD2DQ: u32 = 281;
 
-/// C `OCERZ_OP_PADDB`.
 pub const OP_PADDB: u32 = 282;
 
-/// C `OCERZ_OP_PADDW`.
 pub const OP_PADDW: u32 = 283;
 
-/// C `OCERZ_OP_PADDD`.
 pub const OP_PADDD: u32 = 284;
 
-/// C `OCERZ_OP_PADDQ`.
 pub const OP_PADDQ: u32 = 285;
 
-/// C `OCERZ_OP_PSUBB`.
 pub const OP_PSUBB: u32 = 286;
 
-/// C `OCERZ_OP_PSUBW`.
 pub const OP_PSUBW: u32 = 287;
 
-/// C `OCERZ_OP_PSUBD`.
 pub const OP_PSUBD: u32 = 288;
 
-/// C `OCERZ_OP_PSUBQ`.
 pub const OP_PSUBQ: u32 = 289;
 
-/// C `OCERZ_OP_PADDSB`.
 pub const OP_PADDSB: u32 = 290;
 
-/// C `OCERZ_OP_PADDSW`.
 pub const OP_PADDSW: u32 = 291;
 
-/// C `OCERZ_OP_PADDUSB`.
 pub const OP_PADDUSB: u32 = 292;
 
-/// C `OCERZ_OP_PADDUSW`.
 pub const OP_PADDUSW: u32 = 293;
 
-/// C `OCERZ_OP_PSUBSB`.
 pub const OP_PSUBSB: u32 = 294;
 
-/// C `OCERZ_OP_PSUBSW`.
 pub const OP_PSUBSW: u32 = 295;
 
-/// C `OCERZ_OP_PSUBUSB`.
 pub const OP_PSUBUSB: u32 = 296;
 
-/// C `OCERZ_OP_PSUBUSW`.
 pub const OP_PSUBUSW: u32 = 297;
 
-/// C `OCERZ_OP_PMULLW`.
 pub const OP_PMULLW: u32 = 298;
 
-/// C `OCERZ_OP_PMULLD`.
 pub const OP_PMULLD: u32 = 299;
 
-/// C `OCERZ_OP_PMULHW`.
 pub const OP_PMULHW: u32 = 300;
 
-/// C `OCERZ_OP_PMULHUW`.
 pub const OP_PMULHUW: u32 = 301;
 
-/// C `OCERZ_OP_PMULUDQ`.
 pub const OP_PMULUDQ: u32 = 302;
 
-/// C `OCERZ_OP_PMADDWD`.
 pub const OP_PMADDWD: u32 = 303;
 
-/// C `OCERZ_OP_PAVGB`.
 pub const OP_PAVGB: u32 = 304;
 
-/// C `OCERZ_OP_PAVGW`.
 pub const OP_PAVGW: u32 = 305;
 
-/// C `OCERZ_OP_PMAXUB`.
 pub const OP_PMAXUB: u32 = 306;
 
-/// C `OCERZ_OP_PMAXSW`.
 pub const OP_PMAXSW: u32 = 307;
 
-/// C `OCERZ_OP_PMINUB`.
 pub const OP_PMINUB: u32 = 308;
 
-/// C `OCERZ_OP_PMINSW`.
 pub const OP_PMINSW: u32 = 309;
 
-/// C `OCERZ_OP_PMAXSB`.
 pub const OP_PMAXSB: u32 = 310;
 
-/// C `OCERZ_OP_PMAXSD`.
 pub const OP_PMAXSD: u32 = 311;
 
-/// C `OCERZ_OP_PMAXUW`.
 pub const OP_PMAXUW: u32 = 312;
 
-/// C `OCERZ_OP_PMAXUD`.
 pub const OP_PMAXUD: u32 = 313;
 
-/// C `OCERZ_OP_PMINSB`.
 pub const OP_PMINSB: u32 = 314;
 
-/// C `OCERZ_OP_PMINSD`.
 pub const OP_PMINSD: u32 = 315;
 
-/// C `OCERZ_OP_PMINUW`.
 pub const OP_PMINUW: u32 = 316;
 
-/// C `OCERZ_OP_PMINUD`.
 pub const OP_PMINUD: u32 = 317;
 
-/// C `OCERZ_OP_PSADBW`.
 pub const OP_PSADBW: u32 = 318;
 
-/// C `OCERZ_OP_PABSB`.
 pub const OP_PABSB: u32 = 319;
 
-/// C `OCERZ_OP_PABSW`.
 pub const OP_PABSW: u32 = 320;
 
-/// C `OCERZ_OP_PABSD`.
 pub const OP_PABSD: u32 = 321;
 
-/// C `OCERZ_OP_PACKSSWB`.
 pub const OP_PACKSSWB: u32 = 322;
 
-/// C `OCERZ_OP_PACKSSDW`.
 pub const OP_PACKSSDW: u32 = 323;
 
-/// C `OCERZ_OP_PACKUSWB`.
 pub const OP_PACKUSWB: u32 = 324;
 
-/// C `OCERZ_OP_PACKUSDW`.
 pub const OP_PACKUSDW: u32 = 325;
 
-/// C `OCERZ_OP_PUNPCKLBW`.
 pub const OP_PUNPCKLBW: u32 = 326;
 
-/// C `OCERZ_OP_PUNPCKLWD`.
 pub const OP_PUNPCKLWD: u32 = 327;
 
-/// C `OCERZ_OP_PUNPCKLDQ`.
 pub const OP_PUNPCKLDQ: u32 = 328;
 
-/// C `OCERZ_OP_PUNPCKLQDQ`.
 pub const OP_PUNPCKLQDQ: u32 = 329;
 
-/// C `OCERZ_OP_PUNPCKHBW`.
 pub const OP_PUNPCKHBW: u32 = 330;
 
-/// C `OCERZ_OP_PUNPCKHWD`.
 pub const OP_PUNPCKHWD: u32 = 331;
 
-/// C `OCERZ_OP_PUNPCKHDQ`.
 pub const OP_PUNPCKHDQ: u32 = 332;
 
-/// C `OCERZ_OP_PUNPCKHQDQ`.
 pub const OP_PUNPCKHQDQ: u32 = 333;
 
-/// C `OCERZ_OP_PSHUFD`.
 pub const OP_PSHUFD: u32 = 334;
 
-/// C `OCERZ_OP_PSHUFLW`.
 pub const OP_PSHUFLW: u32 = 335;
 
-/// C `OCERZ_OP_PSHUFHW`.
 pub const OP_PSHUFHW: u32 = 336;
 
-/// C `OCERZ_OP_PSHUFB`.
 pub const OP_PSHUFB: u32 = 337;
 
-/// C `OCERZ_OP_PHADDW`.
 pub const OP_PHADDW: u32 = 338;
 
-/// C `OCERZ_OP_PHADDD`.
 pub const OP_PHADDD: u32 = 339;
 
-/// C `OCERZ_OP_PHADDSW`.
 pub const OP_PHADDSW: u32 = 340;
 
-/// C `OCERZ_OP_PHSUBW`.
 pub const OP_PHSUBW: u32 = 341;
 
-/// C `OCERZ_OP_PHSUBD`.
 pub const OP_PHSUBD: u32 = 342;
 
-/// C `OCERZ_OP_PHSUBSW`.
 pub const OP_PHSUBSW: u32 = 343;
 
-/// C `OCERZ_OP_PSIGNB`.
 pub const OP_PSIGNB: u32 = 344;
 
-/// C `OCERZ_OP_PSIGNW`.
 pub const OP_PSIGNW: u32 = 345;
 
-/// C `OCERZ_OP_PSIGND`.
 pub const OP_PSIGND: u32 = 346;
 
-/// C `OCERZ_OP_PMADDUBSW`.
 pub const OP_PMADDUBSW: u32 = 347;
 
-/// C `OCERZ_OP_PMULHRSW`.
 pub const OP_PMULHRSW: u32 = 348;
 
-/// C `OCERZ_OP_PALIGNR`.
 pub const OP_PALIGNR: u32 = 349;
 
-/// C `OCERZ_OP_SHUFPS`.
 pub const OP_SHUFPS: u32 = 350;
 
-/// C `OCERZ_OP_SHUFPD`.
 pub const OP_SHUFPD: u32 = 351;
 
-/// C `OCERZ_OP_UNPCKLPS`.
 pub const OP_UNPCKLPS: u32 = 352;
 
-/// C `OCERZ_OP_UNPCKHPS`.
 pub const OP_UNPCKHPS: u32 = 353;
 
-/// C `OCERZ_OP_UNPCKLPD`.
 pub const OP_UNPCKLPD: u32 = 354;
 
-/// C `OCERZ_OP_UNPCKHPD`.
 pub const OP_UNPCKHPD: u32 = 355;
 
-/// C `OCERZ_OP_PSLLW`.
 pub const OP_PSLLW: u32 = 356;
 
-/// C `OCERZ_OP_PSLLD`.
 pub const OP_PSLLD: u32 = 357;
 
-/// C `OCERZ_OP_PSLLQ`.
 pub const OP_PSLLQ: u32 = 358;
 
-/// C `OCERZ_OP_PSRLW`.
 pub const OP_PSRLW: u32 = 359;
 
-/// C `OCERZ_OP_PSRLD`.
 pub const OP_PSRLD: u32 = 360;
 
-/// C `OCERZ_OP_PSRLQ`.
 pub const OP_PSRLQ: u32 = 361;
 
-/// C `OCERZ_OP_PSRAW`.
 pub const OP_PSRAW: u32 = 362;
 
-/// C `OCERZ_OP_PSRAD`.
 pub const OP_PSRAD: u32 = 363;
 
-/// C `OCERZ_OP_PSLLDQ`.
 pub const OP_PSLLDQ: u32 = 364;
 
-/// C `OCERZ_OP_PSRLDQ`.
 pub const OP_PSRLDQ: u32 = 365;
 
-/// C `OCERZ_OP_PEXTRB`.
 pub const OP_PEXTRB: u32 = 366;
 
-/// C `OCERZ_OP_PEXTRW`.
 pub const OP_PEXTRW: u32 = 367;
 
-/// C `OCERZ_OP_PEXTRD`.
 pub const OP_PEXTRD: u32 = 368;
 
-/// C `OCERZ_OP_PEXTRQ`.
 pub const OP_PEXTRQ: u32 = 369;
 
-/// C `OCERZ_OP_PINSRB`.
 pub const OP_PINSRB: u32 = 370;
 
-/// C `OCERZ_OP_PINSRW`.
 pub const OP_PINSRW: u32 = 371;
 
-/// C `OCERZ_OP_PINSRD`.
 pub const OP_PINSRD: u32 = 372;
 
-/// C `OCERZ_OP_PINSRQ`.
 pub const OP_PINSRQ: u32 = 373;
 
-/// C `OCERZ_OP_EXTRACTPS`.
 pub const OP_EXTRACTPS: u32 = 374;
 
-/// C `OCERZ_OP_INSERTPS`.
 pub const OP_INSERTPS: u32 = 375;
 
-/// C `OCERZ_OP_PTEST`.
 pub const OP_PTEST: u32 = 376;
 
-/// C `OCERZ_OP_PMOVZXBW`.
 pub const OP_PMOVZXBW: u32 = 377;
 
-/// C `OCERZ_OP_PMOVZXBD`.
 pub const OP_PMOVZXBD: u32 = 378;
 
-/// C `OCERZ_OP_PMOVZXBQ`.
 pub const OP_PMOVZXBQ: u32 = 379;
 
-/// C `OCERZ_OP_PMOVZXWD`.
 pub const OP_PMOVZXWD: u32 = 380;
 
-/// C `OCERZ_OP_PMOVZXWQ`.
 pub const OP_PMOVZXWQ: u32 = 381;
 
-/// C `OCERZ_OP_PMOVZXDQ`.
 pub const OP_PMOVZXDQ: u32 = 382;
 
-/// C `OCERZ_OP_PMOVSXBW`.
 pub const OP_PMOVSXBW: u32 = 383;
 
-/// C `OCERZ_OP_PMOVSXBD`.
 pub const OP_PMOVSXBD: u32 = 384;
 
-/// C `OCERZ_OP_PMOVSXBQ`.
 pub const OP_PMOVSXBQ: u32 = 385;
 
-/// C `OCERZ_OP_PMOVSXWD`.
 pub const OP_PMOVSXWD: u32 = 386;
 
-/// C `OCERZ_OP_PMOVSXWQ`.
 pub const OP_PMOVSXWQ: u32 = 387;
 
-/// C `OCERZ_OP_PMOVSXDQ`.
 pub const OP_PMOVSXDQ: u32 = 388;
 
-/// C `OCERZ_OP_ROUNDPS`.
 pub const OP_ROUNDPS: u32 = 389;
 
-/// C `OCERZ_OP_ROUNDPD`.
 pub const OP_ROUNDPD: u32 = 390;
 
-/// C `OCERZ_OP_ROUNDSS`.
 pub const OP_ROUNDSS: u32 = 391;
 
-/// C `OCERZ_OP_ROUNDSD`.
 pub const OP_ROUNDSD: u32 = 392;
 
-/// C `OCERZ_OP_PBLENDW`.
 pub const OP_PBLENDW: u32 = 393;
 
-/// C `OCERZ_OP_BLENDPS`.
 pub const OP_BLENDPS: u32 = 394;
 
-/// C `OCERZ_OP_BLENDPD`.
 pub const OP_BLENDPD: u32 = 395;
 
-/// C `OCERZ_OP_BLENDVPS`.
 pub const OP_BLENDVPS: u32 = 396;
 
-/// C `OCERZ_OP_BLENDVPD`.
 pub const OP_BLENDVPD: u32 = 397;
 
-/// C `OCERZ_OP_PBLENDVB`.
 pub const OP_PBLENDVB: u32 = 398;
 
-/// C `OCERZ_OP_AESENC`.
 pub const OP_AESENC: u32 = 399;
 
-/// C `OCERZ_OP_AESENCLAST`.
 pub const OP_AESENCLAST: u32 = 400;
 
-/// C `OCERZ_OP_AESDEC`.
 pub const OP_AESDEC: u32 = 401;
 
-/// C `OCERZ_OP_AESDECLAST`.
 pub const OP_AESDECLAST: u32 = 402;
 
-/// C `OCERZ_OP_AESIMC`.
 pub const OP_AESIMC: u32 = 403;
 
-/// C `OCERZ_OP_AESKEYGENASSIST`.
 pub const OP_AESKEYGENASSIST: u32 = 404;
 
-/// C `OCERZ_OP_PCLMULQDQ`.
 pub const OP_PCLMULQDQ: u32 = 405;
 
-/// C `OCERZ_OP_PUSHA`.
 pub const OP_PUSHA: u32 = 406;
 
-/// C `OCERZ_OP_POPA`.
 pub const OP_POPA: u32 = 407;
 
-/// C `OCERZ_OP_PUSHSEG`.
 pub const OP_PUSHSEG: u32 = 408;
 
-/// C `OCERZ_OP_POPSEG`.
 pub const OP_POPSEG: u32 = 409;
 
-/// C `OCERZ_OP_DAA`.
 pub const OP_DAA: u32 = 410;
 
-/// C `OCERZ_OP_DAS`.
 pub const OP_DAS: u32 = 411;
 
-/// C `OCERZ_OP_AAA`.
 pub const OP_AAA: u32 = 412;
 
-/// C `OCERZ_OP_AAS`.
 pub const OP_AAS: u32 = 413;
 
-/// C `OCERZ_OP_AAM`.
 pub const OP_AAM: u32 = 414;
 
-/// C `OCERZ_OP_AAD`.
 pub const OP_AAD: u32 = 415;
 
-/// C `OCERZ_OP_BOUND`.
 pub const OP_BOUND: u32 = 416;
 
-/// C `OCERZ_OP_LES`.
 pub const OP_LES: u32 = 417;
 
-/// C `OCERZ_OP_LDS`.
 pub const OP_LDS: u32 = 418;
 
-/// C `OCERZ_OP_INTO`.
 pub const OP_INTO: u32 = 419;
 
-/// C `OCERZ_OP_SALC`.
 pub const OP_SALC: u32 = 420;
 
-/// C `OCERZ_OP_PMULDQ`.
 pub const OP_PMULDQ: u32 = 421;
 
-/// C `OCERZ_OP_MPSADBW`.
 pub const OP_MPSADBW: u32 = 422;
 
-/// C `OCERZ_OP_PHMINPOSUW`.
 pub const OP_PHMINPOSUW: u32 = 423;
 
-/// C `OCERZ_OP_DPPS`.
 pub const OP_DPPS: u32 = 424;
 
-/// C `OCERZ_OP_DPPD`.
 pub const OP_DPPD: u32 = 425;
 
-/// C `OCERZ_OP_CRC32`.
 pub const OP_CRC32: u32 = 426;
 
-/// C `OCERZ_OP_PCMPESTRM`.
 pub const OP_PCMPESTRM: u32 = 427;
 
-/// C `OCERZ_OP_PCMPESTRI`.
 pub const OP_PCMPESTRI: u32 = 428;
 
-/// C `OCERZ_OP_PCMPISTRM`.
 pub const OP_PCMPISTRM: u32 = 429;
 
-/// C `OCERZ_OP_PCMPISTRI`.
 pub const OP_PCMPISTRI: u32 = 430;
 
-/// C `OCERZ_OP_MOVFROMSEG`.
 pub const OP_MOVFROMSEG: u32 = 431;
 
-/// C `OCERZ_OP_VBROADCASTSS`.
 pub const OP_VBROADCASTSS: u32 = 432;
 
-/// C `OCERZ_OP_VBROADCASTSD`.
 pub const OP_VBROADCASTSD: u32 = 433;
 
-/// C `OCERZ_OP_VBROADCASTF128`.
 pub const OP_VBROADCASTF128: u32 = 434;
 
-/// C `OCERZ_OP_VPERMILPS`.
 pub const OP_VPERMILPS: u32 = 435;
 
-/// C `OCERZ_OP_VPERMILPD`.
 pub const OP_VPERMILPD: u32 = 436;
 
-/// C `OCERZ_OP_VTESTPS`.
 pub const OP_VTESTPS: u32 = 437;
 
-/// C `OCERZ_OP_VTESTPD`.
 pub const OP_VTESTPD: u32 = 438;
 
-/// C `OCERZ_OP_VCVTPH2PS`.
 pub const OP_VCVTPH2PS: u32 = 439;
 
-/// C `OCERZ_OP_VCVTPS2PH`.
 pub const OP_VCVTPS2PH: u32 = 440;
 
-/// C `OCERZ_OP_VINSERTF128`.
 pub const OP_VINSERTF128: u32 = 441;
 
-/// C `OCERZ_OP_VEXTRACTF128`.
 pub const OP_VEXTRACTF128: u32 = 442;
 
-/// C `OCERZ_OP_VPERM2F128`.
 pub const OP_VPERM2F128: u32 = 443;
 
-/// C `OCERZ_OP_VZEROUPPER`.
 pub const OP_VZEROUPPER: u32 = 444;
 
-/// C `OCERZ_OP_VZEROALL`.
 pub const OP_VZEROALL: u32 = 445;
 
-/// C `OCERZ_OP_CVTPI2PS`.
 pub const OP_CVTPI2PS: u32 = 446;
 
-/// C `OCERZ_OP_CVTPI2PD`.
 pub const OP_CVTPI2PD: u32 = 447;
 
-/// C `OCERZ_OP_CVTPS2PI`.
 pub const OP_CVTPS2PI: u32 = 448;
 
-/// C `OCERZ_OP_CVTTPS2PI`.
 pub const OP_CVTTPS2PI: u32 = 449;
 
-/// C `OCERZ_OP_CVTPD2PI`.
 pub const OP_CVTPD2PI: u32 = 450;
 
-/// C `OCERZ_OP_CVTTPD2PI`.
 pub const OP_CVTTPD2PI: u32 = 451;
 
-/// C `OCERZ_OP_VPBROADCASTB`.
 pub const OP_VPBROADCASTB: u32 = 452;
 
-/// C `OCERZ_OP_VPBROADCASTW`.
 pub const OP_VPBROADCASTW: u32 = 453;
 
-/// C `OCERZ_OP_VPBROADCASTD`.
 pub const OP_VPBROADCASTD: u32 = 454;
 
-/// C `OCERZ_OP_VPBROADCASTQ`.
 pub const OP_VPBROADCASTQ: u32 = 455;
 
-/// C `OCERZ_OP_VBROADCASTI128`.
 pub const OP_VBROADCASTI128: u32 = 456;
 
-/// C `OCERZ_OP_VINSERTI128`.
 pub const OP_VINSERTI128: u32 = 457;
 
-/// C `OCERZ_OP_VEXTRACTI128`.
 pub const OP_VEXTRACTI128: u32 = 458;
 
-/// C `OCERZ_OP_VPERM2I128`.
 pub const OP_VPERM2I128: u32 = 459;
 
-/// C `OCERZ_OP_VPBLENDD`.
 pub const OP_VPBLENDD: u32 = 460;
 
-/// C `OCERZ_OP_VPERMD`.
 pub const OP_VPERMD: u32 = 461;
 
-/// C `OCERZ_OP_VPERMPS`.
 pub const OP_VPERMPS: u32 = 462;
 
-/// C `OCERZ_OP_VPERMQ`.
 pub const OP_VPERMQ: u32 = 463;
 
-/// C `OCERZ_OP_VPERMPD`.
 pub const OP_VPERMPD: u32 = 464;
 
-/// C `OCERZ_OP_VPSLLVD`.
 pub const OP_VPSLLVD: u32 = 465;
 
-/// C `OCERZ_OP_VPSLLVQ`.
 pub const OP_VPSLLVQ: u32 = 466;
 
-/// C `OCERZ_OP_VPSRLVD`.
 pub const OP_VPSRLVD: u32 = 467;
 
-/// C `OCERZ_OP_VPSRLVQ`.
 pub const OP_VPSRLVQ: u32 = 468;
 
-/// C `OCERZ_OP_VPSRAVD`.
 pub const OP_VPSRAVD: u32 = 469;
 
-/// C `OCERZ_OP_VPMASKMOVD`.
 pub const OP_VPMASKMOVD: u32 = 470;
 
-/// C `OCERZ_OP_VPMASKMOVQ`.
 pub const OP_VPMASKMOVQ: u32 = 471;
 
-/// C `OCERZ_OP_VMASKMOVPS`.
 pub const OP_VMASKMOVPS: u32 = 472;
 
-/// C `OCERZ_OP_VMASKMOVPD`.
 pub const OP_VMASKMOVPD: u32 = 473;
 
-/// C `OCERZ_OP_VPGATHERDD`.
 pub const OP_VPGATHERDD: u32 = 474;
 
-/// C `OCERZ_OP_VPGATHERDQ`.
 pub const OP_VPGATHERDQ: u32 = 475;
 
-/// C `OCERZ_OP_VPGATHERQD`.
 pub const OP_VPGATHERQD: u32 = 476;
 
-/// C `OCERZ_OP_VPGATHERQQ`.
 pub const OP_VPGATHERQQ: u32 = 477;
 
-/// C `OCERZ_OP_VGATHERDPS`.
 pub const OP_VGATHERDPS: u32 = 478;
 
-/// C `OCERZ_OP_VGATHERDPD`.
 pub const OP_VGATHERDPD: u32 = 479;
 
-/// C `OCERZ_OP_VGATHERQPS`.
 pub const OP_VGATHERQPS: u32 = 480;
 
-/// C `OCERZ_OP_VGATHERQPD`.
 pub const OP_VGATHERQPD: u32 = 481;
 
-/// C `OCERZ_OP_VFMA_FIRST`.
 pub const OP_VFMA_FIRST: u32 = 482;
 
-/// C `OCERZ_OP_VFMA_LAST`.
 pub const OP_VFMA_LAST: u32 = 541;
 
-/// C `OCERZ_OP_ANDN`.
 pub const OP_ANDN: u32 = 542;
 
-/// C `OCERZ_OP_BLSR`.
 pub const OP_BLSR: u32 = 543;
 
-/// C `OCERZ_OP_BLSMSK`.
 pub const OP_BLSMSK: u32 = 544;
 
-/// C `OCERZ_OP_BLSI`.
 pub const OP_BLSI: u32 = 545;
 
-/// C `OCERZ_OP_BZHI`.
 pub const OP_BZHI: u32 = 546;
 
-/// C `OCERZ_OP_BEXTR`.
 pub const OP_BEXTR: u32 = 547;
 
-/// C `OCERZ_OP_PDEP`.
 pub const OP_PDEP: u32 = 548;
 
-/// C `OCERZ_OP_PEXT`.
 pub const OP_PEXT: u32 = 549;
 
-/// C `OCERZ_OP_MULX`.
 pub const OP_MULX: u32 = 550;
 
-/// C `OCERZ_OP_RORX`.
 pub const OP_RORX: u32 = 551;
 
-/// C `OCERZ_OP_SARX`.
 pub const OP_SARX: u32 = 552;
 
-/// C `OCERZ_OP_SHLX`.
 pub const OP_SHLX: u32 = 553;
 
-/// C `OCERZ_OP_SHRX`.
 pub const OP_SHRX: u32 = 554;
 
-/// C `OCERZ_OP_MOVBE`.
 pub const OP_MOVBE: u32 = 555;
 
-/// C `OCERZ_OP_XSAVE`.
 pub const OP_XSAVE: u32 = 556;
 
-/// C `OCERZ_OP_XRSTOR`.
 pub const OP_XRSTOR: u32 = 557;
 
-/// C `OCERZ_OP_RDRAND`.
 pub const OP_RDRAND: u32 = 558;
 
-/// C `OCERZ_OP_SYSENTER`.
 pub const OP_SYSENTER: u32 = 559;
 
-/// C `OCERZ_OP_COUNT`.
 pub const OP_COUNT: u32 = 560;
 
-/// C `OCERZ_SREG_ES`.
 pub const SREG_ES: u32 = 0;
 
-/// C `OCERZ_SREG_CS`.
 pub const SREG_CS: u32 = 1;
 
-/// C `OCERZ_SREG_SS`.
 pub const SREG_SS: u32 = 2;
 
-/// C `OCERZ_SREG_DS`.
 pub const SREG_DS: u32 = 3;
 
-/// C `OCERZ_SREG_FS`.
 pub const SREG_FS: u32 = 4;
 
-/// C `OCERZ_SREG_GS`.
 pub const SREG_GS: u32 = 5;
 
-/// C `OCERZ_VEX_PRESENT`.
 pub const VEX_PRESENT: u64 = 0x01u64;
 
-/// C `OCERZ_VEX_L`.
 pub const VEX_L: u64 = 0x02u64;
 
-/// C `OCERZ_VEX_W`.
 pub const VEX_W: u64 = 0x04u64;
 
-/// C `OCERZ_VEX_NDS`.
 pub const VEX_NDS: u64 = 0x08u64;
 
-/// C `OCERZ_VEX_NDD`.
 pub const VEX_NDD: u64 = 0x10u64;
 
-/// C `OCERZ_VEX_IS4`.
 pub const VEX_IS4: u64 = 0x20u64;
 
-/// C `X86Operand` (decode.h:604).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct X86Operand {
@@ -1742,7 +1200,6 @@ impl Default for X86Operand {
     }
 }
 
-/// C `X86Insn` (decode.h:617).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct X86Insn {
@@ -1789,23 +1246,15 @@ impl Default for X86Insn {
     }
 }
 
-/// C `enum OcerzOpKind`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OpKind {
-    /// C `OCERZ_OPK_NONE`.
     None = 0,
-    /// C `OCERZ_OPK_REG`.
     Reg = 1,
-    /// C `OCERZ_OPK_XMM`.
     Xmm = 2,
-    /// C `OCERZ_OPK_ST`.
     St = 3,
-    /// C `OCERZ_OPK_MEM`.
     Mem = 4,
-    /// C `OCERZ_OPK_IMM`.
     Imm = 5,
-    /// C `OCERZ_OPK_MMX`.
     Mmx = 6,
 }
 
@@ -1826,15 +1275,11 @@ impl OpKind {
     }
 }
 
-/// C `enum OcerzRep`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rep {
-    /// C `OCERZ_REP_NONE`.
     None = 0,
-    /// C `OCERZ_REP_REP`.
     Rep = 1,
-    /// C `OCERZ_REP_REPNE`.
     Repne = 2,
 }
 
@@ -1851,41 +1296,24 @@ impl Rep {
     }
 }
 
-/// C `enum OcerzCC`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cc {
-    /// C `OCERZ_CC_O`.
     O = 0,
-    /// C `OCERZ_CC_NO`.
     No = 1,
-    /// C `OCERZ_CC_B`.
     B = 2,
-    /// C `OCERZ_CC_AE`.
     Ae = 3,
-    /// C `OCERZ_CC_E`.
     E = 4,
-    /// C `OCERZ_CC_NE`.
     Ne = 5,
-    /// C `OCERZ_CC_BE`.
     Be = 6,
-    /// C `OCERZ_CC_A`.
     A = 7,
-    /// C `OCERZ_CC_S`.
     S = 8,
-    /// C `OCERZ_CC_NS`.
     Ns = 9,
-    /// C `OCERZ_CC_P`.
     P = 10,
-    /// C `OCERZ_CC_NP`.
     Np = 11,
-    /// C `OCERZ_CC_L`.
     L = 12,
-    /// C `OCERZ_CC_GE`.
     Ge = 13,
-    /// C `OCERZ_CC_LE`.
     Le = 14,
-    /// C `OCERZ_CC_G`.
     G = 15,
 }
 
@@ -1915,1015 +1343,511 @@ impl Cc {
     }
 }
 
-/// C `enum OcerzOp`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
-    /// C `OCERZ_OP_INVALID`.
     Invalid = 0,
-    /// C `OCERZ_OP_MOV`.
     Mov = 1,
-    /// C `OCERZ_OP_MOVZX`.
     Movzx = 2,
-    /// C `OCERZ_OP_MOVSX`.
     Movsx = 3,
-    /// C `OCERZ_OP_MOVSXD`.
     Movsxd = 4,
-    /// C `OCERZ_OP_LEA`.
     Lea = 5,
-    /// C `OCERZ_OP_XCHG`.
     Xchg = 6,
-    /// C `OCERZ_OP_BSWAP`.
     Bswap = 7,
-    /// C `OCERZ_OP_PUSH`.
     Push = 8,
-    /// C `OCERZ_OP_POP`.
     Pop = 9,
-    /// C `OCERZ_OP_PUSHF`.
     Pushf = 10,
-    /// C `OCERZ_OP_POPF`.
     Popf = 11,
-    /// C `OCERZ_OP_LAHF`.
     Lahf = 12,
-    /// C `OCERZ_OP_SAHF`.
     Sahf = 13,
-    /// C `OCERZ_OP_CBW`.
     Cbw = 14,
-    /// C `OCERZ_OP_CWD`.
     Cwd = 15,
-    /// C `OCERZ_OP_CMOVCC`.
     Cmovcc = 16,
-    /// C `OCERZ_OP_SETCC`.
     Setcc = 17,
-    /// C `OCERZ_OP_ADD`.
     Add = 18,
-    /// C `OCERZ_OP_ADC`.
     Adc = 19,
-    /// C `OCERZ_OP_SUB`.
     Sub = 20,
-    /// C `OCERZ_OP_SBB`.
     Sbb = 21,
-    /// C `OCERZ_OP_AND`.
     And = 22,
-    /// C `OCERZ_OP_OR`.
     Or = 23,
-    /// C `OCERZ_OP_XOR`.
     Xor = 24,
-    /// C `OCERZ_OP_CMP`.
     Cmp = 25,
-    /// C `OCERZ_OP_TEST`.
     Test = 26,
-    /// C `OCERZ_OP_INC`.
     Inc = 27,
-    /// C `OCERZ_OP_DEC`.
     Dec = 28,
-    /// C `OCERZ_OP_NEG`.
     Neg = 29,
-    /// C `OCERZ_OP_NOT`.
     Not = 30,
-    /// C `OCERZ_OP_MUL`.
     Mul = 31,
-    /// C `OCERZ_OP_IMUL`.
     Imul = 32,
-    /// C `OCERZ_OP_DIV`.
     Div = 33,
-    /// C `OCERZ_OP_IDIV`.
     Idiv = 34,
-    /// C `OCERZ_OP_SHL`.
     Shl = 35,
-    /// C `OCERZ_OP_SHR`.
     Shr = 36,
-    /// C `OCERZ_OP_SAR`.
     Sar = 37,
-    /// C `OCERZ_OP_ROL`.
     Rol = 38,
-    /// C `OCERZ_OP_ROR`.
     Ror = 39,
-    /// C `OCERZ_OP_RCL`.
     Rcl = 40,
-    /// C `OCERZ_OP_RCR`.
     Rcr = 41,
-    /// C `OCERZ_OP_SHLD`.
     Shld = 42,
-    /// C `OCERZ_OP_SHRD`.
     Shrd = 43,
-    /// C `OCERZ_OP_BT`.
     Bt = 44,
-    /// C `OCERZ_OP_BTS`.
     Bts = 45,
-    /// C `OCERZ_OP_BTR`.
     Btr = 46,
-    /// C `OCERZ_OP_BTC`.
     Btc = 47,
-    /// C `OCERZ_OP_BSF`.
     Bsf = 48,
-    /// C `OCERZ_OP_BSR`.
     Bsr = 49,
-    /// C `OCERZ_OP_POPCNT`.
     Popcnt = 50,
-    /// C `OCERZ_OP_TZCNT`.
     Tzcnt = 51,
-    /// C `OCERZ_OP_LZCNT`.
     Lzcnt = 52,
-    /// C `OCERZ_OP_JMP`.
     Jmp = 53,
-    /// C `OCERZ_OP_JCC`.
     Jcc = 54,
-    /// C `OCERZ_OP_JRCXZ`.
     Jrcxz = 55,
-    /// C `OCERZ_OP_LOOP`.
     Loop = 56,
-    /// C `OCERZ_OP_LOOPE`.
     Loope = 57,
-    /// C `OCERZ_OP_LOOPNE`.
     Loopne = 58,
-    /// C `OCERZ_OP_CALL`.
     Call = 59,
-    /// C `OCERZ_OP_RET`.
     Ret = 60,
-    /// C `OCERZ_OP_IRET`.
     Iret = 61,
-    /// C `OCERZ_OP_JMPF`.
     Jmpf = 62,
-    /// C `OCERZ_OP_CALLF`.
     Callf = 63,
-    /// C `OCERZ_OP_RETF`.
     Retf = 64,
-    /// C `OCERZ_OP_MOVSEG`.
     Movseg = 65,
-    /// C `OCERZ_OP_LEAVE`.
     Leave = 66,
-    /// C `OCERZ_OP_INT3`.
     Int3 = 67,
-    /// C `OCERZ_OP_INT`.
     Int = 68,
-    /// C `OCERZ_OP_UD2`.
     Ud2 = 69,
-    /// C `OCERZ_OP_HLT`.
     Hlt = 70,
-    /// C `OCERZ_OP_MOVS`.
     Movs = 71,
-    /// C `OCERZ_OP_STOS`.
     Stos = 72,
-    /// C `OCERZ_OP_LODS`.
     Lods = 73,
-    /// C `OCERZ_OP_SCAS`.
     Scas = 74,
-    /// C `OCERZ_OP_CMPS`.
     Cmps = 75,
-    /// C `OCERZ_OP_XADD`.
     Xadd = 76,
-    /// C `OCERZ_OP_CMPXCHG`.
     Cmpxchg = 77,
-    /// C `OCERZ_OP_CMPXCHGXB`.
     Cmpxchgxb = 78,
-    /// C `OCERZ_OP_CLC`.
     Clc = 79,
-    /// C `OCERZ_OP_STC`.
     Stc = 80,
-    /// C `OCERZ_OP_CMC`.
     Cmc = 81,
-    /// C `OCERZ_OP_CLD`.
     Cld = 82,
-    /// C `OCERZ_OP_STD`.
     Std = 83,
-    /// C `OCERZ_OP_SYSCALL`.
     Syscall = 84,
-    /// C `OCERZ_OP_CPUID`.
     Cpuid = 85,
-    /// C `OCERZ_OP_RDTSC`.
     Rdtsc = 86,
-    /// C `OCERZ_OP_RDTSCP`.
     Rdtscp = 87,
-    /// C `OCERZ_OP_PAUSE`.
     Pause = 88,
-    /// C `OCERZ_OP_NOP`.
     Nop = 89,
-    /// C `OCERZ_OP_MFENCE`.
     Mfence = 90,
-    /// C `OCERZ_OP_LFENCE`.
     Lfence = 91,
-    /// C `OCERZ_OP_SFENCE`.
     Sfence = 92,
-    /// C `OCERZ_OP_XGETBV`.
     Xgetbv = 93,
-    /// C `OCERZ_OP_SGDT`.
     Sgdt = 94,
-    /// C `OCERZ_OP_SIDT`.
     Sidt = 95,
-    /// C `OCERZ_OP_FXSAVE`.
     Fxsave = 96,
-    /// C `OCERZ_OP_FXRSTOR`.
     Fxrstor = 97,
-    /// C `OCERZ_OP_LDMXCSR`.
     Ldmxcsr = 98,
-    /// C `OCERZ_OP_STMXCSR`.
     Stmxcsr = 99,
-    /// C `OCERZ_OP_PREFETCH`.
     Prefetch = 100,
-    /// C `OCERZ_OP_CLFLUSH`.
     Clflush = 101,
-    /// C `OCERZ_OP_EMMS`.
     Emms = 102,
-    /// C `OCERZ_OP_X87_FIRST`.
     X87First = 103,
-    /// C `OCERZ_OP_FLD`.
     Fld = 104,
-    /// C `OCERZ_OP_FST`.
     Fst = 105,
-    /// C `OCERZ_OP_FSTP`.
     Fstp = 106,
-    /// C `OCERZ_OP_FILD`.
     Fild = 107,
-    /// C `OCERZ_OP_FIST`.
     Fist = 108,
-    /// C `OCERZ_OP_FISTP`.
     Fistp = 109,
-    /// C `OCERZ_OP_FLDCW`.
     Fldcw = 110,
-    /// C `OCERZ_OP_FNSTCW`.
     Fnstcw = 111,
-    /// C `OCERZ_OP_FNSTSW`.
     Fnstsw = 112,
-    /// C `OCERZ_OP_FNSTENV`.
     Fnstenv = 113,
-    /// C `OCERZ_OP_FLDENV`.
     Fldenv = 114,
-    /// C `OCERZ_OP_FXCH`.
     Fxch = 115,
-    /// C `OCERZ_OP_FCHS`.
     Fchs = 116,
-    /// C `OCERZ_OP_FABS`.
     Fabs = 117,
-    /// C `OCERZ_OP_FADD`.
     Fadd = 118,
-    /// C `OCERZ_OP_FADDP`.
     Faddp = 119,
-    /// C `OCERZ_OP_FIADD`.
     Fiadd = 120,
-    /// C `OCERZ_OP_FSUB`.
     Fsub = 121,
-    /// C `OCERZ_OP_FSUBR`.
     Fsubr = 122,
-    /// C `OCERZ_OP_FSUBP`.
     Fsubp = 123,
-    /// C `OCERZ_OP_FSUBRP`.
     Fsubrp = 124,
-    /// C `OCERZ_OP_FISUB`.
     Fisub = 125,
-    /// C `OCERZ_OP_FISUBR`.
     Fisubr = 126,
-    /// C `OCERZ_OP_FMUL`.
     Fmul = 127,
-    /// C `OCERZ_OP_FMULP`.
     Fmulp = 128,
-    /// C `OCERZ_OP_FIMUL`.
     Fimul = 129,
-    /// C `OCERZ_OP_FDIV`.
     Fdiv = 130,
-    /// C `OCERZ_OP_FDIVR`.
     Fdivr = 131,
-    /// C `OCERZ_OP_FDIVP`.
     Fdivp = 132,
-    /// C `OCERZ_OP_FDIVRP`.
     Fdivrp = 133,
-    /// C `OCERZ_OP_FIDIV`.
     Fidiv = 134,
-    /// C `OCERZ_OP_FIDIVR`.
     Fidivr = 135,
-    /// C `OCERZ_OP_FCOM`.
     Fcom = 136,
-    /// C `OCERZ_OP_FCOMP`.
     Fcomp = 137,
-    /// C `OCERZ_OP_FCOMPP`.
     Fcompp = 138,
-    /// C `OCERZ_OP_FCOMI`.
     Fcomi = 139,
-    /// C `OCERZ_OP_FCOMIP`.
     Fcomip = 140,
-    /// C `OCERZ_OP_FUCOM`.
     Fucom = 141,
-    /// C `OCERZ_OP_FUCOMP`.
     Fucomp = 142,
-    /// C `OCERZ_OP_FUCOMPP`.
     Fucompp = 143,
-    /// C `OCERZ_OP_FUCOMI`.
     Fucomi = 144,
-    /// C `OCERZ_OP_FUCOMIP`.
     Fucomip = 145,
-    /// C `OCERZ_OP_FCMOVCC`.
     Fcmovcc = 146,
-    /// C `OCERZ_OP_FTST`.
     Ftst = 147,
-    /// C `OCERZ_OP_FLDZ`.
     Fldz = 148,
-    /// C `OCERZ_OP_FLD1`.
     Fld1 = 149,
-    /// C `OCERZ_OP_FLDPI`.
     Fldpi = 150,
-    /// C `OCERZ_OP_FLDL2E`.
     Fldl2E = 151,
-    /// C `OCERZ_OP_FLDL2T`.
     Fldl2T = 152,
-    /// C `OCERZ_OP_FLDLG2`.
     Fldlg2 = 153,
-    /// C `OCERZ_OP_FLDLN2`.
     Fldln2 = 154,
-    /// C `OCERZ_OP_FSQRT`.
     Fsqrt = 155,
-    /// C `OCERZ_OP_FRNDINT`.
     Frndint = 156,
-    /// C `OCERZ_OP_F2XM1`.
     F2Xm1 = 157,
-    /// C `OCERZ_OP_FYL2X`.
     Fyl2X = 158,
-    /// C `OCERZ_OP_FPTAN`.
     Fptan = 159,
-    /// C `OCERZ_OP_FPATAN`.
     Fpatan = 160,
-    /// C `OCERZ_OP_FPREM`.
     Fprem = 161,
-    /// C `OCERZ_OP_FPREM1`.
     Fprem1 = 162,
-    /// C `OCERZ_OP_FSCALE`.
     Fscale = 163,
-    /// C `OCERZ_OP_FSIN`.
     Fsin = 164,
-    /// C `OCERZ_OP_FCOS`.
     Fcos = 165,
-    /// C `OCERZ_OP_FSINCOS`.
     Fsincos = 166,
-    /// C `OCERZ_OP_FNINIT`.
     Fninit = 167,
-    /// C `OCERZ_OP_FNCLEX`.
     Fnclex = 168,
-    /// C `OCERZ_OP_FFREE`.
     Ffree = 169,
-    /// C `OCERZ_OP_FINCSTP`.
     Fincstp = 170,
-    /// C `OCERZ_OP_FDECSTP`.
     Fdecstp = 171,
-    /// C `OCERZ_OP_FWAIT`.
     Fwait = 172,
-    /// C `OCERZ_OP_FICOM`.
     Ficom = 173,
-    /// C `OCERZ_OP_FICOMP`.
     Ficomp = 174,
-    /// C `OCERZ_OP_FISTTP`.
     Fisttp = 175,
-    /// C `OCERZ_OP_FBLD`.
     Fbld = 176,
-    /// C `OCERZ_OP_FBSTP`.
     Fbstp = 177,
-    /// C `OCERZ_OP_FXAM`.
     Fxam = 178,
-    /// C `OCERZ_OP_FXTRACT`.
     Fxtract = 179,
-    /// C `OCERZ_OP_FYL2XP1`.
     Fyl2Xp1 = 180,
-    /// C `OCERZ_OP_FNSAVE`.
     Fnsave = 181,
-    /// C `OCERZ_OP_FRSTOR`.
     Frstor = 182,
-    /// C `OCERZ_OP_FFREEP`.
     Ffreep = 183,
-    /// C `OCERZ_OP_SSE_FIRST`.
     SseFirst = 184,
-    /// C `OCERZ_OP_MOVUPS`.
     Movups = 185,
-    /// C `OCERZ_OP_MOVAPS`.
     Movaps = 186,
-    /// C `OCERZ_OP_MOVDQA`.
     Movdqa = 187,
-    /// C `OCERZ_OP_MOVDQU`.
     Movdqu = 188,
-    /// C `OCERZ_OP_MOVSS`.
     Movss = 189,
-    /// C `OCERZ_OP_MOVSDX`.
     Movsdx = 190,
-    /// C `OCERZ_OP_MOVD`.
     Movd = 191,
-    /// C `OCERZ_OP_MOVQX`.
     Movqx = 192,
-    /// C `OCERZ_OP_MOVLPS`.
     Movlps = 193,
-    /// C `OCERZ_OP_MOVHPS`.
     Movhps = 194,
-    /// C `OCERZ_OP_MOVLHPS`.
     Movlhps = 195,
-    /// C `OCERZ_OP_MOVHLPS`.
     Movhlps = 196,
-    /// C `OCERZ_OP_MOVMSKPS`.
     Movmskps = 197,
-    /// C `OCERZ_OP_MOVMSKPD`.
     Movmskpd = 198,
-    /// C `OCERZ_OP_PMOVMSKB`.
     Pmovmskb = 199,
-    /// C `OCERZ_OP_MOVSHDUP`.
     Movshdup = 200,
-    /// C `OCERZ_OP_MOVSLDUP`.
     Movsldup = 201,
-    /// C `OCERZ_OP_MOVDDUP`.
     Movddup = 202,
-    /// C `OCERZ_OP_MOVNTI`.
     Movnti = 203,
-    /// C `OCERZ_OP_ADDPS`.
     Addps = 204,
-    /// C `OCERZ_OP_ADDPD`.
     Addpd = 205,
-    /// C `OCERZ_OP_ADDSS`.
     Addss = 206,
-    /// C `OCERZ_OP_ADDSD`.
     Addsd = 207,
-    /// C `OCERZ_OP_SUBPS`.
     Subps = 208,
-    /// C `OCERZ_OP_SUBPD`.
     Subpd = 209,
-    /// C `OCERZ_OP_SUBSS`.
     Subss = 210,
-    /// C `OCERZ_OP_SUBSD`.
     Subsd = 211,
-    /// C `OCERZ_OP_MULPS`.
     Mulps = 212,
-    /// C `OCERZ_OP_MULPD`.
     Mulpd = 213,
-    /// C `OCERZ_OP_MULSS`.
     Mulss = 214,
-    /// C `OCERZ_OP_MULSD`.
     Mulsd = 215,
-    /// C `OCERZ_OP_DIVPS`.
     Divps = 216,
-    /// C `OCERZ_OP_DIVPD`.
     Divpd = 217,
-    /// C `OCERZ_OP_DIVSS`.
     Divss = 218,
-    /// C `OCERZ_OP_DIVSD`.
     Divsd = 219,
-    /// C `OCERZ_OP_MINPS`.
     Minps = 220,
-    /// C `OCERZ_OP_MINPD`.
     Minpd = 221,
-    /// C `OCERZ_OP_MINSS`.
     Minss = 222,
-    /// C `OCERZ_OP_MINSD`.
     Minsd = 223,
-    /// C `OCERZ_OP_MAXPS`.
     Maxps = 224,
-    /// C `OCERZ_OP_MAXPD`.
     Maxpd = 225,
-    /// C `OCERZ_OP_MAXSS`.
     Maxss = 226,
-    /// C `OCERZ_OP_MAXSD`.
     Maxsd = 227,
-    /// C `OCERZ_OP_SQRTPS`.
     Sqrtps = 228,
-    /// C `OCERZ_OP_SQRTPD`.
     Sqrtpd = 229,
-    /// C `OCERZ_OP_SQRTSS`.
     Sqrtss = 230,
-    /// C `OCERZ_OP_SQRTSD`.
     Sqrtsd = 231,
-    /// C `OCERZ_OP_HADDPS`.
     Haddps = 232,
-    /// C `OCERZ_OP_HADDPD`.
     Haddpd = 233,
-    /// C `OCERZ_OP_HSUBPS`.
     Hsubps = 234,
-    /// C `OCERZ_OP_HSUBPD`.
     Hsubpd = 235,
-    /// C `OCERZ_OP_ADDSUBPS`.
     Addsubps = 236,
-    /// C `OCERZ_OP_ADDSUBPD`.
     Addsubpd = 237,
-    /// C `OCERZ_OP_RSQRTPS`.
     Rsqrtps = 238,
-    /// C `OCERZ_OP_RSQRTSS`.
     Rsqrtss = 239,
-    /// C `OCERZ_OP_RCPPS`.
     Rcpps = 240,
-    /// C `OCERZ_OP_RCPSS`.
     Rcpss = 241,
-    /// C `OCERZ_OP_ANDPS`.
     Andps = 242,
-    /// C `OCERZ_OP_ANDNPS`.
     Andnps = 243,
-    /// C `OCERZ_OP_ORPS`.
     Orps = 244,
-    /// C `OCERZ_OP_XORPS`.
     Xorps = 245,
-    /// C `OCERZ_OP_PAND`.
     Pand = 246,
-    /// C `OCERZ_OP_PANDN`.
     Pandn = 247,
-    /// C `OCERZ_OP_POR`.
     Por = 248,
-    /// C `OCERZ_OP_PXOR`.
     Pxor = 249,
-    /// C `OCERZ_OP_CMPPS`.
     Cmpps = 250,
-    /// C `OCERZ_OP_CMPPD`.
     Cmppd = 251,
-    /// C `OCERZ_OP_CMPSS`.
     Cmpss = 252,
-    /// C `OCERZ_OP_CMPSDX`.
     Cmpsdx = 253,
-    /// C `OCERZ_OP_COMISS`.
     Comiss = 254,
-    /// C `OCERZ_OP_COMISD`.
     Comisd = 255,
-    /// C `OCERZ_OP_UCOMISS`.
     Ucomiss = 256,
-    /// C `OCERZ_OP_UCOMISD`.
     Ucomisd = 257,
-    /// C `OCERZ_OP_PCMPEQB`.
     Pcmpeqb = 258,
-    /// C `OCERZ_OP_PCMPEQW`.
     Pcmpeqw = 259,
-    /// C `OCERZ_OP_PCMPEQD`.
     Pcmpeqd = 260,
-    /// C `OCERZ_OP_PCMPEQQ`.
     Pcmpeqq = 261,
-    /// C `OCERZ_OP_PCMPGTB`.
     Pcmpgtb = 262,
-    /// C `OCERZ_OP_PCMPGTW`.
     Pcmpgtw = 263,
-    /// C `OCERZ_OP_PCMPGTD`.
     Pcmpgtd = 264,
-    /// C `OCERZ_OP_PCMPGTQ`.
     Pcmpgtq = 265,
-    /// C `OCERZ_OP_CVTSI2SS`.
     Cvtsi2Ss = 266,
-    /// C `OCERZ_OP_CVTSI2SD`.
     Cvtsi2Sd = 267,
-    /// C `OCERZ_OP_CVTSS2SI`.
     Cvtss2Si = 268,
-    /// C `OCERZ_OP_CVTSD2SI`.
     Cvtsd2Si = 269,
-    /// C `OCERZ_OP_CVTTSS2SI`.
     Cvttss2Si = 270,
-    /// C `OCERZ_OP_CVTTSD2SI`.
     Cvttsd2Si = 271,
-    /// C `OCERZ_OP_CVTSS2SD`.
     Cvtss2Sd = 272,
-    /// C `OCERZ_OP_CVTSD2SS`.
     Cvtsd2Ss = 273,
-    /// C `OCERZ_OP_CVTPS2PD`.
     Cvtps2Pd = 274,
-    /// C `OCERZ_OP_CVTPD2PS`.
     Cvtpd2Ps = 275,
-    /// C `OCERZ_OP_CVTDQ2PS`.
     Cvtdq2Ps = 276,
-    /// C `OCERZ_OP_CVTPS2DQ`.
     Cvtps2Dq = 277,
-    /// C `OCERZ_OP_CVTTPS2DQ`.
     Cvttps2Dq = 278,
-    /// C `OCERZ_OP_CVTDQ2PD`.
     Cvtdq2Pd = 279,
-    /// C `OCERZ_OP_CVTPD2DQ`.
     Cvtpd2Dq = 280,
-    /// C `OCERZ_OP_CVTTPD2DQ`.
     Cvttpd2Dq = 281,
-    /// C `OCERZ_OP_PADDB`.
     Paddb = 282,
-    /// C `OCERZ_OP_PADDW`.
     Paddw = 283,
-    /// C `OCERZ_OP_PADDD`.
     Paddd = 284,
-    /// C `OCERZ_OP_PADDQ`.
     Paddq = 285,
-    /// C `OCERZ_OP_PSUBB`.
     Psubb = 286,
-    /// C `OCERZ_OP_PSUBW`.
     Psubw = 287,
-    /// C `OCERZ_OP_PSUBD`.
     Psubd = 288,
-    /// C `OCERZ_OP_PSUBQ`.
     Psubq = 289,
-    /// C `OCERZ_OP_PADDSB`.
     Paddsb = 290,
-    /// C `OCERZ_OP_PADDSW`.
     Paddsw = 291,
-    /// C `OCERZ_OP_PADDUSB`.
     Paddusb = 292,
-    /// C `OCERZ_OP_PADDUSW`.
     Paddusw = 293,
-    /// C `OCERZ_OP_PSUBSB`.
     Psubsb = 294,
-    /// C `OCERZ_OP_PSUBSW`.
     Psubsw = 295,
-    /// C `OCERZ_OP_PSUBUSB`.
     Psubusb = 296,
-    /// C `OCERZ_OP_PSUBUSW`.
     Psubusw = 297,
-    /// C `OCERZ_OP_PMULLW`.
     Pmullw = 298,
-    /// C `OCERZ_OP_PMULLD`.
     Pmulld = 299,
-    /// C `OCERZ_OP_PMULHW`.
     Pmulhw = 300,
-    /// C `OCERZ_OP_PMULHUW`.
     Pmulhuw = 301,
-    /// C `OCERZ_OP_PMULUDQ`.
     Pmuludq = 302,
-    /// C `OCERZ_OP_PMADDWD`.
     Pmaddwd = 303,
-    /// C `OCERZ_OP_PAVGB`.
     Pavgb = 304,
-    /// C `OCERZ_OP_PAVGW`.
     Pavgw = 305,
-    /// C `OCERZ_OP_PMAXUB`.
     Pmaxub = 306,
-    /// C `OCERZ_OP_PMAXSW`.
     Pmaxsw = 307,
-    /// C `OCERZ_OP_PMINUB`.
     Pminub = 308,
-    /// C `OCERZ_OP_PMINSW`.
     Pminsw = 309,
-    /// C `OCERZ_OP_PMAXSB`.
     Pmaxsb = 310,
-    /// C `OCERZ_OP_PMAXSD`.
     Pmaxsd = 311,
-    /// C `OCERZ_OP_PMAXUW`.
     Pmaxuw = 312,
-    /// C `OCERZ_OP_PMAXUD`.
     Pmaxud = 313,
-    /// C `OCERZ_OP_PMINSB`.
     Pminsb = 314,
-    /// C `OCERZ_OP_PMINSD`.
     Pminsd = 315,
-    /// C `OCERZ_OP_PMINUW`.
     Pminuw = 316,
-    /// C `OCERZ_OP_PMINUD`.
     Pminud = 317,
-    /// C `OCERZ_OP_PSADBW`.
     Psadbw = 318,
-    /// C `OCERZ_OP_PABSB`.
     Pabsb = 319,
-    /// C `OCERZ_OP_PABSW`.
     Pabsw = 320,
-    /// C `OCERZ_OP_PABSD`.
     Pabsd = 321,
-    /// C `OCERZ_OP_PACKSSWB`.
     Packsswb = 322,
-    /// C `OCERZ_OP_PACKSSDW`.
     Packssdw = 323,
-    /// C `OCERZ_OP_PACKUSWB`.
     Packuswb = 324,
-    /// C `OCERZ_OP_PACKUSDW`.
     Packusdw = 325,
-    /// C `OCERZ_OP_PUNPCKLBW`.
     Punpcklbw = 326,
-    /// C `OCERZ_OP_PUNPCKLWD`.
     Punpcklwd = 327,
-    /// C `OCERZ_OP_PUNPCKLDQ`.
     Punpckldq = 328,
-    /// C `OCERZ_OP_PUNPCKLQDQ`.
     Punpcklqdq = 329,
-    /// C `OCERZ_OP_PUNPCKHBW`.
     Punpckhbw = 330,
-    /// C `OCERZ_OP_PUNPCKHWD`.
     Punpckhwd = 331,
-    /// C `OCERZ_OP_PUNPCKHDQ`.
     Punpckhdq = 332,
-    /// C `OCERZ_OP_PUNPCKHQDQ`.
     Punpckhqdq = 333,
-    /// C `OCERZ_OP_PSHUFD`.
     Pshufd = 334,
-    /// C `OCERZ_OP_PSHUFLW`.
     Pshuflw = 335,
-    /// C `OCERZ_OP_PSHUFHW`.
     Pshufhw = 336,
-    /// C `OCERZ_OP_PSHUFB`.
     Pshufb = 337,
-    /// C `OCERZ_OP_PHADDW`.
     Phaddw = 338,
-    /// C `OCERZ_OP_PHADDD`.
     Phaddd = 339,
-    /// C `OCERZ_OP_PHADDSW`.
     Phaddsw = 340,
-    /// C `OCERZ_OP_PHSUBW`.
     Phsubw = 341,
-    /// C `OCERZ_OP_PHSUBD`.
     Phsubd = 342,
-    /// C `OCERZ_OP_PHSUBSW`.
     Phsubsw = 343,
-    /// C `OCERZ_OP_PSIGNB`.
     Psignb = 344,
-    /// C `OCERZ_OP_PSIGNW`.
     Psignw = 345,
-    /// C `OCERZ_OP_PSIGND`.
     Psignd = 346,
-    /// C `OCERZ_OP_PMADDUBSW`.
     Pmaddubsw = 347,
-    /// C `OCERZ_OP_PMULHRSW`.
     Pmulhrsw = 348,
-    /// C `OCERZ_OP_PALIGNR`.
     Palignr = 349,
-    /// C `OCERZ_OP_SHUFPS`.
     Shufps = 350,
-    /// C `OCERZ_OP_SHUFPD`.
     Shufpd = 351,
-    /// C `OCERZ_OP_UNPCKLPS`.
     Unpcklps = 352,
-    /// C `OCERZ_OP_UNPCKHPS`.
     Unpckhps = 353,
-    /// C `OCERZ_OP_UNPCKLPD`.
     Unpcklpd = 354,
-    /// C `OCERZ_OP_UNPCKHPD`.
     Unpckhpd = 355,
-    /// C `OCERZ_OP_PSLLW`.
     Psllw = 356,
-    /// C `OCERZ_OP_PSLLD`.
     Pslld = 357,
-    /// C `OCERZ_OP_PSLLQ`.
     Psllq = 358,
-    /// C `OCERZ_OP_PSRLW`.
     Psrlw = 359,
-    /// C `OCERZ_OP_PSRLD`.
     Psrld = 360,
-    /// C `OCERZ_OP_PSRLQ`.
     Psrlq = 361,
-    /// C `OCERZ_OP_PSRAW`.
     Psraw = 362,
-    /// C `OCERZ_OP_PSRAD`.
     Psrad = 363,
-    /// C `OCERZ_OP_PSLLDQ`.
     Pslldq = 364,
-    /// C `OCERZ_OP_PSRLDQ`.
     Psrldq = 365,
-    /// C `OCERZ_OP_PEXTRB`.
     Pextrb = 366,
-    /// C `OCERZ_OP_PEXTRW`.
     Pextrw = 367,
-    /// C `OCERZ_OP_PEXTRD`.
     Pextrd = 368,
-    /// C `OCERZ_OP_PEXTRQ`.
     Pextrq = 369,
-    /// C `OCERZ_OP_PINSRB`.
     Pinsrb = 370,
-    /// C `OCERZ_OP_PINSRW`.
     Pinsrw = 371,
-    /// C `OCERZ_OP_PINSRD`.
     Pinsrd = 372,
-    /// C `OCERZ_OP_PINSRQ`.
     Pinsrq = 373,
-    /// C `OCERZ_OP_EXTRACTPS`.
     Extractps = 374,
-    /// C `OCERZ_OP_INSERTPS`.
     Insertps = 375,
-    /// C `OCERZ_OP_PTEST`.
     Ptest = 376,
-    /// C `OCERZ_OP_PMOVZXBW`.
     Pmovzxbw = 377,
-    /// C `OCERZ_OP_PMOVZXBD`.
     Pmovzxbd = 378,
-    /// C `OCERZ_OP_PMOVZXBQ`.
     Pmovzxbq = 379,
-    /// C `OCERZ_OP_PMOVZXWD`.
     Pmovzxwd = 380,
-    /// C `OCERZ_OP_PMOVZXWQ`.
     Pmovzxwq = 381,
-    /// C `OCERZ_OP_PMOVZXDQ`.
     Pmovzxdq = 382,
-    /// C `OCERZ_OP_PMOVSXBW`.
     Pmovsxbw = 383,
-    /// C `OCERZ_OP_PMOVSXBD`.
     Pmovsxbd = 384,
-    /// C `OCERZ_OP_PMOVSXBQ`.
     Pmovsxbq = 385,
-    /// C `OCERZ_OP_PMOVSXWD`.
     Pmovsxwd = 386,
-    /// C `OCERZ_OP_PMOVSXWQ`.
     Pmovsxwq = 387,
-    /// C `OCERZ_OP_PMOVSXDQ`.
     Pmovsxdq = 388,
-    /// C `OCERZ_OP_ROUNDPS`.
     Roundps = 389,
-    /// C `OCERZ_OP_ROUNDPD`.
     Roundpd = 390,
-    /// C `OCERZ_OP_ROUNDSS`.
     Roundss = 391,
-    /// C `OCERZ_OP_ROUNDSD`.
     Roundsd = 392,
-    /// C `OCERZ_OP_PBLENDW`.
     Pblendw = 393,
-    /// C `OCERZ_OP_BLENDPS`.
     Blendps = 394,
-    /// C `OCERZ_OP_BLENDPD`.
     Blendpd = 395,
-    /// C `OCERZ_OP_BLENDVPS`.
     Blendvps = 396,
-    /// C `OCERZ_OP_BLENDVPD`.
     Blendvpd = 397,
-    /// C `OCERZ_OP_PBLENDVB`.
     Pblendvb = 398,
-    /// C `OCERZ_OP_AESENC`.
     Aesenc = 399,
-    /// C `OCERZ_OP_AESENCLAST`.
     Aesenclast = 400,
-    /// C `OCERZ_OP_AESDEC`.
     Aesdec = 401,
-    /// C `OCERZ_OP_AESDECLAST`.
     Aesdeclast = 402,
-    /// C `OCERZ_OP_AESIMC`.
     Aesimc = 403,
-    /// C `OCERZ_OP_AESKEYGENASSIST`.
     Aeskeygenassist = 404,
-    /// C `OCERZ_OP_PCLMULQDQ`.
     Pclmulqdq = 405,
-    /// C `OCERZ_OP_PUSHA`.
     Pusha = 406,
-    /// C `OCERZ_OP_POPA`.
     Popa = 407,
-    /// C `OCERZ_OP_PUSHSEG`.
     Pushseg = 408,
-    /// C `OCERZ_OP_POPSEG`.
     Popseg = 409,
-    /// C `OCERZ_OP_DAA`.
     Daa = 410,
-    /// C `OCERZ_OP_DAS`.
     Das = 411,
-    /// C `OCERZ_OP_AAA`.
     Aaa = 412,
-    /// C `OCERZ_OP_AAS`.
     Aas = 413,
-    /// C `OCERZ_OP_AAM`.
     Aam = 414,
-    /// C `OCERZ_OP_AAD`.
     Aad = 415,
-    /// C `OCERZ_OP_BOUND`.
     Bound = 416,
-    /// C `OCERZ_OP_LES`.
     Les = 417,
-    /// C `OCERZ_OP_LDS`.
     Lds = 418,
-    /// C `OCERZ_OP_INTO`.
     Into = 419,
-    /// C `OCERZ_OP_SALC`.
     Salc = 420,
-    /// C `OCERZ_OP_PMULDQ`.
     Pmuldq = 421,
-    /// C `OCERZ_OP_MPSADBW`.
     Mpsadbw = 422,
-    /// C `OCERZ_OP_PHMINPOSUW`.
     Phminposuw = 423,
-    /// C `OCERZ_OP_DPPS`.
     Dpps = 424,
-    /// C `OCERZ_OP_DPPD`.
     Dppd = 425,
-    /// C `OCERZ_OP_CRC32`.
     Crc32 = 426,
-    /// C `OCERZ_OP_PCMPESTRM`.
     Pcmpestrm = 427,
-    /// C `OCERZ_OP_PCMPESTRI`.
     Pcmpestri = 428,
-    /// C `OCERZ_OP_PCMPISTRM`.
     Pcmpistrm = 429,
-    /// C `OCERZ_OP_PCMPISTRI`.
     Pcmpistri = 430,
-    /// C `OCERZ_OP_MOVFROMSEG`.
     Movfromseg = 431,
-    /// C `OCERZ_OP_VBROADCASTSS`.
     Vbroadcastss = 432,
-    /// C `OCERZ_OP_VBROADCASTSD`.
     Vbroadcastsd = 433,
-    /// C `OCERZ_OP_VBROADCASTF128`.
     Vbroadcastf128 = 434,
-    /// C `OCERZ_OP_VPERMILPS`.
     Vpermilps = 435,
-    /// C `OCERZ_OP_VPERMILPD`.
     Vpermilpd = 436,
-    /// C `OCERZ_OP_VTESTPS`.
     Vtestps = 437,
-    /// C `OCERZ_OP_VTESTPD`.
     Vtestpd = 438,
-    /// C `OCERZ_OP_VCVTPH2PS`.
     Vcvtph2Ps = 439,
-    /// C `OCERZ_OP_VCVTPS2PH`.
     Vcvtps2Ph = 440,
-    /// C `OCERZ_OP_VINSERTF128`.
     Vinsertf128 = 441,
-    /// C `OCERZ_OP_VEXTRACTF128`.
     Vextractf128 = 442,
-    /// C `OCERZ_OP_VPERM2F128`.
     Vperm2F128 = 443,
-    /// C `OCERZ_OP_VZEROUPPER`.
     Vzeroupper = 444,
-    /// C `OCERZ_OP_VZEROALL`.
     Vzeroall = 445,
-    /// C `OCERZ_OP_CVTPI2PS`.
     Cvtpi2Ps = 446,
-    /// C `OCERZ_OP_CVTPI2PD`.
     Cvtpi2Pd = 447,
-    /// C `OCERZ_OP_CVTPS2PI`.
     Cvtps2Pi = 448,
-    /// C `OCERZ_OP_CVTTPS2PI`.
     Cvttps2Pi = 449,
-    /// C `OCERZ_OP_CVTPD2PI`.
     Cvtpd2Pi = 450,
-    /// C `OCERZ_OP_CVTTPD2PI`.
     Cvttpd2Pi = 451,
-    /// C `OCERZ_OP_VPBROADCASTB`.
     Vpbroadcastb = 452,
-    /// C `OCERZ_OP_VPBROADCASTW`.
     Vpbroadcastw = 453,
-    /// C `OCERZ_OP_VPBROADCASTD`.
     Vpbroadcastd = 454,
-    /// C `OCERZ_OP_VPBROADCASTQ`.
     Vpbroadcastq = 455,
-    /// C `OCERZ_OP_VBROADCASTI128`.
     Vbroadcasti128 = 456,
-    /// C `OCERZ_OP_VINSERTI128`.
     Vinserti128 = 457,
-    /// C `OCERZ_OP_VEXTRACTI128`.
     Vextracti128 = 458,
-    /// C `OCERZ_OP_VPERM2I128`.
     Vperm2I128 = 459,
-    /// C `OCERZ_OP_VPBLENDD`.
     Vpblendd = 460,
-    /// C `OCERZ_OP_VPERMD`.
     Vpermd = 461,
-    /// C `OCERZ_OP_VPERMPS`.
     Vpermps = 462,
-    /// C `OCERZ_OP_VPERMQ`.
     Vpermq = 463,
-    /// C `OCERZ_OP_VPERMPD`.
     Vpermpd = 464,
-    /// C `OCERZ_OP_VPSLLVD`.
     Vpsllvd = 465,
-    /// C `OCERZ_OP_VPSLLVQ`.
     Vpsllvq = 466,
-    /// C `OCERZ_OP_VPSRLVD`.
     Vpsrlvd = 467,
-    /// C `OCERZ_OP_VPSRLVQ`.
     Vpsrlvq = 468,
-    /// C `OCERZ_OP_VPSRAVD`.
     Vpsravd = 469,
-    /// C `OCERZ_OP_VPMASKMOVD`.
     Vpmaskmovd = 470,
-    /// C `OCERZ_OP_VPMASKMOVQ`.
     Vpmaskmovq = 471,
-    /// C `OCERZ_OP_VMASKMOVPS`.
     Vmaskmovps = 472,
-    /// C `OCERZ_OP_VMASKMOVPD`.
     Vmaskmovpd = 473,
-    /// C `OCERZ_OP_VPGATHERDD`.
     Vpgatherdd = 474,
-    /// C `OCERZ_OP_VPGATHERDQ`.
     Vpgatherdq = 475,
-    /// C `OCERZ_OP_VPGATHERQD`.
     Vpgatherqd = 476,
-    /// C `OCERZ_OP_VPGATHERQQ`.
     Vpgatherqq = 477,
-    /// C `OCERZ_OP_VGATHERDPS`.
     Vgatherdps = 478,
-    /// C `OCERZ_OP_VGATHERDPD`.
     Vgatherdpd = 479,
-    /// C `OCERZ_OP_VGATHERQPS`.
     Vgatherqps = 480,
-    /// C `OCERZ_OP_VGATHERQPD`.
     Vgatherqpd = 481,
-    /// C `OCERZ_OP_VFMA_FIRST`.
     VfmaFirst = 482,
-    /// C `OCERZ_OP_VFMA_LAST`.
     VfmaLast = 541,
-    /// C `OCERZ_OP_ANDN`.
     Andn = 542,
-    /// C `OCERZ_OP_BLSR`.
     Blsr = 543,
-    /// C `OCERZ_OP_BLSMSK`.
     Blsmsk = 544,
-    /// C `OCERZ_OP_BLSI`.
     Blsi = 545,
-    /// C `OCERZ_OP_BZHI`.
     Bzhi = 546,
-    /// C `OCERZ_OP_BEXTR`.
     Bextr = 547,
-    /// C `OCERZ_OP_PDEP`.
     Pdep = 548,
-    /// C `OCERZ_OP_PEXT`.
     Pext = 549,
-    /// C `OCERZ_OP_MULX`.
     Mulx = 550,
-    /// C `OCERZ_OP_RORX`.
     Rorx = 551,
-    /// C `OCERZ_OP_SARX`.
     Sarx = 552,
-    /// C `OCERZ_OP_SHLX`.
     Shlx = 553,
-    /// C `OCERZ_OP_SHRX`.
     Shrx = 554,
-    /// C `OCERZ_OP_MOVBE`.
     Movbe = 555,
-    /// C `OCERZ_OP_XSAVE`.
     Xsave = 556,
-    /// C `OCERZ_OP_XRSTOR`.
     Xrstor = 557,
-    /// C `OCERZ_OP_RDRAND`.
     Rdrand = 558,
-    /// C `OCERZ_OP_SYSENTER`.
     Sysenter = 559,
-    /// C `OCERZ_OP_COUNT`.
     Count = 560,
 }
 
@@ -3440,21 +2364,14 @@ impl Op {
     }
 }
 
-/// C `enum OcerzSreg`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sreg {
-    /// C `OCERZ_SREG_ES`.
     Es = 0,
-    /// C `OCERZ_SREG_CS`.
     Cs = 1,
-    /// C `OCERZ_SREG_SS`.
     Ss = 2,
-    /// C `OCERZ_SREG_DS`.
     Ds = 3,
-    /// C `OCERZ_SREG_FS`.
     Fs = 4,
-    /// C `OCERZ_SREG_GS`.
     Gs = 5,
 }
 
@@ -3474,8 +2391,6 @@ impl Sreg {
     }
 }
 
-/// Port of C `ocerz_insn_has_mmx` (include/ocerz/decode.h).
-///
 /// # Safety
 ///
 /// `insn` must point to a valid `X86Insn`.
@@ -3490,10 +2405,10 @@ pub unsafe fn insn_has_mmx(insn: *const X86Insn) -> i32 {
 /// Operand register value meaning "no register" (C `OCERZ_REG_NONE`).
 const REG_NONE: u8 = 0xff;
 
-/// Decode result: the C int return code, `OCERZ_OK` as `Ok`, the error codes as `Err`.
+/// Decode result: `OCERZ_OK` as `Ok`, the error codes as `Err`.
 type R = Result<(), i32>;
 
-/// C `DecState` (decode.c:83).  The code window is a slice, so `p`/`end`/`base` of the C
+/// The code window is a slice, so `p`/`end`/`base` of the C
 /// become one position.
 struct DecState<'a> {
     code: &'a [u8],
@@ -3528,16 +2443,11 @@ impl DecState<'_> {
     }
 }
 
-/// C `MAND_NONE` (src/decode.c).
 const MAND_NONE: u8 = 0;
-/// C `MAND_66` (src/decode.c).
 const MAND_66: u8 = 1;
-/// C `MAND_F3` (src/decode.c).
 const MAND_F3: u8 = 2;
-/// C `MAND_F2` (src/decode.c).
 const MAND_F2: u8 = 3;
 
-/// Port of C `fetch8` (src/decode.c:113).
 fn fetch8(s: &mut DecState) -> Result<u8, i32> {
     match s.code.get(s.pos) {
         Some(&b) => {
@@ -3548,7 +2458,6 @@ fn fetch8(s: &mut DecState) -> Result<u8, i32> {
     }
 }
 
-/// Port of C `fetch16` (src/decode.c:121).
 fn fetch16(s: &mut DecState) -> Result<u16, i32> {
     match s.code.get(s.pos..s.pos + 2) {
         Some(b) => {
@@ -3559,7 +2468,6 @@ fn fetch16(s: &mut DecState) -> Result<u16, i32> {
     }
 }
 
-/// Port of C `fetch32` (src/decode.c:129).
 fn fetch32(s: &mut DecState) -> Result<u32, i32> {
     match s.code.get(s.pos..s.pos + 4) {
         Some(b) => {
@@ -3570,7 +2478,6 @@ fn fetch32(s: &mut DecState) -> Result<u32, i32> {
     }
 }
 
-/// Port of C `fetch64` (src/decode.c:139).
 fn fetch64(s: &mut DecState) -> Result<u64, i32> {
     match s.code.get(s.pos..s.pos + 8) {
         Some(b) => {
@@ -3581,7 +2488,6 @@ fn fetch64(s: &mut DecState) -> Result<u64, i32> {
     }
 }
 
-/// Port of C `set_reg` (src/decode.c).
 fn set_reg(op: &mut X86Operand, reg: i32, size: i32) {
     op.kind = OPK_REG as u8;
     op.reg = reg as u8;
@@ -3595,7 +2501,6 @@ fn set_reg(op: &mut X86Operand, reg: i32, size: i32) {
     op.imm = 0;
 }
 
-/// Port of C `set_reg8` (src/decode.c).
 fn set_reg8(s: &DecState, op: &mut X86Operand, enc: i32) {
     op.kind = OPK_REG as u8;
     op.size = 1;
@@ -3614,7 +2519,6 @@ fn set_reg8(s: &DecState, op: &mut X86Operand, enc: i32) {
     }
 }
 
-/// Port of C `set_xmm` (src/decode.c).
 fn set_xmm(op: &mut X86Operand, reg: i32, size: i32) {
     op.kind = OPK_XMM as u8;
     op.reg = reg as u8;
@@ -3628,13 +2532,11 @@ fn set_xmm(op: &mut X86Operand, reg: i32, size: i32) {
     op.imm = 0;
 }
 
-/// Port of C `set_mmx` (src/decode.c).
 fn set_mmx(op: &mut X86Operand, reg: i32) {
     set_xmm(op, reg & 7, 8);
     op.kind = OPK_MMX as u8;
 }
 
-/// Port of C `set_st` (src/decode.c).
 fn set_st(op: &mut X86Operand, i: i32) {
     op.kind = OPK_ST as u8;
     op.reg = i as u8;
@@ -3648,7 +2550,6 @@ fn set_st(op: &mut X86Operand, i: i32) {
     op.imm = 0;
 }
 
-/// Port of C `set_imm` (src/decode.c).
 fn set_imm(op: &mut X86Operand, imm: u64, size: i32) {
     op.kind = OPK_IMM as u8;
     op.reg = 0;
@@ -3662,28 +2563,24 @@ fn set_imm(op: &mut X86Operand, imm: u64, size: i32) {
     op.imm = imm;
 }
 
-/// Port of C `read_imm8s` (src/decode.c).
 fn read_imm8s(s: &mut DecState, op: &mut X86Operand, size: i32) -> R {
     let b = fetch8(s)?;
     set_imm(op, sext(u64::from(b), 1) as u64, size);
     Ok(())
 }
 
-/// Port of C `read_imm16` (src/decode.c).
 fn read_imm16(s: &mut DecState, op: &mut X86Operand) -> R {
     let w = fetch16(s)?;
     set_imm(op, u64::from(w), 2);
     Ok(())
 }
 
-/// Port of C `read_imm32s` (src/decode.c).
 fn read_imm32s(s: &mut DecState, op: &mut X86Operand, size: i32) -> R {
     let d = fetch32(s)?;
     set_imm(op, sext(u64::from(d), 4) as u64, size);
     Ok(())
 }
 
-/// Port of C `read_imm_sized` (src/decode.c).
 fn read_imm_sized(s: &mut DecState, op: &mut X86Operand, opsize: i32) -> R {
     if opsize == 2 {
         return read_imm16(s, op);
@@ -3691,19 +2588,16 @@ fn read_imm_sized(s: &mut DecState, op: &mut X86Operand, opsize: i32) -> R {
     read_imm32s(s, op, opsize)
 }
 
-/// Port of C `read_imm64` (src/decode.c).
 fn read_imm64(s: &mut DecState, op: &mut X86Operand) -> R {
     let q = fetch64(s)?;
     set_imm(op, q, 8);
     Ok(())
 }
 
-/// Port of C `cur_len` (src/decode.c:280).
 fn cur_len(s: &DecState) -> i32 {
     s.pos as i32
 }
 
-/// C `ModRM` (decode.c:285).
 #[derive(Clone, Copy, Default)]
 struct ModRm {
     mod_: i32,
@@ -3712,7 +2606,6 @@ struct ModRm {
     mem: X86Operand,
 }
 
-/// Port of C `decode_modrm16` (src/decode.c:292).
 fn decode_modrm16(s: &mut DecState, m: &mut ModRm, rm: i32) -> R {
     use crate::cpu::{RBP, RBX, RDI, RSI};
     const BASE16: [u8; 8] = [
@@ -3740,7 +2633,7 @@ fn decode_modrm16(s: &mut DecState, m: &mut ModRm, rm: i32) -> R {
     Ok(())
 }
 
-/// Port of C `decode_modrm` (src/decode.c:332).  Returns the decoded ModRM; `mem` is the memory
+/// Returns the decoded ModRM; `mem` is the memory
 /// operand when `mod != 3`.
 fn decode_modrm(s: &mut DecState, mem_size: i32) -> Result<ModRm, i32> {
     let mut m = ModRm::default();
@@ -3835,7 +2728,6 @@ fn decode_modrm(s: &mut DecState, mem_size: i32) -> Result<ModRm, i32> {
     Ok(m)
 }
 
-/// Port of C `fixup_riprel` (src/decode.c:430).
 fn fixup_riprel(s: &mut DecState) {
     let len = cur_len(s);
     let rip = s.rip;
@@ -3848,22 +2740,18 @@ fn fixup_riprel(s: &mut DecState) {
     }
 }
 
-/// Port of C `modrm_to_reg` (src/decode.c:439).
 fn modrm_to_reg(m: &ModRm, op: &mut X86Operand, size: i32) {
     set_reg(op, m.rm, size);
 }
 
-/// Port of C `modrm_to_xmm` (src/decode.c).
 fn modrm_to_xmm(m: &ModRm, op: &mut X86Operand, size: i32) {
     set_xmm(op, m.rm, size);
 }
 
-/// Port of C `rm_is_reg` (src/decode.c).
 fn rm_is_reg(m: &ModRm) -> bool {
     m.mod_ == 3
 }
 
-/// Port of C `place_rm` (src/decode.c).
 fn place_rm(m: &ModRm, op: &mut X86Operand, size: i32, gpr: bool) {
     if rm_is_reg(m) {
         if gpr {
@@ -3877,7 +2765,6 @@ fn place_rm(m: &ModRm, op: &mut X86Operand, size: i32, gpr: bool) {
     }
 }
 
-/// Port of C `place_rm8` (src/decode.c).
 fn place_rm8(s: &DecState, m: &ModRm, op: &mut X86Operand) {
     if rm_is_reg(m) {
         set_reg8(s, op, m.rm);
@@ -3887,7 +2774,6 @@ fn place_rm8(s: &DecState, m: &ModRm, op: &mut X86Operand) {
     }
 }
 
-/// Port of C `opsize_default` (src/decode.c).
 fn opsize_default(s: &DecState) -> i32 {
     if s.rex_w {
         return 8;
@@ -3898,7 +2784,6 @@ fn opsize_default(s: &DecState) -> i32 {
     4
 }
 
-/// Port of C `opsize_stack` (src/decode.c).
 fn opsize_stack(s: &DecState) -> i32 {
     if s.has_66 {
         return 2;
@@ -3906,7 +2791,6 @@ fn opsize_stack(s: &DecState) -> i32 {
     if s.mode32 { 4 } else { 8 }
 }
 
-/// Port of C `opsize_stack_implicit` (src/decode.c).
 fn opsize_stack_implicit(s: &DecState) -> i32 {
     if !s.mode32 {
         return 8;
@@ -3914,7 +2798,6 @@ fn opsize_stack_implicit(s: &DecState) -> i32 {
     if s.has_66 { 2 } else { 4 }
 }
 
-/// Port of C `opsize_nearbranch` (src/decode.c).
 fn opsize_nearbranch(s: &DecState) -> i32 {
     if !s.mode32 {
         return 8;
@@ -3922,12 +2805,10 @@ fn opsize_nearbranch(s: &DecState) -> i32 {
     if s.has_66 { 2 } else { 4 }
 }
 
-/// Port of C `set_op` (src/decode.c:507).
 fn set_op(s: &mut DecState, op: u32) {
     s.insn().op = op as u16;
 }
 
-/// Port of C `alu_op_for` (src/decode.c:512).
 fn alu_op_for(idx: i32) -> u32 {
     match idx {
         0 => OP_ADD,
@@ -3941,7 +2822,6 @@ fn alu_op_for(idx: i32) -> u32 {
     }
 }
 
-/// Port of C `shift_op_for` (src/decode.c:526).
 fn shift_op_for(idx: i32) -> u32 {
     match idx {
         0 => OP_ROL,
@@ -3955,7 +2835,6 @@ fn shift_op_for(idx: i32) -> u32 {
     }
 }
 
-/// Port of C `alu_rm_r` (src/decode.c:540).
 fn alu_rm_r(s: &mut DecState, idx: i32, byte_form: bool, reg_is_dst: bool) -> R {
     let size = if byte_form { 1 } else { opsize_default(s) };
     let m = decode_modrm(s, size)?;
@@ -3981,7 +2860,6 @@ fn alu_rm_r(s: &mut DecState, idx: i32, byte_form: bool, reg_is_dst: bool) -> R 
     Ok(())
 }
 
-/// Port of C `alu_acc_imm` (src/decode.c:572).
 fn alu_acc_imm(s: &mut DecState, idx: i32, byte_form: bool) -> R {
     let size = if byte_form { 1 } else { opsize_default(s) };
     set_op(s, alu_op_for(idx));
@@ -3999,12 +2877,10 @@ fn alu_acc_imm(s: &mut DecState, idx: i32, byte_form: bool) -> R {
     read_imm_sized(s, &mut o.ops[1], size)
 }
 
-/// Port of C `set_cc_from_low` (src/decode.c:587).
 fn set_cc_from_low(s: &mut DecState, lo4: i32) {
     s.insn().cc = lo4 as u8;
 }
 
-/// Port of C `branch_rel` (src/decode.c:593).
 fn branch_rel(s: &mut DecState, op: u32, rel_size: i32, lo4_for_cc: i32) -> R {
     let mut tmp = X86Operand::default();
     let osize = opsize_nearbranch(s);
@@ -4033,7 +2909,6 @@ fn branch_rel(s: &mut DecState, op: u32, rel_size: i32, lo4_for_cc: i32) -> R {
     Ok(())
 }
 
-/// Port of C `decode_vex` (src/decode.c:633).
 fn decode_vex(s: &mut DecState, op: u8) -> R {
     let p1 = fetch8(s)?;
     let mut map = 1;
@@ -4083,7 +2958,6 @@ fn decode_vex(s: &mut DecState, op: u8) -> R {
     vex_finish(s)
 }
 
-/// Port of C `vex_finish` (src/decode.c:684).
 fn vex_finish(s: &mut DecState) -> R {
     let vex_l = s.vex_l;
     let vex_w = s.vex_w;
@@ -4183,13 +3057,10 @@ fn vex_finish(s: &mut DecState) -> R {
     Ok(())
 }
 
-/// C `PFX_LEGACY` (src/decode.c).
 const PFX_LEGACY: u8 = 1;
 
-/// C `PFX_REX` (src/decode.c).
 const PFX_REX: u8 = 2;
 
-/// C `static const uint8_t[256] prefix_kind` (src/decode.c:794).
 static PREFIX_KIND: [u8; 256] = {
     let mut t = [0u8; 256];
     t[0x26] = PFX_LEGACY;
@@ -4211,8 +3082,6 @@ static PREFIX_KIND: [u8; 256] = {
     t
 };
 
-/// Port of C `ocerz_decode_mode` (src/decode.c:804).
-///
 /// # Safety
 ///
 /// `code` must be null or valid for reading `min(avail, 16)` bytes, and `out` must be valid for
@@ -4372,7 +3241,6 @@ pub unsafe fn decode_mode(code: *const u8, avail: usize, rip: u64, out: *mut X86
     OK
 }
 
-/// Port of C `group1` (src/decode.c:943).
 fn group1(s: &mut DecState, op: u8) -> R {
     let byte_form = op == 0x80 || op == 0x82;
     let size = if byte_form { 1 } else { opsize_default(s) };
@@ -4395,7 +3263,6 @@ fn group1(s: &mut DecState, op: u8) -> R {
     read_imm_sized(s, &mut o.ops[1], size)
 }
 
-/// Port of C `group2` (src/decode.c).
 fn group2(s: &mut DecState, op: u8) -> R {
     let byte_form = op == 0xc0 || op == 0xd0 || op == 0xd2;
     let size = if byte_form { 1 } else { opsize_default(s) };
@@ -4420,7 +3287,6 @@ fn group2(s: &mut DecState, op: u8) -> R {
     }
 }
 
-/// Port of C `group3` (src/decode.c).
 fn group3(s: &mut DecState, op: u8) -> R {
     let byte_form = op == 0xf6;
     let size = if byte_form { 1 } else { opsize_default(s) };
@@ -4455,7 +3321,6 @@ fn group3(s: &mut DecState, op: u8) -> R {
     Ok(())
 }
 
-/// Port of C `group45` (src/decode.c).
 fn group45(s: &mut DecState, op: u8) -> R {
     if op == 0xfe {
         let m = decode_modrm(s, 1)?;
@@ -4516,7 +3381,7 @@ fn group45(s: &mut DecState, op: u8) -> R {
     }
 }
 
-/// Port of C `decode_i386_only` (src/decode.c).  `Ok(None)` is C's `*handled = 0`.
+/// `Ok(None)` is C's `*handled = 0`.
 fn decode_i386_only(s: &mut DecState, op: u8) -> Option<R> {
     let o = s.insn();
 
@@ -4638,7 +3503,6 @@ fn decode_i386_only(s: &mut DecState, op: u8) -> Option<R> {
     })
 }
 
-/// Port of C `decode_one_byte` (src/decode.c).
 fn decode_one_byte(s: &mut DecState, op: u8) -> R {
     if s.mode32
         && let Some(r) = decode_i386_only(s, op)
@@ -5131,12 +3995,10 @@ fn decode_one_byte(s: &mut DecState, op: u8) -> R {
     }
 }
 
-/// Port of C `sse_prefix` (src/decode.c).
 fn sse_prefix(s: &DecState) -> u8 {
     s.mand
 }
 
-/// Port of C `decode_sse_rr` (src/decode.c).
 fn decode_sse_rr(s: &mut DecState, op: u32, size: i32, reg_is_dst: bool) -> R {
     let m = decode_modrm(s, size)?;
     set_op(s, op);
@@ -5153,7 +4015,6 @@ fn decode_sse_rr(s: &mut DecState, op: u32, size: i32, reg_is_dst: bool) -> R {
     Ok(())
 }
 
-/// Port of C `decode_sse_rri` (src/decode.c).
 fn decode_sse_rri(s: &mut DecState, op: u32, size: i32, reg_is_dst: bool) -> R {
     decode_sse_rr(s, op, size, reg_is_dst)?;
     let o = s.insn();
@@ -5161,7 +4022,6 @@ fn decode_sse_rri(s: &mut DecState, op: u32, size: i32, reg_is_dst: bool) -> R {
     read_imm8s(s, &mut o.ops[2], 1)
 }
 
-/// Port of C `decode_mmx_rr` (src/decode.c).
 fn decode_mmx_rr(s: &mut DecState, op: u32, reg_is_dst: bool) -> R {
     let m = decode_modrm(s, 8)?;
     set_op(s, op);
@@ -5179,7 +4039,6 @@ fn decode_mmx_rr(s: &mut DecState, op: u32, reg_is_dst: bool) -> R {
     Ok(())
 }
 
-/// Port of C `decode_mmx_rri` (src/decode.c).
 fn decode_mmx_rri(s: &mut DecState, op: u32) -> R {
     decode_mmx_rr(s, op, true)?;
     let o = s.insn();
@@ -5187,7 +4046,6 @@ fn decode_mmx_rri(s: &mut DecState, op: u32) -> R {
     read_imm8s(s, &mut o.ops[2], 1)
 }
 
-/// Port of C `select_packed` (src/decode.c).
 fn select_packed(s: &DecState, ps: u32, pd: u32, ss: u32, sd: u32) -> u32 {
     match sse_prefix(s) {
         MAND_NONE => ps,
@@ -5197,7 +4055,6 @@ fn select_packed(s: &DecState, ps: u32, pd: u32, ss: u32, sd: u32) -> u32 {
     }
 }
 
-/// Port of C `sse_scalar_size` (src/decode.c).
 fn sse_scalar_size(s: &DecState, packed_def: i32) -> i32 {
     match sse_prefix(s) {
         MAND_F3 => 4,
@@ -5206,14 +4063,12 @@ fn sse_scalar_size(s: &DecState, packed_def: i32) -> i32 {
     }
 }
 
-/// Port of C `decode_arith_sse` (src/decode.c).
 fn decode_arith_sse(s: &mut DecState, ps: u32, pd: u32, ss: u32, sd: u32) -> R {
     let op = select_packed(s, ps, pd, ss, sd);
     let size = sse_scalar_size(s, 16);
     decode_sse_rr(s, op, size, true)
 }
 
-/// Port of C `decode_pint` (src/decode.c).
 fn decode_pint(s: &mut DecState, op: u32, reg_is_dst: bool) -> R {
     if sse_prefix(s) == MAND_NONE && !s.vex && op != OP_PUNPCKLQDQ && op != OP_PUNPCKHQDQ {
         return decode_mmx_rr(s, op, reg_is_dst);
@@ -5224,7 +4079,6 @@ fn decode_pint(s: &mut DecState, op: u32, reg_is_dst: bool) -> R {
     decode_sse_rr(s, op, 16, reg_is_dst)
 }
 
-/// Port of C `decode_pint_imm` (src/decode.c).
 fn decode_pint_imm(s: &mut DecState, op: u32) -> R {
     if sse_prefix(s) != MAND_66 {
         return Err(EUNDEF);
@@ -5232,7 +4086,6 @@ fn decode_pint_imm(s: &mut DecState, op: u32) -> R {
     decode_sse_rri(s, op, 16, true)
 }
 
-/// Port of C `decode_0f` (src/decode.c).
 fn decode_0f(s: &mut DecState, op2: u8) -> R {
     let mand = sse_prefix(s);
     let o = s.insn();
@@ -6178,7 +5031,6 @@ fn decode_0f(s: &mut DecState, op2: u8) -> R {
     }
 }
 
-/// Port of C `decode_bmi` (src/decode.c).
 fn decode_bmi(s: &mut DecState, op3: u8) -> R {
     if s.vex_l {
         return Err(EUNDEF);
@@ -6263,7 +5115,6 @@ fn decode_bmi(s: &mut DecState, op3: u8) -> R {
     Ok(())
 }
 
-/// Port of C `decode_movbe` (src/decode.c).
 fn decode_movbe(s: &mut DecState, op3: u8) -> R {
     if sse_prefix(s) != MAND_NONE && sse_prefix(s) != MAND_66 {
         return Err(EUNDEF);
@@ -6284,7 +5135,6 @@ fn decode_movbe(s: &mut DecState, op3: u8) -> R {
     Ok(())
 }
 
-/// Port of C `decode_maskmov` (src/decode.c).
 fn decode_maskmov(s: &mut DecState, op3: u8) -> R {
     let op = if op3 == 0x8c || op3 == 0x8e {
         if s.vex_w { OP_VPMASKMOVQ } else { OP_VPMASKMOVD }
@@ -6304,7 +5154,6 @@ fn decode_maskmov(s: &mut DecState, op3: u8) -> R {
     }
 }
 
-/// Port of C `decode_gather` (src/decode.c).
 fn decode_gather(s: &mut DecState, op3: u8) -> R {
     const GATHER_OPS: [u32; 8] = [
         OP_VPGATHERDD,
@@ -6335,7 +5184,6 @@ fn decode_gather(s: &mut DecState, op3: u8) -> R {
     Ok(())
 }
 
-/// Port of C `decode_0f38` (src/decode.c).
 fn decode_0f38(s: &mut DecState) -> R {
     let op3 = fetch8(s)?;
     if s.vex && op3 >= 0xf0 {
@@ -6529,7 +5377,6 @@ fn decode_0f38(s: &mut DecState) -> R {
     decode_sse_rr(s, op, 16, true)
 }
 
-/// Port of C `decode_0f3a` (src/decode.c).
 fn decode_0f3a(s: &mut DecState) -> R {
     let op3 = fetch8(s)?;
     if op3 == 0x0f && sse_prefix(s) == MAND_NONE && !s.vex {
@@ -6733,7 +5580,6 @@ fn decode_0f3a(s: &mut DecState) -> R {
     }
 }
 
-/// Port of C `x87_mem` (src/decode.c).
 fn x87_mem(s: &mut DecState, m: &ModRm, op: u32, size: i32) -> R {
     set_op(s, op);
     let o = s.insn();
@@ -6771,24 +5617,20 @@ fn x87_st2(s: &mut DecState, op: u32, dst: i32, src: i32) -> R {
     Ok(())
 }
 
-/// Port of C `x87_bare` (src/decode.c).
 fn x87_bare(s: &mut DecState, op: u32) -> R {
     set_op(s, op);
     s.insn().nops = 0;
     Ok(())
 }
 
-/// C `static const uint16_t[8] x87_real_ops` (src/decode.c:3515).
 const X87_REAL_OPS: [u32; 8] = [
     OP_FADD, OP_FMUL, OP_FCOM, OP_FCOMP, OP_FSUB, OP_FSUBR, OP_FDIV, OP_FDIVR,
 ];
 
-/// C `static const uint16_t[8] x87_int_ops` (src/decode.c:3519).
 const X87_INT_OPS: [u32; 8] = [
     OP_FIADD, OP_FIMUL, OP_FICOM, OP_FICOMP, OP_FISUB, OP_FISUBR, OP_FIDIV, OP_FIDIVR,
 ];
 
-/// Port of C `x87_fcmov` (src/decode.c).
 fn x87_fcmov(s: &mut DecState, idx: i32, i: i32, negate: bool) -> R {
     const CC: [u8; 4] = [CC_B as u8, CC_E as u8, CC_BE as u8, CC_P as u8];
     const NCC: [u8; 4] = [CC_AE as u8, CC_NE as u8, CC_A as u8, CC_NP as u8];
@@ -6797,7 +5639,6 @@ fn x87_fcmov(s: &mut DecState, idx: i32, i: i32, negate: bool) -> R {
     Ok(())
 }
 
-/// Port of C `x87_d8` (src/decode.c).
 fn x87_d8(s: &mut DecState, m: &ModRm) -> R {
     let idx = (m.reg & 7) as usize;
     if !rm_is_reg(m) {
@@ -6815,7 +5656,6 @@ fn x87_modrm_byte(m: &ModRm) -> u8 {
     (0xc0 | ((m.reg & 7) << 3) | (m.rm & 7)) as u8
 }
 
-/// Port of C `x87_d9` (src/decode.c).
 fn x87_d9(s: &mut DecState, m: &ModRm) -> R {
     let idx = m.reg & 7;
     if !rm_is_reg(m) {
@@ -6871,7 +5711,6 @@ fn x87_d9(s: &mut DecState, m: &ModRm) -> R {
     }
 }
 
-/// Port of C `x87_da` (src/decode.c).
 fn x87_da(s: &mut DecState, m: &ModRm) -> R {
     let idx = m.reg & 7;
     if !rm_is_reg(m) {
@@ -6888,7 +5727,6 @@ fn x87_da(s: &mut DecState, m: &ModRm) -> R {
     Err(EUNDEF)
 }
 
-/// Port of C `x87_db` (src/decode.c).
 fn x87_db(s: &mut DecState, m: &ModRm) -> R {
     let idx = m.reg & 7;
     if !rm_is_reg(m) {
@@ -6923,7 +5761,6 @@ fn x87_db(s: &mut DecState, m: &ModRm) -> R {
     Err(EUNDEF)
 }
 
-/// Port of C `x87_dc` (src/decode.c).
 fn x87_dc(s: &mut DecState, m: &ModRm) -> R {
     const REG_OPS: [u32; 8] = [
         OP_FADD, OP_FMUL, OP_FCOM, OP_FCOMP, OP_FSUBR, OP_FSUB, OP_FDIVR, OP_FDIV,
@@ -6939,7 +5776,6 @@ fn x87_dc(s: &mut DecState, m: &ModRm) -> R {
     x87_st2(s, REG_OPS[idx], i, 0)
 }
 
-/// Port of C `x87_dd` (src/decode.c).
 fn x87_dd(s: &mut DecState, m: &ModRm) -> R {
     let idx = m.reg & 7;
     if !rm_is_reg(m) {
@@ -6966,7 +5802,6 @@ fn x87_dd(s: &mut DecState, m: &ModRm) -> R {
     }
 }
 
-/// Port of C `x87_de` (src/decode.c).
 fn x87_de(s: &mut DecState, m: &ModRm) -> R {
     const REG_OPS: [u32; 8] = [
         OP_FADDP, OP_FMULP, OP_FCOMP, OP_FCOMP, OP_FSUBRP, OP_FSUBP, OP_FDIVRP, OP_FDIVP,
@@ -6986,7 +5821,6 @@ fn x87_de(s: &mut DecState, m: &ModRm) -> R {
     x87_st2(s, REG_OPS[idx], i, 0)
 }
 
-/// Port of C `x87_df` (src/decode.c).
 fn x87_df(s: &mut DecState, m: &ModRm) -> R {
     let idx = m.reg & 7;
     if !rm_is_reg(m) {
@@ -7022,7 +5856,6 @@ fn x87_df(s: &mut DecState, m: &ModRm) -> R {
     }
 }
 
-/// Port of C `decode_x87` (src/decode.c).
 fn decode_x87(s: &mut DecState, op: u8) -> R {
     let m = decode_modrm(s, 4)?;
     match op {
@@ -7037,10 +5870,9 @@ fn decode_x87(s: &mut DecState, op: u8) -> R {
     }
 }
 
-/// C `static const char *[560] op_names` (src/decode.c:3760), built on first use.
+/// Built on first use.
 static OP_NAMES: std::sync::OnceLock<Vec<std::ffi::CString>> = std::sync::OnceLock::new();
 
-/// Port of C `init_op_names` (src/decode.c:3763).
 fn init_op_names() -> &'static [std::ffi::CString] {
     OP_NAMES.get_or_init(|| {
         fn set(n: &mut [std::ffi::CString], op: u32, name: &str) {
@@ -7562,8 +6394,6 @@ fn init_op_names() -> &'static [std::ffi::CString] {
     })
 }
 
-/// Port of C `ocerz_decode` (src/decode.c:4279).
-///
 /// # Safety
 ///
 /// `code` must be null or valid for reading `min(avail, 16)` bytes, and `out` must be valid for
@@ -7573,7 +6403,7 @@ pub unsafe fn decode(code: *const u8, avail: usize, rip: u64, out: *mut X86Insn)
     unsafe { decode_mode(code, avail, rip, out, 0) }
 }
 
-/// Port of C `ocerz_op_name` (src/decode.c:4284).  The returned string is static.
+/// The returned string is static.
 ///
 /// # Safety
 ///
@@ -7586,7 +6416,6 @@ pub unsafe fn op_name(op: u32) -> *const c_char {
     names[op as usize].as_ptr()
 }
 
-/// Port of C `gpr_name` (src/decode.c:4293).
 fn gpr_name(reg: i32, size: i32, high8: i32) -> &'static str {
     const N64: [&str; 16] = [
         "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
@@ -7617,7 +6446,7 @@ fn gpr_name(reg: i32, size: i32, high8: i32) -> &'static str {
     }
 }
 
-/// The `snprintf(b + *n, cap > *n ? cap - *n : 0, "%s", text)` of the C formatter: copy as much
+/// Appends as snprintf(3) would: copies as much
 /// of `text` as fits (leaving room for the terminator) and advance `n` by the full length.
 ///
 /// # Safety
@@ -7636,8 +6465,6 @@ unsafe fn put(b: *mut c_char, cap: usize, n: &mut usize, text: &str) {
     *n += text.len();
 }
 
-/// Port of C `fmt_reg` (src/decode.c:4316).
-///
 /// # Safety
 ///
 /// `b` must be valid for writing `cap` bytes.
@@ -7652,7 +6479,6 @@ unsafe fn fmt_reg(b: *mut c_char, cap: usize, n: &mut usize, op: &X86Operand) {
     unsafe { put(b, cap, n, &text) };
 }
 
-/// Port of C `size_kw` (src/decode.c:4332).
 fn size_kw(size: i32) -> &'static str {
     match size {
         1 => "byte",
@@ -7665,8 +6491,6 @@ fn size_kw(size: i32) -> &'static str {
     }
 }
 
-/// Port of C `fmt_mem` (src/decode.c:4345).
-///
 /// # Safety
 ///
 /// `b` must be valid for writing `cap` bytes.
@@ -7724,8 +6548,6 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
     unsafe { put(b, cap, n, "]") };
 }
 
-/// Port of C `fmt_operand` (src/decode.c:4393).
-///
 /// # Safety
 ///
 /// `b` must be valid for writing `cap` bytes.
@@ -7742,8 +6564,6 @@ unsafe fn fmt_operand(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn,
     }
 }
 
-/// Port of C `ocerz_format_insn` (src/decode.c:4417).
-///
 /// # Safety
 ///
 /// `insn` must be valid and `buf` must be valid for writing `cap` bytes.

@@ -45,7 +45,7 @@
 //! 4 KB commit as out-of-memory, so OCERZ_MAPFAILLOG names which test in the
 //! fixed-mapping path refused instead of leaving it to guesswork.
 //!
-//! ocerz_mem_overlaps answers whether any part of a range lies in memory these
+//! mem_overlaps answers whether any part of a range lies in memory these
 //! tables describe.  In cache mode every page a guest can name is here, but in
 //! native mode the guest's heap is the host's, so a guest that unmaps or
 //! protects a buffer native malloc or a native Mach call handed it names memory
@@ -67,7 +67,7 @@
 //! The low shadow puts the guest's first 12 GB at another host address, so a
 //! host pointer below 12 GB that a service or the kernel hands the guest names
 //! the guest's own memory at that number, and has to be aliased into the
-//! shadow before the guest can read it (see syscall.c).  The identity arena
+//! shadow before the guest can read it (see syscall).  The identity arena
 //! starts at 12 GB, so the kernel placed its mappings in the free host space
 //! below it, where Wine and Unity keep their memory too: IOSurface's records
 //! landed on numbers the guest already used, where they cannot be aliased,
@@ -82,7 +82,7 @@
 //! below 12 GB reach it all the time: an object from the first malloc region at
 //! 4 GB, a structure on the main thread's stack at 5.7 GB, a constant in the
 //! shared cache between 6 and 11 GB.  Translated code reads every address below
-//! 12 GB through the shadow, so ocerz_mem_pin_host_low remaps each readable host
+//! 12 GB through the shadow, so mem_pin_host_low remaps each readable host
 //! region there into the shadow at the same offset, where the guest reads and
 //! writes the host's own pages, and pins it: a fixed mapping, a claim or a
 //! shared overlay that touches a pinned range is refused, and an unmap or a
@@ -123,31 +123,22 @@ use crate::util::{RacyCell, getenv};
 
 use Ordering::{Acquire, Relaxed, Release};
 
-/// C `OCERZ_COMMPAGE_LO`.
 pub const COMMPAGE_LO: u64 = 0x00007fffffe00000;
 
-/// C `OCERZ_COMMPAGE_HI`.
 pub const COMMPAGE_HI: u64 = 0x00007fffffe04000;
 
-/// C `OCERZ_LOW_LIMIT`.
 pub const LOW_LIMIT: u64 = 0x0000000300000000u64;
 
-/// C `OCERZ_NULL_LIMIT`.
 pub const NULL_LIMIT: u64 = 0x0000000000010000u64;
 
-/// C `OCERZ_TOP_LO`.
 pub const TOP_LO: u64 = 0x00007ffffe000000;
 
-/// C `OCERZ_TOP_HI`.
 pub const TOP_HI: u64 = 0x00007fffffe00000;
 
-/// C `OCERZ_GUEST_PAGE_SIZE`.
 pub const GUEST_PAGE_SIZE: u64 = 0x1000u64;
 
-/// C `OCERZ_HOST_PAGE_SIZE`.
 pub const HOST_PAGE_SIZE: u64 = 0x4000u64;
 
-/// C `OCERZ_WINE_ARENA_BASE`.
 pub const WINE_ARENA_BASE: u64 = 0x7a0000000000u64;
 
 /// Mach VM calls `libc` lacks.
@@ -195,7 +186,7 @@ mod mach {
     pub const SUBMAP_SHORT_INFO_COUNT_64: u32 = 12;
 }
 
-/// A host page below the low limit that native mode pinned (mem.c): the guest
+/// A host page below the low limit that native mode pinned (mem.rs): the guest
 /// reads it through its alias in the shadow, and its number is the host's.
 #[inline(always)]
 pub fn pinned_page(gaddr: u64) -> i32 {
@@ -235,8 +226,6 @@ pub fn g2h(gaddr: u64) -> *mut c_void {
     gaddr.wrapping_add(GUEST_BASE.load(Relaxed)) as usize as *mut c_void
 }
 
-/// Port of C `ocerz_g2h` (include/ocerz/mem.h).
-///
 /// # Safety
 ///
 /// Pure address arithmetic; unsafe only because dereferencing the result is.
@@ -245,8 +234,6 @@ pub unsafe extern "C" fn ocerz_g2h(gaddr: u64) -> *mut c_void {
     g2h(gaddr)
 }
 
-/// Port of C `ocerz_h2g` (include/ocerz/mem.h).
-///
 /// # Safety
 ///
 /// Pure address arithmetic.
@@ -266,8 +253,6 @@ pub unsafe fn h2g(haddr: *const c_void) -> u64 {
     h.wrapping_sub(GUEST_BASE.load(Relaxed))
 }
 
-/// Port of C `ocerz_host_in_guest_space` (include/ocerz/mem.h).
-///
 /// # Safety
 ///
 /// Pure address arithmetic.
@@ -303,8 +288,6 @@ pub unsafe fn host_in_guest_space(haddr: *const c_void) -> i32 {
     i32::from(h.wrapping_sub(GUEST_BASE.load(Relaxed)) < ARENA_HI.load(Relaxed))
 }
 
-/// Port of C `ocerz_host_in_guest_reservation` (include/ocerz/mem.h).
-///
 /// # Safety
 ///
 /// Pure address arithmetic.
@@ -323,12 +306,11 @@ pub unsafe fn host_in_guest_reservation(haddr: *const c_void) -> i32 {
     i32::from(g >= ARENA_LO.load(Relaxed) && g < ARENA_HI.load(Relaxed))
 }
 
-/// Port of C `ocerz_ld` (include/ocerz/mem.h).
 #[inline(always)]
 pub fn ld(gaddr: u64, size: i32) -> u64 {
     let p = g2h(gaddr);
     // SAFETY: the guest address contract: `p` is the host address of guest memory the caller may read, as in C.
-    // An unmapped address faults into the signal handler exactly as the C load did.
+    // An unmapped address faults into the signal handler like any load.
     unsafe {
         match size {
             1 => return u64::from(AtomicU8::from_ptr(p.cast()).load(Acquire)),
@@ -344,7 +326,6 @@ pub fn ld(gaddr: u64, size: i32) -> u64 {
     }
 }
 
-/// Port of C `ocerz_st` (include/ocerz/mem.h).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_st(gaddr: u64, size: i32, v: u64) {
     use crate::vm::{WATCH_ADDR, WATCH_LEN, WATCH_SHADOW, WATCH_VAL, watch_hit};
@@ -387,7 +368,6 @@ pub extern "C" fn ocerz_st(gaddr: u64, size: i32, v: u64) {
     }
 }
 
-/// Port of C `ocerz_ld128` (include/ocerz/mem.h).
 #[inline(always)]
 pub fn ld128(gaddr: u64) -> Vec128 {
     let p = g2h(gaddr);
@@ -408,7 +388,6 @@ pub fn ld128(gaddr: u64) -> Vec128 {
     }
 }
 
-/// Port of C `ocerz_st128` (include/ocerz/mem.h).
 #[inline(always)]
 pub fn st128(gaddr: u64, v: Vec128) {
     use crate::vm::{WATCH_ADDR, WATCH_SHADOW, WATCH_VAL, watch_hit};
@@ -441,10 +420,8 @@ pub fn st128(gaddr: u64, v: Vec128) {
     }
 }
 
-/// C `OCERZ_GUEST_PAGE` (src/mem.c:130).
 const GUEST_PAGE: u64 = crate::mem::GUEST_PAGE_SIZE;
 
-/// C `OCERZ_HOST_PAGE` (src/mem.c:131).
 const HOST_PAGE: u64 = crate::mem::HOST_PAGE_SIZE;
 
 // Thin wrappers over the libc calls that rework host mappings of the guest arena.  Each is sound for the
@@ -473,7 +450,6 @@ fn mmap_fixed(hp: *mut c_void, len: u64, prot: i32) -> bool {
 
 static MAP_LOCK: RacyCell<libc::pthread_mutex_t> = RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `map_lock_acquire` (src/mem.c:137).
 fn map_lock_acquire() {
     CRITICAL_DEPTH.with(|d| d.set(d.get() + 1));
     static LG: AtomicI32 = AtomicI32::new(-1);
@@ -497,7 +473,6 @@ fn map_lock_acquire() {
     unsafe { libc::pthread_mutex_lock(MAP_LOCK.get()) };
 }
 
-/// Port of C `map_lock_release` (src/mem.c:151).
 fn map_lock_release() {
     // SAFETY: the calling thread holds MAP_LOCK (taken by map_lock_acquire).
     unsafe { libc::pthread_mutex_unlock(MAP_LOCK.get()) };
@@ -520,14 +495,12 @@ fn initgate_unlock() {
     unsafe { libc::pthread_mutex_unlock(G_INITGATE_M.get()) };
 }
 
-/// Port of C `ocerz_init_gate_arm` (src/mem.c:161).
 pub fn init_gate_arm() {
     initgate_lock();
     G_INIT_RELEASED.store(if getenv(c"WINEARCH").is_some() { 0 } else { 1 }, Relaxed);
     initgate_unlock();
 }
 
-/// Port of C `ocerz_init_gate_release` (src/mem.c:168).
 pub fn init_gate_release() {
     initgate_lock();
     if G_INIT_RELEASED.load(Relaxed) == 0 {
@@ -543,7 +516,6 @@ pub fn init_gate_release() {
     initgate_unlock();
 }
 
-/// Port of C `ocerz_init_gate_wait` (src/mem.c:180).
 pub fn init_gate_wait() {
     initgate_lock();
     while G_INIT_RELEASED.load(Relaxed) == 0 {
@@ -553,55 +525,42 @@ pub fn init_gate_wait() {
     initgate_unlock();
 }
 
-/// Port of C `ocerz_init_gate_prefork` (src/mem.c:188).
 pub fn init_gate_prefork() {
     initgate_lock();
 }
 
-/// Port of C `ocerz_init_gate_postfork_parent` (src/mem.c:193).
 pub fn init_gate_postfork_parent() {
     initgate_unlock();
 }
 
-/// Port of C `ocerz_init_gate_postfork_child` (src/mem.c:198).
 pub fn init_gate_postfork_child() {
     G_INIT_RELEASED.store(1, Relaxed);
     initgate_unlock();
 }
 
-/// C `uint64_t ocerz_guest_base`.
 pub static GUEST_BASE: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_arena_lo`.
 pub static ARENA_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_arena_hi`.
 pub static ARENA_HI: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_guest_slide`.
 pub static GUEST_SLIDE: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_low_base`.
 pub static LOW_BASE: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_top_base`.
 pub static TOP_BASE: AtomicU64 = AtomicU64::new(0);
 
-/// C `int ocerz_low_spec_ok`: the low window's base is one bit and what a high address with that bit set by
+/// The low window's base is one bit and what a high address with that bit set by
 /// mistake would reach is kept unmapped, so a translated access may set the bit without testing the address
-/// (src/jit.c, "an orr for a guard").
+/// (jit, "an orr for a guard").
 pub static LOW_SPEC_OK: AtomicI32 = AtomicI32::new(0);
 
-/// C `uint8_t * ocerz_commpage`.
 pub static COMMPAGE: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t bump_next` (src/mem.c:213).
 static BUMP_NEXT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t alloc_floor` (src/mem.c:214).
 static ALLOC_FLOOR: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `align_up` (src/mem.c:216).
 fn align_up(value: u64, align: u64) -> u64 {
     value.wrapping_add(align - 1) & !(align - 1)
 }
@@ -615,7 +574,6 @@ const MEM_SHARED_SLOT_MASK: u8 = 0x0f;
 const MEM_SHARED_PADDED: u8 = 0x40;
 const MEM_SHARED_PHYSICAL: u8 = 0x80;
 
-/// C `MemOwner` (mem.c:230).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MemOwner {
@@ -646,11 +604,9 @@ impl Default for MemOwner {
     }
 }
 
-/// C `MemRegion` (mem.c:239).
-///
 /// The arrays are `calloc`ed by `region_add` for `[glo, ghi)` and never freed or moved; a region, once
-/// published, is only read through shared references, and its arrays are changed under `map_lock` (or by the
-/// atomics the C used).
+/// published, is only read through shared references, and its arrays are changed under `map_lock` (or by
+/// atomics).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MemRegion {
@@ -688,7 +644,7 @@ impl Default for MemRegion {
 const MEM_REGION_MAX: usize = 128;
 
 static REGIONS: RacyCell<[MemRegion; MEM_REGION_MAX]> =
-    // SAFETY: all-zero bytes are a valid `[MemRegion; 128]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[MemRegion; 128]`.
     RacyCell::new(unsafe { core::mem::zeroed() });
 
 static G_ARMED_LIVE: AtomicI64 = AtomicI64::new(0);
@@ -725,7 +681,6 @@ fn owner(id: u32) -> &'static mut MemOwner {
     unsafe { &mut *OWNERS.load(Relaxed).add(id as usize - 1) }
 }
 
-/// Port of C `ocerz_commpage_init` (src/mem.c:262).
 pub fn commpage_init() {
     if !COMMPAGE.load(Relaxed).is_null() {
         return;
@@ -802,27 +757,22 @@ pub fn commpage_init() {
     COMMPAGE.store(cp, Relaxed);
 }
 
-/// Port of C `round_down` (src/mem.c:305).
 fn round_down(v: u64) -> u64 {
     v & !(HOST_PAGE - 1)
 }
 
-/// Port of C `round_up` (src/mem.c:310).
 fn round_up(v: u64) -> u64 {
     v.wrapping_add(HOST_PAGE - 1) & !(HOST_PAGE - 1)
 }
 
-/// Port of C `guest_round_down` (src/mem.c:315).
 fn guest_round_down(v: u64) -> u64 {
     v & !(GUEST_PAGE - 1)
 }
 
-/// Port of C `guest_round_up` (src/mem.c:320).
 fn guest_round_up(v: u64) -> u64 {
     v.wrapping_add(GUEST_PAGE - 1) & !(GUEST_PAGE - 1)
 }
 
-/// Port of C `host_prot` (src/mem.c:325).
 fn host_prot(prot: i32) -> i32 {
     let mut p = 0;
     if prot & libc::PROT_READ != 0 {
@@ -838,7 +788,6 @@ fn host_prot(prot: i32) -> i32 {
 }
 
 impl MemRegion {
-    /// Port of C `page_host_prot` (src/mem.c:336).
     fn page_host_prot(&self, i: usize, guest_prot: i32) -> i32 {
         let mut p = host_prot(guest_prot);
         if self.armed_at(i) != 0 {
@@ -847,17 +796,14 @@ impl MemRegion {
         p
     }
 
-    /// Port of C `pg_index` (src/mem.c:355).
     fn pg_index(&self, gaddr: u64) -> usize {
         ((round_down(gaddr).wrapping_sub(self.glo)) / HOST_PAGE) as usize
     }
 
-    /// Port of C `slot_index` (src/mem.c:360).
     fn slot_index(&self, gaddr: u64) -> usize {
         ((guest_round_down(gaddr).wrapping_sub(self.glo)) / GUEST_PAGE) as usize
     }
 
-    /// Port of C `slot_load` (src/mem.c:365).
     fn slot_load(&self, i: usize) -> u32 {
         if self.slots.is_null() {
             return 0;
@@ -866,7 +812,6 @@ impl MemRegion {
         unsafe { AtomicU32::from_ptr(self.slots.add(i)).load(Acquire) }
     }
 
-    /// Port of C `region_slots` (src/mem.c:390).
     fn region_slots(&self) -> usize {
         ((self.ghi - self.glo) / GUEST_PAGE) as usize
     }
@@ -875,12 +820,10 @@ impl MemRegion {
     #[allow(clippy::mut_from_ref)] // the region is shared, and the lock makes the borrow unique
     fn slots_mut(&self, i0: usize, n: usize) -> &mut [u32] {
         // SAFETY: `slots` has one word per guest page of the region, `[i0, i0 + n)` lies inside it, and writers
-        // are serialised by `map_lock`.  Concurrent lock-free readers use atomic loads of single words, which is
-        // what the C did.
+        // are serialised by `map_lock`.  Concurrent lock-free readers use atomic loads of single words.
         unsafe { core::slice::from_raw_parts_mut(self.slots.add(i0), n) }
     }
 
-    /// Port of C `slot_edge_sync` (src/mem.c:438).
     fn slot_edge_sync(&self, i: usize) {
         if i >= self.region_slots() {
             return;
@@ -889,7 +832,6 @@ impl MemRegion {
         word_bit_put(self.edge, i, i32::from(slot_class(self.slot_load(i)) != prev));
     }
 
-    /// Port of C `slot_edges_uniform` (src/mem.c:446).
     fn slot_edges_uniform(&self, i0: usize, i1: usize) {
         if i0 >= i1 {
             return;
@@ -899,7 +841,6 @@ impl MemRegion {
         self.slot_edge_sync(i1);
     }
 
-    /// Port of C `slot_store` (src/mem.c:455).
     fn slot_store(&self, i: usize, value: u32) {
         if self.slots.is_null() {
             return;
@@ -911,7 +852,6 @@ impl MemRegion {
         self.slot_edge_sync(i + 1);
     }
 
-    /// Port of C `bit_test` (src/mem.c:465).
     fn bit_test(&self, i: usize) -> i32 {
         if self.bm.is_null() {
             return 0;
@@ -921,7 +861,6 @@ impl MemRegion {
         i32::from(b & (1u8 << (i & 7)) != 0)
     }
 
-    /// Port of C `bit_set` (src/mem.c:471).
     fn bit_set(&self, i: usize) {
         if !self.bm.is_null() {
             // SAFETY: as for `bit_test`.
@@ -929,7 +868,6 @@ impl MemRegion {
         }
     }
 
-    /// Port of C `bit_clr` (src/mem.c:478).
     fn bit_clr(&self, i: usize) {
         if !self.bm.is_null() {
             // SAFETY: as for `bit_test`.
@@ -937,7 +875,6 @@ impl MemRegion {
         }
     }
 
-    /// Port of C `shared_load` (src/mem.c:485).
     fn shared_load(&self, i: usize) -> u8 {
         if self.shared.is_null() {
             return 0;
@@ -946,7 +883,6 @@ impl MemRegion {
         unsafe { *self.shared.add(i) }
     }
 
-    /// Port of C `shared_store` (src/mem.c:490).
     fn shared_store(&self, i: usize, value: u8) {
         if !self.shared.is_null() {
             // SAFETY: as for `shared_load`; writers hold `map_lock`.
@@ -980,7 +916,6 @@ impl MemRegion {
     }
 }
 
-/// Port of C `region_for_range` (src/mem.c:344).
 fn region_for_range(lo: u64, hi: u64) -> Option<&'static MemRegion> {
     if hi <= lo {
         return None;
@@ -989,22 +924,18 @@ fn region_for_range(lo: u64, hi: u64) -> Option<&'static MemRegion> {
     (0..n as usize).map(region_at).find(|r| lo >= r.glo && hi <= r.ghi)
 }
 
-/// Port of C `slot_owner` (src/mem.c:370).
 fn slot_owner(state: u32) -> u32 {
     state & MEM_SLOT_OWNER_MASK
 }
 
-/// Port of C `slot_is_data` (src/mem.c:375).
 fn slot_is_data(state: u32) -> i32 {
     i32::from(slot_owner(state) != 0 && state & MEM_SLOT_GUARD == 0)
 }
 
-/// Port of C `slot_data_state` (src/mem.c:380).
 fn slot_data_state(owner: u32, prot: i32) -> u32 {
     owner | (((prot & 7) as u32) << MEM_SLOT_PROT_SHIFT)
 }
 
-/// Port of C `slot_class` (src/mem.c:385).
 fn slot_class(state: u32) -> u32 {
     if slot_is_data(state) != 0 {
         8 | ((state & MEM_SLOT_PROT_MASK) >> MEM_SLOT_PROT_SHIFT)
@@ -1018,7 +949,6 @@ fn slot_prot(state: u32) -> u32 {
     (state & MEM_SLOT_PROT_MASK) >> MEM_SLOT_PROT_SHIFT
 }
 
-/// Port of C `word_bit_put` (src/mem.c:395).
 fn word_bit_put(w: *mut u64, i: usize, on: i32) {
     // SAFETY: `w` is a bitmap with a bit for every slot of its region and `i` is one of them; writers hold
     // `map_lock`.
@@ -1031,7 +961,6 @@ fn word_bit_put(w: *mut u64, i: usize, on: i32) {
     }
 }
 
-/// Port of C `word_bits_fill` (src/mem.c:403).
 fn word_bits_fill(w: *mut u64, mut i0: usize, i1: usize, on: i32) {
     while i0 < i1 && (i0 & 63) != 0 {
         word_bit_put(w, i0, on);
@@ -1048,7 +977,6 @@ fn word_bits_fill(w: *mut u64, mut i0: usize, i1: usize, on: i32) {
     }
 }
 
-/// Port of C `word_bit_next` (src/mem.c:413).
 fn word_bit_next(w: *const u64, mut i: usize, n: usize, on: i32) -> usize {
     while i < n {
         // SAFETY: `i < n` and the bitmap holds `n` bits.
@@ -1063,7 +991,6 @@ fn word_bit_next(w: *const u64, mut i: usize, n: usize, on: i32) -> usize {
     n
 }
 
-/// Port of C `word_bit_prev` (src/mem.c:426).
 fn word_bit_prev(w: *const u64, mut i: usize) -> usize {
     loop {
         // SAFETY: `i` is a bit index inside the bitmap.
@@ -1079,12 +1006,10 @@ fn word_bit_prev(w: *const u64, mut i: usize) -> usize {
     }
 }
 
-/// Port of C `shared_slot_bit` (src/mem.c:496).
 fn shared_slot_bit(gaddr: u64) -> u8 {
     1u8 << ((gaddr & (HOST_PAGE - 1)) / GUEST_PAGE)
 }
 
-/// Port of C `region_add` (src/mem.c:502).
 fn region_add(glo: u64, ghi: u64) -> Option<&'static MemRegion> {
     let n = REGION_N.load(Relaxed) as usize;
     if n >= MEM_REGION_MAX {
@@ -1133,7 +1058,6 @@ fn region_add(glo: u64, ghi: u64) -> Option<&'static MemRegion> {
     Some(region_at(n))
 }
 
-/// Port of C `guest_range` (src/mem.c:536).
 fn guest_range(gaddr: u64, len: u64, lo: &mut u64, hi: &mut u64) -> bool {
     if len == 0 || gaddr > u64::MAX - len {
         return false;
@@ -1147,7 +1071,6 @@ fn guest_range(gaddr: u64, len: u64, lo: &mut u64, hi: &mut u64) -> bool {
     *lo < *hi
 }
 
-/// Port of C `allocation_guard_end` (src/mem.c:548).
 fn allocation_guard_end(data_hi: u64, guard_hi: &mut u64) -> bool {
     if data_hi > u64::MAX - (HOST_PAGE - 1) {
         return false;
@@ -1160,7 +1083,6 @@ fn allocation_guard_end(data_hi: u64, guard_hi: &mut u64) -> bool {
     true
 }
 
-/// Port of C `map_refuse` (src/mem.c:559).
 fn map_refuse(site: i32, lo: u64, hi: u64, rc: i32) -> i32 {
     static LG: AtomicI32 = AtomicI32::new(-1);
     let mut lg = LG.load(Relaxed);
@@ -1185,7 +1107,6 @@ fn map_refuse(site: i32, lo: u64, hi: u64, rc: i32) -> i32 {
 
 const PIN_MAX: usize = 256;
 
-/// C `static struct { uint64_t lo, hi; } g_pin[PIN_MAX]` (src/mem.c:571).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GPinT {
@@ -1204,7 +1125,6 @@ static G_PIN: RacyCell<[GPinT; PIN_MAX]> = RacyCell::new([GPinT { lo: 0, hi: 0 }
 
 static G_PIN_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `uint8_t * ocerz_pin_map`.
 pub static PIN_MAP: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 
 /// The pinned ranges so far (written under `map_lock`, or while the first pins are made at startup).
@@ -1214,13 +1134,11 @@ fn pins() -> &'static mut [GPinT; PIN_MAX] {
     unsafe { &mut *G_PIN.get() }
 }
 
-/// Port of C `pinned_overlap` (src/mem.c:575).
 fn pinned_overlap(lo: u64, hi: u64) -> i32 {
     let n = G_PIN_N.load(Relaxed) as usize;
     i32::from(pins()[..n].iter().any(|p| lo < p.hi && hi > p.lo))
 }
 
-/// Port of C `ocerz_mem_pinned` (src/mem.c:583).
 pub fn mem_pinned(gaddr: u64, len: u64) -> i32 {
     i32::from(G_PIN_N.load(Relaxed) != 0 && len != 0 && pinned_overlap(gaddr, gaddr.wrapping_add(len)) != 0)
 }
@@ -1257,7 +1175,6 @@ fn for_unpinned(mut lo: u64, hi: u64, f: fn(u64, u64, i32) -> i32, arg: i32) -> 
     OK
 }
 
-/// Port of C `owner_create_locked` (src/mem.c:616).
 fn owner_create_locked(r: &MemRegion, live_slots: u32, guard_lo: u64, guard_hi: u64) -> u32 {
     let id;
     let free = OWNER_FREE.load(Relaxed);
@@ -1304,7 +1221,6 @@ fn owner_create_locked(r: &MemRegion, live_slots: u32, guard_lo: u64, guard_hi: 
     id
 }
 
-/// Port of C `owner_cancel_locked` (src/mem.c:652).
 fn owner_cancel_locked(id: u32) {
     if id == 0 || id > OWNER_N.load(Relaxed) || owner(id).active == 0 {
         return;
@@ -1315,7 +1231,6 @@ fn owner_cancel_locked(id: u32) {
     OWNER_FREE.store(id, Relaxed);
 }
 
-/// Port of C `affected_include` (src/mem.c:661).
 fn affected_include(lo: u64, hi: u64, affected_lo: &mut u64, affected_hi: &mut u64) {
     if lo >= hi {
         return;
@@ -1328,7 +1243,6 @@ fn affected_include(lo: u64, hi: u64, affected_lo: &mut u64, affected_hi: &mut u
     }
 }
 
-/// Port of C `owner_retire_locked` (src/mem.c:672).
 fn owner_retire_locked(id: u32, affected_lo: &mut u64, affected_hi: &mut u64) {
     if id == 0 || id > OWNER_N.load(Relaxed) {
         return;
@@ -1357,7 +1271,6 @@ fn owner_retire_locked(id: u32, affected_lo: &mut u64, affected_hi: &mut u64) {
     OWNER_FREE.store(id, Relaxed);
 }
 
-/// Port of C `release_slot_locked` (src/mem.c:695).
 fn release_slot_locked(r: &MemRegion, gaddr: u64, affected_lo: &mut u64, affected_hi: &mut u64) {
     let i = r.slot_index(gaddr);
     let state = r.slot_load(i);
@@ -1383,7 +1296,6 @@ fn release_slot_locked(r: &MemRegion, gaddr: u64, affected_lo: &mut u64, affecte
     }
 }
 
-/// Port of C `release_owner_run_locked` (src/mem.c:718).
 fn release_owner_run_locked(id: u32, n: u64, affected_lo: &mut u64, affected_hi: &mut u64) {
     if id == 0 || id > OWNER_N.load(Relaxed) {
         return;
@@ -1402,7 +1314,6 @@ fn release_owner_run_locked(id: u32, n: u64, affected_lo: &mut u64, affected_hi:
     }
 }
 
-/// Port of C `release_range_locked` (src/mem.c:731).
 fn release_range_locked(r: &MemRegion, lo: u64, hi: u64, affected_lo: &mut u64, affected_hi: &mut u64) {
     if r.slots.is_null() {
         let mut p = lo;
@@ -1454,7 +1365,6 @@ fn release_range_locked(r: &MemRegion, lo: u64, hi: u64, affected_lo: &mut u64, 
     release_owner_run_locked(run_id, run_n, affected_lo, affected_hi);
 }
 
-/// Port of C `slots_are_free` (src/mem.c:775).
 fn slots_are_free(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     if r.slots.is_null() || hi <= lo {
         return 1;
@@ -1464,7 +1374,6 @@ fn slots_are_free(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     i32::from(any == 0)
 }
 
-/// Port of C `host_pages_plain_locked` (src/mem.c:787).
 fn host_pages_plain_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     let (i0, i1) = (r.pg_index(lo), r.pg_index(hi));
     let mut any = 0u8;
@@ -1481,7 +1390,6 @@ fn host_pages_plain_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     i32::from(any == 0)
 }
 
-/// Port of C `bits_set_range` (src/mem.c:800).
 fn bits_set_range(r: &MemRegion, i0: usize, i1: usize) {
     if r.bm.is_null() {
         return;
@@ -1502,7 +1410,6 @@ fn bits_set_range(r: &MemRegion, i0: usize, i1: usize) {
     }
 }
 
-/// Port of C `bits_clr_range` (src/mem.c:813).
 fn bits_clr_range(r: &MemRegion, i0: usize, i1: usize) {
     if r.bm.is_null() {
         return;
@@ -1523,7 +1430,6 @@ fn bits_clr_range(r: &MemRegion, i0: usize, i1: usize) {
     }
 }
 
-/// Port of C `install_fresh_locked` (src/mem.c:826).
 fn install_fresh_locked(r: &MemRegion, lo: u64, hi: u64, guard_hi: u64, prot: i32, owner_out: Option<&mut u32>) -> i32 {
     let (dhi, hlo) = (round_up(hi), round_down(lo));
     if (lo != hlo && (r.glo > hlo || slots_are_free(r, hlo, lo) == 0))
@@ -1573,7 +1479,6 @@ fn install_fresh_locked(r: &MemRegion, lo: u64, hi: u64, guard_hi: u64, prot: i3
     0
 }
 
-/// Port of C `claim_slots_locked` (src/mem.c:866).
 fn claim_slots_locked(
     r: &MemRegion,
     lo: u64,
@@ -1608,7 +1513,6 @@ fn claim_slots_locked(
     id
 }
 
-/// Port of C `host_make_writable` (src/mem.c:887).
 fn host_make_writable(hp: *mut c_void) -> i32 {
     if mprotect(hp, HOST_PAGE, libc::PROT_READ | libc::PROT_WRITE) {
         return 0;
@@ -1620,7 +1524,6 @@ fn host_make_writable(hp: *mut c_void) -> i32 {
     }
 }
 
-/// Port of C `memlog` (src/mem.c:900).
 fn memlog(op: &str, gaddr: u64, len: u64, prot: i32) {
     static INIT: AtomicI32 = AtomicI32::new(0);
     static PROBE: AtomicU64 = AtomicU64::new(0);
@@ -1711,7 +1614,6 @@ fn memlog(op: &str, gaddr: u64, len: u64, prot: i32) {
     }
 }
 
-/// Port of C `ocerz_no_batch_vm` (src/mem.c:952).
 fn no_batch_vm() -> i32 {
     static V: AtomicI32 = AtomicI32::new(-1);
     let mut v = V.load(Relaxed);
@@ -1722,7 +1624,6 @@ fn no_batch_vm() -> i32 {
     v
 }
 
-/// Port of C `commit_range` (src/mem.c:960).
 fn commit_range(r: &MemRegion, lo: u64, hi: u64, hprot: i32, zlo: u64, zhi: u64) -> i32 {
     let mut needs_overlap_zero = false;
     if zlo < zhi {
@@ -1813,7 +1714,6 @@ fn commit_range(r: &MemRegion, lo: u64, hi: u64, hprot: i32, zlo: u64, zhi: u64)
     OK
 }
 
-/// Port of C `host_page_guest_prot` (src/mem.c:1038).
 fn host_page_guest_prot(r: &MemRegion, page: u64, has_data: &mut i32) -> i32 {
     let mut prot = 0;
     *has_data = 0;
@@ -1830,7 +1730,6 @@ fn host_page_guest_prot(r: &MemRegion, page: u64, has_data: &mut i32) -> i32 {
     prot
 }
 
-/// Port of C `sync_host_page_locked` (src/mem.c:1054).
 fn sync_host_page_locked(r: &MemRegion, page: u64) -> i32 {
     let i = r.pg_index(page);
     let mut has_data = 0;
@@ -1875,7 +1774,6 @@ fn sync_host_page_locked(r: &MemRegion, page: u64) -> i32 {
     OK
 }
 
-/// Port of C `sync_host_gap_locked` (src/mem.c:1097).
 fn sync_host_gap_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     if hi - lo > HOST_PAGE && mmap_fixed(g2h(lo), hi - lo, libc::PROT_NONE) {
         let mut q = lo;
@@ -1898,7 +1796,6 @@ fn sync_host_gap_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     rc
 }
 
-/// Port of C `sync_host_range_locked` (src/mem.c:1119).
 fn sync_host_range_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     if lo >= hi {
         return OK;
@@ -1982,7 +1879,6 @@ fn sync_host_range_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     rc
 }
 
-/// Port of C `shared_replacement_allowed_locked` (src/mem.c:1186).
 fn shared_replacement_allowed_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     let mut page = round_down(lo);
     while page < round_up(hi) {
@@ -2019,14 +1915,12 @@ fn shared_replacement_allowed_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     1
 }
 
-/// Port of C `preserves_padded_page_locked` (src/mem.c:1213).
 fn preserves_padded_page_locked(r: &MemRegion, page: u64, lo: u64, hi: u64) -> bool {
     let shared = r.shared_load(r.pg_index(page));
     shared & (MEM_SHARED_PHYSICAL | MEM_SHARED_PADDED) == (MEM_SHARED_PHYSICAL | MEM_SHARED_PADDED)
         && (lo > page || hi < page + HOST_PAGE)
 }
 
-/// Port of C `update_padded_slots_locked` (src/mem.c:1222).
 fn update_padded_slots_locked(r: &MemRegion, lo: u64, hi: u64, add: bool) {
     let mut page = round_down(lo);
     while page < round_up(hi) {
@@ -2049,7 +1943,6 @@ fn update_padded_slots_locked(r: &MemRegion, lo: u64, hi: u64, add: bool) {
     }
 }
 
-/// Port of C `detach_replaced_shared_pages_locked` (src/mem.c:1242).
 fn detach_replaced_shared_pages_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
     let mut page = round_down(lo);
     while page < round_up(hi) {
@@ -2075,7 +1968,6 @@ fn detach_replaced_shared_pages_locked(r: &MemRegion, lo: u64, hi: u64) -> i32 {
 /// over the old owner's slots in one pass. Wine maps its 8 GB reserve a second time over the one it was loaded
 /// with; the general path makes some ten passes over every page of it, 14 ms in each Wine process.
 ///
-/// Port of C `replace_whole_owner_locked` (src/mem.c:1266).
 fn replace_whole_owner_locked(
     r: &MemRegion,
     lo: u64,
@@ -2137,7 +2029,6 @@ fn replace_whole_owner_locked(
     0
 }
 
-/// Port of C `install_mapping_locked` (src/mem.c:1304).
 fn install_mapping_locked(
     r: Option<&MemRegion>,
     lo: u64,
@@ -2300,7 +2191,6 @@ fn install_mapping_locked(
     OK
 }
 
-/// Port of C `ocerz_commit_fault_page` (src/mem.c:1436).
 pub fn commit_fault_page(gaddr: u64) -> i32 {
     let p = gaddr & !(HOST_PAGE - 1);
     let Some(r) = region_for_range(p, p + HOST_PAGE) else {
@@ -2337,7 +2227,6 @@ pub fn commit_fault_page(gaddr: u64) -> i32 {
     1
 }
 
-/// Port of C `ocerz_mem_init` (src/mem.c:1472).
 pub fn mem_init(lo: u64, hi: u64) -> i32 {
     let len = hi - lo;
     // SAFETY: an anonymous PROT_NONE reservation; no existing mapping is touched.
@@ -2375,12 +2264,10 @@ pub fn mem_init(lo: u64, hi: u64) -> i32 {
     OK
 }
 
-/// C `int ocerz_wine_process`.
 pub static WINE_PROCESS: AtomicI32 = AtomicI32::new(0);
 
 /// Identity memory reserved at base exactly, for a static image that cannot move (-fex).
 ///
-/// Port of C `ocerz_mem_init_identity_at` (src/mem.c:1501).
 pub fn mem_init_identity_at(base: u64, size: u64) -> i32 {
     let base = base & !(HOST_PAGE - 1);
     let mut p = libc::MAP_FAILED;
@@ -2412,7 +2299,6 @@ pub fn mem_init_identity_at(base: u64, size: u64) -> i32 {
     identity_arena(p, size)
 }
 
-/// Port of C `ocerz_mem_init_identity` (src/mem.c:1517).
 pub fn mem_init_identity(size: u64) -> i32 {
     let mut p = libc::MAP_FAILED;
     let reserve = |at: u64| -> *mut c_void {
@@ -2446,7 +2332,6 @@ pub fn mem_init_identity(size: u64) -> i32 {
     identity_arena(p, size)
 }
 
-/// Port of C `identity_arena` (src/mem.c:1536).
 fn identity_arena(p: *mut c_void, size: u64) -> i32 {
     let lo = p as usize as u64;
     if lo < LOW_LIMIT {
@@ -2485,11 +2370,10 @@ fn identity_arena(p: *mut c_void, size: u64) -> i32 {
 }
 
 /// The top of the arena that allocations without an address may use: all of it unless
-/// ocerz_mem_set_alloc_ceiling kept a window at the top for something placed there by address,
-/// the x86_64 cache's images in native mode (src/cacheguest.c).
+/// mem_set_alloc_ceiling kept a window at the top for something placed there by address,
+/// the x86_64 cache's images in native mode (cacheguest.rs).
 static ALLOC_CEILING: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `alloc_top` (src/mem.c:1570).
 fn alloc_top() -> u64 {
     let c = ALLOC_CEILING.load(Relaxed);
     if c != 0 && c < ARENA_HI.load(Relaxed) {
@@ -2499,7 +2383,6 @@ fn alloc_top() -> u64 {
     }
 }
 
-/// Port of C `find_free_span_locked` (src/mem.c:1575).
 fn find_free_span_locked(start: u64, end: u64, glen: u64, align: u64) -> u64 {
     let mut start = start;
     let mut end = end;
@@ -2555,7 +2438,6 @@ fn find_free_span_locked(start: u64, end: u64, glen: u64, align: u64) -> u64 {
     0
 }
 
-/// Port of C `find_anywhere_locked` (src/mem.c:1619).
 fn find_anywhere_locked(glen: u64, align: u64) -> u64 {
     let alloc_floor = ALLOC_FLOOR.load(Relaxed);
     let mut start = BUMP_NEXT.load(Relaxed);
@@ -2570,7 +2452,6 @@ fn find_anywhere_locked(glen: u64, align: u64) -> u64 {
     gaddr
 }
 
-/// Port of C `reserve_host_fixed` (src/mem.c:1631).
 fn reserve_host_fixed(base: u64, size: u64) -> u64 {
     let mut addr = base;
     // SAFETY: a fixed allocation at an address the kernel refuses if anything is mapped there.
@@ -2625,7 +2506,6 @@ fn region_recurse(addr: &mut u64, depth: u32) -> Option<(u64, i32)> {
     (kr == 0).then_some((size, info[0]))
 }
 
-/// Port of C `ocerz_low_fill_host_holes` (src/mem.c:1652).
 pub fn low_fill_host_holes() {
     static OFF: AtomicI32 = AtomicI32::new(-1);
     let mut off = OFF.load(Relaxed);
@@ -2668,7 +2548,6 @@ pub fn low_fill_host_holes() {
     }
 }
 
-/// Port of C `pin_add` (src/mem.c:1683).
 fn pin_add(lo: u64, hi: u64) {
     static MAP: RacyCell<[u8; (LOW_LIMIT >> 17) as usize]> = RacyCell::new([0; (LOW_LIMIT >> 17) as usize]);
     let map = MAP.get().cast::<u8>();
@@ -2715,7 +2594,6 @@ fn remap_into_shadow(lo: u64, hi: u64) -> (i32, u64) {
     (kr, dst)
 }
 
-/// Port of C `pin_alias` (src/mem.c:1697).
 fn pin_alias(lo: u64, hi: u64) -> u64 {
     let (kr, dst) = remap_into_shadow(lo, hi);
     if getenv(c"OCERZ_PINLOG").is_some() {
@@ -2730,7 +2608,6 @@ fn pin_alias(lo: u64, hi: u64) -> u64 {
     hi - lo
 }
 
-/// Port of C `ocerz_mem_range_in_use` (src/mem.c:1712).
 pub fn mem_range_in_use(gaddr: u64, len: u64) -> i32 {
     if len == 0 || gaddr > u64::MAX - len {
         return 1;
@@ -2751,8 +2628,6 @@ pub fn mem_range_in_use(gaddr: u64, len: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_mem_unpinned_parts` (src/mem.c:1727).
-///
 /// # Safety
 ///
 /// `out` must be valid for `2 * max` writes.
@@ -2799,9 +2674,8 @@ pub unsafe fn mem_unpinned_parts(lo: u64, hi: u64, out: *mut u64, max: i32) -> i
 /// Wine's process launcher builds argv in a forked child, through the alias, in
 /// a malloc block of the first heap region, and the host's execv read the
 /// other copy, all zeros.  The child aliases its own ranges again before any
-/// guest code runs (ocerz_fork_child).
+/// guest code runs (fork_child).
 ///
-/// Port of C `ocerz_mem_pin_refresh` (src/mem.c:1765).
 pub fn mem_pin_refresh() {
     let mut failed = 0;
     let n = G_PIN_N.load(Relaxed);
@@ -2821,7 +2695,6 @@ pub fn mem_pin_refresh() {
     }
 }
 
-/// Port of C `ocerz_host_low_readable` (src/mem.c:1780).
 pub fn host_low_readable(lo: u64, hi: u64) -> i32 {
     let mut a = lo;
     while a < hi {
@@ -2840,7 +2713,6 @@ pub fn host_low_readable(lo: u64, hi: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_mem_pin_host_low` (src/mem.c:1799).
 pub fn mem_pin_host_low() {
     if MODE.load(Relaxed) != MODE_NATIVE as i32
         || LOW_BASE.load(Relaxed) == 0
@@ -2911,7 +2783,6 @@ pub fn mem_pin_host_low() {
     );
 }
 
-/// Port of C `ocerz_mem_init_low_shadow` (src/mem.c:1852).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_mem_init_low_shadow() -> i32 {
     const CANDIDATES: [u64; 4] = [0x8000000000, 0x10000000000, 0x500000000, 0x600000000000];
@@ -2968,7 +2839,7 @@ pub extern "C" fn ocerz_mem_init_low_shadow() -> i32 {
     // OCERZ_LOWSPEC=1: translated code may form a host address as addr | base without asking which side of
     // 12 GB addr is on.  That is the window for an address below it and the address itself for one above it
     // that has the bit already, as Wine's own high memory does.  For one above it without the bit the result
-    // is the address plus base, which must fault so that the access can be learned (ocerz_jit_note_lowspec_fault):
+    // is the address plus base, which must fault so that the access can be learned (jit_note_lowspec_fault):
     // everything from the window's end to twice the base is reserved and never mapped, and so is what stands
     // that far above the system's small-object heap.  Only when the base is one bit and both could be had.
     if spec && base & (base - 1) == 0 && base >= (LOW_LIMIT << 2) {
@@ -3001,7 +2872,6 @@ pub extern "C" fn ocerz_mem_init_low_shadow() -> i32 {
     OK
 }
 
-/// Port of C `ocerz_mem_register_range` (src/mem.c:1930).
 pub fn mem_register_range(glo: u64, ghi: u64) -> i32 {
     let lo = round_down(glo);
     let hi = round_up(ghi);
@@ -3026,8 +2896,6 @@ pub fn mem_register_range(glo: u64, ghi: u64) -> i32 {
     if ok { OK } else { ENOMEM }
 }
 
-/// Port of C `ocerz_guest_vm_region` (src/mem.c:1953).
-///
 /// # Safety
 ///
 /// All four pointers must be valid for reads/writes.
@@ -3093,7 +2961,6 @@ pub unsafe fn guest_vm_region(addr: *mut u64, size: *mut u64, prot: *mut u32, ma
     1
 }
 
-/// Port of C `map_fixed_locked` (src/mem.c:2004).
 fn map_fixed_locked(gaddr: u64, len: u64, prot: i32, zero_overlap: bool) -> i32 {
     let (mut lo, mut hi) = (0, 0);
     if !guest_range(gaddr, len, &mut lo, &mut hi) {
@@ -3118,7 +2985,6 @@ fn map_fixed_locked(gaddr: u64, len: u64, prot: i32, zero_overlap: bool) -> i32 
     )
 }
 
-/// Port of C `ocerz_map_fixed` (src/mem.c:2019).
 pub fn map_fixed(gaddr: u64, len: u64, prot: i32) -> i32 {
     map_lock_acquire();
     let rc = map_fixed_locked(gaddr, len, prot, true);
@@ -3127,7 +2993,6 @@ pub fn map_fixed(gaddr: u64, len: u64, prot: i32) -> i32 {
     rc
 }
 
-/// Port of C `map_shared_overlay` (src/mem.c:2028).
 fn map_shared_overlay(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64, padded: bool, op: &str) -> i32 {
     let (mut data_lo, mut data_hi) = (0, 0);
     if !guest_range(gaddr, len, &mut data_lo, &mut data_hi) {
@@ -3263,22 +3128,18 @@ fn map_shared_overlay(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64, padded
     rc
 }
 
-/// Port of C `ocerz_map_shared_anon` (src/mem.c:2128).
 pub fn map_shared_anon(gaddr: u64, len: u64, prot: i32) -> i32 {
     map_shared_overlay(gaddr, len, prot, -1, 0, false, "shared-anon")
 }
 
-/// Port of C `ocerz_map_shared_file` (src/mem.c:2133).
 pub fn map_shared_file(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64) -> i32 {
     map_shared_overlay(gaddr, len, prot, fd, off, false, "shared-file")
 }
 
-/// Port of C `ocerz_map_shared_file_padded` (src/mem.c:2138).
 pub fn map_shared_file_padded(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64) -> i32 {
     map_shared_overlay(gaddr, len, prot, fd, off, true, "shared-file-padded")
 }
 
-/// Port of C `ocerz_map_anywhere` (src/mem.c:2145).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_map_anywhere(len: u64, prot: i32) -> u64 {
     if len == 0 || len > u64::MAX - (GUEST_PAGE - 1) {
@@ -3334,7 +3195,6 @@ fn map_anywhere_install(gaddr: u64, glen: u64, prot: i32) -> u64 {
     if rc == OK { gaddr } else { 0 }
 }
 
-/// Port of C `ocerz_map_anywhere_aligned` (src/mem.c:2176).
 pub fn map_anywhere_aligned(len: u64, prot: i32, align: u64) -> u64 {
     let align = if align < HOST_PAGE { HOST_PAGE } else { align };
     if align & (align - 1) != 0 || len == 0 || len > u64::MAX - (GUEST_PAGE - 1) {
@@ -3350,17 +3210,14 @@ pub fn map_anywhere_aligned(len: u64, prot: i32, align: u64) -> u64 {
     map_anywhere_install(gaddr, glen, prot)
 }
 
-/// Port of C `ocerz_mem_prefork` (src/mem.c:2203).
 pub fn mem_prefork() {
     map_lock_acquire();
 }
 
-/// Port of C `ocerz_mem_postfork` (src/mem.c:2208).
 pub fn mem_postfork() {
     map_lock_release();
 }
 
-/// Port of C `ocerz_map_hint` (src/mem.c:2213).
 pub fn map_hint(gaddr: u64, len: u64, prot: i32) -> i32 {
     if len == 0 || gaddr > u64::MAX - len || gaddr + len > u64::MAX - (HOST_PAGE - 1) {
         return ENOMEM;
@@ -3388,7 +3245,6 @@ pub fn map_hint(gaddr: u64, len: u64, prot: i32) -> i32 {
     rc
 }
 
-/// Port of C `ocerz_map_claim_fixed` (src/mem.c:2240).
 pub fn map_claim_fixed(gaddr: u64, len: u64, prot: i32) -> i32 {
     let (mut lo, mut hi) = (0, 0);
     if !guest_range(gaddr, len, &mut lo, &mut hi) {
@@ -3412,7 +3268,6 @@ pub fn map_claim_fixed(gaddr: u64, len: u64, prot: i32) -> i32 {
     rc
 }
 
-/// Port of C `ocerz_map_donate` (src/mem.c:2262).
 pub fn map_donate(len: u64) -> u64 {
     if len == 0 || len > u64::MAX - (HOST_PAGE - 1) {
         return 0;
@@ -3457,7 +3312,6 @@ pub fn map_donate(len: u64) -> u64 {
     gaddr
 }
 
-/// Port of C `ocerz_map_claim_region` (src/mem.c:2296).
 pub fn map_claim_region(gaddr: u64, len: u64, prot: i32) -> i32 {
     let (mut lo, mut hi) = (0, 0);
     if !guest_range(gaddr, len, &mut lo, &mut hi) {
@@ -3480,12 +3334,10 @@ pub fn map_claim_region(gaddr: u64, len: u64, prot: i32) -> i32 {
     rc
 }
 
-/// Port of C `protect_part` (src/mem.c:2315).
 fn protect_part(lo: u64, hi: u64, prot: i32) -> i32 {
     protect(lo, hi - lo, prot)
 }
 
-/// Port of C `ocerz_protect` (src/mem.c:2320).
 pub fn protect(gaddr: u64, len: u64, prot: i32) -> i32 {
     let (mut lo, mut hi) = (0, 0);
     if !guest_range(gaddr, len, &mut lo, &mut hi) {
@@ -3551,12 +3403,10 @@ pub fn protect(gaddr: u64, len: u64, prot: i32) -> i32 {
     rc
 }
 
-/// Port of C `unmap_part` (src/mem.c:2363).
 fn unmap_part(lo: u64, hi: u64, _unused: i32) -> i32 {
     unmap(lo, hi - lo)
 }
 
-/// Port of C `ocerz_unmap` (src/mem.c:2369).
 pub fn unmap(gaddr: u64, len: u64) -> i32 {
     let (mut lo, mut hi) = (0, 0);
     if !guest_range(gaddr, len, &mut lo, &mut hi) {
@@ -3586,12 +3436,10 @@ static G_ARMSTAT_ARMED: AtomicU64 = AtomicU64::new(0);
 
 static G_ARMSTAT_FAULTS: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ocerz_mem_armed_any` (src/mem.c:2394).
 pub fn mem_armed_any() -> i32 {
     i32::from(G_ARMED_LIVE.load(Relaxed) > 0)
 }
 
-/// Port of C `armstat_dump` (src/mem.c:2395).
 extern "C" fn armstat_dump() {
     // SAFETY: getpid has no preconditions.
     let pid = unsafe { libc::getpid() };
@@ -3603,7 +3451,6 @@ extern "C" fn armstat_dump() {
     );
 }
 
-/// Port of C `ocerz_mem_arm_exec` (src/mem.c:2400).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_mem_arm_exec(lo: u64, hi: u64) -> i32 {
     static DIS: AtomicI32 = AtomicI32::new(-1);
@@ -3677,8 +3524,6 @@ pub extern "C" fn ocerz_mem_arm_exec(lo: u64, hi: u64) -> i32 {
     n
 }
 
-/// Port of C `ocerz_mem_disarm_range` (src/mem.c:2447).
-///
 /// # Safety
 ///
 /// `pages` must be valid for `max` writes.
@@ -3715,14 +3560,10 @@ pub unsafe fn mem_disarm_range(lo: u64, hi: u64, pages: *mut u64, max: i32) -> i
     n
 }
 
-/// C `static int disarm_ri` (src/mem.c:2471).
 static DISARM_RI: AtomicI32 = AtomicI32::new(0);
 
-/// C `static size_t disarm_pi` (src/mem.c:2472).
 static DISARM_PI: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `ocerz_mem_disarm_all` (src/mem.c:2474).
-///
 /// # Safety
 ///
 /// `pages` must be valid for `max` writes.
@@ -3776,7 +3617,6 @@ pub unsafe fn mem_disarm_all(pages: *mut u64, max: i32) -> i32 {
     n
 }
 
-/// Port of C `ocerz_mem_exec_write_fault` (src/mem.c:2507).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_mem_exec_write_fault(gaddr: u64) -> i32 {
     if gaddr == u64::MAX {
@@ -3808,7 +3648,6 @@ pub extern "C" fn ocerz_mem_exec_write_fault(gaddr: u64) -> i32 {
     hit
 }
 
-/// Port of C `ocerz_addr_committed` (src/mem.c:2533).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_addr_committed(gaddr: u64) -> i32 {
     if gaddr == u64::MAX {
@@ -3820,7 +3659,6 @@ pub extern "C" fn ocerz_addr_committed(gaddr: u64) -> i32 {
     i32::from(slot_is_data(r.slot_load(r.slot_index(gaddr))) != 0)
 }
 
-/// Port of C `ocerz_addr_prot` (src/mem.c:2543).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_addr_prot(gaddr: u64) -> i32 {
     if gaddr == u64::MAX {
@@ -3839,7 +3677,6 @@ pub extern "C" fn ocerz_addr_prot(gaddr: u64) -> i32 {
 /// 1 if a mapping, of any protection, or an allocation's guard covers the guest page at gaddr, 0 if it is free,
 /// -1 outside the arena: what mincore and an mmap hint ask, where ocerz_addr_prot sees only readable data.
 ///
-/// Port of C `ocerz_addr_mapped` (src/mem.c:2559).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_addr_mapped(gaddr: u64) -> i32 {
     if gaddr == u64::MAX {
@@ -3853,7 +3690,6 @@ pub extern "C" fn ocerz_addr_mapped(gaddr: u64) -> i32 {
 
 /// Raises the address ocerz_map_anywhere hands memory out from, leaving what lies below to fixed mappings.
 ///
-/// Port of C `ocerz_mem_set_alloc_floor` (src/mem.c:2570).
 pub fn mem_set_alloc_floor(floor: u64) {
     map_lock_acquire();
     if floor > ALLOC_FLOOR.load(Relaxed) && floor < ARENA_HI.load(Relaxed) {
@@ -3867,7 +3703,6 @@ pub fn mem_set_alloc_floor(floor: u64) {
 
 /// Keeps allocations without an address below ceiling, leaving the arena above it to callers that map by address.
 ///
-/// Port of C `ocerz_mem_set_alloc_ceiling` (src/mem.c:2581).
 pub fn mem_set_alloc_ceiling(ceiling: u64) -> i32 {
     map_lock_acquire();
     let ok = ceiling > ALLOC_FLOOR.load(Relaxed) && ceiling <= alloc_top() && BUMP_NEXT.load(Relaxed) <= ceiling;
@@ -3878,13 +3713,11 @@ pub fn mem_set_alloc_ceiling(ceiling: u64) -> i32 {
     if ok { OK } else { ENOMEM }
 }
 
-/// Port of C `ocerz_addr_readable` (src/mem.c:2591).
 pub fn addr_readable(gaddr: u64) -> i32 {
     let prot = ocerz_addr_prot(gaddr);
     i32::from(prot >= 0 && prot & libc::PROT_READ != 0)
 }
 
-/// Port of C `ocerz_mem_overlaps` (src/mem.c:2597).
 pub fn mem_overlaps(gaddr: u64, len: u64) -> i32 {
     if len == 0 || gaddr > u64::MAX - len {
         return 0;
@@ -3895,8 +3728,6 @@ pub fn mem_overlaps(gaddr: u64, len: u64) -> i32 {
     i32::from((0..n as usize).map(region_at).any(|r| lo < r.ghi && hi > r.glo))
 }
 
-/// Port of C `ocerz_host_region_prot` (src/mem.c:2609).
-///
 /// # Safety
 ///
 /// `base` and `size` are null or valid for writes.

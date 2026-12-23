@@ -1,6 +1,6 @@
 //! i386diff -- 32-bit (i386) decode conformance harness.
 //!
-//! Sibling of tools/decodiff.c, and deliberately the opposite kind of gate:
+//! Sibling of decodiff, and deliberately the opposite kind of gate:
 //! decodiff proves a decoder patch changed NOTHING in 64-bit mode, by
 //! self-comparison of two trees with no external truth needed; i386diff
 //! measures how much of 32-bit mode ocerz decodes CORRECTLY, against an

@@ -1,4 +1,4 @@
-//! Calls into i386 guest code (include/ocerz/m32.h).
+//! Calls into i386 guest code (m32.rs).
 //!
 //! m32_call runs a guest function with 32-bit arguments on the calling thread's guest cpu (loader work: initializers,
 //! atexit handlers).  m32_callback turns a guest function pointer handed to a host function into something the host
@@ -42,7 +42,7 @@ unsafe fn guest_cpu(vm: *mut Vm) -> *mut Cpu {
     cpu
 }
 
-/// Port of C `m32_thread_attach` (src/m32_callback.c:45): AArchX's attach gives the thread a cpu, a 2 MB guest stack
+/// AArchX's attach gives the thread a cpu, a 2 MB guest stack
 /// from the window and a thread block; it becomes 32-bit.
 ///
 /// # Safety
@@ -61,7 +61,7 @@ pub unsafe fn m32_thread_attach(vm: *mut Vm) -> *mut Cpu {
     }
 }
 
-/// Port of C `m32_call` (src/m32_callback.c:55): calls guest function `fn_` with `nargs` stack words.
+/// Calls guest function `fn_` with `nargs` stack words.
 ///
 /// # Safety
 ///
@@ -472,7 +472,7 @@ unsafe extern "C" fn dispatch(
     }
 }
 
-/// Port of C `m32_callback` (src/m32_callback.c:283): the host function that calls the guest one.
+/// The host function that calls the guest one.
 ///
 /// # Safety
 ///

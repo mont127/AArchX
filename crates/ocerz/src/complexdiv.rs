@@ -6,7 +6,6 @@
 //! algorithm is C99 Annex G's (G.5.1): scaled division, then recovery of the
 //! infinities and zeros that the plain quotient turns into NaN.
 
-/// C `OcerzCDouble` (complexdiv.c:12).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CDouble {
@@ -29,7 +28,6 @@ impl Default for CDouble {
     }
 }
 
-/// C `OcerzCFloat` (complexdiv.c:13).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CFloat {
@@ -57,7 +55,6 @@ unsafe extern "C" {
     safe fn scalbn(x: f64, n: i32) -> f64;
 }
 
-/// Port of C `__divdc3` (src/complexdiv.c:15).
 #[unsafe(no_mangle)]
 pub extern "C" fn __divdc3(a: f64, b: f64, c: f64, d: f64) -> CDouble {
     let (mut a, mut b, mut c, mut d) = (a, b, c, d);
@@ -91,7 +88,6 @@ pub extern "C" fn __divdc3(a: f64, b: f64, c: f64, d: f64) -> CDouble {
     CDouble { re: x, im: y }
 }
 
-/// Port of C `__divsc3` (src/complexdiv.c:46).
 #[unsafe(no_mangle)]
 pub extern "C" fn __divsc3(a: f32, b: f32, c: f32, d: f32) -> CFloat {
     // float operands are exact in double

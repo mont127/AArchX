@@ -1,6 +1,6 @@
 //! Reading the API database.
 //!
-//! ocerz/apidb.h states the format, where the files live and how a version
+//! apidb.rs states the format, where the files live and how a version
 //! directory is chosen; what follows is what this file knows that the header
 //! does not.
 //!
@@ -14,7 +14,7 @@
 //! record's own line.  Nothing is published until every rule has held, so a
 //! caller never sees a library that is correct up to some line.
 //!
-//! A signature is held to the notation by ocerz_abi_parse itself, the parser the
+//! A signature is held to the notation by abi_parse itself, the parser the
 //! bridge will hand it to, not by a copy of its grammar, so a signature this file
 //! accepts is one the crossing can take.  A shape word is held to the stricter
 //! rule a callback signature has to meet, no callback of its own and short
@@ -77,34 +77,24 @@ use crate::types::OK;
 use crate::util::{cbuf, cbuf_set_raw, cstr_bytes, getenv};
 use crate::{diag, ocerz_log};
 
-/// C `OCERZ_API_FN`.
 pub const API_FN: u32 = 1;
 
-/// C `OCERZ_API_DATA`.
 pub const API_DATA: u32 = 2;
 
-/// C `OCERZ_API_VAR`.
 pub const API_VAR: u32 = 3;
 
-/// C `OCERZ_API_SPECIAL`.
 pub const API_SPECIAL: u32 = 4;
 
-/// C `OCERZ_API_STUB`.
 pub const API_STUB: u32 = 5;
 
-/// C `OCERZ_APIDB_SHAPE_WORDS`.
 pub const APIDB_SHAPE_WORDS: u64 = 16u64;
 
-/// C `OCERZ_APIDB_STRUCT_ARGS`.
 pub const APIDB_STRUCT_ARGS: u64 = 2u64;
 
-/// C `OCERZ_APIDB_INPLACE`.
 pub const APIDB_INPLACE: u64 = 4u64;
 
-/// C `OCERZ_APIDB_INPLACE_MAX_OFFSET`.
 pub const APIDB_INPLACE_MAX_OFFSET: u64 = 4088u64;
 
-/// C `OcerzApiShape` (apidb.h:122).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ApiShape {
@@ -131,7 +121,6 @@ impl Default for ApiShape {
     }
 }
 
-/// C `OcerzApiStructArg` (apidb.h:129).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ApiStructArg {
@@ -154,7 +143,6 @@ impl Default for ApiStructArg {
     }
 }
 
-/// C `OcerzApiInplace` (apidb.h:134).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ApiInplace {
@@ -179,7 +167,6 @@ impl Default for ApiInplace {
     }
 }
 
-/// C `OcerzApiEntry` (apidb.h:140).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ApiEntry {
@@ -225,7 +212,6 @@ impl Default for ApiEntry {
     }
 }
 
-/// C `OcerzApiLibrary` (apidb.h:155).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ApiLibrary {
@@ -258,19 +244,13 @@ impl Default for ApiLibrary {
     }
 }
 
-/// C `enum OcerzApiKind`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ApiKind {
-    /// C `OCERZ_API_FN`.
     Fn = 1,
-    /// C `OCERZ_API_DATA`.
     Data = 2,
-    /// C `OCERZ_API_VAR`.
     Var = 3,
-    /// C `OCERZ_API_SPECIAL`.
     Special = 4,
-    /// C `OCERZ_API_STUB`.
     Stub = 5,
 }
 
@@ -394,7 +374,7 @@ unsafe fn ad_signature(s: *const c_char) -> Option<Box<AbiSig>> {
     }
 }
 
-/// Whether `s` is a signature abi.h can call back through.
+/// Whether `s` is a signature abi.rs can call back through.
 ///
 /// # Safety
 ///
@@ -988,8 +968,6 @@ fn publish_library(
     unsafe { &*core::ptr::from_ref(lib).cast::<ApiLibrary>() }
 }
 
-/// Port of C `ocerz_apidb_parse` (src/apidb.c:550).
-///
 /// # Safety
 ///
 /// `path` null or a C string, `text` readable for `len` bytes or null, `err` null or writable for `errlen`.
@@ -1027,8 +1005,6 @@ pub unsafe fn apidb_parse(
     }
 }
 
-/// Port of C `ocerz_apidb_find` (src/apidb.c:690).
-///
 /// # Safety
 ///
 /// `lib` null or a library of this module, `export_name` null or a C string.
@@ -1056,8 +1032,6 @@ pub unsafe fn apidb_find(lib: *const ApiLibrary, export_name: *const c_char) -> 
     core::ptr::null()
 }
 
-/// Port of C `ocerz_apidb_shape` (src/apidb.c:703).
-///
 /// # Safety
 ///
 /// As [`apidb_find`].
@@ -1107,7 +1081,6 @@ fn ad_dir() -> Option<&'static CStr> {
     (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) })
 }
 
-/// Port of C `ocerz_apidb_preload` (src/apidb.c:734).
 pub fn apidb_preload() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -1122,7 +1095,6 @@ pub fn apidb_preload() {
     });
 }
 
-/// Port of C `ocerz_apidb_postfork_child` (src/apidb.c:743).
 pub fn apidb_postfork_child() {
     // SAFETY: the child has one thread.
     unsafe { *G_AD_LOCK.get() = libc::PTHREAD_MUTEX_INITIALIZER };
@@ -1163,7 +1135,6 @@ fn ad_pick_version(macos: &Path, minos: u32) -> Option<Option<OsString>> {
     Some(best.or(oldest).map(|(_, n)| n))
 }
 
-/// Port of C `ad_choose_locked` (src/apidb.c:767).
 fn ad_choose_locked() {
     if G_AD_CHOSEN.load(Acquire) {
         return;
@@ -1205,8 +1176,6 @@ fn ad_choose_locked() {
     G_AD_CHOSEN.store(true, Release);
 }
 
-/// Port of C `ocerz_apidb_dir` (src/apidb.c:848).
-///
 /// # Safety
 ///
 /// None.
@@ -1217,7 +1186,6 @@ pub unsafe fn apidb_dir() -> *const c_char {
     ad_dir().map_or(core::ptr::null(), CStr::as_ptr)
 }
 
-/// Port of C `ocerz_apidb_set_minos` (src/apidb.c:858).
 pub fn apidb_set_minos(minos: u32) {
     ad_locked(|| {
         if !G_AD_CHOSEN.load(Acquire) {
@@ -1633,7 +1601,6 @@ fn ad_cache_load(src: &[u8], st: &std::fs::Metadata) -> Option<&'static ApiLibra
     }
 }
 
-/// Port of C `ad_load_locked` (src/apidb.c:1151).
 fn ad_load_locked(install_name: &[u8]) -> Option<&'static ApiLibrary> {
     ad_choose_locked();
     let dir = ad_dir()?;
@@ -1699,8 +1666,6 @@ fn ad_load_locked(install_name: &[u8]) -> Option<&'static ApiLibrary> {
     Some(lib)
 }
 
-/// Port of C `ocerz_apidb_library` (src/apidb.c:1223).
-///
 /// # Safety
 ///
 /// `install_name` null or a C string.
@@ -1738,7 +1703,7 @@ fn declared_name(text: &[u8]) -> Option<&[u8]> {
     second.strip_prefix(b"library ").filter(|_| second.len() > 9)
 }
 
-/// Port of C `ocerz_apidb_install_names` (src/apidb.c:1248): the install names the version directory describes.
+/// The install names the version directory describes.
 ///
 /// # Safety
 ///

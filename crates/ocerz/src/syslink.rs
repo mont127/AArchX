@@ -1,4 +1,4 @@
-//! ocerz links libSystem's sub-libraries themselves (libsystem_c, libsystem_kernel, ... : Makefile, SYSLIBS) and
+//! ocerz links libSystem's sub-libraries themselves (libsystem_c, libsystem_kernel, ... : SYSLIBS in build.rs) and
 //! not only libSystem.  dyld looks a symbol up in the library its import names, and through libSystem that is a walk
 //! of its forty re-exported libraries: 50 thousand instructions an import, 0.75 ms of every launch of every program
 //! for ocerz's 380 of them, before main.  The sub-libraries are linked weak, so an import a later macOS has moved to
@@ -24,7 +24,7 @@ unsafe extern "C" {
     static TLV_END: u8;
 }
 
-/// Port of C `sl_sys3` (src/syslink.c:22): a raw three-argument system call, `-errno` on failure.
+/// A raw three-argument system call, `-errno` on failure.
 ///
 /// # Safety
 ///
@@ -59,8 +59,6 @@ unsafe fn at(s: *const c_char, i: usize) -> c_char {
     unsafe { s.add(i).read_volatile() }
 }
 
-/// Port of C `sl_len` (src/syslink.c:32).
-///
 /// # Safety
 ///
 /// `s` must be NUL-terminated.
@@ -73,8 +71,6 @@ unsafe fn sl_len(s: *const c_char) -> usize {
     n
 }
 
-/// Port of C `sl_prefix` (src/syslink.c:40).
-///
 /// # Safety
 ///
 /// Both must be NUL-terminated.
@@ -88,13 +84,11 @@ unsafe fn sl_prefix(s: *const c_char, p: &[u8]) -> bool {
     true
 }
 
-/// Port of C `sl_say` (src/syslink.c:48).
 fn sl_say(s: &[u8]) {
     // SAFETY: write(2) of a live buffer.
     unsafe { sl_sys3(4, 2, s.as_ptr() as i64, s.len() as i64) };
 }
 
-/// Port of C `sl_imports_missing` (src/syslink.c:53).
 fn sl_imports_missing() -> bool {
     // SAFETY: the linker-made section bounds delimit the GOT and the thread-local descriptors, three pointers each.
     unsafe {
@@ -117,7 +111,7 @@ fn sl_imports_missing() -> bool {
     false
 }
 
-/// Port of C `sl_resolve` (src/syslink.c:65): `path`, with every symbolic link along its last component
+/// `path`, with every symbolic link along its last component
 /// followed, in `buf`.
 ///
 /// # Safety
@@ -164,7 +158,7 @@ unsafe fn sl_resolve(path: *const c_char, buf: &mut [c_char]) -> bool {
     true
 }
 
-/// Port of C `sl_check` (src/syslink.c:96), the constructor both binaries register (see `main.rs`).
+/// The constructor both binaries register (see `main.rs`).
 ///
 /// # Safety
 ///

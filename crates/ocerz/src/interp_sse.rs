@@ -37,9 +37,6 @@ use crate::types::EUNSUP;
 use crate::types::Vec128;
 use crate::vm::Vm;
 
-// TODO(port): C function-like macro `OP` at src/interp_sse.c:32
-
-/// C `vec` (interp_sse.c:34).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union XVec {
@@ -80,13 +77,10 @@ impl Default for XVec {
     }
 }
 
-/// Port of C `vec_of` (src/interp_sse.c:48).
 fn vec_of(q: Vec128) -> XVec {
     XVec { q }
 }
 
-/// Port of C `vec_read` (src/interp_sse.c:55).
-///
 /// # Safety
 ///
 /// `cpu`, `insn` and `op` valid.
@@ -95,8 +89,6 @@ unsafe fn vec_read(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand) -
     vec_of(unsafe { read_op128(cpu, insn, op) })
 }
 
-/// Port of C `vec_write` (src/interp_sse.c:60).
-///
 /// # Safety
 ///
 /// `cpu`, `insn` and `op` valid.
@@ -105,7 +97,7 @@ unsafe fn vec_write(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand, 
     unsafe { write_op128(cpu, insn, op, v.q) }
 }
 
-/// Port of C `src1_of` (src/interp_sse.c:65): the first source, vvvv under VEX.
+/// The first source, vvvv under VEX.
 ///
 /// # Safety
 ///
@@ -122,68 +114,55 @@ unsafe fn src1_of(cpu: *mut Cpu, insn: *const X86Insn, d: *const X86Operand) -> 
     }
 }
 
-/// Port of C `f2bits` (src/interp_sse.c:70).
 fn f2bits(f: f32) -> u32 {
     f.to_bits()
 }
 
-/// Port of C `d2bits` (src/interp_sse.c:77).
 fn d2bits(d: f64) -> u64 {
     d.to_bits()
 }
 
-/// Port of C `sat_s8` (src/interp_sse.c:84).
 fn sat_s8(v: i32) -> i8 {
     v.clamp(-128, 127) as i8
 }
 
-/// Port of C `sat_u8` (src/interp_sse.c:93).
 fn sat_u8(v: i32) -> u8 {
     v.clamp(0, 255) as u8
 }
 
-/// Port of C `sat_s16` (src/interp_sse.c:102).
 fn sat_s16(v: i32) -> i16 {
     v.clamp(-32768, 32767) as i16
 }
 
-/// Port of C `sat_u16` (src/interp_sse.c:111).
 fn sat_u16(v: i32) -> u16 {
     v.clamp(0, 65535) as u16
 }
 
-/// Port of C `minf_x86` (src/interp_sse.c:120): the second operand unless the first is less (NaN, equal zeros).
+/// The second operand unless the first is less (NaN, equal zeros).
 fn minf_x86(a: f32, b: f32) -> f32 {
     if a < b { a } else { b }
 }
 
-/// Port of C `maxf_x86` (src/interp_sse.c:125).
 fn maxf_x86(a: f32, b: f32) -> f32 {
     if a > b { a } else { b }
 }
 
-/// Port of C `mind_x86` (src/interp_sse.c:130).
 fn mind_x86(a: f64, b: f64) -> f64 {
     if a < b { a } else { b }
 }
 
-/// Port of C `maxd_x86` (src/interp_sse.c:135).
 fn maxd_x86(a: f64, b: f64) -> f64 {
     if a > b { a } else { b }
 }
 
-/// Port of C `cmp_pred_f` (src/interp_sse.c:140).
 fn cmp_pred_f(a: f32, b: f32, pred: i32) -> i32 {
     cmp_pred(a.is_nan() || b.is_nan(), a < b, a == b, a > b, pred)
 }
 
-/// Port of C `cmp_pred_d` (src/interp_sse.c:163).
 fn cmp_pred_d(a: f64, b: f64, pred: i32) -> i32 {
     cmp_pred(a.is_nan() || b.is_nan(), a < b, a == b, a > b, pred)
 }
 
-/// Port of C `set_comis_flags` (src/interp_sse.c:186).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -205,7 +184,7 @@ unsafe fn set_comis_flags(cpu: *mut Cpu, unord: i32, lt: i32, eq: i32) {
     }
 }
 
-/// Port of C `cvt_f2i32` (src/interp_sse.c:202): x86's integer indefinite out of range; the current rounding
+/// x86's integer indefinite out of range; the current rounding
 /// mode unless truncating.
 fn cvt_f2i32(f: f32, trunc_mode: i32) -> i32 {
     if f.is_nan() || f >= 2_147_483_648.0 || f < -2_147_483_648.0 {
@@ -218,7 +197,6 @@ fn cvt_f2i32(f: f32, trunc_mode: i32) -> i32 {
     }
 }
 
-/// Port of C `cvt_f2i64` (src/interp_sse.c:209).
 fn cvt_f2i64(f: f32, trunc_mode: i32) -> i64 {
     if f.is_nan() || f >= 9_223_372_036_854_775_808.0 || f < -9_223_372_036_854_775_808.0 {
         return i64::MIN;
@@ -226,7 +204,6 @@ fn cvt_f2i64(f: f32, trunc_mode: i32) -> i64 {
     if trunc_mode != 0 { f.trunc() as i64 } else { llrintf(f) }
 }
 
-/// Port of C `cvt_d2i32` (src/interp_sse.c:216).
 fn cvt_d2i32(d: f64, trunc_mode: i32) -> i32 {
     if d.is_nan() || d >= 2_147_483_648.0 || d < -2_147_483_648.0 {
         return i32::MIN;
@@ -238,7 +215,6 @@ fn cvt_d2i32(d: f64, trunc_mode: i32) -> i32 {
     }
 }
 
-/// Port of C `cvt_d2i64` (src/interp_sse.c:223).
 fn cvt_d2i64(d: f64, trunc_mode: i32) -> i64 {
     if d.is_nan() || d >= 9_223_372_036_854_775_808.0 || d < -9_223_372_036_854_775_808.0 {
         return i64::MIN;
@@ -246,7 +222,7 @@ fn cvt_d2i64(d: f64, trunc_mode: i32) -> i64 {
     if trunc_mode != 0 { d.trunc() as i64 } else { llrint(d) }
 }
 
-/// Port of C `round_imm_f` (src/interp_sse.c:230): roundps's immediate; bit 2 takes the current mode.
+/// roundps's immediate; bit 2 takes the current mode.
 fn round_imm_f(f: f32, imm: i32) -> f32 {
     if imm & 4 != 0 {
         return rintf(f);
@@ -259,7 +235,6 @@ fn round_imm_f(f: f32, imm: i32) -> f32 {
     }
 }
 
-/// Port of C `round_imm_d` (src/interp_sse.c:242).
 fn round_imm_d(d: f64, imm: i32) -> f64 {
     if imm & 4 != 0 {
         return rint(d);
@@ -272,8 +247,6 @@ fn round_imm_d(d: f64, imm: i32) -> f64 {
     }
 }
 
-/// Port of C `do_moves` (src/interp_sse.c:254).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -412,7 +385,7 @@ unsafe fn do_moves(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `fixnan_d` (src/interp_sse.c:412): x86's NaN result: the first NaN operand quieted, else the
+/// x86's NaN result: the first NaN operand quieted, else the
 /// default NaN (negative, unlike arm64's).
 fn fixnan_d(a: f64, b: f64, res: f64) -> f64 {
     if !res.is_nan() {
@@ -428,7 +401,6 @@ fn fixnan_d(a: f64, b: f64, res: f64) -> f64 {
     f64::from_bits(u)
 }
 
-/// Port of C `fixnan_f` (src/interp_sse.c:430).
 fn fixnan_f(a: f32, b: f32, res: f32) -> f32 {
     if !res.is_nan() {
         return res;
@@ -443,8 +415,6 @@ fn fixnan_f(a: f32, b: f32, res: f32) -> f32 {
     f32::from_bits(u)
 }
 
-/// Port of C `do_fp_arith` (src/interp_sse.c:448).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -537,8 +507,6 @@ unsafe fn do_fp_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_logic` (src/interp_sse.c:528).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -564,8 +532,6 @@ unsafe fn do_logic(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_cmpfp` (src/interp_sse.c:555).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -590,8 +556,6 @@ unsafe fn do_cmpfp(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_comis` (src/interp_sse.c:585).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -613,8 +577,6 @@ unsafe fn do_comis(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_pcmp` (src/interp_sse.c:605).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -642,8 +604,6 @@ unsafe fn do_pcmp(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_convert` (src/interp_sse.c:628).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -763,8 +723,6 @@ unsafe fn do_convert(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_int_arith` (src/interp_sse.c:747).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -917,8 +875,6 @@ unsafe fn do_int_arith(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_pack_shuffle` (src/interp_sse.c:868).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1002,7 +958,7 @@ unsafe fn do_pack_shuffle(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `shift_count` (src/interp_sse.c:985): an immediate's byte, or the register's quadword capped at 256.
+/// An immediate's byte, or the register's quadword capped at 256.
 ///
 /// # Safety
 ///
@@ -1019,8 +975,6 @@ unsafe fn shift_count(cpu: *mut Cpu, insn: *const X86Insn) -> u32 {
     }
 }
 
-/// Port of C `do_shift` (src/interp_sse.c:994).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1060,8 +1014,6 @@ unsafe fn do_shift(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_insert_extract` (src/interp_sse.c:1050).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1124,7 +1076,7 @@ unsafe fn do_insert_extract(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `str_elem` (src/interp_sse.c:1178): a string element, and whether it is the terminating zero.
+/// A string element, and whether it is the terminating zero.
 ///
 /// # Safety
 ///
@@ -1143,8 +1095,6 @@ unsafe fn str_elem(v: *const XVec, i: i32, words: i32, sgn: i32, out: *mut i32) 
     }
 }
 
-/// Port of C `str_implicit_len` (src/interp_sse.c:1187).
-///
 /// # Safety
 ///
 /// `v` valid.
@@ -1156,7 +1106,7 @@ unsafe fn str_implicit_len(v: *const XVec, n: i32, words: i32, sgn: i32) -> i32 
         .unwrap_or(n)
 }
 
-/// Port of C `do_pcmpstr` (src/interp_sse.c:1196): pcmpestri/pcmpistri/pcmpestrm/pcmpistrm.
+/// pcmpestri/pcmpistri/pcmpestrm/pcmpistrm.
 ///
 /// # Safety
 ///
@@ -1265,7 +1215,7 @@ unsafe fn do_pcmpstr(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_sse41_misc` (src/interp_sse.c:1310): phminposuw, mpsadbw, dpps, dppd.
+/// phminposuw, mpsadbw, dpps, dppd.
 ///
 /// # Safety
 ///
@@ -1327,8 +1277,6 @@ unsafe fn do_sse41_misc(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_ptest_blend` (src/interp_sse.c:1368).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1385,8 +1333,6 @@ unsafe fn do_ptest_blend(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_pmovx` (src/interp_sse.c:1457).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1430,8 +1376,6 @@ unsafe fn do_pmovx(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_round` (src/interp_sse.c:1498).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1466,7 +1410,6 @@ unsafe fn do_round(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// C `static const uint8_t[256] aes_sbox` (src/interp_sse.c:1533).
 const AES_SBOX: [u8; 256] = [
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76, 0xca, 0x82, 0xc9,
     0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0, 0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f,
@@ -1484,7 +1427,6 @@ const AES_SBOX: [u8; 256] = [
     0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
 ];
 
-/// C `static const uint8_t[256] aes_isbox` (src/interp_sse.c:1552).
 const AES_ISBOX: [u8; 256] = [
     0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40, 0xa3, 0x9e, 0x81, 0xf3, 0xd7, 0xfb, 0x7c, 0xe3, 0x39,
     0x82, 0x9b, 0x2f, 0xff, 0x87, 0x34, 0x8e, 0x43, 0x44, 0xc4, 0xde, 0xe9, 0xcb, 0x54, 0x7b, 0x94, 0x32, 0xa6, 0xc2,
@@ -1502,18 +1444,14 @@ const AES_ISBOX: [u8; 256] = [
     0x26, 0xe1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0c, 0x7d,
 ];
 
-/// C `static const uint8_t[16] aes_shift_fwd` (src/interp_sse.c:1571).
 const AES_SHIFT_FWD: [u8; 16] = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11];
 
-/// C `static const uint8_t[16] aes_shift_inv` (src/interp_sse.c:1572).
 const AES_SHIFT_INV: [u8; 16] = [0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3];
 
-/// Port of C `aes_xtime` (src/interp_sse.c:1574).
 fn aes_xtime(a: u8) -> u8 {
     (a << 1) ^ ((a >> 7) * 0x1b)
 }
 
-/// Port of C `aes_gmul` (src/interp_sse.c:1579).
 fn aes_gmul(mut a: u8, mut b: u8) -> u8 {
     let mut p = 0;
     for _ in 0..8 {
@@ -1526,8 +1464,6 @@ fn aes_gmul(mut a: u8, mut b: u8) -> u8 {
     p
 }
 
-/// Port of C `aes_subbytes` (src/interp_sse.c:1591).
-///
 /// # Safety
 ///
 /// `box_` 256 bytes.
@@ -1540,8 +1476,6 @@ unsafe fn aes_subbytes(s: XVec, box_: *const u8) -> XVec {
     }
 }
 
-/// Port of C `aes_shiftrows` (src/interp_sse.c:1599).
-///
 /// # Safety
 ///
 /// `perm` 16 bytes below 16.
@@ -1554,28 +1488,22 @@ unsafe fn aes_shiftrows(s: XVec, perm: *const u8) -> XVec {
     }
 }
 
-/// Port of C `aes_mixcolumns` (src/interp_sse.c:1607).
 fn aes_mixcolumns(s: XVec) -> XVec {
     aes_mix(s, [[2, 3, 1, 1], [1, 2, 3, 1], [1, 1, 2, 3], [3, 1, 1, 2]])
 }
 
-/// Port of C `aes_invmixcolumns` (src/interp_sse.c:1620).
 fn aes_invmixcolumns(s: XVec) -> XVec {
     aes_mix(s, [[14, 11, 13, 9], [9, 14, 11, 13], [13, 9, 14, 11], [11, 13, 9, 14]])
 }
 
-/// Port of C `aes_subword` (src/interp_sse.c:1633).
 fn aes_subword(w: u32) -> u32 {
     u32::from_le_bytes(w.to_le_bytes().map(|b| AES_SBOX[usize::from(b)]))
 }
 
-/// Port of C `aes_rotr8` (src/interp_sse.c:1641).
 fn aes_rotr8(w: u32) -> u32 {
     w.rotate_right(8)
 }
 
-/// Port of C `do_aes` (src/interp_sse.c:1646).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1623,7 +1551,7 @@ unsafe fn do_aes(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_pclmul` (src/interp_sse.c:1696): carry-less multiply.
+/// Carry-less multiply.
 ///
 /// # Safety
 ///
@@ -1652,8 +1580,6 @@ unsafe fn do_pclmul(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `sse_exec` (src/interp_sse.c:1721).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -1713,7 +1639,7 @@ unsafe fn sse_exec(_vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `f2h` (src/interp_sse.c:1848): float to half, round to nearest even.
+/// Float to half, round to nearest even.
 fn f2h(f: f32) -> u16 {
     let x = f2bits(f);
     let sign = (x >> 16) & 0x8000;
@@ -1748,7 +1674,6 @@ fn f2h(f: f32) -> u16 {
     h as u16
 }
 
-/// Port of C `h2f` (src/interp_sse.c:1872).
 fn h2f(h: u16) -> f32 {
     let sign = u32::from(h & 0x8000) << 16;
     let exp = u32::from((h >> 10) & 0x1f);
@@ -1775,7 +1700,7 @@ fn h2f(h: u16) -> f32 {
     f32::from_bits(x)
 }
 
-/// Port of C `mem_read16` (src/interp_sse.c:1887): 16 bytes at a memory operand plus `off`.
+/// 16 bytes at a memory operand plus `off`.
 ///
 /// # Safety
 ///
@@ -1790,8 +1715,6 @@ unsafe fn mem_read16(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand,
     }
 }
 
-/// Port of C `mem_write16` (src/interp_sse.c:1892).
-///
 /// # Safety
 ///
 /// `cpu`, `insn` and `op` valid.
@@ -1805,8 +1728,6 @@ unsafe fn mem_write16(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand
     }
 }
 
-/// Port of C `read256` (src/interp_sse.c:1897).
-///
 /// # Safety
 ///
 /// `cpu`, `insn` and `op` valid; `lo` and `hi` writable.
@@ -1824,8 +1745,6 @@ unsafe fn read256(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand, lo
     }
 }
 
-/// Port of C `write_ymm` (src/interp_sse.c:1902).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1839,8 +1758,6 @@ unsafe fn write_ymm(cpu: *mut Cpu, reg: i32, lo: XVec, hi: XVec) {
     }
 }
 
-/// Port of C `write_xmm_zero_hi` (src/interp_sse.c:1903).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1853,7 +1770,6 @@ unsafe fn write_xmm_zero_hi(cpu: *mut Cpu, reg: i32, v: XVec) {
     }
 }
 
-/// C `w256` (interp_sse.c:1905).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union W256 {
@@ -1882,8 +1798,6 @@ impl Default for W256 {
     }
 }
 
-/// Port of C `reg256` (src/interp_sse.c:1913).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -1892,7 +1806,7 @@ unsafe fn reg256(cpu: *const Cpu, reg: i32) -> W256 {
     unsafe { w256_of((*cpu).xmm.0[reg as usize], (*cpu).ymmh.0[reg as usize]) }
 }
 
-/// Port of C `src256` (src/interp_sse.c:1921): a register's 256 bits, or 128 or 256 from memory.
+/// A register's 256 bits, or 128 or 256 from memory.
 ///
 /// # Safety
 ///
@@ -1913,7 +1827,7 @@ unsafe fn src256(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand, l: 
     }
 }
 
-/// Port of C `put256` (src/interp_sse.c:1934): the low half, and the high one under VEX.L (else zeroed).
+/// The low half, and the high one under VEX.L (else zeroed).
 ///
 /// # Safety
 ///
@@ -1933,7 +1847,7 @@ unsafe fn put256(cpu: *mut Cpu, reg: i32, l: i32, w: *const W256) {
     }
 }
 
-/// Port of C `do_avx_only` (src/interp_sse.c:1944): the AVX and AVX2 forms with no SSE counterpart.
+/// The AVX and AVX2 forms with no SSE counterpart.
 ///
 /// # Safety
 ///
@@ -2288,7 +2202,7 @@ unsafe fn do_avx_only(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `do_avx256_cross` (src/interp_sse.c:2156): 256-bit forms whose lanes cross the halves.
+/// 256-bit forms whose lanes cross the halves.
 ///
 /// # Safety
 ///
@@ -2423,7 +2337,7 @@ unsafe fn do_avx256_cross(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `fma_elem_d` (src/interp_sse.c:2237): fused, with x86's NaN propagation.
+/// Fused, with x86's NaN propagation.
 fn fma_elem_d(a: f64, b: f64, c: f64, negmul: i32, negadd: i32) -> f64 {
     if a.is_nan() || b.is_nan() || c.is_nan() {
         let n = if a.is_nan() {
@@ -2440,7 +2354,6 @@ fn fma_elem_d(a: f64, b: f64, c: f64, negmul: i32, negadd: i32) -> f64 {
     fixnan_d(0.0, 0.0, x.mul_add(b, z))
 }
 
-/// Port of C `fma_elem_f` (src/interp_sse.c:2246).
 fn fma_elem_f(a: f32, b: f32, c: f32, negmul: i32, negadd: i32) -> f32 {
     if a.is_nan() || b.is_nan() || c.is_nan() {
         let n = if a.is_nan() {
@@ -2457,7 +2370,7 @@ fn fma_elem_f(a: f32, b: f32, c: f32, negmul: i32, negadd: i32) -> f32 {
     fixnan_f(0.0, 0.0, x.mul_add(b, z))
 }
 
-/// Port of C `do_fma` (src/interp_sse.c:2255): the 60 FMA3 forms, from their index: pd, the kind (madd, msub,
+/// The 60 FMA3 forms, from their index: pd, the kind (madd, msub,
 /// nmadd, ..., addsub, subadd, scalars) and the operand order (132, 213, 231).
 ///
 /// # Safety
@@ -2528,7 +2441,7 @@ unsafe fn do_fma(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `vex_lig` (src/interp_sse.c:2299): the scalar forms, which ignore VEX.L.
+/// The scalar forms, which ignore VEX.L.
 fn vex_lig(op: i32) -> i32 {
     i32::from(matches!(
         op as u32,
@@ -2569,8 +2482,6 @@ fn vex_lig(op: i32) -> i32 {
     ))
 }
 
-/// Port of C `vex_writes_xmm_dst` (src/interp_sse.c:2317).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -2588,7 +2499,6 @@ unsafe fn vex_writes_xmm_dst(insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `vex_is_shift` (src/interp_sse.c:2329).
 fn vex_is_shift(op: i32) -> i32 {
     i32::from(matches!(
         op as u32,
@@ -2596,7 +2506,7 @@ fn vex_is_shift(op: i32) -> i32 {
     ))
 }
 
-/// Port of C `mmx_packs_halves` (src/interp_sse.c:2341): the ops whose 128-bit result takes a half from each
+/// The ops whose 128-bit result takes a half from each
 /// source.
 fn mmx_packs_halves(op: i32) -> i32 {
     i32::from(matches!(
@@ -2613,8 +2523,6 @@ fn mmx_packs_halves(op: i32) -> i32 {
     ))
 }
 
-/// Port of C `mmx_read` (src/interp_sse.c:2353).
-///
 /// # Safety
 ///
 /// `cpu`, `insn` and `op` valid.
@@ -2629,7 +2537,7 @@ unsafe fn mmx_read(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand) -
     }
 }
 
-/// Port of C `mmx_exec` (src/interp_sse.c:2362): MMX forms, most run as their SSE form on the low half of xmm0
+/// MMX forms, most run as their SSE form on the low half of xmm0
 /// and xmm1, which are put back after.
 ///
 /// # Safety
@@ -2752,7 +2660,7 @@ unsafe fn mmx_exec(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ocerz_interp_sse` (src/interp_sse.c:2470): legacy SSE and MMX, and VEX forms: AVX-only ones,
+/// Legacy SSE and MMX, and VEX forms: AVX-only ones,
 /// FMA, 128-bit forms (the upper half zeroed), cross-lane 256-bit ones, and the rest as two 128-bit halves.
 ///
 /// # Safety

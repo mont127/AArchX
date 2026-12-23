@@ -1,4 +1,4 @@
-//! IOKit's registry calls that name a plane, a class or a path with an io_name_t or io_string_t (include/ocerz/m32.h).
+//! IOKit's registry calls that name a plane, a class or a path with an io_name_t or io_string_t (m32.rs).
 //!
 //! Those are char arrays, which the i386 database cannot describe: it marked the calls unsupported-type, and they
 //! answered 0 - success - writing nothing.  Wine's Mac driver finds a display's GPU by climbing from its registry entry
@@ -225,7 +225,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_iokit_specials`.
 pub static M32_IOKIT_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_IORegistryEntryGetParentEntry" => sp_parent, c"_IORegistryEntryGetChildEntry" => sp_child,
     c"_IORegistryEntryGetParentIterator" => sp_parent_iter, c"_IORegistryEntryGetChildIterator" => sp_child_iter,

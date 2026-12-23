@@ -1,5 +1,4 @@
-//! m32's specials and raw system calls, called directly on a 32-bit cpu over the 4 GB window (the C tree's
-//! `tests/unit/test_m32.c`).  These are the calls the i386 programs in `tests/m32` cannot pin on a machine without
+//! m32's specials and raw system calls, called directly on a 32-bit cpu over the 4 GB window.  These are the calls the i386 programs in `tests/m32` cannot pin on a machine without
 //! Xcode 26, whose ld-classic is the last linker that links i386.
 //!
 //! QuickDraw's GWorlds and drawing are checked pixel by pixel in their guest memory.

@@ -1,4 +1,4 @@
-//! Lines 29146-33092 of the C file `src/jit.c`, part 6 of 6 of [`super`].
+//! Part 6 of 6 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -11,8 +11,6 @@ use crate::cpu::Cpu;
 use crate::decode::{X86Insn, X86Operand};
 use crate::vm::Vm;
 
-/// Port of C `ocerz_jit_pc_in_arena` (src/jit.c:29146).
-///
 /// # Safety
 ///
 /// `vm` null or valid.
@@ -32,7 +30,7 @@ pub unsafe fn jit_pc_in_arena(vm: *const Vm, host_pc: *const c_void) -> i32 {
     }
 }
 
-/// Port of C `fault_block` (src/jit.c:29155): the block whose words `pc` is in, through the split blocks' index of
+/// The block whose words `pc` is in, through the split blocks' index of
 /// bodies first and then the index of code.
 ///
 /// # Safety
@@ -122,7 +120,7 @@ pub(super) unsafe fn fault_block(jit: *const Jit, pc: *const u32) -> *const JitB
     }
 }
 
-/// Port of C `lazy_rsp_behind` (src/jit.c:29219): what rsp's register was behind guest rsp at host_pc, in a
+/// What rsp's register was behind guest rsp at host_pc, in a
 /// spliced region that kept it behind (lazy_rsp_scan).
 ///
 /// # Safety
@@ -149,7 +147,7 @@ pub(super) unsafe fn lazy_rsp_behind(b: *const JitBlock, host_pc: *const c_void)
     0
 }
 
-/// Port of C `guest_rsp_from_host` (src/jit.c:29242): guest rsp from the host register of a block keeping it as a
+/// Guest rsp from the host register of a block keeping it as a
 /// pointer: guest plus guest_base, or in the Wine layout guest plus the stack delta, which the pointer itself
 /// shows (low_base when it lies in the low window's host range).
 ///
@@ -171,7 +169,7 @@ pub(super) unsafe fn guest_rsp_from_host(b: *const JitBlock, value: u64) -> u64 
     value.wrapping_sub(crate::mem::GUEST_BASE.load(Relaxed))
 }
 
-/// Port of C `ocerz_jit_guest_gprs_at` (src/jit.c:29249): the guest registers a block keeps pinned, read from the
+/// The guest registers a block keeps pinned, read from the
 /// host registers at host_pc (a callout's x1/x2 are its arguments then, not the guest's).
 ///
 /// # Safety
@@ -210,7 +208,7 @@ pub unsafe fn jit_guest_gprs_at(
     1
 }
 
-/// Port of C `ocerz_jit_fault_recover_regs` (src/jit.c:29272): the cpu's registers from the host registers of a
+/// The cpu's registers from the host registers of a
 /// block that faulted at host_pc: its pinned registers, rsp's lag in a spliced region, a push not yet made
 /// (push_fix), and the return addresses an elided call did not push.
 ///
@@ -259,7 +257,7 @@ pub unsafe fn jit_fault_recover_regs(vm: *const Vm, host_pc: *const c_void, host
     }
 }
 
-/// Port of C `ocerz_jit_fault_recover_xmm` (src/jit.c:29310): the cpu's xmm registers from the host vector
+/// The cpu's xmm registers from the host vector
 /// registers of a block that faulted: those pinned in v16-v31, and the lanes its lane record says were held in
 /// v4-v15 at that point.
 ///
@@ -311,7 +309,7 @@ pub unsafe fn jit_fault_recover_xmm(vm: *const Vm, host_pc: *const c_void, host_
     }
 }
 
-/// Port of C `fault_insn_index` (src/jit.c:29337): the instruction of the block a host pc is in, or -1.
+/// The instruction of the block a host pc is in, or -1.
 ///
 /// # Safety
 ///
@@ -343,7 +341,7 @@ pub(super) unsafe fn fault_insn_index(b: *const JitBlock, pc: *const u32) -> i32
     }
 }
 
-/// Port of C `fault_recipe_rhs` (src/jit.c:29361): a producer's second operand's value, when it is a register or
+/// A producer's second operand's value, when it is a register or
 /// an immediate of the size.
 ///
 /// # Safety
@@ -370,7 +368,7 @@ pub(super) unsafe fn fault_recipe_rhs(cpu: *const Cpu, op: *const X86Operand, si
     0
 }
 
-/// Port of C `ocerz_jit_fault_recover_flags` (src/jit.c:29377): the lazy flags of the instruction a block faulted
+/// The lazy flags of the instruction a block faulted
 /// in, from the recipe its translation left (the block kept them in nzcv, not the cpu).
 ///
 /// # Safety
@@ -488,8 +486,6 @@ pub unsafe fn jit_fault_recover_flags(vm: *const Vm, host_pc: *const c_void, cpu
     }
 }
 
-/// Port of C `retire_fault_blocks` (src/jit.c:29483).
-///
 /// # Safety
 ///
 /// `vm`, `jit` and `fb` valid.
@@ -522,7 +518,7 @@ pub(super) unsafe fn retire_fault_blocks(
     }
 }
 
-/// Port of C `retire_stale_copy` (src/jit.c:29502): a placed copy is one of several live blocks of its rip, so a fault
+/// A placed copy is one of several live blocks of its rip, so a fault
 /// in it may not be in the one the cache returns.
 ///
 /// # Safety
@@ -541,8 +537,6 @@ pub(super) unsafe fn retire_stale_copy(vm: *mut Vm, jit: *mut Jit, b: *const Jit
     }
 }
 
-/// Port of C `ocerz_jit_note_commpage_fault` (src/jit.c:29512).
-///
 /// # Safety
 ///
 /// `vm` null or valid.
@@ -564,7 +558,7 @@ pub unsafe fn jit_note_commpage_fault(vm: *mut Vm, host_pc: *const c_void, fault
     }
 }
 
-/// Port of C `ocerz_jit_note_lowspec_fault` (src/jit.c:29543): an access translated with the orr alone faulted above
+/// An access translated with the orr alone faulted above
 /// the low window ("an orr for a guard"): the instruction is marked, or its block if it was marked already, and the
 /// block retired.  `kept` says the address is one that is kept unmapped for this, where nothing else faults; otherwise
 /// 0 if the block made no such access (the block a pc is found in is not always the one that owns it: a continuation
@@ -623,8 +617,6 @@ pub unsafe fn jit_note_lowspec_fault(
     1
 }
 
-/// Port of C `ocerz_jit_note_align_fault` (src/jit.c:29571).
-///
 /// # Safety
 ///
 /// `vm` null or valid.
@@ -656,10 +648,8 @@ pub unsafe fn jit_note_align_fault(vm: *mut Vm, host_pc: *const c_void, fault_ri
     }
 }
 
-/// C `AL_ARMS_MAX` (src/jit.c:29612).
 pub(super) const AL_ARMS_MAX: u64 = 16384u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:29613:8)` (jit.c:29613).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GAlArmsT {
@@ -684,15 +674,13 @@ impl Default for GAlArmsT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:29613:8)[16384] g_al_arms` (src/jit.c:29613).
 pub(super) static G_AL_ARMS: crate::util::RacyCell<[GAlArmsT; 16384]> =
-    // SAFETY: all-zero bytes are a valid `[GAlArmsT; 16384]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GAlArmsT; 16384]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static unsigned int g_al_arms_n` (src/jit.c:29614).
 pub(super) static G_AL_ARMS_N: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `ocerz_jit_arm_site` (src/jit.c:29616): the site a fault in an armed load's out-of-line code
+/// The site a fault in an armed load's out-of-line code
 /// stands for.
 ///
 /// # Safety
@@ -720,7 +708,7 @@ pub unsafe fn jit_arm_site(vm: *const Vm, host_pc: *const c_void) -> *const c_vo
         .map_or(host_pc, |a| a.site.cast())
 }
 
-/// Port of C `ocerz_jit_hotpatch_align` (src/jit.c:29629): branches a misaligned access to an arm that handles it.
+/// Branches a misaligned access to an arm that handles it.
 ///
 /// # Safety
 ///
@@ -801,7 +789,7 @@ pub unsafe fn jit_hotpatch_align(vm: *mut Vm, host_pc: *const c_void) -> i32 {
     }
 }
 
-/// Port of C `ocerz_jit_fault_pair` (src/jit.c:29771): whether the faulting word is a paired vector load or store.
+/// Whether the faulting word is a paired vector load or store.
 ///
 /// # Safety
 ///
@@ -812,8 +800,6 @@ pub unsafe fn jit_fault_pair(host_pc: *const c_void) -> i32 {
     i32::from(w & 0xffc0_0000 == 0xad40_0000 || w & 0xffc0_0000 == 0xad00_0000)
 }
 
-/// Port of C `ocerz_jit_fault_rip` (src/jit.c:29777).
-///
 /// # Safety
 ///
 /// `vm` null or valid; `out_rip` writable.
@@ -833,8 +819,6 @@ pub unsafe fn jit_fault_rip(vm: *const Vm, host_pc: *const c_void, out_rip: *mut
     1
 }
 
-/// Port of C `ocerz_jit_fault_info` (src/jit.c:29791).
-///
 /// # Safety
 ///
 /// `vm` null or valid; `out` null or writable.
@@ -864,7 +848,7 @@ pub unsafe fn jit_fault_info(vm: *const Vm, host_pc: *const c_void, out: *mut Ji
     1
 }
 
-/// Port of C `ocerz_jit_prof_op` (src/jit.c:29814): for OCERZ_GUESTPROF, the x86 operation whose translation holds
+/// For OCERZ_GUESTPROF, the x86 operation whose translation holds
 /// host_pc, how many host words into it the pc is (63 for one of its out-of-line arms), and whether its first memory
 /// operand is addressed through a register.  Answers 0 in a block's prologue and outside any block.
 ///
@@ -914,8 +898,6 @@ pub unsafe fn jit_prof_op(vm: *const Vm, host_pc: *const c_void, op: *mut u32, w
     1
 }
 
-/// Port of C `ocerz_jit_code_range` (src/jit.c:29839).
-///
 /// # Safety
 ///
 /// `vm` null or valid; the out pointers writable.
@@ -932,8 +914,6 @@ pub unsafe fn jit_code_range(vm: *mut Vm, lo: *mut *const u32, hi: *mut *const u
     1
 }
 
-/// Port of C `ocerz_jit_owner_pid` (src/jit.c:29847).
-///
 /// # Safety
 ///
 /// `vm` null or valid.
@@ -945,7 +925,7 @@ pub unsafe fn jit_owner_pid(vm: *mut Vm) -> i32 {
     }
 }
 
-/// Port of C `ocerz_jit_forget` (src/jit.c:29852): drops the JIT in a child that cannot use its parent's.
+/// Drops the JIT in a child that cannot use its parent's.
 ///
 /// # Safety
 ///
@@ -965,7 +945,7 @@ pub unsafe fn jit_forget(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ocerz_jit_create` (src/jit.c:29864): the JIT's state and its code arena, or null when there can be none.
+/// The JIT's state and its code arena, or null when there can be none.
 ///
 /// # Safety
 ///
@@ -1056,11 +1036,9 @@ pub unsafe fn jit_create(vm: *mut Vm) -> *mut Jit {
     }
 }
 
-/// C `static OcerzJit * g_ps_atexit_jit` (src/jit.c:29923).
 pub(super) static G_PS_ATEXIT_JIT: core::sync::atomic::AtomicPtr<Jit> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ps_report_atexit` (src/jit.c:29924).
 pub(super) extern "C" fn ps_report_atexit() {
     let jit = G_PS_ATEXIT_JIT.load(Relaxed);
     if !jit.is_null() {
@@ -1069,8 +1047,6 @@ pub(super) extern "C" fn ps_report_atexit() {
     }
 }
 
-/// Port of C `block_destroy` (src/jit.c:29930).
-///
 /// # Safety
 ///
 /// `b` valid, unreachable and not used again.
@@ -1101,8 +1077,6 @@ pub(super) unsafe fn block_destroy(b: *mut JitBlock) {
     }
 }
 
-/// Port of C `block_list_destroy` (src/jit.c:29954).
-///
 /// # Safety
 ///
 /// As [`block_destroy`], for every block of the chain.
@@ -1117,8 +1091,6 @@ pub(super) unsafe fn block_list_destroy(mut b: *mut JitBlock) {
     }
 }
 
-/// Port of C `retired_list_destroy` (src/jit.c:29963).
-///
 /// # Safety
 ///
 /// As [`block_list_destroy`].
@@ -1133,8 +1105,6 @@ pub(super) unsafe fn retired_list_destroy(mut b: *mut JitBlock) {
     }
 }
 
-/// Port of C `code_index_destroy` (src/jit.c:29972).
-///
 /// # Safety
 ///
 /// `index` null or the newest of a chain no longer read.
@@ -1149,7 +1119,6 @@ pub(super) unsafe fn code_index_destroy(mut index: *mut JitCodeIndex) {
     }
 }
 
-/// Port of C `pending_clear` (src/jit.c:29981).
 pub(super) fn pending_clear() {
     // SAFETY: the pending table is only touched under the JIT lock or at teardown.
     unsafe {
@@ -1165,8 +1134,6 @@ pub(super) fn pending_clear() {
     }
 }
 
-/// Port of C `ocerz_jit_destroy` (src/jit.c:29994).
-///
 /// # Safety
 ///
 /// `jit` null or valid, with no thread running its code; not used again.
@@ -1191,8 +1158,6 @@ pub unsafe fn jit_destroy(jit: *mut Jit) {
     }
 }
 
-/// Port of C `ocerz_jit_blocks` (src/jit.c:30011).
-///
 /// # Safety
 ///
 /// `jit` null or valid.
@@ -1206,11 +1171,8 @@ pub unsafe fn jit_blocks(jit: *const Jit) -> u64 {
     }
 }
 
-/// C `static uint64_t g_flip_n_retire` (src/jit.c:30016).
 pub(super) static G_FLIP_N_RETIRE: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ocerz_jit_prof_stats` (src/jit.c:30017).
-///
 /// # Safety
 ///
 /// `vm` null or valid; the out pointers writable.
@@ -1226,16 +1188,14 @@ pub unsafe fn jit_prof_stats(vm: *const Vm, translated: *mut u64, live: *mut u64
 }
 
 thread_local! {
-    /// C `__thread sigjmp_buf * ocerz_jit_decode_recover`.
     pub static JIT_DECODE_RECOVER: core::cell::Cell<*mut crate::recover::RecoverBuf> = const { core::cell::Cell::new(core::ptr::null_mut()) };
 }
 
 thread_local! {
-    /// C `__thread int ocerz_jit_wx_open`.
     pub static JIT_WX_OPEN: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// Port of C `stopcheck` (src/jit.c:30031): OCERZ_STOPCHECK reports a stop site whose word leaves its block.
+/// OCERZ_STOPCHECK reports a stop site whose word leaves its block.
 ///
 /// # Safety
 ///
@@ -1268,7 +1228,7 @@ pub(super) unsafe fn stopcheck(b: *const JitBlock, site: *const u32, insn: u32, 
     }
 }
 
-/// Port of C `force_stop_sites_writable` (src/jit.c:30053): every stop site rewritten to leave its block.
+/// Every stop site rewritten to leave its block.
 ///
 /// # Safety
 ///
@@ -1317,16 +1277,13 @@ pub(super) unsafe fn force_stop_sites_writable(jit: *mut Jit) -> i32 {
     patched
 }
 
-/// C `uint64_t ocerz_jit_retire_count`.
 pub static JIT_RETIRE_COUNT: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_leaf_near_lo`.
 pub static LEAF_NEAR_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_leaf_near_hi`.
 pub static LEAF_NEAR_HI: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `invalidate_all_locked` (src/jit.c:30090): every translation retired.
+/// Every translation retired.
 ///
 /// # Safety
 ///
@@ -1392,8 +1349,6 @@ pub(super) unsafe fn invalidate_all_locked(jit: *mut Jit) {
     }
 }
 
-/// Port of C `ocerz_jit_invalidate_all` (src/jit.c:30147).
-///
 /// # Safety
 ///
 /// `vm` null or valid.
@@ -1413,7 +1368,6 @@ pub unsafe fn jit_invalidate_all(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ranges_overlap` (src/jit.c:30161).
 pub(super) fn ranges_overlap(a: u64, alen: u64, b: u64, blen: u64) -> i32 {
     if alen == 0 || blen == 0 {
         return 0;
@@ -1421,7 +1375,7 @@ pub(super) fn ranges_overlap(a: u64, alen: u64, b: u64, blen: u64) -> i32 {
     i32::from(if a <= b { b - a < alen } else { a - b < blen })
 }
 
-/// Port of C `invmap_check_reject` (src/jit.c:30169): OCERZ_INVMAP_CHECK aborts when a range the filters passed over
+/// OCERZ_INVMAP_CHECK aborts when a range the filters passed over
 /// does overlap a block.
 ///
 /// # Safety
@@ -1449,19 +1403,14 @@ pub(super) unsafe fn invmap_check_reject(jit: *const Jit, addr: u64, len: u64) {
     }
 }
 
-/// C `CHURN_SLOTS` (src/jit.c:30184).
 pub(super) const CHURN_SLOTS: u64 = 4096u64;
 
-/// C `CHURN_LIMIT` (src/jit.c:30185).
 pub(super) const CHURN_LIMIT: u64 = 3u64;
 
-/// C `CHURN_QUIET_NS` (src/jit.c:30186).
 pub(super) const CHURN_QUIET_NS: u64 = 1500000000u64;
 
-/// C `CHURN_REFUSE_MAX` (src/jit.c:30187).
 pub(super) const CHURN_REFUSE_MAX: u64 = 4096u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:30188:8)` (jit.c:30188).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GChurnT {
@@ -1488,12 +1437,11 @@ impl Default for GChurnT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:30188:8)[4096] g_churn` (src/jit.c:30188).
 pub(super) static G_CHURN: crate::util::RacyCell<[GChurnT; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[GChurnT; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GChurnT; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `churn_note_refusal` (src/jit.c:30190): OCERZ_BLACKLOG's periodic report of the pages refused most.
+/// OCERZ_BLACKLOG's periodic report of the pages refused most.
 pub(super) fn churn_note_refusal(_rip: u64) {
     if !cached!(bool, getenv(c"OCERZ_BLACKLOG").is_some()) {
         return;
@@ -1531,11 +1479,9 @@ pub(super) fn churn_note_refusal(_rip: u64) {
 }
 
 thread_local! {
-    /// C `static __thread uint64_t g_inv_caller` (src/jit.c:30216).
     pub(super) static G_INV_CALLER: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:30217:8)` (jit.c:30217).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GInvsrcT {
@@ -1562,12 +1508,11 @@ impl Default for GInvsrcT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:30217:8)[256] g_invsrc` (src/jit.c:30217).
 pub(super) static G_INVSRC: crate::util::RacyCell<[GInvsrcT; 256]> =
-    // SAFETY: all-zero bytes are a valid `[GInvsrcT; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GInvsrcT; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `invsrc_note` (src/jit.c:30219): OCERZ_INVSRC counts invalidations and retirements by their caller.
+/// OCERZ_INVSRC counts invalidations and retirements by their caller.
 pub(super) fn invsrc_note(page: u64, is_retire: i32) {
     if !cached!(bool, getenv(c"OCERZ_INVSRC").is_some()) {
         return;
@@ -1624,7 +1569,6 @@ pub(super) fn invsrc_note(page: u64, is_retire: i32) {
     diag!("{line}\n");
 }
 
-/// Port of C `churn_bump` (src/jit.c:30265).
 pub(super) fn churn_bump(rip: u64) {
     if G_CHURN_SUPPRESS.load(Relaxed) != 0 {
         return;
@@ -1658,7 +1602,7 @@ pub(super) fn churn_bump(rip: u64) {
     }
 }
 
-/// Port of C `churn_blacklisted` (src/jit.c:30288): whether code of `rip`'s page is rewritten too often to translate.
+/// Whether code of `rip`'s page is rewritten too often to translate.
 pub(super) fn churn_blacklisted(rip: u64) -> i32 {
     let page = rip >> 16;
     let mut i = churn_slot(page);
@@ -1695,7 +1639,7 @@ pub(super) fn churn_blacklisted(rip: u64) -> i32 {
     0
 }
 
-/// Port of C `branch_word_target` (src/jit.c:30322): where the branch word `w` at `site` goes, or null.
+/// Where the branch word `w` at `site` goes, or null.
 ///
 /// # Safety
 ///
@@ -1720,7 +1664,7 @@ pub(super) unsafe fn branch_word_target(site: *mut u32, w: u32) -> *mut u32 {
     site.wrapping_offset(off as isize)
 }
 
-/// Port of C `chain_target` (src/jit.c:30356): where the chained branch at site lands.
+/// Where the chained branch at site lands.
 ///
 /// A target out of a branch's reach is chained through a veneer (veneer_make: a literal load and a br), and the branch
 /// lands on the veneer, not on the code it goes to.  Unchaining compared the veneer's address with the retired code, so
@@ -1753,7 +1697,6 @@ pub(super) unsafe fn chain_target(jit: *const Jit, site: *mut u32, w: u32) -> *m
     }
 }
 
-/// C `HitRanges` (jit.c:30378).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct HitRanges {
@@ -1776,8 +1719,6 @@ impl Default for HitRanges {
     }
 }
 
-/// Port of C `code_range_cmp` (src/jit.c:30380).
-///
 /// # Safety
 ///
 /// Both point to a `CodeRange`.
@@ -1787,7 +1728,7 @@ pub(super) unsafe fn code_range_cmp(pa: *const c_void, pb: *const c_void) -> i32
     a.cmp(&b) as i32
 }
 
-/// Port of C `hit_ranges_build` (src/jit.c:30386): the code a set of retired blocks owns, as disjoint ranges sorted by
+/// The code a set of retired blocks owns, as disjoint ranges sorted by
 /// address.  A block is not one range once continuations are placed (blk_ranges): a copy lies inside its caller, and
 /// its caller's own words are on both sides of it.
 ///
@@ -1811,8 +1752,6 @@ pub(super) unsafe fn hit_ranges_build(hr: *mut HitRanges, hits: *const *mut JitB
     1
 }
 
-/// Port of C `ptr_in_ranges` (src/jit.c:30398).
-///
 /// # Safety
 ///
 /// `hr` built by [`hit_ranges_build`].
@@ -1835,7 +1774,7 @@ pub(super) unsafe fn ptr_in_ranges(hr: *const HitRanges, p: *const u32) -> i32 {
     }
 }
 
-/// Port of C `live_index_of` (src/jit.c:30421): where blk is in jit->live, or n_live when it is not live.
+/// Where blk is in jit->live, or n_live when it is not live.
 ///
 /// A block goes in with its index in live_idx and leaves by the last one moving into its place with its live_idx set,
 /// so one whose live_idx does not point back at it is not live: it was retired, or the arena was reset under it.  The
@@ -1861,7 +1800,7 @@ pub(super) unsafe fn live_index_of(jit: *const Jit, blk: *const JitBlock) -> usi
     }
 }
 
-/// Port of C `retire_unlink_hits` (src/jit.c:30433): takes the blocks out of the live list and the hash table.
+/// Takes the blocks out of the live list and the hash table.
 ///
 /// # Safety
 ///
@@ -1895,11 +1834,8 @@ pub(super) unsafe fn retire_unlink_hits(jit: *mut Jit, hits: *mut *mut JitBlock,
     }
 }
 
-/// C `static unsigned int g_retire_sweep` (src/jit.c:30454).
 pub(super) static G_RETIRE_SWEEP: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `ras_entry_in_hits` (src/jit.c:30455).
-///
 /// # Safety
 ///
 /// `arg` points to the `HitRanges`.
@@ -1908,12 +1844,11 @@ pub(super) unsafe fn ras_entry_in_hits(entry: *const c_void, arg: *mut c_void) -
     unsafe { ptr_in_ranges(arg.cast(), (entry as usize & !3) as *const u32) }
 }
 
-/// Port of C `psc_mix_on` (src/jit.c:30465).
 pub(super) fn psc_mix_on() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_PSC_MIX").is_none()))
 }
 
-/// Port of C `psc_cols` (src/jit.c:30472): the columns a block's entries can be in, a jmp site's and a call site's.
+/// The columns a block's entries can be in, a jmp site's and a call site's.
 ///
 /// A PSC entry for a block sits in the column its own rip selects, bits 2-6, because the indirect tail stores the rip
 /// it looked up beside that block's body.  Retiring bumps those columns' generations after the blocks have left the
@@ -1927,8 +1862,6 @@ pub(super) fn psc_cols(key: u64) -> u32 {
     c
 }
 
-/// Port of C `psc_retire_cols` (src/jit.c:30479).
-///
 /// # Safety
 ///
 /// `vm` valid; under the JIT lock.
@@ -1953,7 +1886,7 @@ pub(super) unsafe fn psc_retire_cols(vm: *mut Vm, cols: u32) {
     }
 }
 
-/// Port of C `retire_hit_blocks_locked` (src/jit.c:30494): retires the blocks, cutting every way into their code.
+/// Retires the blocks, cutting every way into their code.
 ///
 /// # Safety
 ///
@@ -2052,9 +1985,7 @@ pub(super) unsafe fn retire_hit_blocks_locked(
     }
 }
 
-// TODO(port): C macro UNCHAIN_EDGE = ( sblk , i ) do { uint32_t * at = ( sblk ) -> edges [ i ] . patch_b ; uint32_t fallback = ( sblk ) -> edges [ i ] . fallback_insn ; if ( at && fallback && * at != fallback && ptr_in_ranges ( set , chain_target ( jit , at , * at ) ) ) { __atomic_store_n ( at , fallback , __ATOMIC_RELEASE ) ; sys_icache_invalidate ( at , 4 ) ; } uint32_t * cs = ( sblk ) -> edges [ i ] . cond_site ; if ( cs && ( sblk ) -> edges [ i ] . cond_orig && * cs != ( sblk ) -> edges [ i ] . cond_orig && ptr_in_ranges ( set , chain_target ( jit , cs , * cs ) ) ) { __atomic_store_n ( cs , ( sblk ) -> edges [ i ] . cond_orig , __ATOMIC_RELEASE ) ; sys_icache_invalidate ( cs , 4 ) ; } } while ( 0 ) (src/jit.c:30539)
-
-/// Port of C `ocerz_jit_invalidate_range` (src/jit.c:30591): guest code in [addr, addr+len) changed: the
+/// Guest code in [addr, addr+len) changed: the
 /// blocks translated from it are retired.  A naked entry passes the caller's return address on (C's
 /// `__builtin_return_address(0)`, kept for diagnostics), branching so the body returns straight to the caller.
 ///
@@ -2066,8 +1997,6 @@ pub unsafe extern "C" fn jit_invalidate_range(vm: *mut Vm, addr: u64, len: u64) 
     core::arch::naked_asm!("mov x3, x30", "b {body}", body = sym jit_invalidate_range_from);
 }
 
-/// Port of C `ocerz_jit_request_stop` (src/jit.c:30718).
-///
 /// # Safety
 ///
 /// `vm` null or valid.
@@ -2076,9 +2005,9 @@ pub unsafe fn jit_request_stop(vm: *mut Vm) {
     unsafe { jit_request_stop_ex(vm, 1) };
 }
 
-/// Port of C `ocerz_jit_request_stop_ex` (src/jit.c:30724): every thread in translated code made to leave it at
+/// Every thread in translated code made to leave it at
 /// its next stop site; patch_sites 0 sets only the flag, for a process with no other guest thread to stop
-/// (ocerz_vm_request_exit).
+/// (vm_request_exit).
 ///
 /// # Safety
 ///
@@ -2107,8 +2036,6 @@ pub unsafe fn jit_request_stop_ex(vm: *mut Vm, patch_sites: i32) {
     }
 }
 
-/// Port of C `sig_stop_sites` (src/jit.c:30776).
-///
 /// # Safety
 ///
 /// `sb` and `b` valid, the arena writable.
@@ -2127,8 +2054,6 @@ pub(super) unsafe fn sig_stop_sites(sb: *mut SiteBatch, b: *mut JitBlock) {
     }
 }
 
-/// Port of C `ocerz_jit_signal_stop` (src/jit.c:30785).
-///
 /// A guest signal for a thread running translated code is delivered where that code returns to the dispatcher, and a
 /// loop that stays inside its blocks never returns there.  So the host handler calls this on the interrupted thread,
 /// which does to the block the thread was in what a retire does: it unchains the block's chained edges, so its next
@@ -2221,7 +2146,7 @@ pub unsafe fn jit_signal_stop(vm: *mut Vm, cpu: *mut Cpu, host_pc: *const c_void
     }
 }
 
-/// Port of C `sig_rechain` (src/jit.c:30847): chains an edge a signal stop unchained.
+/// Chains an edge a signal stop unchained.
 ///
 /// # Safety
 ///
@@ -2259,7 +2184,7 @@ pub(super) unsafe fn sig_rechain(jit: *mut Jit, b: *mut JitBlock, e: i32) {
     }
 }
 
-/// Port of C `sig_unstop_site` (src/jit.c:30870): one stop site back to the word it was translated with.
+/// One stop site back to the word it was translated with.
 ///
 /// # Safety
 ///
@@ -2290,8 +2215,6 @@ pub(super) unsafe fn sig_unstop_site(
     }
 }
 
-/// Port of C `ocerz_jit_signal_unstop` (src/jit.c:30886).
-///
 /// # Safety
 ///
 /// `vm` null or valid; `cpu` the calling thread's.
@@ -2334,27 +2257,21 @@ pub unsafe fn jit_signal_unstop(vm: *mut Vm, cpu: *mut Cpu) {
     }
 }
 
-/// C `static pthread_mutex_t g_sr_lock` (src/jit.c:30948).
 pub(super) static G_SR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static pthread_mutex_t g_sr_nudge_lock` (src/jit.c:30949).
 pub(super) static G_SR_NUDGE_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static uint64_t g_sr_switches` (src/jit.c:30950).
 pub(super) static G_SR_SWITCHES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_sr_nudges` (src/jit.c:30950).
 pub(super) static G_SR_NUDGES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_sr_forced` (src/jit.c:30950).
 pub(super) static G_SR_FORCED: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_sr_wait_ns` (src/jit.c:30950).
 pub(super) static G_SR_WAIT_NS: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `sr_set` (src/jit.c:30952): the process's memory model changed like a seqlock: the generation is odd
+/// The process's memory model changed like a seqlock: the generation is odd
 /// while it changes.
 pub(super) fn sr_set(plain: i32) {
     G_SR_GEN.fetch_add(1, SeqCst);
@@ -2362,7 +2279,7 @@ pub(super) fn sr_set(plain: i32) {
     G_SR_GEN.fetch_add(1, SeqCst);
 }
 
-/// Port of C `sr_sync` (src/jit.c:30959): the thread takes up the process's memory model, at its dispatcher.
+/// The thread takes up the process's memory model, at its dispatcher.
 ///
 /// # Safety
 ///
@@ -2388,7 +2305,7 @@ pub(super) unsafe fn sr_sync(cpu: *mut Cpu) {
     }
 }
 
-/// Port of C `sr_nudge` (src/jit.c:30979): a thread in translated code made to leave its loop: suspended, its
+/// A thread in translated code made to leave its loop: suspended, its
 /// loop's stop sites patched as a signal would, resumed.
 ///
 /// # Safety
@@ -2414,7 +2331,7 @@ pub(super) unsafe fn sr_nudge(t: *mut JitThr) {
     }
 }
 
-/// Port of C `sr_busy` (src/jit.c:30997): another live thread in translated code that has not synced to
+/// Another live thread in translated code that has not synced to
 /// generation g.
 ///
 /// # Safety
@@ -2433,7 +2350,6 @@ pub(super) unsafe fn sr_busy(t: *const JitThr, self_: *const JitThr, g: u64) -> 
     }
 }
 
-/// Port of C `sr_nudge_all` (src/jit.c:31004).
 pub(super) fn sr_nudge_all(g: u64) {
     // SAFETY: the calling thread's record; the others are never freed.
     unsafe {
@@ -2446,7 +2362,7 @@ pub(super) fn sr_nudge_all(g: u64) {
     }
 }
 
-/// Port of C `sr_wait` (src/jit.c:31013): until every other thread has synced to generation g or later, or runs
+/// Until every other thread has synced to generation g or later, or runs
 /// no translated code: nudged every 0.2 ms, and after 2 ms every loop is stopped as an arena flush does.
 pub(super) fn sr_wait(g: u64) {
     let now = || crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
@@ -2522,7 +2438,7 @@ pub(super) fn sr_wait(g: u64) {
     }
 }
 
-/// Port of C `sr_make_sticky` (src/jit.c:31065): ordered for good.
+/// Ordered for good.
 pub(super) fn sr_make_sticky() {
     let g = {
         let _l = locked(&G_SR_LOCK);
@@ -2538,13 +2454,11 @@ pub(super) fn sr_make_sticky() {
     }
 }
 
-/// C `static uint64_t g_sr_violations` (src/jit.c:31085).
 pub(super) static G_SR_VIOLATIONS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_sr_samples` (src/jit.c:31085).
 pub(super) static G_SR_SAMPLES: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `sr_check_locked` (src/jit.c:31087): OCERZ_SR_VERIFY's sample: with two threads running and no switch
+/// OCERZ_SR_VERIFY's sample: with two threads running and no switch
 /// under way, every thread in translated code is looked at, and one found in a plain block is a violation.
 pub(super) fn sr_check_locked() {
     let vm = G_SR_VM.load(Relaxed);
@@ -2588,7 +2502,7 @@ pub(super) fn sr_check_locked() {
     G_SR_SAMPLES.fetch_add(1, Relaxed);
 }
 
-/// Port of C `sr_verify_main` (src/jit.c:31118): OCERZ_SR_VERIFY's thread, sampling every 50 us.
+/// OCERZ_SR_VERIFY's thread, sampling every 50 us.
 ///
 /// # Safety
 ///
@@ -2606,7 +2520,7 @@ pub(super) extern "C" fn sr_verify_main(_arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `sr_report` (src/jit.c:31131): OCERZ_SR_LOG's line at exit.
+/// OCERZ_SR_LOG's line at exit.
 pub(super) fn sr_report() {
     if getenv(c"OCERZ_SR_LOG").is_some() {
         diag!(
@@ -2625,28 +2539,22 @@ pub(super) fn sr_report() {
     }
 }
 
-/// Port of C `sr_verify_start` (src/jit.c:31141).
 pub(super) fn sr_verify_start() {
     if getenv(c"OCERZ_SR_VERIFY").is_some() {
         spawn_detached(sr_verify_main, core::ptr::null_mut());
     }
 }
 
-/// C `static uint64_t g_sr_hold_ns` (src/jit.c:31155).
 pub(super) static G_SR_HOLD_NS: AtomicU64 = AtomicU64::new(u64::MAX);
 
-// TODO(port): initializer at src/jit.c:31155
-/// C `static uint64_t g_sr_flip_at` (src/jit.c:31155).
 pub(super) static G_SR_FLIP_AT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static pthread_cond_t g_sr_cv` (src/jit.c:31156).
 pub(super) static G_SR_CV: crate::util::RacyCell<libc::pthread_cond_t> =
     crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
-/// C `static int g_sr_flipper` (src/jit.c:31157).
 pub(super) static G_SR_FLIPPER: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `sr_flipper_main` (src/jit.c:31159): the thread that makes the process plain once the one thread
+/// The thread that makes the process plain once the one thread
 /// left has run alone for the hold.
 ///
 /// # Safety
@@ -2683,7 +2591,7 @@ pub(super) extern "C" fn sr_flipper_main(_arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `sr_plain_soon_locked` (src/jit.c:31188): with g_sr_lock held, the process goes plain now, or after
+/// With g_sr_lock held, the process goes plain now, or after
 /// the hold (OCERZ_SR_HOLD_US, 500 us; 0 switches at once).
 pub(super) fn sr_plain_soon_locked() -> i32 {
     if G_SR_HOLD_NS.load(Relaxed) == u64::MAX {
@@ -2714,7 +2622,7 @@ pub(super) fn sr_plain_soon_locked() -> i32 {
     0
 }
 
-/// Port of C `ocerz_jit_sr_leave` (src/jit.c:31212): the thread stops running guest code (a system call): the last
+/// The thread stops running guest code (a system call): the last
 /// but one to stop makes the process plain soon.  Whether it was counted, to enter again after.
 pub fn jit_sr_leave() -> i32 {
     if G_SR.load(Relaxed) == 0 || T_SR_COUNTED.get() == 0 {
@@ -2734,7 +2642,7 @@ pub fn jit_sr_leave() -> i32 {
     1
 }
 
-/// Port of C `ocerz_jit_sr_enter` (src/jit.c:31226): the thread runs guest code again: a second runner makes the
+/// The thread runs guest code again: a second runner makes the
 /// process ordered and waits until every other thread has synced.
 pub fn jit_sr_enter() {
     if G_SR.load(Relaxed) == 0 || T_SR_COUNTED.get() != 0 {
@@ -2762,7 +2670,6 @@ pub fn jit_sr_enter() {
     }
 }
 
-/// Port of C `ocerz_jit_sr_thread_start` (src/jit.c:31248).
 pub fn jit_sr_thread_start() -> i32 {
     if G_SR.load(Relaxed) == 0 || T_SR_COUNTED.get() != 0 {
         return 0;
@@ -2771,12 +2678,11 @@ pub fn jit_sr_thread_start() -> i32 {
     1
 }
 
-/// Port of C `ocerz_jit_sr_thread_end` (src/jit.c:31255).
 pub fn jit_sr_thread_end() {
     let _ = jit_sr_leave();
 }
 
-/// Port of C `sr_uncounted` (src/jit.c:31257): a thread ran translated code without being counted, which nothing
+/// A thread ran translated code without being counted, which nothing
 /// should do: ordered for good.
 pub(super) fn sr_uncounted() {
     static SAID: AtomicI32 = AtomicI32::new(0);
@@ -2791,7 +2697,7 @@ pub(super) fn sr_uncounted() {
     sr_make_sticky();
 }
 
-/// Port of C `ocerz_jit_thread_appears` (src/jit.c:31269): a second guest thread: ordered memory from here, unless
+/// A second guest thread: ordered memory from here, unless
 /// the single runner manages it.
 ///
 /// # Safety
@@ -2807,16 +2713,15 @@ pub unsafe fn jit_thread_appears(vm: *mut Vm) {
     }
 }
 
-/// C `static int g_sr_inherit_share` (src/jit.c:31278).
 pub(super) static G_SR_INHERIT_SHARE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_jit_note_inherit_share` (src/jit.c:31279): memory the guest asked to be inherited shared
+/// Memory the guest asked to be inherited shared
 /// (minherit), which a fork then shares with its child.
 pub fn jit_note_inherit_share() {
     G_SR_INHERIT_SHARE.store(1, SeqCst);
 }
 
-/// Port of C `ocerz_jit_guest_suspends` (src/jit.c:31284): a thread the guest suspends stops wherever it is, maybe
+/// A thread the guest suspends stops wherever it is, maybe
 /// in a plain block, where it could neither answer a switch nor be let go into plain code next to the others: the
 /// first suspension makes the process ordered for good, while its target still runs and answers.
 ///
@@ -2832,8 +2737,8 @@ pub unsafe fn jit_guest_suspends(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ocerz_jit_hwtso_thread` (src/jit.c:31301): hardware TSO for the calling thread, asked once before it
-/// runs guest code; a refusal gives the order up for the process (ocerz_jit_hwtso_lost).
+/// Hardware TSO for the calling thread, asked once before it
+/// runs guest code; a refusal gives the order up for the process (jit_hwtso_lost).
 ///
 /// # Safety
 ///
@@ -2848,7 +2753,7 @@ pub unsafe fn jit_hwtso_thread(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ocerz_jit_hwtso_lost` (src/jit.c:31308): a refusal while the process relies on the order gives it
+/// A refusal while the process relies on the order gives it
 /// up: every ordered block, made for the order, is retired, under the JIT lock and before the flag drops, so no
 /// translation made after sees it set.  For good: a process never gets the order back.
 ///
@@ -2880,7 +2785,7 @@ pub unsafe fn jit_hwtso_lost(vm: *mut Vm) {
     ocerz_log!("hardware TSO: given up (a thread was refused it); ordered code orders in software from here\n");
 }
 
-/// Port of C `ocerz_jit_fork_appears` (src/jit.c:31326): a fork shares no memory with its child but a writable
+/// A fork shares no memory with its child but a writable
 /// shared mapping, which made the process ordered when it was made, and memory the guest asked to be inherited
 /// shared, which the single runner notes.
 ///
@@ -2897,7 +2802,7 @@ pub unsafe fn jit_fork_appears(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ocerz_jit_require_ordered` (src/jit.c:31333): the process needs x86's memory order from here (a
+/// The process needs x86's memory order from here (a
 /// second thread, shared memory, a fork): plain blocks are retired and every translation after is ordered.
 ///
 /// # Safety
@@ -2940,7 +2845,6 @@ pub unsafe fn jit_require_ordered(vm: *mut Vm) {
     }
 }
 
-/// C `JitPrefault` (jit.c:31395).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitPrefault {
@@ -2971,8 +2875,6 @@ impl Default for JitPrefault {
     }
 }
 
-/// Port of C `jit_prefault_main` (src/jit.c:31397).
-///
 /// # Safety
 ///
 /// `arg` a `JitPrefault` from malloc whose ranges are mapped; taken over.
@@ -3003,7 +2905,6 @@ pub(super) unsafe extern "C" fn jit_prefault_main(arg: *mut c_void) -> *mut c_vo
     core::ptr::null_mut()
 }
 
-/// C `static int g_lazy_prefaulting` (src/jit.c:31414).
 pub(super) static G_LAZY_PREFAULTING: AtomicI32 = AtomicI32::new(0);
 
 /// pthread_create(3) form of [`jit_prefault_main`].
@@ -3012,8 +2913,6 @@ extern "C" fn prefault_thread(arg: *mut c_void) -> *mut c_void {
     unsafe { jit_prefault_main(arg) }
 }
 
-/// Port of C `prefault_start` (src/jit.c:31416).
-///
 /// # Safety
 ///
 /// As [`jit_prefault_main`].
@@ -3034,7 +2933,7 @@ pub(super) unsafe fn prefault_start(pf: *mut JitPrefault) {
     }
 }
 
-/// Port of C `ocerz_jit_prefault_lazy` (src/jit.c:31436): the shared cache's slid pages a program's earlier launches
+/// The shared cache's slid pages a program's earlier launches
 /// faulted in, filled in by a thread of their own as soon as the profile is open: they need the cache and the profile
 /// and not the JIT, which comes later ([`jit_prefault`]), and the guest's thread meanwhile loads the program's disk
 /// dependencies and applies its fixups.
@@ -3061,7 +2960,7 @@ pub fn jit_prefault_lazy() {
     }
 }
 
-/// Port of C `ocerz_jit_prefault` (src/jit.c:31452): a JIT page's first touch is a page fault, 2 to 5 us on the M5 for
+/// A JIT page's first touch is a page fault, 2 to 5 us on the M5 for
 /// a zero-filled 16 KB of MAP_JIT memory, and a warm launch writes its code into fresh pages one after another, tclsh
 /// 18 MB of them, and hashes 30k blocks into an 8 MB bucket table at random: those faults were inside the record
 /// copies and the cache inserts of the guest's thread.  When the program's profile opens, a thread of its own touches
@@ -3112,8 +3011,8 @@ pub unsafe fn jit_prefault(vm: *mut Vm, records: usize) {
     }
 }
 
-/// Port of C `ocerz_jit_start_ordered` (src/jit.c:31485): the program's earlier launches needed ordered memory early
-/// (tcache.c, profile_ord_decide), so this one translates ordered from the start, before there is a plain block to
+/// The program's earlier launches needed ordered memory early
+/// (tcache.rs, profile_ord_decide), so this one translates ordered from the start, before there is a plain block to
 /// throw away; nothing is "required" yet, and the event that requires it later finds the model already in place.
 ///
 /// # Safety
@@ -3148,15 +3047,13 @@ pub unsafe fn jit_start_ordered(vm: *mut Vm) {
     }
 }
 
-/// C `static uint8_t * g_fork_tail_lo` (src/jit.c:31514).
 pub(super) static G_FORK_TAIL_LO: core::sync::atomic::AtomicPtr<u8> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_fork_tail_hi` (src/jit.c:31514).
 pub(super) static G_FORK_TAIL_HI: core::sync::atomic::AtomicPtr<u8> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_jit_prefork` (src/jit.c:31516): the JIT lock held across the fork; the arena's unused tail
+/// The JIT lock held across the fork; the arena's unused tail
 /// is not copied into the child (it maps its own).
 pub fn jit_prefork() {
     jl_acquire(line!() as i32);
@@ -3182,7 +3079,7 @@ pub fn jit_prefork() {
     }
 }
 
-/// Port of C `ocerz_jit_postfork` (src/jit.c:31536): in the parent.
+/// In the parent.
 pub fn jit_postfork() {
     let lo = G_FORK_TAIL_LO.load(Relaxed);
     if !lo.is_null() {
@@ -3193,7 +3090,7 @@ pub fn jit_postfork() {
     jl_release();
 }
 
-/// Port of C `fork_tail_remap` (src/jit.c:31543): the child's own arena tail; without one the arena ends where
+/// The child's own arena tail; without one the arena ends where
 /// it was used.
 pub(super) fn fork_tail_remap() {
     let jit = G_ARENA_JIT.load(Acquire);
@@ -3222,7 +3119,7 @@ pub(super) fn fork_tail_remap() {
     }
 }
 
-/// Port of C `ocerz_jit_postfork_child` (src/jit.c:31558): every other thread is gone in the child.
+/// Every other thread is gone in the child.
 pub fn jit_postfork_child() {
     let me = T_JIT_THR.get();
     for t in jit_thrs() {
@@ -3258,7 +3155,7 @@ pub fn jit_postfork_child() {
     fork_tail_remap();
 }
 
-/// Port of C `jit_interp_block` (src/jit.c:31585): runs a block that has no code of its own.
+/// Runs a block that has no code of its own.
 ///
 /// # Safety
 ///
@@ -3293,7 +3190,6 @@ pub(super) unsafe fn jit_interp_block(vm: *mut Vm, cpu: *mut Cpu, b: *mut JitBlo
     }
 }
 
-/// C `PsOpRow` (jit.c:31610).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PsOpRow {
@@ -3316,7 +3212,7 @@ impl Default for PsOpRow {
     }
 }
 
-/// Port of C `ps_report` (src/jit.c:31618): OCERZ_PERFSTAT's report.
+/// OCERZ_PERFSTAT's report.
 ///
 /// # Safety
 ///
@@ -3500,8 +3396,6 @@ pub(super) unsafe fn ps_report(jit: *mut Jit) {
     }
 }
 
-/// Port of C `steplog` (src/jit.c:31748).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -3515,7 +3409,7 @@ pub(super) unsafe fn steplog(cpu: *const Cpu) {
     diag!("{line}\n");
 }
 
-/// Port of C `chain_edge_now` (src/jit.c:31754): chains edge `e` of `blk`, or leaves it pending.
+/// Chains edge `e` of `blk`, or leaves it pending.
 ///
 /// # Safety
 ///
@@ -3550,20 +3444,15 @@ pub(super) unsafe fn chain_edge_now(jit: *mut Jit, blk: *mut JitBlock, e: i32) {
     }
 }
 
-/// C `static uint64_t g_flip_ns_retire` (src/jit.c:31778).
 pub(super) static G_FLIP_NS_RETIRE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_flip_ns_hit` (src/jit.c:31778).
 pub(super) static G_FLIP_NS_HIT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_flip_n_hit` (src/jit.c:31778).
 pub(super) static G_FLIP_N_HIT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static OcerzJit * g_flip_atexit_jit` (src/jit.c:31779).
 pub(super) static G_FLIP_ATEXIT_JIT: core::sync::atomic::AtomicPtr<Jit> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `flip_report_atexit` (src/jit.c:31780).
 pub(super) extern "C" fn flip_report_atexit() {
     let jit = G_FLIP_ATEXIT_JIT.load(Relaxed);
     // SAFETY: the JIT registered for the report lives until exit.
@@ -3585,7 +3474,7 @@ pub(super) extern "C" fn flip_report_atexit() {
     );
 }
 
-/// Port of C `flip_retire_locked` (src/jit.c:31788): retires one block, cutting every way into its code and leaving
+/// Retires one block, cutting every way into its code and leaving
 /// the cut edges pending for the translation that replaces it.
 ///
 /// # Safety
@@ -3676,10 +3565,6 @@ pub(super) unsafe fn flip_retire_locked(vm: *mut Vm, jit: *mut Jit, blk: *mut Ji
     }
 }
 
-// TODO(port): C macro IN_BLK = ( p ) blk_has_pc ( blk , ( const uint32_t * ) ( p ) ) (src/jit.c:31790)
-
-/// Port of C `cont_reuse_safe` (src/jit.c:31873).
-///
 /// A copy retired for something translation learned (a flipped branch, a low-hoist bail, another x87 top) is
 /// translated into its reservation again, since the copy that replaces it is what every return through H wants: str's
 /// continuation flips one branch a few windows in, and without this its returns paid the branch at H for the rest of
@@ -3701,8 +3586,6 @@ pub(super) fn cont_reuse_safe() -> i32 {
     }
 }
 
-/// Port of C `cont_replace` (src/jit.c:31886).
-///
 /// # Safety
 ///
 /// `jit` and `l` valid; under the JIT lock.
@@ -3748,9 +3631,7 @@ pub(super) unsafe fn cont_replace(jit: *mut Jit, l: *mut JitLayout) {
     }
 }
 
-// TODO(port): C macro IN_RES = ( p ) ( ( const uint32_t * ) ( p ) >= lo && ( const uint32_t * ) ( p ) < hi ) (src/jit.c:31892)
-
-/// Port of C `flip_retire_block` (src/jit.c:31915): retires a block so that it is translated again.
+/// Retires a block so that it is translated again.
 ///
 /// # Safety
 ///
@@ -3785,7 +3666,7 @@ pub(super) unsafe fn flip_retire_block(vm: *mut Vm, jit: *mut Jit, blk: *mut Jit
     }
 }
 
-/// Port of C `cont_promote` (src/jit.c:31936): a caller's call returned through its bl+4 CONT_PROMOTE times: its key is
+/// A caller's call returned through its bl+4 CONT_PROMOTE times: its key is
 /// marked hot and it is retired, so the next translation of it reserves room after the bl and has the continuation
 /// placed there at once.
 ///
@@ -3806,7 +3687,7 @@ pub(super) unsafe fn cont_promote(vm: *mut Vm, jit: *mut Jit, blk: *mut JitBlock
     }
 }
 
-/// Port of C `flip_decide_locked` (src/jit.c:31946): settles which way a probed branch goes.
+/// Settles which way a probed branch goes.
 ///
 /// # Safety
 ///
@@ -3862,7 +3743,7 @@ pub(super) unsafe fn flip_decide_locked(blk: *mut JitBlock, e: i32, tk: i32, ft:
     }
 }
 
-/// Port of C `flip_side_hit` (src/jit.c:31982): what a block's side exit asked the dispatcher to do.
+/// What a block's side exit asked the dispatcher to do.
 ///
 /// # Safety
 ///
@@ -3996,10 +3877,8 @@ pub(super) unsafe fn flip_side_hit(vm: *mut Vm, jit: *mut Jit, cpu: *mut Cpu) {
     }
 }
 
-/// C `TRIP_SLOTS` (src/jit.c:32085).
 pub(super) const TRIP_SLOTS: u64 = 4096u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:32086:8)` (jit.c:32086).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GTripTabT {
@@ -4022,19 +3901,16 @@ impl Default for GTripTabT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:32086:8)[4096] g_trip_tab` (src/jit.c:32086).
 pub(super) static G_TRIP_TAB: crate::util::RacyCell<[GTripTabT; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[GTripTabT; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GTripTabT; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t g_trip_count` (src/jit.c:32087).
 pub(super) static G_TRIP_COUNT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static OcerzJit * g_trip_jit` (src/jit.c:32088).
 pub(super) static G_TRIP_JIT: core::sync::atomic::AtomicPtr<Jit> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `trip_report` (src/jit.c:32090): OCERZ_TRIPSTAT's thread.
+/// OCERZ_TRIPSTAT's thread.
 ///
 /// # Safety
 ///
@@ -4083,7 +3959,7 @@ pub(super) unsafe fn trip_report(arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `trip_note` (src/jit.c:32130): OCERZ_TRIPSTAT samples where the dispatcher is entered from.
+/// OCERZ_TRIPSTAT samples where the dispatcher is entered from.
 pub(super) fn trip_note(rip: u64) {
     let on = cached!(bool, {
         getenv(c"OCERZ_TRIPSTAT").is_some() && {
@@ -4119,8 +3995,6 @@ pub(super) fn trip_note(rip: u64) {
     }
 }
 
-/// Port of C `code_index_reset_locked` (src/jit.c:32158).
-///
 /// # Safety
 ///
 /// `jit` valid; under the JIT lock.
@@ -4139,7 +4013,7 @@ pub(super) unsafe fn code_index_reset_locked(jit: *mut Jit) {
     }
 }
 
-/// Port of C `jit_arena_reset_locked` (src/jit.c:32181): every block retired and the arena filled from its start again.
+/// Every block retired and the arena filled from its start again.
 ///
 /// # Safety
 ///
@@ -4191,7 +4065,6 @@ pub(super) unsafe fn jit_arena_reset_locked(jit: *mut Jit) {
     }
 }
 
-/// C `StopUndo` (jit.c:32223).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct StopUndo {
@@ -4216,7 +4089,7 @@ impl Default for StopUndo {
     }
 }
 
-/// Port of C `stop_sites_sync` (src/jit.c:32225): the rewritten words made visible to instruction fetch.
+/// The rewritten words made visible to instruction fetch.
 ///
 /// # Safety
 ///
@@ -4235,7 +4108,7 @@ pub(super) unsafe fn stop_sites_sync(u: *const StopUndo, n: usize) {
     }
 }
 
-/// Port of C `stop_sites_force_undoable` (src/jit.c:32235): every stop site forced, recording what was there.  Returns
+/// Every stop site forced, recording what was there.  Returns
 /// a malloc'd array of `n_out` records.
 ///
 /// # Safety
@@ -4287,10 +4160,6 @@ pub(super) unsafe fn stop_sites_force_undoable(jit: *mut Jit, n_out: *mut usize)
     u
 }
 
-// TODO(port): C macro STOP_SET = ( at , insn ) do { uint32_t * s_ = ( at ) , w_ = ( insn ) ; if ( s_ && w_ && * s_ != w_ ) { if ( n == cap ) { cap = cap ? cap * 2 : 256 ; StopUndo * nu = ( StopUndo * ) realloc ( u , cap * sizeof * u ) ; if ( ! nu ) abort ( ) ; u = nu ; } u [ n ++ ] = ( StopUndo ) { s_ , * s_ , w_ } ; __atomic_store_n ( s_ , w_ , __ATOMIC_RELEASE ) ; } } while ( 0 ) (src/jit.c:32239)
-
-/// Port of C `stop_sites_undo` (src/jit.c:32267).
-///
 /// # Safety
 ///
 /// As [`stop_sites_sync`]; under the JIT lock.
@@ -4313,8 +4182,6 @@ pub(super) unsafe fn stop_sites_undo(jit: *mut Jit, u: *mut StopUndo, n: usize) 
     }
 }
 
-/// Port of C `jit_space_low` (src/jit.c:32280).
-///
 /// # Safety
 ///
 /// `jit` valid.
@@ -4327,13 +4194,11 @@ pub(super) unsafe fn jit_space_low(jit: *const Jit) -> i32 {
     }
 }
 
-/// C `static unsigned long long g_flush_n` (src/jit.c:32287).
 pub(super) static G_FLUSH_N: AtomicU64 = AtomicU64::new(0);
 
-/// C `static unsigned long long g_flush_fail` (src/jit.c:32287).
 pub(super) static G_FLUSH_FAIL: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `jit_flush` (src/jit.c:32289): empties the arena once every thread has left translated code.
+/// empties the arena once every thread has left translated code.
 ///
 /// # Safety
 ///
@@ -4428,13 +4293,11 @@ pub(super) unsafe fn jit_flush(vm: *mut Vm, jit: *mut Jit) -> i32 {
     }
 }
 
-/// C `FN_SPAN` (src/jit.c:32387).
 pub(super) const FN_SPAN: u64 = 4096u64;
 
-/// C `FN_BLOCKS` (src/jit.c:32388).
 pub(super) const FN_BLOCKS: u64 = 24u64;
 
-/// Port of C `fn_exits` (src/jit.c:32391): the places a translated block goes on to inside its own function: the
+/// The places a translated block goes on to inside its own function: the
 /// targets of its exits, except the function a final call enters, and the instruction that call returns to.
 ///
 /// # Safety
@@ -4485,8 +4348,6 @@ pub(super) unsafe fn fn_exits(
     }
 }
 
-/// Port of C `fn_fill` (src/jit.c:32417).
-///
 /// A split block's neighbours in the window are whatever was translated next, which is the callee and its callees, not
 /// the rest of its own function.  When a block is translated because it is about to run ([`jit_step`]), the rest of its
 /// function is translated with it: the blocks its exits lead to within FN_SPAN bytes above it and the one its final
@@ -4561,37 +4422,27 @@ pub(super) unsafe fn fn_fill(jit: *mut Jit, first: *const JitBlock) {
     }
 }
 
-/// C `TIER_GROUP` (src/jit.c:32504).
 pub(super) const TIER_GROUP: u64 = 64u64;
 
-/// C `TIER_FN` (src/jit.c:32505).
 pub(super) const TIER_FN: u64 = 32u64;
 
-/// C `TIER_SPAN` (src/jit.c:32506).
 pub(super) const TIER_SPAN: u64 = 4096u64;
 
-/// C `TIER_WAITS` (src/jit.c:32507).
 pub(super) const TIER_WAITS: u64 = 3u64;
 
-/// C `static uint64_t g_tier_fed` (src/jit.c:32509).
 pub(super) static G_TIER_FED: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_cold` (src/jit.c:32509).
 pub(super) static G_TIER_COLD: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_groups` (src/jit.c:32509).
 pub(super) static G_TIER_GROUPS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_blocks` (src/jit.c:32509).
 pub(super) static G_TIER_BLOCKS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_waited` (src/jit.c:32509).
 pub(super) static G_TIER_WAITED: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_tier_busy` (src/jit.c:32509).
 pub(super) static G_TIER_BUSY: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ocerz_jit_tier_on` (src/jit.c:32512): on unless OCERZ_TIER=0.  OCERZ_SPLIT alone asks for the first
+/// On unless OCERZ_TIER=0.  OCERZ_SPLIT alone asks for the first
 /// tier's own split, which the second replaces, so it also turns this off unless OCERZ_TIER says otherwise.
 pub fn jit_tier_on() -> i32 {
     cached!(i32, {
@@ -4602,7 +4453,7 @@ pub fn jit_tier_on() -> i32 {
     })
 }
 
-/// Port of C `tier_stress` (src/jit.c:32520): OCERZ_TIER=2, for tests: every block is also laid out again the second
+/// OCERZ_TIER=2, for tests: every block is also laid out again the second
 /// time the dispatcher enters it, whatever a sample says, so a program of a second runs second-tier code nearly
 /// throughout.
 pub(super) fn tier_stress() -> i32 {
@@ -4612,8 +4463,6 @@ pub(super) fn tier_stress() -> i32 {
     )
 }
 
-/// Port of C `tier_live` (src/jit.c:32527).
-///
 /// # Safety
 ///
 /// `jit` valid, `b` null or a block of it; under the JIT lock.
@@ -4622,7 +4471,7 @@ pub(super) unsafe fn tier_live(jit: *const Jit, b: *const JitBlock) -> i32 {
     unsafe { i32::from(!b.is_null() && (*b).code.is_some() && block_is_live(jit, b)) }
 }
 
-/// Port of C `tier_take` (src/jit.c:32533): `c` joins the group as a block of the function that began at `grp[from]`, if
+/// `c` joins the group as a block of the function that began at `grp[from]`, if
 /// it is one a second translation is for.
 ///
 /// # Safety
@@ -4657,8 +4506,6 @@ pub(super) unsafe fn tier_take(
     1
 }
 
-/// Port of C `tier_drop_covered` (src/jit.c:32559).
-///
 /// A block of the function whose first instruction another member also holds, past its own first, is that member's
 /// fall-through laid out on its own: the first tier made it when something entered there, and the member's superblock
 /// runs the same code inline.  When no member branches to it, nothing in the new layout enters it, so it is not laid out
@@ -4701,7 +4548,7 @@ pub(super) unsafe fn tier_drop_covered(grp: *mut *mut JitBlock, n: *mut i32, fro
     }
 }
 
-/// Port of C `tier_function` (src/jit.c:32584): the blocks of one function, from the one at `grp[from]` on: what it
+/// The blocks of one function, from the one at `grp[from]` on: what it
 /// reaches and what reaches it, but for calls.
 ///
 /// # Safety
@@ -4739,7 +4586,7 @@ pub(super) unsafe fn tier_function(jit: *const Jit, grp: *mut *mut JitBlock, n: 
     }
 }
 
-/// Port of C `tier_edge_calls` (src/jit.c:32607): whether edge `e` of b is the call its last instruction makes: where
+/// Whether edge `e` of b is the call its last instruction makes: where
 /// it goes is another function.
 ///
 /// # Safety
@@ -4757,7 +4604,7 @@ pub(super) unsafe fn tier_edge_calls(b: *const JitBlock, e: i32) -> i32 {
     }
 }
 
-/// Port of C `tier_promote` (src/jit.c:32615): lays the function of `x` and what it calls out again as split blocks.
+/// Lays the function of `x` and what it calls out again as split blocks.
 ///
 /// # Safety
 ///
@@ -4841,7 +4688,7 @@ pub(super) unsafe fn tier_promote(vm: *mut Vm, jit: *mut Jit, x: *mut JitBlock) 
     1
 }
 
-/// Port of C `ocerz_jit_tier_stats` (src/jit.c:32709): groups laid out, blocks made, samples, samples in the first
+/// Groups laid out, blocks made, samples, samples in the first
 /// tier, promotions that waited for a probe, rounds the JIT lock was not to be had, blocks that stayed whole; then the
 /// tier's guards, hoists, words and instructions, and the low-window guard counts.  `out` holds 15.
 pub fn jit_tier_stats(out: *mut u64) {
@@ -4868,7 +4715,7 @@ pub fn jit_tier_stats(out: *mut u64) {
     }
 }
 
-/// Port of C `ocerz_jit_tier_feed` (src/jit.c:32729): where n busy guest threads were just now.  Returns how many of
+/// Where n busy guest threads were just now.  Returns how many of
 /// those places were first-tier code.
 ///
 /// # Safety
@@ -4914,7 +4761,7 @@ pub unsafe fn jit_tier_feed(vm: *mut Vm, pcs: *const *const c_void, n: i32) -> i
     }
 }
 
-/// Port of C `aot_in` (src/jit.c:32760): whether `a` is inside one of the ranges.
+/// Whether `a` is inside one of the ranges.
 ///
 /// # Safety
 ///
@@ -4927,7 +4774,7 @@ pub(super) unsafe fn aot_in(rng: *mut [u64; 2], nrng: i32, a: u64) -> i32 {
     }))
 }
 
-/// Port of C `aot_walk` (src/jit.c:32768): translates every block reached from the seeds and keeps it.
+/// Translates every block reached from the seeds and keeps it.
 ///
 /// # Safety
 ///
@@ -5016,7 +4863,7 @@ pub(super) unsafe fn aot_walk(
     0
 }
 
-/// Port of C `ocerz_jit_aot` (src/jit.c:32891): translates a program ahead of its run into the translation cache.
+/// Translates a program ahead of its run into the translation cache.
 ///
 /// # Safety
 ///
@@ -5059,7 +4906,7 @@ pub unsafe fn jit_aot(
     }
 }
 
-/// Port of C `ocerz_jit_step` (src/jit.c:32915): runs the block at the thread's rip, translating it first if need be.
+/// Runs the block at the thread's rip, translating it first if need be.
 ///
 /// # Safety
 ///

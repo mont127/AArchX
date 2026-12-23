@@ -1,6 +1,6 @@
 //! The on-disk translation cache's store.
 //!
-//! ocerz/tcache.h states the interface; what follows is how records are kept.
+//! tcache.rs states the interface; what follows is how records are kept.
 //!
 //! ---- where ----
 //! Records live in `tc-<fingerprint>` under $HOME/Library/Caches/ocerz, or under
@@ -9,8 +9,8 @@
 //! it came from: this ocerz binary's LC_UUID, the memory mode and the host
 //! bases it maps the guest at, the machine model, and every OCERZ_ variable in
 //! the environment apart from the few that only steer logging, the loader or
-//! this cache, and the hardware TSO ones (src/cpu.c), whose memory model a
-//! record's key carries already (src/jit.c, tc_key).  A different build or a
+//! this cache, and the hardware TSO ones (cpu.rs), whose memory model a
+//! record's key carries already (jit, tc_key).  A different build or a
 //! different knob therefore opens a different directory, and nothing inside one
 //! directory needs a version check of its own.  Opening a store touches its directory.  Directories of other
 //! fingerprints are removed once they have not been touched for a day, and the
@@ -72,15 +72,15 @@
 //! The index is 64 MB, and the volume allocates all of it when the file is
 //! created, so a page of it that no process has touched since is read from the
 //! disk the first time a probe lands on it: about 70 us a fault.  A store that
-//! -aot (src/jit.c) has just filled with a program's own code is exactly that,
+//! -aot (jit) has just filled with a program's own code is exactly that,
 //! and the first launch's misses on shared-cache blocks made 1300 such faults,
 //! 0.1 s of xbench_dyn's 0.14.  So the thread that prunes other stores first
 //! asks whether a stretch of the index is in memory (mincore) and, when it is
 //! not, has the kernel read the whole index ahead (MADV_WILLNEED), while the
 //! translator goes on: that launch now takes 0.03 s, a cold python3 start went
 //! from 0.40 s to 0.33, and a warm one, whose index is in memory, is unchanged.
-//! OCERZ_NO_TCACHE_PREFETCH=1 leaves the index to fault.  ocerz_tcache_has
-//! probes the index for a key without reading the record, and ocerz_tcache_room
+//! OCERZ_NO_TCACHE_PREFETCH=1 leaves the index to fault.  tcache_has
+//! probes the index for a key without reading the record, and tcache_room
 //! says whether the store is still under half of its size limit, which is where
 //! -aot stops.
 //!
@@ -92,7 +92,7 @@
 //! memory model it ran them under) in a set of its own, and adds the new ones
 //! to the program's profile when it flushes, execs or exits.  A profile lives
 //! in profiles/ beside the tc- directories, named for the main executable's
-//! identity (src/dyld.c, ocerz_dyld_file_ident) and the shared cache's UUID,
+//! identity (dyld, dyld_file_ident) and the shared cache's UUID,
 //! so a rebuilt ocerz or a changed knob, which open a new store, keep it, and
 //! an OS update starts a new one.  It is a file of 8-byte entries appended
 //! under an exclusive flock, after reading what is already there so an entry
@@ -108,7 +108,7 @@
 //! with the rips.  A writer that finds all of its own entries already there
 //! writes nothing, and keeping profiles costs a warm
 //! launch nothing measurable (python3 0.187 s with and without, tclsh 0.109
-//! and 0.108).  src/jit.c ("Ahead of time") says how -aot uses them.
+//! and 0.108).  jit ("Ahead of time") says how -aot uses them.
 //! OCERZ_NO_TCACHE_PROFILE=1 writes and reads none and, like the profiles
 //! themselves, stays out of the fingerprint.
 //!
@@ -119,10 +119,10 @@
 //! checked and decoded about a kilobyte of data, all on the guest's thread:
 //! 18 ms of a 112 ms start.  A profile lists the shared-cache records the
 //! program will ask for, in the order its first run asked for them (entries are
-//! written in the order they were noted).  So when ocerz_tcache_profile_open
+//! written in the order they were noted).  So when tcache_profile_open
 //! names the program, a warm thread reads the profile and does those finds
 //! itself, through mappings of its own and at most TC_WARM_AHEAD records past
-//! as many as the translator has asked for, and ocerz_tcache_find hands out a
+//! as many as the translator has asked for, and tcache_find hands out a
 //! record it has ready (the caller's until the next call, as the store's own
 //! buffer is) or goes to the index as before.  Everything tc_load checks still
 //! runs on every record; a record the thread read is the one the index held a
@@ -142,46 +142,32 @@ use crate::prelude::*;
 use core::ffi::{c_char, c_void};
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, AtomicUsize};
 
-/// C `OCERZ_TC_OFF`.
 pub const TC_OFF: u32 = 0;
 
-/// C `OCERZ_TC_ROUNDTRIP`.
 pub const TC_ROUNDTRIP: u32 = 1;
 
-/// C `OCERZ_TC_ON`.
 pub const TC_ON: u32 = 2;
 
-/// C `OCERZ_TC_VERIFY`.
 pub const TC_VERIFY: u32 = 3;
 
-/// C `OCERZ_TC_KEY_M32`.
 pub const TC_KEY_M32: u64 = 1u64 << 63u64;
 
-/// C `OCERZ_TC_KEY_PLAIN`.
 pub const TC_KEY_PLAIN: u64 = 1u64 << 62u64;
 
-/// C `OCERZ_TC_KEY_IMAGE`.
 pub const TC_KEY_IMAGE: u64 = 1u64 << 61u64;
 
-/// C `OCERZ_TC_KEY_HWTSO`.
 pub const TC_KEY_HWTSO: u64 = 1u64 << 60u64;
 
-/// C `OCERZ_TC_REC_MAGIC`.
 pub const TC_REC_MAGIC: u32 = 0x3252_4354;
 
-/// C `OCERZ_TC_PROF_PLAIN`.
 pub const TC_PROF_PLAIN: u64 = 1u64 << 62u64;
 
-/// C `OCERZ_TC_PROF_ORDERED`.
 pub const TC_PROF_ORDERED: u64 = 1u64 << 61u64;
 
-/// C `OCERZ_TC_PROF_RIP`.
 pub const TC_PROF_RIP: u64 = (1u64 << 48u64) - 1u64;
 
-/// C `OCERZ_TC_PROF_MAX`.
 pub const TC_PROF_MAX: u64 = 100000u64;
 
-/// C `OcerzTcRecHead` (tcache.h:65).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcRecHead {
@@ -208,37 +194,26 @@ impl Default for TcRecHead {
     }
 }
 
-/// C `TC_IDX_MAGIC` (src/tcache.c:171).
 const TC_IDX_MAGIC: u64 = 0x32494354u64;
 
-/// C `TC_DAT_MAGIC` (src/tcache.c:172).
 const TC_DAT_MAGIC: u64 = 0x32444354u64;
 
-/// C `TC_ZREC_MAGIC` (src/tcache.c:173).
 const TC_ZREC_MAGIC: u64 = 0x315a4354u64;
 
-/// C `TC_SLOTS` (src/tcache.c:174).
 const TC_SLOTS: u64 = 1u64 << 22u64;
 
-/// C `TC_PROBE` (src/tcache.c:175).
 const TC_PROBE: u64 = 64u64;
 
-/// C `TC_BUF_BYTES` (src/tcache.c:176).
 const TC_BUF_BYTES: u64 = 256u64 << 10u64;
 
-/// C `TC_OUT_BYTES` (src/tcache.c:177).
 const TC_OUT_BYTES: u64 = 512u64 << 10u64;
 
-/// C `TC_QMAX` (src/tcache.c:178).
 const TC_QMAX: u64 = 4u64;
 
-/// C `TC_REC_MAX` (src/tcache.c:179).
 const TC_REC_MAX: u64 = 256u64 << 10u64;
 
-/// C `TC_LOC_OFF_BITS` (src/tcache.c:180).
 const TC_LOC_OFF_BITS: u64 = 40u64;
 
-/// C `TcIdxHdr` (tcache.c:182).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcIdxHdr {
@@ -271,7 +246,6 @@ impl Default for TcIdxHdr {
     }
 }
 
-/// C `TcSlot` (tcache.c:187).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcSlot {
@@ -294,7 +268,6 @@ impl Default for TcSlot {
     }
 }
 
-/// C `TcDatHdr` (tcache.c:191).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcDatHdr {
@@ -319,7 +292,6 @@ impl Default for TcDatHdr {
     }
 }
 
-/// C `TcFile` (tcache.c:196).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcFile {
@@ -344,7 +316,6 @@ impl Default for TcFile {
     }
 }
 
-/// C `TcStored` (tcache.c:202).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcStored {
@@ -375,100 +346,70 @@ impl Default for TcStored {
     }
 }
 
-/// C `static pthread_mutex_t g_lock` (src/tcache.c:208).
 static G_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static int g_mode` (src/tcache.c:209).
 static G_MODE: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static uint64_t g_fp` (src/tcache.c:210).
 static G_FP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static char[1024] g_dir` (src/tcache.c:211).
 static G_DIR: crate::util::RacyCell<[c_char; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_opened` (src/tcache.c:212).
 static G_OPENED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static TcIdxHdr * g_hdr` (src/tcache.c:213).
 static G_HDR: core::sync::atomic::AtomicPtr<TcIdxHdr> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static TcSlot * g_slot` (src/tcache.c:214).
 static G_SLOT: core::sync::atomic::AtomicPtr<TcSlot> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t g_mask` (src/tcache.c:215).
 static G_MASK: AtomicU64 = AtomicU64::new(0);
 
-/// C `static TcFile * g_file` (src/tcache.c:216).
 static G_FILE: core::sync::atomic::AtomicPtr<TcFile> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t g_nfile` (src/tcache.c:217).
 static G_NFILE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_cap_bytes` (src/tcache.c:218).
 static G_CAP_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_floor_bytes` (src/tcache.c:218).
 static G_FLOOR_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_room_end` (src/tcache.c:218).
 static G_ROOM_END: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_full` (src/tcache.c:219).
 static G_FULL: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_dno` (src/tcache.c:220).
 static G_DNO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_dfd` (src/tcache.c:221).
 static G_DFD: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static uint64_t g_doff` (src/tcache.c:222).
 static G_DOFF: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint8_t * g_buf` (src/tcache.c:223).
 static G_BUF: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_buf_n` (src/tcache.c:224).
 static G_BUF_N: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static int g_log` (src/tcache.c:225).
 static G_LOG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_ufd` (src/tcache.c:226).
 static G_UFD: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static uint8_t * g_zbuf` (src/tcache.c:227).
 static G_ZBUF: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_obuf` (src/tcache.c:227).
 static G_OBUF: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_rbuf` (src/tcache.c:227).
 static G_RBUF: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_zscratch` (src/tcache.c:227).
 static G_ZSCRATCH: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint8_t * g_dscratch` (src/tcache.c:227).
 static G_DSCRATCH: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static pthread_mutex_t g_qlock` (src/tcache.c:228).
 static G_QLOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static pthread_cond_t g_qwork` (src/tcache.c:229).
 static G_QWORK: crate::util::RacyCell<libc::pthread_cond_t> =
     crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
-/// C `static pthread_cond_t g_qdone` (src/tcache.c:230).
 static G_QDONE: crate::util::RacyCell<libc::pthread_cond_t> =
     crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/tcache.c:231:8)` (tcache.c:231).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GqT {
@@ -491,34 +432,27 @@ impl Default for GqT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/tcache.c:231:8)[4] g_q` (src/tcache.c:231).
 static G_Q: crate::util::RacyCell<[GqT; 4]> =
-    // SAFETY: all-zero bytes are a valid `[GqT; 4]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GqT; 4]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_qn` (src/tcache.c:232).
 static G_QN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_busy` (src/tcache.c:232).
 static G_BUSY: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_writer` (src/tcache.c:232).
 static G_WRITER: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_nspare` (src/tcache.c:232).
 static G_NSPARE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint8_t *[4] g_spare` (src/tcache.c:233).
 static G_SPARE: crate::util::RacyCell<[*mut u8; 4]> =
-    // SAFETY: all-zero bytes are a valid `[*mut u8; 4]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut u8; 4]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_t g_writer_tid` (src/tcache.c:234).
 static G_WRITER_TID: crate::util::RacyCell<libc::pthread_t> =
-    // SAFETY: all-zero bytes are a valid `libc::pthread_t`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `libc::pthread_t`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `ocerz_tcache_mode` (src/tcache.c:236): OCERZ_TCACHE: on (default), 0/off, verify or roundtrip.
+/// OCERZ_TCACHE: on (default), 0/off, verify or roundtrip.
 pub fn tcache_mode() -> i32 {
     let m = G_MODE.load(Relaxed);
     if m >= 0 {
@@ -534,8 +468,6 @@ pub fn tcache_mode() -> i32 {
     m
 }
 
-/// Port of C `fnv` (src/tcache.c:252).
-///
 /// # Safety
 ///
 /// `p` readable for `n` bytes.
@@ -546,13 +478,12 @@ unsafe fn fnv(h: u64, p: *const c_void, n: usize) -> u64 {
         .fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
 }
 
-/// Port of C `mix` (src/tcache.c:262).
 fn mix(h: u64, w: u64) -> u64 {
     let h = (h ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     h ^ (h >> 29)
 }
 
-/// Port of C `stored_sum` (src/tcache.c:276): every record loaded is summed before it is trusted, with CRC32C
+/// Every record loaded is summed before it is trusted, with CRC32C
 /// in three lanes so the instructions overlap; it only has to catch a torn or damaged record.
 ///
 /// # Safety
@@ -585,8 +516,6 @@ unsafe fn stored_sum(z: *const TcStored) -> u64 {
     }
 }
 
-/// Port of C `env_ignored` (src/tcache.c:298).
-///
 /// # Safety
 ///
 /// `kv` a C string.
@@ -596,7 +525,7 @@ unsafe fn env_ignored(kv: *const c_char) -> i32 {
     i32::from(ENV_SKIP.iter().any(|s| b.starts_with(s)))
 }
 
-/// Port of C `fingerprint` (src/tcache.c:322): this binary's LC_UUID, the memory mode and host bases, the
+/// This binary's LC_UUID, the memory mode and host bases, the
 /// machine model and every OCERZ_ variable that changes a translation.
 fn fingerprint() -> u64 {
     unsafe extern "C" {
@@ -656,8 +585,6 @@ fn fingerprint() -> u64 {
     h
 }
 
-/// Port of C `mkdirs` (src/tcache.c:360).
-///
 /// # Safety
 ///
 /// `path` a C string.
@@ -683,7 +610,7 @@ unsafe fn mkdirs(path: *const c_char) -> i32 {
     }
 }
 
-/// Port of C `free_bytes` (src/tcache.c:374): bytes free to this user on the volume that holds the store.
+/// bytes free to this user on the volume that holds the store.
 fn free_bytes() -> u64 {
     // SAFETY: statfs(2) of the store's directory into a live record.
     unsafe {
@@ -696,7 +623,7 @@ fn free_bytes() -> u64 {
     }
 }
 
-/// Port of C `remove_dir_at` (src/tcache.c:381): a store and the side directories in it, one level deep.
+/// A store and the side directories in it, one level deep.
 ///
 /// # Safety
 ///
@@ -718,8 +645,6 @@ unsafe fn remove_dir_at(dir: *const c_char, depth: i32) {
     let _ = std::fs::remove_dir(&d);
 }
 
-/// Port of C `remove_dir` (src/tcache.c:399).
-///
 /// # Safety
 ///
 /// `dir` a C string.
@@ -728,8 +653,6 @@ unsafe fn remove_dir(dir: *const c_char) {
     unsafe { remove_dir_at(dir, 0) }
 }
 
-/// Port of C `dir_bytes_at` (src/tcache.c:404).
-///
 /// # Safety
 ///
 /// `dir` a C string.
@@ -751,8 +674,6 @@ unsafe fn dir_bytes_at(dir: *const c_char, depth: i32) -> u64 {
     total
 }
 
-/// Port of C `dir_bytes` (src/tcache.c:427).
-///
 /// # Safety
 ///
 /// `dir` a C string.
@@ -761,7 +682,7 @@ unsafe fn dir_bytes(dir: *const c_char) -> u64 {
     unsafe { dir_bytes_at(dir, 0) }
 }
 
-/// Port of C `prune_other_dirs` (src/tcache.c:432): on its own thread: has the kernel read the index ahead when
+/// On its own thread: has the kernel read the index ahead when
 /// it is not in memory, and removes stores of other fingerprints untouched for a day, or the oldest while they
 /// hold more than 2 GB (none touched within the hour).
 extern "C" fn prune_other_dirs(_arg: *mut c_void) -> *mut c_void {
@@ -844,7 +765,6 @@ extern "C" fn prune_other_dirs(_arg: *mut c_void) -> *mut c_void {
     core::ptr::null_mut()
 }
 
-/// Port of C `slot_hash` (src/tcache.c:492).
 fn slot_hash(mut key: u64) -> u64 {
     key ^= key >> 33;
     key = key.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -852,7 +772,7 @@ fn slot_hash(mut key: u64) -> u64 {
     key
 }
 
-/// Port of C `open_index` (src/tcache.c:500): the shared index, made under a temporary name and linked into
+/// The shared index, made under a temporary name and linked into
 /// place so no process maps half of one.
 fn open_index() -> i32 {
     let d = dir_str();
@@ -931,7 +851,7 @@ fn open_index() -> i32 {
     1
 }
 
-/// Port of C `reset_store` (src/tcache.c:547): the index and the data files removed.
+/// The index and the data files removed.
 fn reset_store() {
     let d = dir_str();
     if std::fs::read_dir(&d).is_err() {
@@ -944,7 +864,7 @@ fn reset_store() {
     }
 }
 
-/// Port of C `claim_store` (src/tcache.c:563): a shared flock on the users file for the process's life; one that
+/// A shared flock on the users file for the process's life; one that
 /// is alone there and finds the store full, or the disk under the floor, starts it again.
 fn claim_store() -> i32 {
     let d = dir_str();
@@ -986,8 +906,6 @@ fn claim_store() -> i32 {
     }
 }
 
-/// Port of C `store_dir_name` (src/tcache.c:592).
-///
 /// # Safety
 ///
 /// `out` writable for `n` bytes.
@@ -1003,7 +921,7 @@ unsafe fn store_dir_name(out: *mut c_char, n: usize, fp: u64) -> i32 {
     1
 }
 
-/// Port of C `ocerz_tcache_store_path` (src/tcache.c:607): where the store is, or will be once something opens
+/// Where the store is, or will be once something opens
 /// it, for the cache holder; 0 when it is off.
 ///
 /// # Safety
@@ -1022,7 +940,7 @@ pub unsafe fn tcache_store_path(out: *mut c_char, n: usize) -> i32 {
     unsafe { store_dir_name(out, n, fp) }
 }
 
-/// Port of C `ocerz_tcache_native` (src/tcache.c:615): whether native mode keeps its translations too
+/// Whether native mode keeps its translations too
 /// (OCERZ_TCACHE_NATIVE=1).
 pub fn tcache_native() -> i32 {
     cached!(
@@ -1031,7 +949,7 @@ pub fn tcache_native() -> i32 {
     )
 }
 
-/// Port of C `ocerz_tcache_side_dir` (src/tcache.c:628): a directory of the store's that another part of ocerz
+/// A directory of the store's that another part of ocerz
 /// keeps its own files in: `<store>/<sub>`, made, with the store itself, when make is set.  0 when the
 /// translation cache is off.
 ///
@@ -1064,7 +982,7 @@ pub unsafe fn tcache_side_dir(sub: *const c_char, make: i32, out: *mut c_char, n
     1
 }
 
-/// Port of C `open_store` (src/tcache.c:649): once per process, under the store lock.
+/// Once per process, under the store lock.
 fn open_store() -> i32 {
     if G_OPENED.load(Relaxed) != 0 {
         return i32::from(!G_HDR.load(Acquire).is_null());
@@ -1133,7 +1051,7 @@ fn open_store() -> i32 {
     1
 }
 
-/// Port of C `file_at` (src/tcache.c:692): `need` bytes at `off` of data file `no`, mapped (again, larger)
+/// `need` bytes at `off` of data file `no`, mapped (again, larger)
 /// when needed.
 ///
 /// # Safety
@@ -1202,7 +1120,7 @@ unsafe fn file_at(no: u64, off: u64, need: u64) -> *const u8 {
     }
 }
 
-/// Port of C `ocerz_tcache_dir` (src/tcache.c:738): the store's directory, for other per-build caches kept
+/// The store's directory, for other per-build caches kept
 /// beside it: null when the store is off or did not open, and for writing when it is under the free-space
 /// floor too.
 ///
@@ -1225,7 +1143,7 @@ pub unsafe fn tcache_dir(for_write: i32) -> *const c_char {
     }
 }
 
-/// Port of C `ocerz_tcache_has` (src/tcache.c:749): whether the index has a record for a key, without reading
+/// Whether the index has a record for a key, without reading
 /// it.
 pub fn tcache_has(key: u64) -> i32 {
     let _g = locked(&G_LOCK);
@@ -1246,7 +1164,7 @@ pub fn tcache_has(key: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_tcache_room` (src/tcache.c:767): whether the store is still under half of its size limit.
+/// Whether the store is still under half of its size limit.
 pub fn tcache_room() -> i32 {
     if tcache_mode() != TC_ON as i32 {
         return 0;
@@ -1261,7 +1179,6 @@ pub fn tcache_room() -> i32 {
     )
 }
 
-/// Port of C `slot_loc` (src/tcache.c:778).
 fn slot_loc(key: u64) -> u64 {
     let mask = G_MASK.load(Relaxed);
     let mut i = slot_hash(key) & mask;
@@ -1280,8 +1197,6 @@ fn slot_loc(key: u64) -> u64 {
     0
 }
 
-/// Port of C `stored_head_ok` (src/tcache.c:791).
-///
 /// # Safety
 ///
 /// `z` null or readable for its header.
@@ -1304,7 +1219,7 @@ unsafe fn stored_head_ok(z: *const TcStored, key: u64) -> i32 {
     )
 }
 
-/// Port of C `unpack` (src/tcache.c:798): a stored record checked against its sum and decompressed.
+/// A stored record checked against its sum and decompressed.
 ///
 /// # Safety
 ///
@@ -1340,10 +1255,8 @@ unsafe fn unpack(z: *const TcStored, r: *mut TcRecHead, scratch: *mut u8) -> i32
     1
 }
 
-/// C `TC_WARM_AHEAD` (src/tcache.c:815).
 const TC_WARM_AHEAD: u64 = 1024u64;
 
-/// C `TcWarm` (tcache.c:817).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcWarm {
@@ -1368,48 +1281,35 @@ impl Default for TcWarm {
     }
 }
 
-/// C `static TcWarm * g_warm` (src/tcache.c:823).
 static G_WARM: core::sync::atomic::AtomicPtr<TcWarm> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint32_t * g_whash` (src/tcache.c:824).
 static G_WHASH: core::sync::atomic::AtomicPtr<u32> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_nwarm` (src/tcache.c:825).
 static G_NWARM: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_wmask` (src/tcache.c:825).
 static G_WMASK: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_warm_at` (src/tcache.c:825).
 static G_WARM_AT: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static int g_warm_on` (src/tcache.c:826).
 static G_WARM_ON: AtomicI32 = AtomicI32::new(0);
 
-/// C `static OcerzTcRecHead * g_warm_last` (src/tcache.c:827).
 static G_WARM_LAST: core::sync::atomic::AtomicPtr<TcRecHead> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_pord_start` (src/tcache.c:828).
 static G_PORD_START: AtomicI32 = AtomicI32::new(0);
 
-/// C `static size_t g_pentries` (src/tcache.c:829).
 static G_PENTRIES: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_warm_last_i` (src/tcache.c:830).
 static G_WARM_LAST_I: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-/// C `static void * g_warm_last_prep` (src/tcache.c:831).
 static G_WARM_LAST_PREP: core::sync::atomic::AtomicPtr<c_void> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static void *(*)(const OcerzTcRecHead *, uint64_t) g_prep_fn` (src/tcache.c:832).
 static G_PREP_FN: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static void (*)(void *) g_prep_drop` (src/tcache.c:833).
 static G_PREP_DROP: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_tcache_set_prep` (src/tcache.c:841): a hook the warm thread runs on each record it decodes,
+/// A hook the warm thread runs on each record it decodes,
 /// off the guest's thread; whoever takes a record takes what the hook made of it with it, and drop frees one
 /// nobody took.
 ///
@@ -1421,8 +1321,6 @@ pub unsafe fn tcache_set_prep(prep: Option<PrepFn>, drop: Option<DropFn>) {
     G_PREP_FN.store(prep.map_or(core::ptr::null_mut(), |f| f as *mut ()), Release);
 }
 
-/// Port of C `warm_drop` (src/tcache.c:847).
-///
 /// # Safety
 ///
 /// `v` a warm state that was exchanged out (owned).
@@ -1434,8 +1332,8 @@ unsafe fn warm_drop(v: usize, prep: *mut c_void) {
     }
 }
 
-/// Port of C `ocerz_tcache_take_prep` (src/tcache.c:857): what the hook made of the record the last
-/// ocerz_tcache_find handed out of the warm set; the caller owns it.
+/// What the hook made of the record the last
+/// tcache_find handed out of the warm set; the caller owns it.
 ///
 /// # Safety
 ///
@@ -1444,8 +1342,6 @@ pub unsafe fn tcache_take_prep() -> *mut c_void {
     G_WARM_LAST_PREP.swap(core::ptr::null_mut(), Relaxed)
 }
 
-/// Port of C `warm_take` (src/tcache.c:864).
-///
 /// # Safety
 ///
 /// Under the store lock.
@@ -1473,7 +1369,7 @@ unsafe fn warm_take(key: u64) -> *const TcRecHead {
     core::ptr::null()
 }
 
-/// Port of C `ocerz_tcache_warm_has` (src/tcache.c:883): whether the warm set, the profile as it was read when it
+/// Whether the warm set, the profile as it was read when it
 /// opened, names this key.
 pub fn tcache_warm_has(key: u64) -> i32 {
     if G_WARM_ON.load(Acquire) == 0 {
@@ -1483,14 +1379,14 @@ pub fn tcache_warm_has(key: u64) -> i32 {
     unsafe { i32::from(*G_WHASH.load(Acquire).add(warm_slot(key)) != 0) }
 }
 
-/// Port of C `ocerz_tcache_found_warm` (src/tcache.c:893): whether the last ocerz_tcache_find answered from the
+/// Whether the last tcache_find answered from the
 /// warm set.
 pub fn tcache_found_warm() -> i32 {
     i32::from(G_WARM_LAST_I.load(Relaxed) != usize::MAX)
 }
 
-/// Port of C `ocerz_tcache_warm_next` (src/tcache.c:903): the decoded record the profile names next after the
-/// one ocerz_tcache_find last handed out of the warm set, and its key; the caller owns it (free) and may take
+/// The decoded record the profile names next after the
+/// one tcache_find last handed out of the warm set, and its key; the caller owns it (free) and may take
 /// the one after with another call.  Null once the next is not ready.
 ///
 /// # Safety
@@ -1522,7 +1418,7 @@ pub unsafe fn tcache_warm_next(key: *mut u64, prep: *mut *mut c_void) -> *mut Tc
     r
 }
 
-/// Port of C `ocerz_tcache_warm_at` (src/tcache.c:934): the installer's walk through the warm set: the record at
+/// The installer's walk through the warm set: the record at
 /// *i, passing over what something else took or the warm thread gave up on.  1 with the record (taken, and *i
 /// past it, when take is set); 0 while the record at *i is not decoded yet; -1 once the set is done.
 ///
@@ -1569,7 +1465,7 @@ pub unsafe fn tcache_warm_at(
     rc
 }
 
-/// Port of C `ocerz_tcache_warm_take_at` (src/tcache.c:968): the record at exactly index i of the warm set,
+/// The record at exactly index i of the warm set,
 /// taken, if nothing took it or dropped it yet; 1 then, else 0.
 ///
 /// # Safety
@@ -1593,7 +1489,7 @@ pub unsafe fn tcache_warm_take_at(i: usize, rec: *mut *mut TcRecHead, key: *mut 
     0
 }
 
-/// Port of C `ocerz_tcache_warm_untake` (src/tcache.c:987): puts back what ocerz_tcache_warm_at took at i,
+/// Puts back what tcache_warm_at took at i,
 /// untouched, for whoever comes to it next.
 ///
 /// # Safety
@@ -1611,7 +1507,7 @@ pub unsafe fn tcache_warm_untake(i: usize, rec: *mut TcRecHead) {
     }
 }
 
-/// Port of C `ocerz_tcache_find` (src/tcache.c:999): the record for a key, from the warm set or the index; the
+/// The record for a key, from the warm set or the index; the
 /// caller's until the next call.
 ///
 /// # Safety
@@ -1650,7 +1546,7 @@ pub unsafe fn tcache_find(key: u64) -> *const TcRecHead {
     core::ptr::null()
 }
 
-/// Port of C `warm_at` (src/tcache.c:1027): a stored record through the warm thread's own mappings (file_at may
+/// A stored record through the warm thread's own mappings (file_at may
 /// move the shared ones under it).
 ///
 /// # Safety
@@ -1722,10 +1618,9 @@ unsafe fn warm_at(mp: *mut *mut TcFile, nm: *mut u64, no: u64, off: u64) -> *con
     }
 }
 
-/// C `static int g_warm_keys` (src/tcache.c:1062).
 static G_WARM_KEYS: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `profile_keys_name` (src/tcache.c:1065): `<profile>.keys` beside `<profile>.rips`: every record a launch
+/// `<profile>.keys` beside `<profile>.rips`: every record a launch
 /// loaded or kept, by key, in order.
 ///
 /// # Safety
@@ -1736,7 +1631,7 @@ unsafe fn profile_keys_name(out: *mut c_char, n: usize, rips: *const c_char) {
     unsafe { profile_sibling(out, n, rips, b".keys") }
 }
 
-/// Port of C `profile_lazy_name` (src/tcache.c:1077): `<profile>.lazy`: the shared cache's slid pages a launch
+/// `<profile>.lazy`: the shared cache's slid pages a launch
 /// filled in.
 ///
 /// # Safety
@@ -1747,7 +1642,7 @@ unsafe fn profile_lazy_name(out: *mut c_char, n: usize, rips: *const c_char) {
     unsafe { profile_sibling(out, n, rips, b".lazy") }
 }
 
-/// Port of C `warm_build` (src/tcache.c:1088): the warm set, from the profile's .keys or its rips.
+/// The warm set, from the profile's .keys or its rips.
 ///
 /// # Safety
 ///
@@ -1830,7 +1725,7 @@ unsafe fn warm_build(path: *const c_char) -> usize {
     }
 }
 
-/// Port of C `warm_main` (src/tcache.c:1137): the warm thread: the records a program's profile names, read,
+/// The warm thread: the records a program's profile names, read,
 /// checked and decoded ahead of the translator, at most TC_WARM_AHEAD past as many as it has asked for; those
 /// left that far behind, and all of them once nothing has been asked for in two seconds, are dropped.
 extern "C" fn warm_main(arg: *mut c_void) -> *mut c_void {
@@ -1927,7 +1822,7 @@ extern "C" fn warm_main(arg: *mut c_void) -> *mut c_void {
     core::ptr::null_mut()
 }
 
-/// Port of C `publish` (src/tcache.c:1198): a record's location stored in its key's slot, claimed with a
+/// A record's location stored in its key's slot, claimed with a
 /// compare-and-swap; no slot near the key makes the store full.
 fn publish(key: u64, loc: u64) {
     let mask = G_MASK.load(Relaxed);
@@ -1960,7 +1855,7 @@ fn publish(key: u64, loc: u64) {
     unsafe { hdr_field(|h| (&raw mut (*h).pad).cast()) }.store(1, Relaxed);
 }
 
-/// Port of C `open_data` (src/tcache.c:1223): this process's own data file, made on its first write.
+/// This process's own data file, made on its first write.
 fn open_data() -> i32 {
     if G_DFD.load(Relaxed) >= 0 {
         return 1;
@@ -2001,7 +1896,7 @@ fn open_data() -> i32 {
     0
 }
 
-/// Port of C `write_stored` (src/tcache.c:1250): stored records appended to the data file, then published;
+/// Stored records appended to the data file, then published;
 /// never past the room this process took or under the free-space floor.
 ///
 /// # Safety
@@ -2072,7 +1967,7 @@ unsafe fn write_stored(p: *const u8, n: usize) {
     }
 }
 
-/// Port of C `store_buffer` (src/tcache.c:1290): a buffer of records compressed, summed and written.
+/// A buffer of records compressed, summed and written.
 ///
 /// # Safety
 ///
@@ -2126,7 +2021,7 @@ unsafe fn store_buffer(raw_buf: *const u8, n: usize) {
     }
 }
 
-/// Port of C `writer_main` (src/tcache.c:1323): the writer thread: queued buffers compressed and appended.
+/// The writer thread: queued buffers compressed and appended.
 extern "C" fn writer_main(_arg: *mut c_void) -> *mut c_void {
     crate::util::mutex_lock(&G_QLOCK);
     loop {
@@ -2158,7 +2053,7 @@ extern "C" fn writer_main(_arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `take_buffer` (src/tcache.c:1348): a spare buffer, or a new one.
+/// A spare buffer, or a new one.
 ///
 /// # Safety
 ///
@@ -2184,7 +2079,7 @@ unsafe fn take_buffer() -> *mut u8 {
     }
 }
 
-/// Port of C `hand_off_locked` (src/tcache.c:1358): the current buffer to the writer thread (started on first
+/// The current buffer to the writer thread (started on first
 /// need), waiting while the queue is full; written here if no thread can be started.  Under the store lock.
 fn hand_off_locked() {
     let buf = G_BUF.load(Relaxed);
@@ -2226,7 +2121,6 @@ fn hand_off_locked() {
     G_BUF_N.store(0, Relaxed);
 }
 
-/// Port of C `profile_off` (src/tcache.c:1387).
 fn profile_off() -> i32 {
     cached!(
         i32,
@@ -2234,8 +2128,6 @@ fn profile_off() -> i32 {
     )
 }
 
-/// Port of C `profile_rips_name` (src/tcache.c:1408).
-///
 /// # Safety
 ///
 /// `out` writable for `n` bytes; `uuid` 16 bytes.
@@ -2250,7 +2142,7 @@ unsafe fn profile_rips_name(out: *mut c_char, n: usize, ident: u64, uuid: *const
     }
 }
 
-/// Port of C `profile_ord_name` (src/tcache.c:1420): `<profile>.ord` beside `<profile>.rips`: the program needs
+/// `<profile>.ord` beside `<profile>.rips`: the program needs
 /// ordered memory early.
 ///
 /// # Safety
@@ -2261,8 +2153,6 @@ unsafe fn profile_ord_name(out: *mut c_char, n: usize, rips: *const c_char) {
     unsafe { profile_sibling(out, n, rips, b".ord") }
 }
 
-/// Port of C `profile_execs_name` (src/tcache.c:1431).
-///
 /// # Safety
 ///
 /// `out` writable for `n` bytes.
@@ -2271,8 +2161,6 @@ unsafe fn profile_execs_name(out: *mut c_char, n: usize, ident: u64) {
     unsafe { profile_name_into(out, n, &format!("{ident:016x}.execs")) }
 }
 
-/// Port of C `profile_images_name` (src/tcache.c:1439).
-///
 /// # Safety
 ///
 /// `out` writable for `n` bytes.
@@ -2281,10 +2169,9 @@ unsafe fn profile_images_name(out: *mut c_char, n: usize, ident: u64) {
     unsafe { profile_name_into(out, n, &format!("{ident:016x}.images")) }
 }
 
-/// C `PROF_LINES_MAX`.
 const PROF_LINES_MAX: usize = 256 << 10;
 
-/// Port of C `profile_lines_add` (src/tcache.c:1450): appends to the line file each of the n paths it does not
+/// Appends to the line file each of the n paths it does not
 /// hold yet, under an exclusive flock.
 ///
 /// # Safety
@@ -2332,7 +2219,7 @@ unsafe fn profile_lines_add(name: *const c_char, paths: *const *mut c_char, n: u
     }
 }
 
-/// Port of C `profile_lines_read` (src/tcache.c:1488): a line file whole, malloc'd, or null.
+/// A line file whole, malloc'd, or null.
 ///
 /// # Safety
 ///
@@ -2366,86 +2253,61 @@ unsafe fn profile_lines_read(name: *const c_char) -> *mut c_char {
     }
 }
 
-/// C `static os_unfair_lock g_plock` (src/tcache.c:1503).
 static G_PLOCK: crate::util::RacyCell<libc::os_unfair_lock_s> = crate::util::RacyCell::new(libc::OS_UNFAIR_LOCK_INIT);
 
-/// C `static uint64_t * g_pset` (src/tcache.c:1504).
 static G_PSET: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t * g_pord` (src/tcache.c:1504).
 static G_PORD: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_pcap` (src/tcache.c:1505).
 static G_PCAP: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_pn` (src/tcache.c:1505).
 static G_PN: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_pwritten` (src/tcache.c:1505).
 static G_PWRITTEN: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static uint64_t * g_kset` (src/tcache.c:1506).
 static G_KSET: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t * g_kord` (src/tcache.c:1506).
 static G_KORD: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_kcap` (src/tcache.c:1507).
 static G_KCAP: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_kn` (src/tcache.c:1507).
 static G_KN: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_kwritten` (src/tcache.c:1507).
 static G_KWRITTEN: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_lwritten` (src/tcache.c:1508).
 static G_LWRITTEN: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static uint64_t g_pident` (src/tcache.c:1509).
 static G_PIDENT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static char[1200] g_prips` (src/tcache.c:1510).
 static G_PRIPS: crate::util::RacyCell<[c_char; 1200]> =
-    // SAFETY: all-zero bytes are a valid `[c_char; 1200]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[c_char; 1200]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static char ** g_pimg` (src/tcache.c:1511).
 static G_PIMG: core::sync::atomic::AtomicPtr<*mut c_char> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_pimg_n` (src/tcache.c:1512).
 static G_PIMG_N: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_pimg_cap` (src/tcache.c:1512).
 static G_PIMG_CAP: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_pimg_written` (src/tcache.c:1512).
 static G_PIMG_WRITTEN: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static char[1024] g_ppath` (src/tcache.c:1513).
 static G_PPATH: crate::util::RacyCell<[c_char; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t * g_plazy` (src/tcache.c:1514).
 static G_PLAZY: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_nplazy` (src/tcache.c:1515).
 static G_NPLAZY: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static int g_pord_done` (src/tcache.c:1521).
 static G_PORD_DONE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int64_t g_pord_ms` (src/tcache.c:1522).
 static G_PORD_MS: AtomicI64 = AtomicI64::new(-1);
 
-/// C `static uint64_t g_popen_ns` (src/tcache.c:1523).
 static G_POPEN_NS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static pid_t g_popen_pid` (src/tcache.c:1524).
 static G_POPEN_PID: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `pset_add` (src/tcache.c:1526): v into an open-addressed set (grown at half full); 1 when it was new.
+/// V into an open-addressed set (grown at half full); 1 when it was new.
 ///
 /// # Safety
 ///
@@ -2486,7 +2348,7 @@ unsafe fn pset_add(set: *mut *mut u64, cap: *mut usize, n: *mut usize, v: u64) -
     1
 }
 
-/// Port of C `pset_slot` (src/tcache.c:1553): the slot of v in the set, or -1.
+/// The slot of v in the set, or -1.
 ///
 /// # Safety
 ///
@@ -2505,10 +2367,9 @@ unsafe fn pset_slot(set: *const u64, cap: usize, v: u64) -> i64 {
     }
 }
 
-/// C `ORD_EARLY_MS`.
 const ORD_EARLY_MS: i64 = 100;
 
-/// Port of C `profile_ord_decide` (src/tcache.c:1574): a program that went ordered within ORD_EARLY_MS of its
+/// A program that went ordered within ORD_EARLY_MS of its
 /// profile opening leaves a .ord beside its profile, and its next launch starts ordered; a launch that started
 /// so and then needed ordered memory late or never takes the file away again.  A forked child decides nothing.
 fn profile_ord_decide() {
@@ -2556,7 +2417,7 @@ fn profile_ord_decide() {
     }
 }
 
-/// Port of C `profile_merge` (src/tcache.c:1597): adds to the profile file at path the entries of ord (n, also in
+/// Adds to the profile file at path the entries of ord (n, also in
 /// set) it does not hold yet, in their order.
 ///
 /// # Safety
@@ -2633,7 +2494,7 @@ unsafe fn profile_merge(path: *const c_char, ord: *const u64, n: usize, set: *co
     }
 }
 
-/// Port of C `profile_write` (src/tcache.c:1640): the program's path, images, new rips, keys and lazy pages
+/// The program's path, images, new rips, keys and lazy pages
 /// added to its profile.
 fn profile_write() {
     let _pl = PLock::new();
@@ -2747,12 +2608,11 @@ fn profile_write() {
     }
 }
 
-/// Port of C `profile_atexit` (src/tcache.c:1704).
 extern "C" fn profile_atexit() {
     profile_write();
 }
 
-/// Port of C `ocerz_tcache_profile_open` (src/tcache.c:1709): the program's profile, named for its identity and
+/// The program's profile, named for its identity and
 /// the shared cache's UUID; the first open also decides whether the launch starts ordered and starts the warm
 /// thread.
 ///
@@ -2816,7 +2676,7 @@ pub unsafe fn tcache_profile_open(ident: u64, cache_uuid: *const u8, path: *cons
     }
 }
 
-/// Port of C `ocerz_tcache_profile_lazy` (src/tcache.c:1750): the pages the program's earlier launches filled in
+/// The pages the program's earlier launches filled in
 /// (.lazy), for the caller to free.
 ///
 /// # Safety
@@ -2867,18 +2727,17 @@ pub unsafe fn tcache_profile_lazy(n: *mut usize) -> *mut u64 {
     }
 }
 
-/// Port of C `ocerz_tcache_profile_entries` (src/tcache.c:1786): how many records the program's profile names
+/// How many records the program's profile names
 /// (.keys, else .rips), counted when it opened.
 pub fn tcache_profile_entries() -> usize {
     G_PENTRIES.load(Relaxed)
 }
 
-/// Port of C `ocerz_tcache_profile_ordered` (src/tcache.c:1791).
 pub fn tcache_profile_ordered() -> i32 {
     G_PORD_START.load(Relaxed)
 }
 
-/// Port of C `ocerz_tcache_note_ordered` (src/tcache.c:1796): when the program first needed ordered memory.
+/// When the program first needed ordered memory.
 pub fn tcache_note_ordered() {
     let open = G_POPEN_NS.load(Relaxed);
     if open != 0 && G_PORD_MS.load(Relaxed) < 0 {
@@ -2887,7 +2746,6 @@ pub fn tcache_note_ordered() {
     }
 }
 
-/// Port of C `ocerz_tcache_profile_note_key` (src/tcache.c:1802).
 pub fn tcache_profile_note_key(key: u64) {
     if !prips_set() || key == 0 {
         return;
@@ -2908,12 +2766,10 @@ pub fn tcache_profile_note_key(key: u64) {
     }
 }
 
-/// Port of C `ocerz_tcache_warm_keys` (src/tcache.c:1814).
 pub fn tcache_warm_keys() -> i32 {
     G_WARM_KEYS.load(Relaxed)
 }
 
-/// Port of C `ocerz_tcache_profile_note` (src/tcache.c:1819).
 pub fn tcache_profile_note(v: u64) {
     if !prips_set() {
         return;
@@ -2934,7 +2790,7 @@ pub fn tcache_profile_note(v: u64) {
     }
 }
 
-/// Port of C `ocerz_tcache_profile_image` (src/tcache.c:1831): a disk image this process loaded, for .images.
+/// A disk image this process loaded, for .images.
 ///
 /// # Safety
 ///
@@ -2977,7 +2833,6 @@ pub unsafe fn tcache_profile_image(path: *const c_char) {
     }
 }
 
-/// C `ProfProg` (tcache.c:1855).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ProfProg {
@@ -3002,7 +2857,7 @@ impl Default for ProfProg {
     }
 }
 
-/// Port of C `ocerz_tcache_profile_programs` (src/tcache.c:1863): every program with a profile (its .path),
+/// Every program with a profile (its .path),
 /// "`<ident>` `<path>`" a line, newest first; malloc'd, or null.
 ///
 /// # Safety
@@ -3056,8 +2911,6 @@ pub unsafe fn tcache_profile_programs() -> *mut c_char {
     unsafe { libc::strdup(to_cstring(out.as_bytes()).as_ptr()) }
 }
 
-/// Port of C `ocerz_tcache_profile_images` (src/tcache.c:1907).
-///
 /// # Safety
 ///
 /// The caller frees the result.
@@ -3073,7 +2926,7 @@ pub unsafe fn tcache_profile_images(ident: u64) -> *mut c_char {
     }
 }
 
-/// Port of C `ocerz_tcache_profile_exec` (src/tcache.c:1916): a program this one was seen to execute, into .execs.
+/// A program this one was seen to execute, into .execs.
 ///
 /// # Safety
 ///
@@ -3115,7 +2968,7 @@ pub unsafe fn tcache_profile_exec(path: *const c_char) {
     }
 }
 
-/// Port of C `ocerz_tcache_profile_read` (src/tcache.c:1952): a program's rips, ordered ones for a program with a
+/// A program's rips, ordered ones for a program with a
 /// .ord.
 ///
 /// # Safety
@@ -3162,8 +3015,6 @@ pub unsafe fn tcache_profile_read(ident: u64, cache_uuid: *const u8, out: *mut *
     }
 }
 
-/// Port of C `ocerz_tcache_profile_execs` (src/tcache.c:1984).
-///
 /// # Safety
 ///
 /// The caller frees the result.
@@ -3196,12 +3047,11 @@ pub unsafe fn tcache_profile_execs(ident: u64) -> *mut c_char {
     }
 }
 
-/// Port of C `flush_atexit` (src/tcache.c:2003).
 extern "C" fn flush_atexit() {
     tcache_flush();
 }
 
-/// Port of C `ocerz_tcache_put` (src/tcache.c:2008): a record copied into the buffer; a full buffer goes to the
+/// A record copied into the buffer; a full buffer goes to the
 /// writer thread.
 ///
 /// # Safety
@@ -3251,7 +3101,7 @@ pub unsafe fn tcache_put(rec: *const TcRecHead) {
     }
 }
 
-/// Port of C `ocerz_tcache_flush` (src/tcache.c:2041): the profile written and the last buffer handed over; the
+/// The profile written and the last buffer handed over; the
 /// writer is given up to three seconds to finish.
 pub fn tcache_flush() {
     profile_write();
@@ -3276,7 +3126,7 @@ pub fn tcache_flush() {
     }
 }
 
-/// Port of C `ocerz_tcache_child` (src/tcache.c:2059): a forked child keeps its parent's mappings but not its data
+/// A forked child keeps its parent's mappings but not its data
 /// file or writer: it drops the buffer and opens a data file of its own on its first write.
 pub fn tcache_child() {
     // SAFETY: the locks are reinitialized in the single-threaded child.

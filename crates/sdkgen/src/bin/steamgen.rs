@@ -1,4 +1,4 @@
-//! steamgen -- the Steamworks interface database m32's Steam bridge reads (src/m32_steam.c).
+//! steamgen -- the Steamworks interface database m32's Steam bridge reads (m32_steam.rs).
 //!
 //! ```text
 //! steamgen --sdk <macOS SDK> --out <file> <steamworks_sdk_<ver> dir>...
@@ -20,7 +20,7 @@
 //! bad <slot> <method> <reason>
 //! ```
 //!
-//! Notations are m32's (src/m32_cross.c): a result class, then the argument classes in parentheses, `this` first.
+//! Notations are m32's (m32_cross.rs): a result class, then the argument classes in parentheses, `this` first.
 //! Itanium vtables list virtual methods in declaration order, a virtual destructor taking two slots.  CSteamID and
 //! CGameID are 8-byte trivially copyable classes: passed and returned as a 64-bit integer is in both ABIs (Darwin
 //! i386 returns 8-byte structures in edx:eax).  I marks a method returning an interface, which the bridge wraps by
@@ -78,7 +78,7 @@ enum Flag {
     Interface,
     /// A C string, which it copies into guest memory.
     Str,
-    /// A record it returns itself (src/m32_steam.c sp_record): its size, and how arm64 returns it.
+    /// A record it returns itself (m32_steam.rs sp_record): its size, and how arm64 returns it.
     Record { size: i64, class: char },
 }
 

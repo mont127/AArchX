@@ -57,7 +57,7 @@ pub fn contents(path: &CStr) -> Vec<u8> {
     v
 }
 
-/// An empty image that stays, as the C harness's static ones.
+/// An empty image that stays.
 pub fn image(path: &str) -> &'static mut M32Image {
     let img = Box::leak(Box::<M32Image>::default());
     for (d, s) in img.path.iter_mut().zip(path.bytes()) {
@@ -548,7 +548,7 @@ pub fn test_signals() {
     check("... and SA_RESETHAND puts SIG_DFL back", m32_rd(OLD) == 0);
 }
 
-/// iret in 32-bit code to its own privilege level pops EIP, CS and EFLAGS and leaves ESP just above them, as Wine's
+/// Iret in 32-bit code to its own privilege level pops EIP, CS and EFLAGS and leaves ESP just above them, as Wine's
 /// i386 set_full_cpu_context expects (a zero CS keeps the current selector).
 pub fn test_iret32() {
     const IRET: u32 = CODE + 0x3b80;

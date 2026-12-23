@@ -23,7 +23,7 @@
 //! path used to search the image alone, so dlsym(handle, "malloc") failed for
 //! any dylib, and the cache path followed upward links, so CoreFoundation's
 //! handle found OpenGL's glBegin by way of Foundation.  A cache image met on the
-//! way hands its own closure to ocerz_cache_dlsym_image.  OCERZ_NO_DLSYM_DEPS
+//! way hands its own closure to cache_dlsym_image.  OCERZ_NO_DLSYM_DEPS
 //! restores the image-only search for disk images.
 //!
 //! ---- the initial stack ----
@@ -228,7 +228,7 @@
 //! reports not-found and the has-image test says no, and images_cnt is 0, so the
 //! dependency map and the initializer search walk nothing, ran_init stays clear
 //! and control reaches the cache-free process start at the tail of
-//! ocerz_dyld_run.  A null pointer would say exactly the same thing at the price
+//! dyld_run.  A null pointer would say exactly the same thing at the price
 //! of a null check in every one of those callers and a second path to keep
 //! honest, so the zeroed struct is the one that travels.
 //!
@@ -266,26 +266,26 @@
 //! report is what names the consequence, symbol by symbol.
 //!
 //! Which libraries ocerz synthesizes, and what each exports, comes from the API
-//! database (apidb.h), whose version directory is chosen by the minimum macOS
+//! database (apidb.rs), whose version directory is chosen by the minimum macOS
 //! the main image declares.  So before any dependency is loaded, native mode
 //! reads that version out of the main image - the minos of an LC_BUILD_VERSION
 //! whose platform is macOS, or else the version of an LC_VERSION_MIN_MACOSX -
-//! and hands it to ocerz_apidb_set_minos; an image declaring neither, or only
+//! and hands it to apidb_set_minos; an image declaring neither, or only
 //! another platform's version, hands over zero, which chooses the newest
 //! directory.
 //!
 //! At the same point, before any framework can be opened and run its
 //! initializers, native mode hands the guest's arguments to
-//! ocerz_bridge_set_process_args, which makes them the host's own argv, argc and
+//! bridge_set_process_args, which makes them the host's own argv, argc and
 //! program name, and it hands over the vectors on the guest's stack once the
 //! frame is built, so that the host's variables name the argv main is given.  The
 //! process path CoreFoundation takes the main bundle from is the main image's real
-//! path, the one ocerz_dyld_main_path answers, which is set before the first
-//! dependency is looked at; bridge.c hands it to CoreFoundation when it first opens
+//! path, the one dyld_main_path answers, which is set before the first
+//! dependency is looked at; bridge.rs hands it to CoreFoundation when it first opens
 //! a framework.
 //!
 //! A name that ocerz synthesizes is answered rather than missed.  Before an
-//! install name is expanded at all, native mode asks ocerz_vdylib_have whether
+//! install name is expanded at all, native mode asks vdylib_have whether
 //! it has an image for it, and if it does the image is built in memory and
 //! registered as an ordinary DynImage whose slice points at that buffer instead
 //! of at the bytes of a file - which is the only difference, since every disk
@@ -300,8 +300,8 @@
 //! of the disk loader.  It names no dependencies, it is built needing no fixups
 //! because its one data slot holds a constant and its stubs reach that slot
 //! rip-relative, it carries no Objective-C, and the dyld-API image list is a
-//! cache-mode structure: ocerz_dyldapi_register_image ends in closure_add, and
-//! the closure is allocated by ocerz_dyldapi_setup, which native mode does not
+//! cache-mode structure: dyldapi_register_image ends in closure_add, and
+//! the closure is allocated by dyldapi_setup, which native mode does not
 //! run.  Both of its call sites are therefore confined to cache mode, so that a
 //! registration that would do nothing is not made at all.  Mapping the segments
 //! and handing __TEXT back its protection is the whole of the work.
@@ -367,17 +367,17 @@
 //! No x86 Objective-C runtime runs in native mode, so nothing canonicalizes a
 //! guest image's selectors, or reads its classes, the way the translated runtime
 //! does in cache mode.  canonicalize_objc_selrefs hands each disk dylib, after
-//! its fixups, to ocerz_objcbridge_fix_selrefs instead, which makes every
+//! its fixups, to objcbridge_fix_selrefs instead, which makes every
 //! selector reference the host runtime's own SEL, and then to
-//! ocerz_objcbridge_define_image, which makes the image's protocols, classes and
+//! objcbridge_define_image, which makes the image's protocols, classes and
 //! categories the host runtime's own and queues its +load methods; a dylib's
 //! dependencies are loaded, and so defined, before it.  The main image gets the
 //! same two passes right after the unresolved-import report, before any guest
 //! code runs.  When the guest links libobjc, ocerz's uncaught-exception handler
 //! is installed at that same point, once every host framework the guest links
 //! has been opened and has installed its own handler for ocerz's to chain to
-//! (objcbridge.h).  The queued +load methods run through
-//! ocerz_objcbridge_run_loads once the guest's thread block is in place and the
+//! (objcbridge.rs).  The queued +load methods run through
+//! objcbridge_run_loads once the guest's thread block is in place and the
 //! handlers are installed, just before main, which is the first point guest code
 //! can run at all.  A dlopen defines its images the same way, but only once the
 //! whole closure has bound, and runs each image's own +load methods just before
@@ -396,7 +396,7 @@
 //!
 //! The key is ocerz's own, a small integer per image counted from 1, not a pthread
 //! key.  Cache mode's key is read by the guest's tlv_get_addr through the guest's
-//! pthread_getspecific; here nothing reads it but ocerz_tlv_address, and there is no
+//! pthread_getspecific; here nothing reads it but tlv_address, and there is no
 //! x86 libpthread to create one in.  A dense key makes each thread's table a flat
 //! array indexed by it, and leaves 0 to mean a descriptor registration never
 //! rewrote - a classic descriptor's key word is 0 on disk - so such a descriptor is
@@ -409,7 +409,7 @@
 //! past gs in the thread block ocerz built, and not in host thread-local storage.
 //! An attached thread is torn down by a pthread key destructor, and by then the
 //! host's own __thread storage has already been released and reads back as zero
-//! (see the attach section of vm.c): a table reached through a host thread variable
+//! (see the attach section of vm.rs): a table reached through a host thread variable
 //! would be invisible at the one moment it has to be freed, and every block behind
 //! it would leak.  The slot also travels with the cpu.  A guest call runs a copy of
 //! the thread's cpu and the copy carries the same gs, so a variable touched inside a
@@ -439,7 +439,7 @@
 //!
 //! ---- loading code at run time in native mode ----
 //! Native mode's dlopen family is answered here, reached from special exports in
-//! src/bridge.c, and it is not cache mode's ocerz_dlopen: that one resolves
+//! bridge.rs, and it is not cache mode's dlopen: that one resolves
 //! against the x86 shared cache and leaves Objective-C, thread-local variables
 //! and the image list to the translated libobjc and libdyld, which native mode
 //! does not have.
@@ -539,7 +539,7 @@
 //! classic bind opcodes, which repeat a symbol across consecutive locations,
 //! reuse the last answer when the symbol, library and weakness are unchanged.
 //! A weak-coalescing bind is answered only from cache images that define weak
-//! symbols, as dyld does; see src/cache.c.  Of those, only images already loaded
+//! symbols, as dyld does; see cache.rs.  Of those, only images already loaded
 //! in the guest count, again as dyld does: it coalesces among the images loaded
 //! so far, in load order, so a weak definition in a cache image nobody has
 //! loaded never wins.  ocerz searched every cache image, and a library that
@@ -570,16 +570,14 @@
 //!
 //! DYLD_INSERT_LIBRARIES is honoured in cache mode: once the startup
 //! initializers have run, each library it names is opened as the guest's dlopen
-//! would, before the program's entry point.  src/main.c keeps the host's dyld
+//! would, before the program's entry point.  cli.rs keeps the host's dyld
 //! from acting on the same variable.
 
 use crate::prelude::*;
 use core::ffi::{c_char, c_void};
 
-/// C `OCERZ_TLV_TABLE_SLOT`.
 pub const TLV_TABLE_SLOT: u64 = 0x1808u64;
 
-/// C `OCERZ_ERRNO_SLOT`.
 pub const ERRNO_SLOT: u64 = 0x1810u64;
 
 /// C typedef `OcerzTrieVisit`.

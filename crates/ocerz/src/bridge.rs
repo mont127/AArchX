@@ -1,19 +1,19 @@
 //! The bridges themselves: what a virtual library's export actually does.
 //!
-//! A descriptor here is a name, a host symbol and a signature; src/abi.c owns
+//! A descriptor here is a name, a host symbol and a signature; abi.rs owns
 //! everything the signature then implies.  The guest arrives in the middle of a
 //! System V call with the return address on the stack, the engine reads the
 //! arguments that signature describes out of wherever x86-64 left them, calls
 //! the real arm64 function in the host library, and puts the result back where
 //! x86 code looks for it.  Which export is which host function under which
 //! signature is not written here at all: it is the fn record the API database
-//! (ocerz/apidb.h) carries for the export.  What is left here is turning a
+//! (apidb.rs) carries for the export.  What is left here is turning a
 //! record into a descriptor, the exports that are not a call at all, and the
 //! count of crossings.  The counting happens before that split, so _exit and
 //! its kind appear in the report like anything else.
 //!
 //! ---- a descriptor is made once, when it is first wanted ----
-//! ocerz_bridge_lookup finds the export's record through ocerz_apidb_find and
+//! bridge_lookup finds the export's record through apidb_find and
 //! returns the descriptor made from it, making it on the first lookup: the host
 //! symbol resolved in the library the record belongs to, the signature parsed,
 //! and each struct record bound to the integer register its argument arrives in,
@@ -29,7 +29,7 @@
 //! points into the parsed database, which is never freed either.  Making one
 //! also records whether its signature fits the argument registers of both ABIs,
 //! scalars only and no more of them than System V has registers for, because
-//! such a crossing goes through ocerz_abi_perform_registers and builds no
+//! such a crossing goes through abi_perform_registers and builds no
 //! stack block or structure buffer at all.
 //!
 //! ---- the signature is the declared one, not the convenient one ----
@@ -49,9 +49,9 @@
 //! The database carries them as stub records, and they fall back to naming
 //! themselves.  The variadic functions a format string describes are special
 //! records instead, and so are the Objective-C message sends, whose signature is
-//! the method's: the handler table names the functions src/objcbridge.c answers
+//! the method's: the handler table names the functions objcbridge.rs answers
 //! them with.  So are open, fcntl, ioctl and the other functions whose ellipsis
-//! stands for one fixed argument, answered by src/sysbridge.c along with the
+//! stands for one fixed argument, answered by sysbridge.rs along with the
 //! memory, non-local jump and process calls a crossing cannot make.
 //!
 //! ---- functions that call back ----
@@ -60,8 +60,8 @@
 //! signature in braces, and the engine interns the guest function to a native
 //! trampoline before the call, so a record needs nothing beyond the notation.
 //! While the comparator runs the thread is executing guest code again, not native
-//! code, so ocerz_bridge_guest_enter clears the frame for that stretch and
-//! ocerz_bridge_guest_leave restores it: a fault inside the comparator is the
+//! code, so bridge_guest_enter clears the frame for that stretch and
+//! bridge_guest_leave restores it: a fault inside the comparator is the
 //! guest's, handled the ordinary way, and a strcmp the comparator makes raises
 //! and lowers a frame of its own inside it.
 //!
@@ -217,7 +217,7 @@
 //! a guest's thread-local variable descriptors are bound to, and it has to return
 //! the variable's address while preserving every register but RAX.  A trap into
 //! ocerz preserves them all by construction, so it is a special export whose
-//! handler, tlv_bootstrap, asks ocerz_tlv_address for this thread's copy and
+//! handler, tlv_bootstrap, asks tlv_address for this thread's copy and
 //! returns that in RAX.  Its stub, unlike every other, saved the guest's r11 on
 //! the stack before trapping, since clang keeps live values in r11 across a
 //! thread-local access, so the handler restores r11 from there before returning.
@@ -229,7 +229,7 @@
 //! signal, sigprocmask, pthread_sigmask, sigaltstack, raise, kill and
 //! pthread_kill are special exports whose handlers go to the same guest signal
 //! table, masks and alternate stacks the syscall path keeps, through the entry
-//! points src/syscall.c exports for exactly this, with a trampoline in guest
+//! points syscall exports for exactly this, with a trampoline in guest
 //! memory standing in for the _sigtramp an x86 libc would have supplied.  Those
 //! entry points answer 0 or an errno, and the handlers here turn that into the
 //! shape the guest's declaration promises: -1 with errno set for the POSIX calls,
@@ -262,7 +262,7 @@
 //! guest's images can cross.  dlopen and its relatives, dlsym, dladdr, dlclose,
 //! dlerror and the image-list half of the dyld API are special exports whose
 //! handlers read the arguments out of the registers and hand them to the native
-//! loader in src/dyld.c, which owns the answers.  What only a handler knows is
+//! loader in dyld, which owns the answers.  What only a handler knows is
 //! where the call came from: the caller's return address is the word at rsp
 //! when the stub traps, so it is what RTLD_NEXT, RTLD_SELF, @loader_path and
 //! @rpath are resolved against, except for dlopen_from, whose caller names
@@ -291,7 +291,7 @@
 //! is already mapped into every process, but __CFInitialize has not run until
 //! something opens it.  Initializers have side effects on the host process, so
 //! the host's signal dispositions are compared across that open and any it
-//! changed is named, and the guest's environment is a copy main.c took before
+//! changed is named, and the guest's environment is a copy cli.rs took before
 //! loading began, because __CFInitialize calls setenv.
 //!
 //! ---- the guest's identity ----
@@ -302,9 +302,9 @@
 //! Left alone those are ocerz's path and ocerz's argv, so an application's
 //! NSBundle answers came from the directory ocerz sits in, its Info.plist and
 //! resources were never found, and NSApplicationMain had nothing to launch.  Two
-//! things change that.  ocerz_bridge_set_process_args points the host's NXArgc,
+//! things change that.  bridge_set_process_args points the host's NXArgc,
 //! NXArgv and __progname, the variables _NSGetArgc, _NSGetArgv and _NSGetProgname
-//! hand out, at the guest's argument count, vector and program name: dyld.c calls
+//! hand out, at the guest's argument count, vector and program name: dyld calls
 //! it once with the guest's arguments before any library is loaded, and again
 //! with the vectors on the guest's own stack once they are built, so that
 //! *_NSGetArgv() is the very argv main receives, as it is on a real system.  And
@@ -317,7 +317,7 @@
 //! inherited it would take its parent's bundle for its own.  A framework's
 //! initializer can reach CoreFoundation's, so none may run first; libSystem and
 //! libobjc cannot, and opening them initializes nothing of CoreFoundation's.  The
-//! environment copy main.c took is older than all of this and never holds the
+//! environment copy cli.rs took is older than all of this and never holds the
 //! variable either.
 //!
 //! _NSGetArgc, _NSGetArgv, _NSGetEnviron, _NSGetProgname, getprogname and
@@ -345,7 +345,7 @@
 //!
 //! ---- CoreFoundation ----
 //! CoreFoundation's functions are ordinary crossings resolved inside the native
-//! framework through ocerz_bridge_host_symbol, never through the process-wide
+//! framework through bridge_host_symbol, never through the process-wide
 //! search order.  A CFTypeRef needs no translation on the way across in either
 //! direction, and that is a consequence of the address map rather than a
 //! shortcut: native mode runs a position-independent guest in the identity map,
@@ -361,7 +361,7 @@
 //! address: an array's or dictionary's callbacks, a timer's, observer's or
 //! source's context.  CoreFoundation copies each of them when it creates the
 //! object, so the bridge copies the guest's structure first, converts every
-//! function-pointer word through ocerz_abi_callback_convert, and passes the
+//! function-pointer word through abi_callback_convert, and passes the
 //! address of that copy in its place for the length of the call.  A word that
 //! already points at native code, as every word of a copy of
 //! kCFTypeArrayCallBacks does, passes through unchanged, so CoreFoundation still
@@ -395,12 +395,9 @@ use crate::util::{cbuf, cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{diag, env_set, ocerz_fatal, ocerz_log};
 
-/// C `OCERZ_BRIDGE_LIBSYSTEM`.
 pub const BRIDGE_LIBSYSTEM: &CStr = c"/usr/lib/libSystem.B.dylib";
-/// C `OCERZ_BRIDGE_COREFOUNDATION`.
 pub const BRIDGE_COREFOUNDATION: &CStr =
     c"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation";
-/// C `OCERZ_BRIDGE_PROCESS_PATH_VAR`.
 pub const BRIDGE_PROCESS_PATH_VAR: &CStr = c"CFProcessPath";
 
 const BR_COREGRAPHICS: &CStr = c"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics";
@@ -501,8 +498,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Port of C `ocerz_bridge_fn_keeps_ah` (src/bridge.c:460).
-///
 /// Whether a host function runs with FPCR.AH as translated code left it in native mode (cpu.rs): libm's do.  The bit
 /// changes only the NaNs they return, to the ones x86's libm returns, and a loop of additions and sin calls otherwise
 /// wrote FPCR twice a round and took twice as long.  Everything else, the specials included, runs with the bit clear.
@@ -543,8 +538,6 @@ fn br_new_level() -> u64 {
     G_BR_LEVELS.fetch_add(1, Relaxed) + 1
 }
 
-/// Port of C `ocerz_bridge_in_flight` (src/bridge.c:4292).
-///
 /// # Safety
 ///
 /// Read on the thread that asks, while the frame stands.
@@ -558,7 +551,7 @@ pub unsafe fn bridge_in_flight() -> *const BridgeFrame {
     }
 }
 
-/// Port of C `ocerz_bridge_guest_enter` (src/bridge.c:4304): guest code is about to run inside a bridged call.
+/// Guest code is about to run inside a bridged call.
 ///
 /// # Safety
 ///
@@ -576,7 +569,6 @@ pub unsafe fn bridge_guest_enter(saved: *mut BridgeFrame) {
     }
 }
 
-/// Port of C `ocerz_bridge_level` (src/bridge.c:4313).
 pub fn bridge_level() -> u64 {
     let f = br_frame();
     // SAFETY: the thread's own frame.
@@ -588,8 +580,6 @@ pub fn bridge_level() -> u64 {
     }
 }
 
-/// Port of C `ocerz_bridge_callback_frame` (src/bridge.c:4321).
-///
 /// # Safety
 ///
 /// Read while the enclosing call stands.
@@ -598,8 +588,6 @@ pub unsafe fn bridge_callback_frame() -> *const BridgeFrame {
     unsafe { (*br_frame()).around }
 }
 
-/// Port of C `ocerz_bridge_guest_leave` (src/bridge.c:4334).
-///
 /// # Safety
 ///
 /// `saved` the frame [`bridge_guest_enter`] filled.
@@ -608,7 +596,7 @@ pub unsafe fn bridge_guest_leave(saved: *const BridgeFrame) {
     unsafe { *br_frame() = *saved };
 }
 
-/// Port of C `ocerz_bridge_raise` (src/bridge.c:4339): a host call begun: the frame names it, one deeper.
+/// A host call begun: the frame names it, one deeper.
 ///
 /// # Safety
 ///
@@ -632,8 +620,6 @@ pub unsafe fn bridge_raise(
     }
 }
 
-/// Port of C `ocerz_bridge_lower` (src/bridge.c:4350).
-///
 /// # Safety
 ///
 /// `outer` the frame bridge_raise saved.
@@ -642,8 +628,6 @@ pub unsafe fn bridge_lower(outer: *const BridgeFrame) {
     unsafe { *br_frame() = *outer };
 }
 
-/// Port of C `ocerz_bridge_depth_ptr` (src/bridge.c:4355).
-///
 /// # Safety
 ///
 /// Read on this thread only.
@@ -720,8 +704,6 @@ unsafe fn br_answer(vm: *mut Vm, cpu: *mut Cpu, rax: u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_bridge_return` (src/bridge.c:1413).
-///
 /// # Safety
 ///
 /// `cpu` at a call.
@@ -730,8 +712,6 @@ pub unsafe fn bridge_return(cpu: *mut Cpu, rax: u64) {
     unsafe { br_return(cpu, rax) }
 }
 
-/// Port of C `ocerz_bridge_settle` (src/bridge.c:1418).
-///
 /// # Safety
 ///
 /// `vm`, `cpu` valid.
@@ -855,7 +835,7 @@ fn br_thunk_page_locked() -> u64 {
     made
 }
 
-/// Port of C `ocerz_bridge_native_thunk` (src/bridge.c:667): a guest function that calls native `func` under
+/// A guest function that calls native `func` under
 /// `notation`, 0 when none can be made.
 ///
 /// # Safety
@@ -904,7 +884,7 @@ pub unsafe fn bridge_native_thunk(func: *const c_void, name: *const c_char, nota
     }
 }
 
-/// Port of C `ocerz_bridge_thunk_trap` (src/bridge.c:699): the guest called a thunk.
+/// The guest called a thunk.
 ///
 /// # Safety
 ///
@@ -1949,7 +1929,7 @@ unsafe fn br_chkstk(_vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     STEP_OK as i32
 }
 
-/// dyld_stub_binder (ocerz_dyld_lazy_bind): the helper's two pushes come off the stack and the call goes on to the
+/// dyld_stub_binder (dyld_lazy_bind): the helper's two pushes come off the stack and the call goes on to the
 /// function just bound, every register as the caller left it.  An import nothing defines even now ends the program with
 /// its name, where dyld would abort on the same call.
 ///
@@ -2512,7 +2492,7 @@ unsafe fn br_nsgetmachexecuteheader(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     unsafe { br_answer(vm, cpu, crate::dyld::MAIN_MH.load(Relaxed)) }
 }
 
-/// Port of C `ocerz_bridge_set_process_args` (src/bridge.c:1725): the host's argument vector becomes the guest's.
+/// The host's argument vector becomes the guest's.
 ///
 /// # Safety
 ///
@@ -2540,8 +2520,6 @@ static G_BR_CF_IDENTIFIED: AtomicBool = AtomicBool::new(false);
 /// dlopen of the name itself, and with no hook nothing changes.
 static G_BR_HOST_OPEN: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_bridge_set_host_open` (src/bridge.c:1743).
-///
 /// # Safety
 ///
 /// `open` callable for the life of the process.
@@ -5154,7 +5132,6 @@ fn locked_by<T>(m: &crate::util::RacyCell<libc::pthread_mutex_t>, f: impl FnOnce
     }
 }
 
-/// Port of C `ocerz_bridge_postfork_child` (src/bridge.c:4326).
 pub fn bridge_postfork_child() {
     // SAFETY: the child has one thread.
     unsafe {
@@ -5274,7 +5251,7 @@ unsafe fn br_open(install_name: *const c_char) -> usize {
     }
 }
 
-/// Port of C `ocerz_bridge_host_library` (src/bridge.c:4040): the host's library behind a synthesized one.
+/// The host's library behind a synthesized one.
 ///
 /// # Safety
 ///
@@ -5304,8 +5281,6 @@ pub unsafe fn bridge_host_library(install_name: *const c_char) -> *mut c_void {
 /// changes nothing here, since a bridged call reaches the host only through this lookup.
 static G_BR_HOST_SYM: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_bridge_set_host_symbol` (src/bridge.c:4089).
-///
 /// # Safety
 ///
 /// `sym` callable for the life of the process.
@@ -5313,8 +5288,6 @@ pub unsafe fn bridge_set_host_symbol(sym: Option<unsafe extern "C" fn(*const c_c
     G_BR_HOST_SYM.store(sym.map_or(core::ptr::null_mut(), |f| f as *mut ()), Release);
 }
 
-/// Port of C `ocerz_bridge_host_symbol` (src/bridge.c:4094).
-///
 /// # Safety
 ///
 /// Both null or C strings.
@@ -5589,7 +5562,7 @@ fn br_none() -> *mut BridgeFn {
     core::ptr::without_provenance_mut(1)
 }
 
-/// Port of C `ocerz_bridge_lookup` (src/bridge.c:4262): the crossing of export `sym` of `lib`, or null.
+/// The crossing of export `sym` of `lib`, or null.
 ///
 /// # Safety
 ///
@@ -5880,7 +5853,7 @@ fn br_trace_wanted(sym: &[u8]) -> bool {
     words.iter().any(|w| sym.windows(w.len()).any(|s| s == w))
 }
 
-/// Port of C `ocerz_bridge_invoke` (src/bridge.c:4572): answers the guest's call with `func`.
+/// Answers the guest's call with `func`.
 ///
 /// # Safety
 ///
@@ -5957,7 +5930,7 @@ pub unsafe fn bridge_invoke(vm: *mut Vm, cpu: *mut Cpu, func: *const BridgeFn) -
     }
 }
 
-/// Port of C `ocerz_bridge_report` (src/bridge.c:4622): OCERZ_BRIDGESTAT's table.
+/// OCERZ_BRIDGESTAT's table.
 pub fn bridge_report() {
     // SAFETY: published descriptors are never freed.
     let first = unsafe { G_BR_MADE.load(Acquire).as_ref() };

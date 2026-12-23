@@ -1,4 +1,4 @@
-//! OpenCL for i386 guests, on the Mac's own arm64 OpenCL (include/ocerz/m32.h).
+//! OpenCL for i386 guests, on the Mac's own arm64 OpenCL (m32.rs).
 //!
 //! Every OpenCL 1.2 call and the GL sharing calls cross by hand, because almost none has the same shape in the two
 //! widths: objects are host pointers the guest holds as handles (m32_handle), sizes, offsets, origins and regions are

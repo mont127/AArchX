@@ -15,8 +15,6 @@
 //! materializes the trap-window bounds once.  Children inherit it through
 //! OCERZ_MODE, injected on the spawn and exec paths.
 
-/// C `OCERZ_MODE_CACHE`.
 pub const MODE_CACHE: u32 = 0;
 
-/// C `OCERZ_MODE_NATIVE`.
 pub const MODE_NATIVE: u32 = 1;

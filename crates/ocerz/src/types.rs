@@ -1,30 +1,21 @@
 //! Shared primitive types, error codes and logging.
 
-/// C `OCERZ_OK`.
 pub const OK: i32 = 0;
 
-/// C `OCERZ_EUNDEF`.
 pub const EUNDEF: i32 = -1;
 
-/// C `OCERZ_ETRUNC`.
 pub const ETRUNC: i32 = -2;
 
-/// C `OCERZ_ETOOLONG`.
 pub const ETOOLONG: i32 = -3;
 
-/// C `OCERZ_EIO`.
 pub const EIO: i32 = -4;
 
-/// C `OCERZ_EFORMAT`.
 pub const EFORMAT: i32 = -5;
 
-/// C `OCERZ_ENOMEM`.
 pub const ENOMEM: i32 = -6;
 
-/// C `OCERZ_EUNSUP`.
 pub const EUNSUP: i32 = -7;
 
-/// C `Ocerz128` (types.h:13).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Vec128 {
@@ -47,9 +38,9 @@ impl Default for Vec128 {
     }
 }
 
-/// Writes a diagnostic to descriptor 2, one `write` per 1 KB as the C tree's unbuffered `FILE` did.
+/// Writes a diagnostic to descriptor 2, one `write` per 1 KB.
 ///
-/// The C tree gave its diagnostics a `FILE` of its own on descriptor 2 (`ocerz_diag_init`) so that a native-mode
+/// The C tree gave its diagnostics a `FILE` of its own on descriptor 2 (`diag_init`) so that a native-mode
 /// guest that took over the host's `stderr` (its `_write`, its lock) could not capture them; writing the
 /// descriptor directly has the same effect without any `FILE` at all.
 pub fn diag_write(args: core::fmt::Arguments<'_>) {
@@ -91,7 +82,7 @@ pub fn diag_write(args: core::fmt::Arguments<'_>) {
     w.flush();
 }
 
-/// `fprintf(stderr, ...)` of the C tree.
+/// Prints a diagnostic, as `eprint!` would, on ocerz's own descriptor 2.
 #[macro_export]
 macro_rules! diag {
     ($($arg:tt)*) => {
@@ -99,7 +90,7 @@ macro_rules! diag {
     };
 }
 
-/// C `OCERZ_LOG`: a diagnostic shown with `-v`.
+/// A diagnostic shown with `-v`.
 #[macro_export]
 macro_rules! ocerz_log {
     ($fmt:literal $($arg:tt)*) => {
@@ -109,7 +100,7 @@ macro_rules! ocerz_log {
     };
 }
 
-/// C `OCERZ_TRACE`: a diagnostic shown with `-vv`.
+/// A diagnostic shown with `-vv`.
 #[macro_export]
 macro_rules! ocerz_trace {
     ($fmt:literal $($arg:tt)*) => {
@@ -119,7 +110,7 @@ macro_rules! ocerz_trace {
     };
 }
 
-/// C `OCERZ_FATAL`: the message; the caller decides how to stop.
+/// The message; the caller decides how to stop.
 #[macro_export]
 macro_rules! ocerz_fatal {
     ($fmt:literal $($arg:tt)*) => {

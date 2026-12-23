@@ -1,4 +1,4 @@
-//! m32's exports and its trap (include/ocerz/m32.h).
+//! m32's exports and its trap (m32.rs).
 //!
 //! Every import of a system library becomes an export with an id; its address is M32_TRAP(id).  The table is a fixed
 //! array indexed by id, so the trap reads it without a lock; entries are only ever added, under g_lock.
@@ -141,7 +141,6 @@ unsafe fn m32_fill_data(e: *mut M32Export) {
     }
 }
 
-/// Port of C `m32_refresh_data` (src/m32_bridge.c:96).
 pub fn m32_refresh_data() {
     // ponytail: after a million crossings (startup, where NSApp and friends get set) every 64th crossing rescans; a
     // variable that changes later is seen within 64 host calls.  The scan after every GL call was 3% of Batman's
@@ -206,8 +205,6 @@ fn publish(t: &mut Table, e: M32Export) -> u32 {
     id
 }
 
-/// Port of C `m32_log_once` (src/m32_bridge.c:174).
-///
 /// # Safety
 ///
 /// C strings.
@@ -220,7 +217,7 @@ pub unsafe fn m32_log_once(what: *const c_char, name: *const c_char) {
     }
 }
 
-/// Port of C `m32_export_hostfn` (src/m32_bridge.c:194): a host function handed to the guest as a callable address (a
+/// A host function handed to the guest as a callable address (a
 /// host IMP, a function pointer from the host).
 ///
 /// # Safety
@@ -255,8 +252,6 @@ pub unsafe fn m32_export_hostfn(fn_: *mut c_void, gnote: *const c_char, hnote: *
     m32_trap_addr(publish(&mut t, e).into())
 }
 
-/// Port of C `m32_export_by_id` (src/m32_bridge.c:223).
-///
 /// # Safety
 ///
 /// None beyond the call.
@@ -271,7 +266,6 @@ it stands for, `jmp [slot]` with this slot holding the trap, so the call crosses
 block and chains back like any other (OCERZ_NO_M32_TRAP_BLOCKS=1 turns it off).  0: not an export's. */
 static G_TRAP_SLOTS: [AtomicU32; ID_LIMIT] = [const { AtomicU32::new(0) }; ID_LIMIT];
 
-/// Port of C `m32_trap_slot` (src/m32_bridge.c:235).
 pub fn m32_trap_slot(trap: u64) -> u32 {
     let id = trap.wrapping_sub(crate::dyldapi::DYLDAPI_LO);
     if env_set!(c"OCERZ_NO_M32_TRAP_BLOCKS") || !(M32_ID_FIRST..M32_ID_LIMIT).contains(&id) {
@@ -305,7 +299,6 @@ type HudLookup = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void
 
 static G_HUD_LOOKUP: std::sync::OnceLock<HudLookup> = std::sync::OnceLock::new();
 
-/// Port of C `m32_hud_start` (src/m32_bridge.c:260).
 pub fn m32_hud_start() {
     let Some(hud) = getenv(c"OCERZ_M32_HUD") else { return };
     // SAFETY: C strings; fake_dlsym has dlsym's type.
@@ -342,7 +335,7 @@ unsafe fn hud_wrap(sym: *const c_char, fn_: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `m32_export_special` (src/m32_bridge.c:283): an export answered by `fn_`, which finds what it serves by
+/// An export answered by `fn_`, which finds what it serves by
 /// its trap (cpu->rip).
 ///
 /// # Safety
@@ -364,7 +357,7 @@ pub unsafe fn m32_export_special(name: *const c_char, fn_: M32Special) -> u32 {
     m32_trap_addr(publish(&mut t, e).into())
 }
 
-/// Port of C `m32_refill_data` (src/m32_bridge.c:303): copies a host variable into the guest's copy of it again, if
+/// copies a host variable into the guest's copy of it again, if
 /// the guest imported it: a fork child's mach_task_self_ and bootstrap_port, which libSystem sets afresh there and the
 /// guest copied in its parent.
 ///
@@ -454,7 +447,7 @@ unsafe fn apply_record(e: &mut M32Export, lib: *const c_char, r: &M32DbRec) {
     }
 }
 
-/// Port of C `m32_export` (src/m32_bridge.c:313): the trap address for an import of `name` from `lib` (null: flat
+/// The trap address for an import of `name` from `lib` (null: flat
 /// lookup).  One export per symbol name.
 ///
 /// # Safety
@@ -583,7 +576,7 @@ pub unsafe fn m32_export(lib: *const c_char, name: *const c_char) -> u32 {
     }
 }
 
-/// Port of C `m32_fastcall` (src/m32_bridge.c:424): a crossing made from inside a translated block, the i386 form of
+/// A crossing made from inside a translated block, the i386 form of
 /// `vdylib_fastcall`: the export at `trap` runs with esp at the return address the guest's call pushed.  0 when it came
 /// back the way a function does - rip the word that was at esp, esp 4 (cdecl) to 4+256 (stdcall) higher - with nothing
 /// pending and no translation retired meanwhile, so the block can return in place; otherwise the step code + 1, and
@@ -623,7 +616,7 @@ pub unsafe extern "C" fn m32_fastcall(vm: *mut Vm, cpu: *mut Cpu, trap: u32) -> 
     }
 }
 
-/// Port of C `m32_trap` (src/m32_bridge.c:443): every call the guest makes into the host: host code runs without
+/// Every call the guest makes into the host: host code runs without
 /// FPCR.AH.
 ///
 /// # Safety

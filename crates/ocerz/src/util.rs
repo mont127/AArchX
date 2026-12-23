@@ -1,9 +1,9 @@
-//! Small building blocks the port of the C tree leans on everywhere.
+//! Small building blocks used everywhere.
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 
-/// A global the C tree kept as a plain mutable variable and synchronised by convention (written once at
+/// A mutable global synchronised by convention (written once at
 /// startup, or only under a lock the surrounding code holds).
 ///
 /// Access goes through raw pointers, so every read and write names its own `unsafe` contract instead of a
@@ -11,7 +11,7 @@ use core::ops::{Deref, DerefMut};
 #[repr(transparent)]
 pub struct RacyCell<T>(UnsafeCell<T>);
 
-// SAFETY: callers uphold the C tree's synchronisation conventions documented at each global.
+// SAFETY: callers uphold the synchronisation conventions documented at each global.
 unsafe impl<T> Sync for RacyCell<T> {}
 
 impl<T> RacyCell<T> {
@@ -50,7 +50,7 @@ impl<T: Copy> RacyCell<T> {
 
 macro_rules! aligned {
     ($name:ident, $n:literal) => {
-        #[doc = concat!("A field the C tree declared `__attribute__((aligned(", stringify!($n), ")))`.")]
+        #[doc = concat!("A field aligned to ", stringify!($n), " bytes.")]
         #[repr(C, align($n))]
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct $name<T>(pub T);
@@ -76,13 +76,12 @@ aligned!(Align64, 64);
 aligned!(Align4096, 4096);
 aligned!(Align16384, 16384);
 
-/// Reads an environment variable the way the C tree's `getenv` did: `None` when unset, the raw bytes otherwise.
+/// Reads an environment variable: `None` when unset, the raw bytes otherwise.
 ///
-/// The C tree reads its `OCERZ_*` knobs from the process environment at the moment it needs them; so does this,
-/// through libc, so a value the guest's own environment manipulation set is seen exactly as C saw it.
+/// It asks libc at the moment of the call, so a value the guest's own environment manipulation set is seen.
 pub fn getenv(name: &core::ffi::CStr) -> Option<&'static core::ffi::CStr> {
     // SAFETY: `name` is NUL-terminated; getenv returns null or a NUL-terminated string that stays valid until
-    // the variable is next changed, which the C tree also relied on.
+    // the variable is next changed.
     let p = unsafe { libc::getenv(name.as_ptr()) };
     if p.is_null() {
         None
@@ -92,7 +91,7 @@ pub fn getenv(name: &core::ffi::CStr) -> Option<&'static core::ffi::CStr> {
     }
 }
 
-/// `getenv(name) && atoi(getenv(name))`, the C tree's usual test for a numeric switch.
+/// The usual test for a numeric switch: set, and not 0 as atoi(3) reads it.
 pub fn env_flag(name: &core::ffi::CStr) -> bool {
     env_int(name).is_some_and(|v| v != 0)
 }
@@ -278,13 +277,12 @@ pub fn to_cstring(s: &[u8]) -> std::ffi::CString {
     std::ffi::CString::new(&s[..n]).unwrap_or_default()
 }
 
-/// C `atoi(s)`.
 pub fn atoi(s: &core::ffi::CStr) -> i32 {
     // SAFETY: `s` is NUL-terminated.
     unsafe { libc::atoi(s.as_ptr()) }
 }
 
-/// C `strtol(s, NULL, 0)`: decimal, 0x hexadecimal or 0 octal.
+/// Decimal, 0x hexadecimal or 0 octal.
 pub fn strtol0(s: &core::ffi::CStr) -> i64 {
     // SAFETY: `s` is NUL-terminated; no end pointer is asked for.
     unsafe { libc::strtol(s.as_ptr(), core::ptr::null_mut(), 0) }

@@ -1,4 +1,4 @@
-//! Zlib and bzip2 streams for i386 guests (include/ocerz/m32.h).
+//! Zlib and bzip2 streams for i386 guests (m32.rs).
 //!
 //! A z_stream (and a bz_stream) is pointers and longs: 56 bytes on i386, 112 on the host, so the host library cannot
 //! work on the guest's.  Each guest stream gets a host one, kept until its End call; before every call the guest's
@@ -344,7 +344,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_zlib_specials`.
 pub static M32_ZLIB_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_inflateInit_" => sp_inflate_init, c"_inflateInit2_" => sp_inflate_init2, c"_inflate" => sp_inflate,
     c"_inflateEnd" => sp_inflate_end, c"_inflateReset" => sp_inflate_reset,

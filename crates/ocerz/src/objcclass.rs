@@ -8,10 +8,10 @@
 //! GOT entry another guest image bound - is that class_t's address.  Native code
 //! has to call the guest's methods too: NSSet asks a guest object for -hash, a
 //! view asks for -drawRect:, the runtime itself sends +initialize and calls
-//! .cxx_destruct.  ocerz_objcbridge_define_image makes each class, category and
+//! .cxx_destruct.  objcbridge_define_image makes each class, category and
 //! protocol of one image known to the native runtime, after the loader has bound
 //! the image's fixups and canonicalized its selectors and before any guest code
-//! runs, and ocerz_objcbridge_run_loads calls the +load methods that definition
+//! runs, and objcbridge_run_loads calls the +load methods that definition
 //! queued.
 //!
 //! ---- the class stays where the guest put it ----
@@ -60,15 +60,15 @@
 //! at +initialize in the probe.  An entry's selector is sel_registerName of its
 //! name, reached through the selector reference a relative entry names, already
 //! canonical by then, or directly when the list says its selectors are direct.
-//! A relative list of an image of the x86_64 shared cache (src/cacheguest.c)
+//! A relative list of an image of the x86_64 shared cache (cacheguest.rs)
 //! says more: its selectors, and with flag 0x20000000 its type strings too, are
 //! offsets from the one base the cache's Objective-C optimization header names,
 //! @selector(🤯) in libobjc's __OBJC_RO, not from the entry, since a string
 //! pooled there can lie gigabytes from an image in another subcache.
 //! Its types are the guest's own string, so method_getTypeEncoding answers the
 //! x86 encoding, and its implementation is a callback slot bound to the guest's
-//! function under the notation ocerz_objc_method_notation converts those types
-//! to.  That is ocerz_objc_notation, which reads c as b - an x86 BOOL is a
+//! function under the notation objc_method_notation converts those types
+//! to.  That is objc_notation, which reads c as b - an x86 BOOL is a
 //! signed char, where arm64's bool is B, which it also reads as b - and q as l,
 //! the way an LP64 compiler encodes long, and a method's first two arguments,
 //! self and _cmd, must be pointers.  A slot is the same slot for the same
@@ -80,7 +80,7 @@
 //! the class, selector, types, reason and guest function are recorded beside it;
 //! called, it walks the receiver's classes for the record and stops with
 //! OCERZ_BRIDGE_UNIMPL_EXIT naming the method and why.  A guest send of it needs
-//! no crossing, and ocerz_objcbridge_dead_guest_imp hands objc_msgSend the guest
+//! no crossing, and objcbridge_dead_guest_imp hands objc_msgSend the guest
 //! function: VLC's interface initializes its menu items with a vlc_value_t, a
 //! union, by value.  A method the callback bank has no slot left for
 //! is bound to it the same way, so a full bank is a named refusal when the method
@@ -109,7 +109,7 @@
 //! fields follow the class_t, among them its flags, instance size, type
 //! descriptor and vtable.  The word just before the class_t is its value
 //! witness table and the one before that its destroy function.  The guest's x86
-//! libswiftCore reads and writes all of it (src/objcbridge.c says where that
+//! libswiftCore reads and writes all of it (objcbridge.rs says where that
 //! library comes from), and the native runtime needs only the Objective-C part.
 //! So a Swift class is defined like any other, and the data word that points at
 //! the copy keeps the Swift bits, which the guest's runtime tests to tell a
@@ -120,10 +120,10 @@
 //! incomplete on disk.  The guest's runtime completes it on first use and then
 //! registers it through _objc_realizeClassFromSwift, so it waits instead of
 //! being defined at image load, and a subclass of a waiting class in the same
-//! list waits with it; ocerz_objcbridge_prepare_class installs the pair when the
+//! list waits with it; objcbridge_prepare_class installs the pair when the
 //! runtime's call arrives.  The copy of its class_ro_t has the flag cleared, so
 //! the native runtime never calls the initializer, an x86 function, itself.
-//! ocerz_objc_read_ro reads the initializer's address from the word after the
+//! objc_read_ro reads the initializer's address from the word after the
 //! 72 bytes.
 //!
 //! The native runtime knows only classes it was told about, and the Swift
@@ -131,10 +131,10 @@
 //! class the compiler specialized ahead of time, _ContiguousArrayStorage of one
 //! element type for instance, is in no class list: its metadata accessor hands
 //! it straight to objc_opt_self, and the native runtime stops with "Attempt to
-//! use unknown class".  ocerz_objcbridge_ensure_object and
-//! ocerz_objcbridge_ensure_class define such a class, superclasses first, the
+//! use unknown class".  objcbridge_ensure_object and
+//! objcbridge_ensure_class define such a class, superclasses first, the
 //! first time a special or a send hands it, or an object of it, to the native
-//! runtime (src/objcbridge.c).
+//! runtime (objcbridge.rs).
 //!
 //! Two Swift runtimes share the process.  Native Foundation loads the native
 //! libswiftCore and the guest brings its own, and both define the same
@@ -159,7 +159,7 @@
 //! objc_lookUpClass, objc_getRequiredClass, objc_getMetaClass and
 //! NSClassFromString then answer the guest's class where the native runtime
 //! answered its twin
-//! (ocerz_objcbridge_guest_twin, src/objcbridge.c).  The name was just
+//! (objcbridge_guest_twin, objcbridge.rs).  The name was just
 //! registered, so the lookup cannot miss and never reaches the guest's getClass
 //! hook while the definitions' lock is held, and the table has a lock of its
 //! own, so a guest's lookup never waits for a class being defined.  The guest
@@ -186,23 +186,23 @@
 //! code.  An autorelease pool drained natively ends there, and so does any
 //! native holder of a guest Swift object letting go of the last reference.  The
 //! call faults, since guest code is not executable to the host, and the fault
-//! handler in src/vm.c asks ocerz_objcbridge_swift_destroy_fault whether the
+//! handler in vm.rs asks objcbridge_swift_destroy_fault whether the
 //! fault is exactly this: a pc inside the guest reservation, and an object in
 //! x20, the arm64 register Swift passes a destroy function its object in, whose
 //! isa has that pc as its destroy word.  The three words are read with
 //! mach_vm_read_overwrite, since a signal handler must not fault on a bad x20.
 //! When they match, the handler resumes the thread in
-//! ocerz_objcbridge_swift_destroy with the object and the function, as though
+//! objcbridge_swift_destroy with the object and the function, as though
 //! the native runtime had called that: it runs the guest function with the
 //! object in R13, the x86-64 register for the same purpose, on the thread's
 //! guest cpu, attaching one to a native thread the way a callback does, and
 //! returns to the native runtime's return address.  Any other jump into guest
 //! memory still stops with the bridge-fault report.  A guest's own objc_release
-//! avoids the fault altogether: ocerz_objcbridge_guest_swift_object recognizes
+//! avoids the fault altogether: objcbridge_guest_swift_object recognizes
 //! a guest Swift object by a raw isa, the stable Swift bit in its data word, the
 //! Swift-refcounting flag in its class flags, and a destroy function inside the
 //! guest reservation, which separates the guest's classes from native Swift
-//! ones a framework hands back, and src/objcbridge.c sends such a release to the
+//! ones a framework hands back, and objcbridge.rs sends such a release to the
 //! guest's swift_release.
 //!
 //! ---- categories ----
@@ -256,7 +256,7 @@
 //! For each class __objc_nlclslist names, its guest superclasses are queued
 //! first, each class once, with the +load of the class's own class_ro_t - never
 //! a category's - and then each category __objc_nlcatlist names that has a
-//! +load of its own.  ocerz_objcbridge_run_loads runs the queue in that order
+//! +load of its own.  objcbridge_run_loads runs the queue in that order
 //! inside one native autorelease pool, calling each guest implementation
 //! directly as guest code on the current thread, the class in rdi and the load
 //! selector in rsi, which is how the runtime calls one.  The loader runs it
@@ -274,7 +274,7 @@
 //! the guest whatever x1 held as _cmd, which neither reads.  An image a dlopen
 //! loads is defined the same way, after all of its fixups have bound, and every
 //! +load its definition queues is tagged with that image, so
-//! ocerz_objcbridge_run_image_loads can run one image's +load methods just before
+//! objcbridge_run_image_loads can run one image's +load methods just before
 //! that image's initializers and leave any other image's queued, which is dyld's
 //! order: every new image mapped into the runtime first, then each one's +load
 //! and initializers, dependencies first.  A plug-in whose class subclasses a class
@@ -664,8 +664,6 @@ unsafe fn store<T: Default>(out: *mut T, r: Result<T, u32>) -> i32 {
     rc as i32
 }
 
-/// Port of C `ocerz_objc_read_class` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -674,8 +672,6 @@ pub unsafe fn objc_read_class(addr: u64, out: *mut ObjcClass) -> i32 {
     unsafe { store(out, read_class(addr)) }
 }
 
-/// Port of C `ocerz_objc_read_ro` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -684,8 +680,6 @@ pub unsafe fn objc_read_ro(addr: u64, out: *mut ObjcRo) -> i32 {
     unsafe { store(out, read_ro(addr)) }
 }
 
-/// Port of C `ocerz_objc_method_list` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -711,8 +705,6 @@ unsafe fn list_at<T: Default>(list: *const ObjcList, index: u32, out: *mut T, re
     }
 }
 
-/// Port of C `ocerz_objc_method_at` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `list` readable, `out` writable.
@@ -721,8 +713,6 @@ pub unsafe fn objc_method_at(list: *const ObjcList, index: u32, out: *mut ObjcMe
     unsafe { list_at(list, index, out, method_at) }
 }
 
-/// Port of C `ocerz_objc_ivar_list` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -733,8 +723,6 @@ pub unsafe fn objc_ivar_list(addr: u64, out: *mut ObjcList) -> i32 {
     rc as i32
 }
 
-/// Port of C `ocerz_objc_ivar_at` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `list` readable, `out` writable.
@@ -754,8 +742,6 @@ pub unsafe fn objc_ivar_at(list: *const ObjcList, index: u32, out: *mut ObjcIvar
     }
 }
 
-/// Port of C `ocerz_objc_property_list` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -766,8 +752,6 @@ pub unsafe fn objc_property_list(addr: u64, out: *mut ObjcList) -> i32 {
     rc as i32
 }
 
-/// Port of C `ocerz_objc_property_at` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `list` readable, `out` writable.
@@ -776,18 +760,14 @@ pub unsafe fn objc_property_at(list: *const ObjcList, index: u32, out: *mut Objc
     unsafe { list_at(list, index, out, property_at) }
 }
 
-/// Port of C `ocerz_objc_protocol_count` (src/objcclass.c).
 pub fn objc_protocol_count(list: u64) -> u64 {
     if list != 0 { oc_word(list) } else { 0 }
 }
 
-/// Port of C `ocerz_objc_protocol_ref` (src/objcclass.c).
 pub fn objc_protocol_ref(list: u64, index: u64) -> u64 {
     oc_word(list + 8 + 8 * index)
 }
 
-/// Port of C `ocerz_objc_read_category` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -796,8 +776,6 @@ pub unsafe fn objc_read_category(addr: u64, class_properties: i32, out: *mut Obj
     unsafe { store(out, read_category(addr, class_properties != 0)) }
 }
 
-/// Port of C `ocerz_objc_read_protocol` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `out` writable.
@@ -808,8 +786,6 @@ pub unsafe fn objc_read_protocol(addr: u64, out: *mut ObjcProtocol) -> i32 {
     rc as i32
 }
 
-/// Port of C `ocerz_objc_method_notation` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `types` null or a C string, `out` writable for `outlen` bytes.
@@ -870,8 +846,6 @@ fn property_attributes(attrs: &[u8], max: usize, storage: &mut Vec<u8>, room: us
     Some(out)
 }
 
-/// Port of C `ocerz_objc_property_attributes` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `attrs` null or a C string, `out` writable for `max` entries, `storage` for `storagelen` bytes.
@@ -933,8 +907,6 @@ fn class_order(classes: &[u64], supers: &[u64]) -> Result<Vec<usize>, usize> {
     Ok(order)
 }
 
-/// Port of C `ocerz_objc_class_order` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `classes`, `supers` and `order` of `n` entries, `culprit` null or writable.
@@ -1013,7 +985,6 @@ static G_OC_DEAD: Mutex<Vec<OcDead>> = Mutex::new(Vec::new());
 static G_OC_TWINS: LazyLock<Mutex<HashMap<u64, u64>>> = LazyLock::new(Default::default);
 static G_OC_TWIN_COUNT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_objcbridge_is_defined` (src/objcclass.c).
 pub fn objcbridge_is_defined(cls: u64) -> i32 {
     i32::from(lock(&G_OC).classes.contains_key(&cls))
 }
@@ -1060,8 +1031,6 @@ fn oc_dead_address() -> *mut c_void {
     oc_dead_imp as *mut c_void
 }
 
-/// Port of C `ocerz_objcbridge_dead_imp` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// None beyond the call.
@@ -1069,8 +1038,6 @@ pub unsafe fn objcbridge_dead_imp() -> *mut c_void {
     oc_dead_address()
 }
 
-/// Port of C `ocerz_objcbridge_dead_guest_imp` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `cls` null or a class.
@@ -1697,7 +1664,6 @@ unsafe fn oc_note_twin(addr: u64, meta: u64, ro: u64) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_unrealized_ro` (src/objcclass.c).
 pub fn objcbridge_unrealized_ro(cls: u64) -> u64 {
     if cls == 0 || !oc_is_guest(cls) {
         return 0;
@@ -1709,7 +1675,6 @@ pub fn objcbridge_unrealized_ro(cls: u64) -> u64 {
     }
 }
 
-/// Port of C `ocerz_objcbridge_note_twin` (src/objcclass.c).
 pub fn objcbridge_note_twin(cls: u64, ro: u64) {
     if cls == 0 || ro == 0 {
         return;
@@ -1720,8 +1685,6 @@ pub fn objcbridge_note_twin(cls: u64, ro: u64) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_guest_twin` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// None beyond the call.
@@ -1920,8 +1883,6 @@ unsafe fn oc_late_define_locked(st: &mut OcState, addr: u64, depth: i32) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_ensure_object` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `obj` null or an object.
@@ -1952,8 +1913,6 @@ pub unsafe fn objcbridge_ensure_object(obj: *mut c_void) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_ensure_class` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `cls` null or a class.
@@ -1970,7 +1929,6 @@ pub unsafe fn objcbridge_ensure_class(cls: *mut c_void) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_prepare_class` (src/objcclass.c).
 pub fn objcbridge_prepare_class(addr: u64) -> i32 {
     if addr == 0 {
         return 0;
@@ -1995,8 +1953,6 @@ fn oc_peek(haddr: u64) -> Option<u64> {
     (kr == 0 && got == 8).then_some(out)
 }
 
-/// Port of C `ocerz_objcbridge_guest_swift_object` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `obj` null or an object.
@@ -2019,7 +1975,7 @@ pub unsafe fn objcbridge_guest_swift_object(obj: *const c_void) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objcbridge_swift_destroy_fault` (src/objcclass.c).  Called from the fault handler.
+/// Called from the fault handler.
 pub fn objcbridge_swift_destroy_fault(pc: u64, context: u64) -> i32 {
     // SAFETY: only the address is examined.
     if context == 0 || unsafe { crate::mem::host_in_guest_reservation(pc as *const c_void) } == 0 {
@@ -2035,7 +1991,7 @@ pub fn objcbridge_swift_destroy_fault(pc: u64, context: u64) -> i32 {
     i32::from(g2h(destroy) as u64 == pc)
 }
 
-/// Port of C `ocerz_objcbridge_swift_destroy` (src/objcclass.c): runs a guest Swift class's destroy function for the
+/// Runs a guest Swift class's destroy function for the
 /// native release that faulted calling it.
 ///
 /// # Safety
@@ -2282,8 +2238,6 @@ fn oc_hook_image_names() {
     }
 }
 
-/// Port of C `ocerz_objcbridge_define_images` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `mhs` and `slides` of `n` entries describing mapped images.
@@ -2383,8 +2337,6 @@ pub unsafe fn objcbridge_define_images(mhs: *const *const u8, slides: *const i64
     }
 }
 
-/// Port of C `ocerz_objcbridge_swift_only` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// None beyond the call.
@@ -2392,8 +2344,6 @@ pub unsafe fn objcbridge_swift_only(mh: *const u8) {
     lock(&G_OC).swift_only.insert(mh as u64);
 }
 
-/// Port of C `ocerz_objcbridge_define_image` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `mh` a mapped image slid by `slide`.
@@ -2454,8 +2404,6 @@ unsafe fn oc_connect_swift_bases(vm: *mut Vm, stack_top: u64) {
     }
 }
 
-/// Port of C `ocerz_objcbridge_run_loads` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// `vm` this thread's, `stack_top` free guest stack.
@@ -2477,8 +2425,6 @@ pub unsafe fn objcbridge_run_loads(vm: *mut Vm, stack_top: u64) -> i32 {
     }
 }
 
-/// Port of C `ocerz_objcbridge_run_image_loads` (src/objcclass.c).
-///
 /// # Safety
 ///
 /// As [`objcbridge_run_loads`].

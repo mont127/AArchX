@@ -1,6 +1,6 @@
 //! sdkgen: writing a native-mode API database out of the macOS SDK.
 //!
-//! include/ocerz/apidb.h describes the file this writes and why it exists.  This
+//! apidb.rs describes the file this writes and why it exists.  This
 //! is the program that decides, for every export of one library, which of its
 //! records the export gets, and it is written to be wrong only in the safe
 //! direction: an export that cannot be shown to cross correctly becomes a stub
@@ -54,7 +54,7 @@
 //!
 //! ---- what becomes a fn ----
 //! A function crosses when its result and every parameter map to a class of
-//! the notation in include/ocerz/abi.h, the x86_64 and arm64 declarations give
+//! the notation in abi.rs, the x86_64 and arm64 declarations give
 //! the same notation, and no pointer in the signature leads somewhere the two
 //! architectures disagree about.  Integers take their class from the canonical
 //! type's size and signedness, an enum from its underlying integer, and any
@@ -64,7 +64,7 @@
 //! a callback would hand native code a trampoline in place of the address the
 //! runtime knows.  dispatch_time_t is found by its typedef too and becomes T,
 //! whose value the bridge converts between the guest's nanoseconds and the
-//! host's ticks (include/ocerz/abi.h).  A pointer to any other function becomes c with the pointee's
+//! host's ticks (abi.rs).  A pointer to any other function becomes c with the pointee's
 //! own notation, which may not itself contain a callback and must fit the 47
 //! characters the engine keeps for one.  A union declared transparent_union is
 //! passed as its first member by both ABIs, so dispatch_object_t is p, and every
@@ -84,7 +84,7 @@
 //! A structure passed or returned by value becomes braces around its members'
 //! classes, flattened: a nested structure is braces inside braces, and an array
 //! is its elements one after another, scalars or structures alike.  The engine
-//! computes the layout of such a notation itself, the natural C one abi.h
+//! computes the layout of such a notation itself, the natural C one abi.rs
 //! describes, so the notation is only written when that layout is the real
 //! one.  At every level of nesting the offset of each field, and the size and
 //! alignment of the structure, are computed the way the engine will and compared

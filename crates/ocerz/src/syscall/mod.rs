@@ -38,7 +38,7 @@
 //! mach_vm_map(FIXED|OVERWRITE) is 4 KB-granular for the guest and 16 KB-granular
 //! for the kernel, which replaces whole host pages and takes the guest bytes on
 //! either side with it - memory the request never named.  mmap() goes through
-//! mem.c, which owns the slot machinery, but this path hands the message straight
+//! mem.rs, which owns the slot machinery, but this path hands the message straight
 //! to the kernel and so copies the fragments out and back itself.  Safari asked
 //! for 0x4000 at a ...e000 address inside the shared cache and lost the 8 KB
 //! below it, which held a constant Engram checks with a Swift precondition: it
@@ -230,7 +230,7 @@
 //! A bridged raise does not deliver.  The handler's frame has to sit on the state
 //! that follows the call, and that state only exists once the crossing has
 //! returned, so a signal that has a handler is left pending and the bridge hands
-//! it to ocerz_guest_deliver_pending afterwards; one without a handler takes the
+//! it to guest_deliver_pending afterwards; one without a handler takes the
 //! syscall path's default action on the spot.  The syscall path meets the same
 //! rule from the other side: its self-directed kill does build the frame at once,
 //! so it writes the syscall's result first, since the frame records the state
@@ -382,23 +382,18 @@
 //! host thread id, printed at the end of the dump.  Put on the wineserver with
 //! OCERZ_EXE_ENV it shows every request, reply and wakeup the server moved, and
 //! that is how a Steam hang was followed from a client's unanswered wait to a
-//! SIGUSR1 the server had sent and the client had lost (see vm.c).
+//! SIGUSR1 the server had sent and the client had lost (see vm.rs).
 
 use crate::prelude::*;
 
-/// C `OCERZ_SIGTRAP`.
 pub const SIGTRAP: u64 = 5u64;
 
-/// C `OCERZ_SIGFPE`.
 pub const SIGFPE: u64 = 8u64;
 
-/// C `OCERZ_FPE_INTDIV`.
 pub const FPE_INTDIV: u64 = 7u64;
 
-/// C `OCERZ_FPE_INTOVF`.
 pub const FPE_INTOVF: u64 = 8u64;
 
-/// C `OCERZ_SIGSYS`.
 pub const SIGSYS: u64 = 12u64;
 
 mod part1;

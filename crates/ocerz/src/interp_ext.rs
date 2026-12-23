@@ -39,8 +39,6 @@ use crate::mem::{ld, ld128, ocerz_g2h, ocerz_st as st, st128};
 use crate::types::EUNSUP;
 use crate::vm::Vm;
 
-/// Port of C `ext_rcx_read` (src/interp_ext.c:40).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -49,8 +47,6 @@ unsafe fn ext_rcx_read(cpu: *const Cpu, insn: *const X86Insn) -> u64 {
     unsafe { ext_ptr_read(cpu, insn, RCX) }
 }
 
-/// Port of C `ext_rcx_write` (src/interp_ext.c:49).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -59,7 +55,7 @@ unsafe fn ext_rcx_write(cpu: *mut Cpu, insn: *const X86Insn, v: u64) {
     unsafe { ext_ptr_write(cpu, insn, RCX, v) }
 }
 
-/// Port of C `ext_ptr_read` (src/interp_ext.c:59): a string op's register at the address size.
+/// A string op's register at the address size.
 ///
 /// # Safety
 ///
@@ -76,7 +72,7 @@ unsafe fn ext_ptr_read(cpu: *const Cpu, insn: *const X86Insn, reg: u32) -> u64 {
     }
 }
 
-/// Port of C `ext_ptr_write` (src/interp_ext.c:68): a 16-bit step writes back only the low half.
+/// A 16-bit step writes back only the low half.
 ///
 /// # Safety
 ///
@@ -92,7 +88,7 @@ unsafe fn ext_ptr_write(cpu: *mut Cpu, insn: *const X86Insn, reg: u32, v: u64) {
     }
 }
 
-/// Port of C `ext_host_span` (src/interp_ext.c:79): the host bytes behind [g, g + len) when they are one span.
+/// The host bytes behind [g, g + len) when they are one span.
 ///
 /// # Safety
 ///
@@ -122,7 +118,7 @@ unsafe fn ext_host_span(g: u64, len: u64) -> *mut u8 {
     }
 }
 
-/// Port of C `ext_disarm` (src/interp_ext.c:92): pages holding translated code disarmed and their translations
+/// Pages holding translated code disarmed and their translations
 /// dropped, before a bulk write.
 ///
 /// # Safety
@@ -151,7 +147,7 @@ unsafe fn ext_disarm(cpu: *mut Cpu, g: u64, len: u64) {
     }
 }
 
-/// Port of C `ext_string_bulk` (src/interp_ext.c:106): rep movs/stos forward at the host's memmove and fill.
+/// Rep movs/stos forward at the host's memmove and fill.
 ///
 /// # Safety
 ///
@@ -225,8 +221,6 @@ unsafe fn ext_string_bulk(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     1
 }
 
-/// Port of C `ext_string` (src/interp_ext.c:153).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -309,7 +303,7 @@ unsafe fn ext_string(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `ext_bit` (src/interp_ext.c:235): bt/bts/btr/btc, a memory operand's bit offset reaching past the
+/// bt/bts/btr/btc, a memory operand's bit offset reaching past the
 /// operand, and lock's form atomic on the byte.
 ///
 /// # Safety
@@ -371,7 +365,7 @@ unsafe fn ext_bit(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ext_crc32` (src/interp_ext.c:310): CRC-32C, bitwise.
+/// CRC-32C, bitwise.
 ///
 /// # Safety
 ///
@@ -393,7 +387,7 @@ unsafe fn ext_crc32(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ext_scan` (src/interp_ext.c:323): bsf, bsr, popcnt, tzcnt, lzcnt.
+/// Bsf, bsr, popcnt, tzcnt, lzcnt.
 ///
 /// # Safety
 ///
@@ -444,7 +438,6 @@ unsafe fn ext_scan(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `bmi_pdep` (src/interp_ext.c:374).
 fn bmi_pdep(v: u64, mut mask: u64) -> u64 {
     let mut r = 0;
     let mut bit = 1u64;
@@ -458,7 +451,6 @@ fn bmi_pdep(v: u64, mut mask: u64) -> u64 {
     r
 }
 
-/// Port of C `bmi_pext` (src/interp_ext.c:383).
 fn bmi_pext(v: u64, mut mask: u64) -> u64 {
     let mut r = 0;
     let mut bit = 1u64;
@@ -472,7 +464,7 @@ fn bmi_pext(v: u64, mut mask: u64) -> u64 {
     r
 }
 
-/// Port of C `ext_bmi` (src/interp_ext.c:392): BMI1/BMI2, movbe and rdrand.
+/// BMI1/BMI2, movbe and rdrand.
 ///
 /// # Safety
 ///
@@ -582,8 +574,6 @@ unsafe fn ext_bmi(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `cpuid_brand` (src/interp_ext.c:489).
-///
 /// # Safety
 ///
 /// `regs` 4 words.
@@ -599,7 +589,7 @@ unsafe fn cpuid_brand(leaf: u32, regs: *mut u32) {
     }
 }
 
-/// Port of C `ext_cpuid` (src/interp_ext.c:501): SSE3, SSSE3, CX16, SSE4.1, SSE4.2 and POPCNT, and AVX's xsave.
+/// SSE3, SSSE3, CX16, SSE4.1, SSE4.2 and POPCNT, and AVX's xsave.
 ///
 /// # Safety
 ///
@@ -631,7 +621,7 @@ unsafe fn ext_cpuid(cpu: *mut Cpu) -> i32 {
     OK
 }
 
-/// Port of C `ext_rdtsc_ns` (src/interp_ext.c:542): the time stamp counter, in nanoseconds of mach time.
+/// The time stamp counter, in nanoseconds of mach time.
 fn ext_rdtsc_ns() -> u64 {
     static TB: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     let &(numer, denom) = TB.get_or_init(|| {
@@ -645,8 +635,6 @@ fn ext_rdtsc_ns() -> u64 {
     t.wrapping_mul(u64::from(numer)) / u64::from(denom)
 }
 
-/// Port of C `ext_rdtsc` (src/interp_ext.c:554).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -664,8 +652,6 @@ unsafe fn ext_rdtsc(cpu: *mut Cpu, rdtscp: i32) -> i32 {
     OK
 }
 
-/// Port of C `ext_xgetbv` (src/interp_ext.c:564).
-///
 /// # Safety
 ///
 /// `cpu` valid.
@@ -683,8 +669,6 @@ unsafe fn ext_xgetbv(cpu: *mut Cpu) -> i32 {
     OK
 }
 
-/// Port of C `ext_fxsave` (src/interp_ext.c:575).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -702,8 +686,6 @@ unsafe fn ext_fxsave(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ext_fxrstor` (src/interp_ext.c:587).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -721,7 +703,7 @@ unsafe fn ext_fxrstor(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ext_xsave` (src/interp_ext.c:598): the x87, SSE and AVX components the mask asks for.
+/// The x87, SSE and AVX components the mask asks for.
 ///
 /// # Safety
 ///
@@ -753,7 +735,7 @@ unsafe fn ext_xsave(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ext_xrstor` (src/interp_ext.c:618): components the header marks as not saved are reset.
+/// Components the header marks as not saved are reset.
 ///
 /// # Safety
 ///
@@ -799,8 +781,6 @@ unsafe fn ext_xrstor(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     OK
 }
 
-/// Port of C `ext_misc` (src/interp_ext.c:654).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.
@@ -842,8 +822,6 @@ unsafe fn ext_misc(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `ocerz_interp_ext` (src/interp_ext.c:696).
-///
 /// # Safety
 ///
 /// `cpu` and `insn` valid.

@@ -1,4 +1,4 @@
-//! Shared helpers for the integration tests (the C tree's `tests/unit` harnesses).
+//! Shared helpers for the integration tests.
 #![allow(dead_code)]
 
 use std::sync::{Mutex, MutexGuard};
@@ -10,7 +10,7 @@ pub fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Fails the test unless the harness environment the C tree's `make unit` used is set.
+/// Fails the test unless the environment `cargo xtask unit` gives is set.
 pub fn require_no_arm_exec() {
     assert!(
         std::env::var_os("OCERZ_NO_ARM_EXEC").is_some(),
@@ -20,7 +20,7 @@ pub fn require_no_arm_exec() {
 
 use ocerz::vm::Vm;
 
-/// A zeroed VM, initialized as the C harnesses' `ocerz_vm_init`.
+/// A zeroed VM, initialized.
 pub fn new_vm() -> Box<Vm> {
     // SAFETY: a zeroed VM is valid input to vm_init.
     let mut vm: Box<Vm> = unsafe { Box::new_zeroed().assume_init() };
@@ -46,7 +46,7 @@ pub fn map_guest(base: u64, len: u64) {
     assert_eq!(ocerz::mem::map_fixed(base, len, rw), ocerz::types::OK, "map_fixed");
 }
 
-/// A reset CPU, as `ocerz_cpu_reset` of a local.
+/// A reset CPU, as `cpu_reset` of a local.
 pub fn new_cpu() -> Box<ocerz::cpu::Cpu> {
     // SAFETY: a zeroed CPU is valid input to cpu_reset.
     let mut cpu: Box<ocerz::cpu::Cpu> = unsafe { Box::new_zeroed().assume_init() };
@@ -121,7 +121,7 @@ pub fn is_ordered(w: u32) -> bool {
 static FAILS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CHECKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Records a check, from any thread, and goes on, as the C harnesses' CHECK.
+/// Records a check, from any thread, and goes on.
 #[macro_export]
 macro_rules! check {
     ($c:expr) => {

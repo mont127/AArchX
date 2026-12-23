@@ -1,4 +1,4 @@
-//! CoreGraphics calls whose i386 shapes the notation cannot carry (include/ocerz/m32.h).  Firefox 3.6 draws its
+//! CoreGraphics calls whose i386 shapes the notation cannot carry (m32.rs).  Firefox 3.6 draws its
 //! gradients, patterns and glyph outlines with them, through cairo's Quartz backend.
 //!
 //!   callbacks  CGFunctionCreate's and CGPatternCreate's callback structures are {version, two functions}, three
@@ -565,7 +565,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_cg_specials`.
 pub static M32_CG_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_CGFunctionCreate" => sp_function_create, c"_CGPatternCreate" => sp_pattern_create,
     c"_CGPathApply" => sp_path_apply, c"_CGContextSetCompositeOperation" => sp_set_composite_operation,

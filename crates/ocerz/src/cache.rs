@@ -9,7 +9,7 @@
 //! did before and a macOS 26 machine runs cache mode at all; looking only in the
 //! Rosetta cryptex had made every dynamic program on macOS 26 stop with "cannot
 //! map shared cache".  The main file and its .NN subcaches always come from the
-//! same directory, and ocerz_cache_dir names the one in use.
+//! same directory, and cache_dir names the one in use.
 //!
 //! ---- lazy rebasing ----
 //! The v2 slide info stores every pointer as offset|delta-chain bits, so the
@@ -67,8 +67,8 @@
 //! startup in resolve_in_dylib, strcmp and strlen; a dlsym miss on a framework
 //! handle cost 2 ms against Rosetta's 30 us.  A breadth-first search from one
 //! image walks the index with a visited bitmap and memoizes its answer per image
-//! and name.  Two searches share it: ocerz_cache_resolve_from_image follows every
-//! link, upward ones included, and ocerz_cache_dlsym_image skips upward links
+//! and name.  Two searches share it: cache_resolve_from_image follows every
+//! link, upward ones included, and cache_dlsym_image skips upward links
 //! the way dlsym does (OCERZ_DLSYM_UPWARD follows them there too).
 //!
 //! A weak-coalescing bind (ordinal -3) asks whether any image already defines
@@ -94,7 +94,6 @@ use crate::prelude::*;
 use core::ffi::{c_char, c_void};
 use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU64, AtomicUsize};
 
-/// C `OcerzCache` (cache.h:20).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Cache {
@@ -123,29 +122,21 @@ impl Default for Cache {
     }
 }
 
-/// C `CACHE_STEM` (src/cache.c:112).
 const CACHE_STEM: &core::ffi::CStr = c"dyld_shared_cache_x86_64";
 
-/// C `static const char *const[2] g_cache_dirs` (src/cache.c:114).
 const G_CACHE_DIRS: [&core::ffi::CStr; 2] = [
     c"/System/Volumes/Preboot/Cryptexes/Rosetta/System/Library/dyld/",
     c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/",
 ];
 
-/// C `CACHE_MAX_SUBCACHES` (src/cache.c:118).
 const CACHE_MAX_SUBCACHES: u64 = 16u64;
 
-/// C `EXPORT_FLAGS_REEXPORT` (src/cache.c:119).
 const EXPORT_FLAGS_REEXPORT: u64 = 0x08u64;
 
-/// C `EXPORT_FLAGS_KIND_MASK` (src/cache.c:121).
 const EXPORT_FLAGS_KIND_MASK: u64 = 0x03u64;
 
-/// C `EXPORT_FLAGS_KIND_ABSOLUTE` (src/cache.c:122).
 const EXPORT_FLAGS_KIND_ABSOLUTE: u64 = 0x02u64;
 
-/// Port of C `rd32` (src/cache.c:124).
-///
 /// # Safety
 ///
 /// `p` readable for 4 bytes.
@@ -154,8 +145,6 @@ unsafe fn rd32(p: *const u8) -> u32 {
     unsafe { p.cast::<u32>().read_unaligned() }
 }
 
-/// Port of C `rd64` (src/cache.c:131).
-///
 /// # Safety
 ///
 /// `p` readable for 8 bytes.
@@ -164,8 +153,6 @@ unsafe fn rd64(p: *const u8) -> u64 {
     unsafe { p.cast::<u64>().read_unaligned() }
 }
 
-/// Port of C `uleb` (src/cache.c:138).
-///
 /// # Safety
 ///
 /// `*pp..end` readable.
@@ -189,7 +176,7 @@ unsafe fn uleb(pp: *mut *const u8, end: *const u8) -> u64 {
     }
 }
 
-/// Port of C `subcache_f2a` (src/cache.c:154): a file offset's address, from the mapping records.
+/// A file offset's address, from the mapping records.
 ///
 /// # Safety
 ///
@@ -208,7 +195,7 @@ unsafe fn subcache_f2a(hdr: *const u8, rec_off: u32, rec_cnt: u32, foff: u64) ->
     0
 }
 
-/// Port of C `rebase_chain_v2` (src/cache.c:165): one chain of a page's v2 slide fixups.
+/// One chain of a page's v2 slide fixups.
 fn rebase_chain_v2(page_base: u64, page_end: u64, start4: u16, cache_base: u64, delta_mask: u64, delta_shift: i32) {
     let value_mask = !delta_mask;
     let mut cur = page_base + u64::from(start4) * 4;
@@ -233,10 +220,8 @@ fn rebase_chain_v2(page_base: u64, page_end: u64, start4: u16, cache_base: u64, 
     }
 }
 
-/// C `LAZY_MAX` (src/cache.c:187).
 const LAZY_MAX: u64 = 16u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/cache.c:188:8)` (cache.c:188).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GLazyT {
@@ -273,21 +258,16 @@ impl Default for GLazyT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/cache.c:188:8)[16] g_lazy` (src/cache.c:197).
 static G_LAZY: crate::util::RacyCell<[GLazyT; 16]> =
-    // SAFETY: all-zero bytes are a valid `[GLazyT; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GLazyT; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_lazy` (src/cache.c:198).
 static G_N_LAZY: AtomicI32 = AtomicI32::new(0);
 
-/// C `static volatile int g_lazy_lock` (src/cache.c:199).
 static G_LAZY_LOCK: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_lazy_inflight` (src/cache.c:200).
 static G_LAZY_INFLIGHT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `lazy_backoff` (src/cache.c:202).
 fn lazy_backoff(s: u32) {
     if s < 64 {
         std::thread::yield_now();
@@ -301,7 +281,7 @@ fn lazy_backoff(s: u32) {
     }
 }
 
-/// Port of C `lazy_lock` (src/cache.c:214): a spin lock a fault handler can take.
+/// A spin lock a fault handler can take.
 fn lazy_lock() {
     let mut s = 0;
     while G_LAZY_LOCK.swap(1, Acquire) != 0 {
@@ -310,12 +290,11 @@ fn lazy_lock() {
     }
 }
 
-/// Port of C `lazy_unlock` (src/cache.c:220).
 fn lazy_unlock() {
     G_LAZY_LOCK.store(0, Release);
 }
 
-/// Port of C `rebase_page_v2` (src/cache.c:225): a page's slide fixups, from the slide info's page starts and
+/// A page's slide fixups, from the slide info's page starts and
 /// extras.
 ///
 /// # Safety
@@ -355,18 +334,15 @@ unsafe fn rebase_page_v2(page_base: u64, page_size: u64, pg: u32, cache_base: u6
     }
 }
 
-/// C `LAZY_SEEN_MAX` (src/cache.c:252).
 const LAZY_SEEN_MAX: u64 = 32768u64;
 
-/// C `static uint64_t[32768] g_lazy_seen` (src/cache.c:253).
 static G_LAZY_SEEN: crate::util::RacyCell<[u64; 32768]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 32768]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 32768]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static size_t g_lazy_seen_n` (src/cache.c:254).
 static G_LAZY_SEEN_N: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `ocerz_cache_lazy_pages` (src/cache.c:256): the pages this process filled in, in order.
+/// The pages this process filled in, in order.
 ///
 /// # Safety
 ///
@@ -377,7 +353,7 @@ pub unsafe fn cache_lazy_pages(out: *mut *const u64) -> usize {
     G_LAZY_SEEN_N.load(Acquire)
 }
 
-/// Port of C `ocerz_cache_lazy_fault` (src/cache.c:262): the first touch of a lazily mapped cache page: it is
+/// The first touch of a lazily mapped cache page: it is
 /// read and rebased into a scratch page that is remapped over it in one step, so another thread never sees it
 /// half done; a second fault on the same page in a row is not this one's (returns 0).
 pub fn cache_lazy_fault(addr: usize) -> i32 {
@@ -513,7 +489,7 @@ pub fn cache_lazy_fault(addr: usize) -> i32 {
     0
 }
 
-/// Port of C `ocerz_cache_prefork` (src/cache.c:359): no page half filled in across a fork; the lock is held
+/// No page half filled in across a fork; the lock is held
 /// through it.
 pub fn cache_prefork() {
     let mut s = 0;
@@ -528,27 +504,21 @@ pub fn cache_prefork() {
     }
 }
 
-/// Port of C `ocerz_cache_postfork` (src/cache.c:369).
 pub fn cache_postfork() {
     lazy_unlock();
 }
 
-/// Port of C `ocerz_cache_lazy_region` (src/cache.c:374).
 pub fn cache_lazy_region(addr: usize) -> i32 {
     let n = G_N_LAZY.load(Acquire) as usize;
     i32::from(lazy()[..n].iter().any(|l| (addr as u64).wrapping_sub(l.addr) < l.size))
 }
 
-/// C `CMAP_MAX` (src/cache.c:381).
 const CMAP_MAX: u64 = CACHE_MAX_SUBCACHES * 8u64;
 
-/// C `WATCH_ARMED` (src/cache.c:382).
 const WATCH_ARMED: u64 = 1u64;
 
-/// C `WATCH_WRITABLE` (src/cache.c:383).
 const WATCH_WRITABLE: u64 = 2u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/cache.c:384:8)` (cache.c:384).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GCmapT {
@@ -575,26 +545,18 @@ impl Default for GCmapT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/cache.c:384:8)[128] g_cmap` (src/cache.c:388).
 static G_CMAP: crate::util::RacyCell<[GCmapT; 128]> =
-    // SAFETY: all-zero bytes are a valid `[GCmapT; 128]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GCmapT; 128]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_cmap` (src/cache.c:389).
 static G_N_CMAP: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/cache.c:390
-/// C `static uint64_t g_cmap_lo` (src/cache.c:390).
 static G_CMAP_LO: AtomicU64 = AtomicU64::new(u64::MAX);
 
-// TODO(port): initializer at src/cache.c:390
-/// C `static uint64_t g_cmap_hi` (src/cache.c:390).
 static G_CMAP_HI: AtomicU64 = AtomicU64::new(0);
 
-/// C `static volatile int g_any_watch` (src/cache.c:391).
 static G_ANY_WATCH: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `cmap_find` (src/cache.c:393).
 fn cmap_find(addr: usize) -> i32 {
     let (lo, hi) = (G_CMAP_LO.load(Relaxed), G_CMAP_HI.load(Relaxed));
     if (addr as u64).wrapping_sub(lo) >= hi.wrapping_sub(lo) {
@@ -607,13 +569,12 @@ fn cmap_find(addr: usize) -> i32 {
         .map_or(-1, |i| i as i32)
 }
 
-/// Port of C `ocerz_cache_region` (src/cache.c:401).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_cache_region(addr: usize) -> i32 {
     i32::from(cmap_find(addr) >= 0)
 }
 
-/// Port of C `ocerz_cache_text` (src/cache.c:407): whether [lo, hi) lies in one of the cache's code regions
+/// Whether [lo, hi) lies in one of the cache's code regions
 /// (inside), or meets any (else).
 pub fn cache_text(lo: u64, hi: u64, inside: i32) -> i32 {
     if hi <= lo {
@@ -630,7 +591,7 @@ pub fn cache_text(lo: u64, hi: u64, inside: i32) -> i32 {
     }))
 }
 
-/// Port of C `watch_slot` (src/cache.c:421): a region page's write-watch byte, its array made on first need.
+/// A region page's write-watch byte, its array made on first need.
 ///
 /// # Safety
 ///
@@ -665,7 +626,7 @@ unsafe fn watch_slot(addr: usize, alloc: i32) -> *mut u8 {
     unsafe { w.add(((addr as u64 - m.addr) / HOST_PAGE_SIZE) as usize) }
 }
 
-/// Port of C `ocerz_cache_protect` (src/cache.c:441): the guest's mprotect of cache pages: never executable on
+/// The guest's mprotect of cache pages: never executable on
 /// the host, and pages made writable are watched.
 pub fn cache_protect(addr: usize, len: u64, prot: i32) -> i32 {
     use crate::mem::HOST_PAGE_SIZE as HP;
@@ -702,7 +663,7 @@ pub fn cache_protect(addr: usize, len: u64, prot: i32) -> i32 {
     0
 }
 
-/// Port of C `ocerz_cache_write_fault` (src/cache.c:462): a write to a watched page made read-only again
+/// A write to a watched page made read-only again
 /// (ocerz_cache_arm_exec) when code ran from it: writable again.
 pub fn cache_write_fault(addr: usize) -> i32 {
     use crate::mem::HOST_PAGE_SIZE as HP;
@@ -724,8 +685,8 @@ pub fn cache_write_fault(addr: usize) -> i32 {
     1
 }
 
-/// Port of C `ocerz_cache_arm_exec` (src/cache.c:475): watched pages code runs from are made read-only, so
-/// the next write is seen (ocerz_cache_write_fault) and the translations dropped.
+/// Watched pages code runs from are made read-only, so
+/// the next write is seen (cache_write_fault) and the translations dropped.
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_cache_arm_exec(lo: u64, hi: u64) {
     use crate::mem::HOST_PAGE_SIZE as HP;
@@ -751,7 +712,7 @@ pub extern "C" fn ocerz_cache_arm_exec(lo: u64, hi: u64) {
     }
 }
 
-/// Port of C `rebase_slide_v2` (src/cache.c:488): every page of a mapping rebased at once.
+/// Every page of a mapping rebased at once.
 ///
 /// # Safety
 ///
@@ -777,7 +738,7 @@ unsafe fn rebase_slide_v2(map_addr: u64, map_size: u64, cache_base: u64, si: *co
     }
 }
 
-/// Port of C `map_subcache` (src/cache.c:522): one cache file's mappings at their addresses; slid ones are
+/// One cache file's mappings at their addresses; slid ones are
 /// rebased, lazily (on first touch) unless OCERZ_EAGER_SLIDE.
 ///
 /// # Safety
@@ -939,10 +900,9 @@ unsafe fn map_subcache(path: *const c_char, is_main: i32, c: *mut Cache) -> i32 
     0
 }
 
-/// C `static const OcerzCache * g_named_cache` (src/cache.c:632).
 static G_NAMED_CACHE: core::sync::atomic::AtomicPtr<Cache> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_cache_dir` (src/cache.c:634): the directory holding the x86_64 shared cache.
+/// The directory holding the x86_64 shared cache.
 ///
 /// # Safety
 ///
@@ -960,7 +920,7 @@ pub unsafe fn cache_dir() -> *const c_char {
     core::ptr::null()
 }
 
-/// Port of C `ocerz_cache_map` (src/cache.c:645): the main cache file and its subcaches.
+/// The main cache file and its subcaches.
 ///
 /// # Safety
 ///
@@ -1011,8 +971,6 @@ pub unsafe fn cache_map(c: *mut Cache) -> i32 {
     }
 }
 
-/// Port of C `ocerz_cache_uuid` (src/cache.c:680).
-///
 /// # Safety
 ///
 /// The result points into the mapped cache, or is null.
@@ -1028,7 +986,7 @@ pub unsafe fn cache_uuid() -> *const u8 {
     }
 }
 
-/// Port of C `ocerz_cache_name_for_addr` (src/cache.c:685): the image an address is in (the highest start at
+/// The image an address is in (the highest start at
 /// or below it).
 ///
 /// # Safety
@@ -1062,8 +1020,6 @@ pub unsafe fn cache_name_for_addr(addr: u64, base_out: *mut u64) -> *const c_cha
     }
 }
 
-/// Port of C `ocerz_cache_image_addr` (src/cache.c:707).
-///
 /// # Safety
 ///
 /// `c` a mapped cache; `path_out` null or writable.
@@ -1082,7 +1038,7 @@ pub unsafe fn cache_image_addr(c: *mut Cache, i: u32, path_out: *mut *const c_ch
     }
 }
 
-/// Port of C `dylib_export_region` (src/cache.c:720): an image's export trie, from its LINKEDIT and its exports
+/// An image's export trie, from its LINKEDIT and its exports
 /// trie or dyld info load command.
 ///
 /// # Safety
@@ -1128,7 +1084,7 @@ unsafe fn dylib_export_region(mh_addr: u64, trie_start: *mut *const u8, trie_end
     0
 }
 
-/// Port of C `trie_lookup` (src/cache.c:757): a symbol in an export trie: its address, or its re-export.
+/// A symbol in an export trie: its address, or its re-export.
 ///
 /// # Safety
 ///
@@ -1195,7 +1151,7 @@ unsafe fn trie_lookup(
     0
 }
 
-/// Port of C `ocerz_cache_find_alias` (src/cache.c:805): an install name the cache knows through its dylib
+/// An install name the cache knows through its dylib
 /// aliases trie (a symlinked path).
 ///
 /// # Safety
@@ -1263,7 +1219,6 @@ pub unsafe fn cache_find_alias(c: *mut Cache, path: *const c_char) -> u64 {
     0
 }
 
-/// C `CacheImgInfo` (cache.c:848).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CacheImgInfo {
@@ -1292,7 +1247,6 @@ impl Default for CacheImgInfo {
     }
 }
 
-/// C `CacheIndex` (cache.c:855).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CacheIndex {
@@ -1323,22 +1277,17 @@ impl Default for CacheIndex {
     }
 }
 
-/// C `CIX_NONE` (src/cache.c:863).
 const CIX_NONE: u32 = 0xffff_ffff;
 
-/// C `DEP_LOAD` (src/cache.c).
 const DEP_LOAD: i64 = 0;
 
-/// C `DEP_REEXPORT` (src/cache.c).
 const DEP_REEXPORT: i64 = 1;
 
-/// C `DEP_UPWARD` (src/cache.c).
 const DEP_UPWARD: i64 = 2;
 
-/// C `static CacheIndex * g_cix` (src/cache.c:865).
 static G_CIX: core::sync::atomic::AtomicPtr<CacheIndex> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `cix_str_hash` (src/cache.c:869): eight bytes at a time: every launch hashes the cache's 3500-odd
+/// Eight bytes at a time: every launch hashes the cache's 3500-odd
 /// image paths into the index.
 ///
 /// # Safety
@@ -1359,12 +1308,11 @@ unsafe fn cix_str_hash(s: *const c_char) -> u32 {
     (h ^ (h >> 29)) as u32
 }
 
-/// Port of C `cix_mh_hash` (src/cache.c:885).
 fn cix_mh_hash(mh: u64) -> u32 {
     (mh.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u32
 }
 
-/// Port of C `cix_get` (src/cache.c:890): the cache's image index by path and by header, made once.
+/// The cache's image index by path and by header, made once.
 ///
 /// # Safety
 ///
@@ -1448,8 +1396,6 @@ unsafe fn cix_get(c: *mut Cache) -> *mut CacheIndex {
     }
 }
 
-/// Port of C `cix_by_path` (src/cache.c:943).
-///
 /// # Safety
 ///
 /// `ix` an index; `path` a C string.
@@ -1471,8 +1417,6 @@ unsafe fn cix_by_path(ix: *mut CacheIndex, path: *const c_char) -> u32 {
     CIX_NONE
 }
 
-/// Port of C `cix_by_mh` (src/cache.c:955).
-///
 /// # Safety
 ///
 /// `ix` an index.
@@ -1492,8 +1436,6 @@ unsafe fn cix_by_mh(ix: *mut CacheIndex, mh: u64) -> u32 {
     CIX_NONE
 }
 
-/// Port of C `ocerz_cache_image_of_path` (src/cache.c:965).
-///
 /// # Safety
 ///
 /// `c` a mapped cache; `path` a C string; `cache_path` null or writable.
@@ -1521,7 +1463,7 @@ pub unsafe fn cache_image_of_path(c: *mut Cache, path: *const c_char, cache_path
     }
 }
 
-/// Port of C `cache_image_by_path` (src/cache.c:983): by install name, then by alias.
+/// By install name, then by alias.
 ///
 /// # Safety
 ///
@@ -1548,7 +1490,7 @@ unsafe fn cache_image_by_path(c: *mut Cache, path: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `cix_info` (src/cache.c:1004): an image's export trie and its dependencies as index entries, made
+/// An image's export trie and its dependencies as index entries, made
 /// on first need.
 ///
 /// # Safety
@@ -1645,7 +1587,7 @@ unsafe fn cix_info(ix: *mut CacheIndex, i: u32) -> *const CacheImgInfo {
     }
 }
 
-/// Port of C `dylib_ordinal_name` (src/cache.c:1066): the install name of an image's ord-th dependency.
+/// The install name of an image's ord-th dependency.
 ///
 /// # Safety
 ///
@@ -1670,7 +1612,7 @@ unsafe fn dylib_ordinal_name(mh: u64, ord: u64) -> *const c_char {
     core::ptr::null()
 }
 
-/// Port of C `resolve_in_dylib` (src/cache.c:1085): what an image exports under a symbol, following its
+/// What an image exports under a symbol, following its
 /// re-exports.
 ///
 /// # Safety
@@ -1803,10 +1745,8 @@ unsafe fn resolve_in_dylib(c: *mut Cache, mh: u64, sym: *const c_char, depth: i3
     }
 }
 
-/// C `RMEMO_SLOTS` (src/cache.c:1182).
 const RMEMO_SLOTS: u64 = 1u64 << 16u64;
 
-/// C `ResolveMemo` (cache.c:1183).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ResolveMemo {
@@ -1831,17 +1771,13 @@ impl Default for ResolveMemo {
     }
 }
 
-/// C `static ResolveMemo[65536] g_rmemo` (src/cache.c:1184).
 static G_RMEMO: crate::util::RacyCell<[ResolveMemo; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[ResolveMemo; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[ResolveMemo; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_rmemo_lock` (src/cache.c:1185).
 static G_RMEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `rmemo_hash` (src/cache.c:1187).
-///
 /// # Safety
 ///
 /// `s` a C string.
@@ -1854,7 +1790,7 @@ unsafe fn rmemo_hash(s: *const c_char) -> u32 {
     h & (RMEMO_SLOTS as u32 - 1)
 }
 
-/// Port of C `rmemo_find` (src/cache.c:1194): the symbol's memo slot, or a free one, within 32 probes.
+/// The symbol's memo slot, or a free one, within 32 probes.
 ///
 /// # Safety
 ///
@@ -1875,7 +1811,7 @@ unsafe fn rmemo_find(symbol: *const c_char) -> *mut ResolveMemo {
     core::ptr::null_mut()
 }
 
-/// Port of C `ocerz_cache_resolve_ex` (src/cache.c:1208): a symbol anywhere in the cache (memoised).
+/// A symbol anywhere in the cache (memoised).
 ///
 /// # Safety
 ///
@@ -1913,8 +1849,6 @@ pub unsafe fn cache_resolve_ex(c: *mut Cache, symbol: *const c_char, found: *mut
     }
 }
 
-/// Port of C `cache_image_by_path_memo` (src/cache.c:1242).
-///
 /// # Safety
 ///
 /// As cache_image_by_path.
@@ -1923,7 +1857,7 @@ unsafe fn cache_image_by_path_memo(c: *mut Cache, path: *const c_char) -> u64 {
     unsafe { cache_image_by_path(c, path) }
 }
 
-/// Port of C `ocerz_cache_resolve_in_image` (src/cache.c:1247): a symbol of the image at an install path.
+/// A symbol of the image at an install path.
 ///
 /// # Safety
 ///
@@ -1953,7 +1887,7 @@ pub unsafe fn cache_resolve_in_image(
     }
 }
 
-/// Port of C `ocerz_cache_resolve_in_mh` (src/cache.c:1269): what the cache image at mh exports under symbol,
+/// What the cache image at mh exports under symbol,
 /// following its re-exports; 0 with *found clear for an mh that is not one of the cache's images.
 ///
 /// # Safety
@@ -1970,7 +1904,7 @@ pub unsafe fn cache_resolve_in_mh(c: *mut Cache, mh: u64, symbol: *const c_char,
     }
 }
 
-/// Port of C `ocerz_cache_path_of_mh` (src/cache.c:1278): the install path of the cache image at mh, by the
+/// The install path of the cache image at mh, by the
 /// index; null for an mh no image of the cache has.
 ///
 /// # Safety
@@ -2001,8 +1935,6 @@ pub unsafe fn cache_path_of_mh(c: *mut Cache, mh: u64) -> *const c_char {
     core::ptr::null()
 }
 
-/// Port of C `ocerz_cache_has_image` (src/cache.c:1295).
-///
 /// # Safety
 ///
 /// `c` valid.
@@ -2020,10 +1952,8 @@ pub unsafe fn cache_has_image(c: *mut Cache, mh: u64) -> i32 {
     }
 }
 
-/// C `FMEMO_SLOTS` (src/cache.c:1308).
 const FMEMO_SLOTS: u64 = 1u64 << 15u64;
 
-/// C `FromMemo` (cache.c:1309).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FromMemo {
@@ -2050,17 +1980,13 @@ impl Default for FromMemo {
     }
 }
 
-/// C `static FromMemo[32768] g_fmemo` (src/cache.c:1310).
 static G_FMEMO: crate::util::RacyCell<[FromMemo; 32768]> =
-    // SAFETY: all-zero bytes are a valid `[FromMemo; 32768]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[FromMemo; 32768]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_fmemo_lock` (src/cache.c:1311).
 static G_FMEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `fmemo_find` (src/cache.c:1313).
-///
 /// # Safety
 ///
 /// Under the memo lock; `symbol` a C string.
@@ -2080,7 +2006,7 @@ unsafe fn fmemo_find(mh: u64, symbol: *const c_char) -> *mut FromMemo {
     core::ptr::null_mut()
 }
 
-/// Port of C `resolve_from_index` (src/cache.c:1326): a symbol as dlsym from an image finds it, breadth first
+/// A symbol as dlsym from an image finds it, breadth first
 /// through its dependencies (upward ones skipped when asked), memoised.
 ///
 /// # Safety
@@ -2166,7 +2092,7 @@ unsafe fn resolve_from_index(
     }
 }
 
-/// Port of C `ocerz_cache_dlsym_image` (src/cache.c:1390): dlsym with an image handle: its own exports and its
+/// dlsym with an image handle: its own exports and its
 /// dependencies', upward ones skipped unless OCERZ_DLSYM_UPWARD.
 ///
 /// # Safety
@@ -2191,7 +2117,7 @@ pub unsafe fn cache_dlsym_image(c: *mut Cache, mh: u64, symbol: *const c_char, f
     }
 }
 
-/// Port of C `ocerz_cache_resolve_from_image` (src/cache.c:1407): a symbol from an image and, breadth first,
+/// A symbol from an image and, breadth first,
 /// everything it loads.
 ///
 /// # Safety
@@ -2241,7 +2167,7 @@ pub unsafe fn cache_resolve_from_image(c: *mut Cache, mh: u64, symbol: *const c_
     0
 }
 
-/// Port of C `cache_resolve_walk` (src/cache.c:1452): a symbol in any image of the cache, in image order.
+/// A symbol in any image of the cache, in image order.
 ///
 /// # Safety
 ///
@@ -2265,24 +2191,18 @@ unsafe fn cache_resolve_walk(c: *mut Cache, symbol: *const c_char, found: *mut i
     0
 }
 
-/// C `FNV64_BASIS` (src/cache.c:1467).
 const FNV64_BASIS: u64 = 14695981039346656037u64;
 
-/// C `FNV64_PRIME` (src/cache.c:1468).
 const FNV64_PRIME: u64 = 1099511628211u64;
 
-/// C `NAMEBLOOM_BITS` (src/cache.c:1469).
 const NAMEBLOOM_BITS: u64 = 1u64 << 23u64;
 
-/// C `WEAK_FILTER_AFTER` (src/cache.c:1470).
 const WEAK_FILTER_AFTER: u64 = 128u64;
 
-/// Port of C `fnv64_extend` (src/cache.c:1470).
 fn fnv64_extend(h: u64, s: &[u8]) -> u64 {
     s.iter().fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(FNV64_PRIME))
 }
 
-/// Port of C `bloom_probe_bits` (src/cache.c:1479).
 fn bloom_probe_bits(mut h: u64) -> [u32; 4] {
     h ^= h >> 29;
     h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -2291,21 +2211,19 @@ fn bloom_probe_bits(mut h: u64) -> [u32; 4] {
     core::array::from_fn(|k| a.wrapping_add((k as u32).wrapping_mul(b)) & (NAMEBLOOM_BITS as u32 - 1))
 }
 
-/// Port of C `bloom_add` (src/cache.c:1489).
 fn bloom_add(bloom: &mut [u8], h: u64) {
     for b in bloom_probe_bits(h) {
         bloom[(b >> 3) as usize] |= 1 << (b & 7);
     }
 }
 
-/// Port of C `bloom_has` (src/cache.c:1497).
 fn bloom_has(bloom: &[u8], h: u64) -> bool {
     bloom_probe_bits(h)
         .iter()
         .all(|&b| bloom[(b >> 3) as usize] & (1 << (b & 7)) != 0)
 }
 
-/// Port of C `trie_collect` (src/cache.c:1507): every name an export trie holds, into the filter.
+/// Every name an export trie holds, into the filter.
 ///
 /// # Safety
 ///
@@ -2365,7 +2283,7 @@ unsafe fn trie_collect(
     0
 }
 
-/// Port of C `collect_image_exports` (src/cache.c:1537): an image's exports and its re-exports', into the
+/// An image's exports and its re-exports', into the
 /// filter.
 ///
 /// # Safety
@@ -2418,10 +2336,8 @@ unsafe fn collect_image_exports(
     0
 }
 
-/// C `WEAKBLOOM_MAGIC` (src/cache.c:1584).
 const WEAKBLOOM_MAGIC: u64 = 0x4d4c4257u64;
 
-/// C `WeakBloomHead` (cache.c:1585).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct WeakBloomHead {
@@ -2450,7 +2366,6 @@ impl Default for WeakBloomHead {
     }
 }
 
-/// Port of C `weakbloom_sum` (src/cache.c:1593).
 fn weakbloom_sum(bloom: &[u8]) -> u64 {
     let mut h = 0x6a09_e667_f3bc_c909u64;
     for w in bloom[..(NAMEBLOOM_BITS / 8) as usize].as_chunks().0 {
@@ -2460,7 +2375,7 @@ fn weakbloom_sum(bloom: &[u8]) -> u64 {
     h
 }
 
-/// Port of C `weakbloom_path` (src/cache.c:1604): the filter's file in the translation store, named for the
+/// The filter's file in the translation store, named for the
 /// cache's UUID.
 ///
 /// # Safety
@@ -2479,8 +2394,6 @@ unsafe fn weakbloom_path(c: *const Cache, for_write: i32) -> Option<String> {
     }
 }
 
-/// Port of C `weakbloom_load` (src/cache.c:1615).
-///
 /// # Safety
 ///
 /// `c` mapped.
@@ -2515,7 +2428,7 @@ unsafe fn weakbloom_load(c: *const Cache) -> Option<Vec<u8>> {
     ok.then_some(bloom)
 }
 
-/// Port of C `weakbloom_save` (src/cache.c:1640): written to a temporary name and renamed into place.
+/// Written to a temporary name and renamed into place.
 ///
 /// # Safety
 ///
@@ -2558,7 +2471,7 @@ unsafe fn weakbloom_save(c: *const Cache, bloom: &[u8], count: u64) {
     }
 }
 
-/// Port of C `ocerz_cache_resolve_weak_ex` (src/cache.c:1664): a weak definition in the images that make them
+/// A weak definition in the images that make them
 /// (and are loaded, if asked), after a name filter once 128 lookups were made.
 ///
 /// # Safety
@@ -2649,8 +2562,6 @@ pub unsafe fn cache_resolve_weak_ex(
     0
 }
 
-/// Port of C `ocerz_cache_resolve` (src/cache.c:1723).
-///
 /// # Safety
 ///
 /// As cache_resolve_ex.
@@ -2695,7 +2606,7 @@ fn is_dep_cmd(cmd: u32) -> bool {
     cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB || cmd == LC_REEXPORT_DYLIB || cmd == LC_LOAD_UPWARD_DYLIB
 }
 
-/// The weak-definition state of ocerz_cache_resolve_weak_ex.
+/// The weak-definition state of cache_resolve_weak_ex.
 struct WeakState {
     weak: Vec<u64>,
     built: bool,

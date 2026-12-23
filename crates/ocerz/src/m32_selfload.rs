@@ -1,4 +1,4 @@
-//! i386 programs that load themselves (include/ocerz/m32.h).
+//! i386 programs that load themselves (m32.rs).
 //!
 //! A UPX-packed executable has one segment, an LC_UNIXTHREAD entry, no libraries and no dylinker: the kernel
 //! starts its stub, which makes raw system calls (sysenter, or int 0x80) to map the program it decompresses,
@@ -37,8 +37,6 @@ fn program_path() -> CString {
         .unwrap_or_default()
 }
 
-/// Port of C `m32_selfload_begin` (src/m32_selfload.c:28).
-///
 /// # Safety
 ///
 /// `path` a C string.
@@ -223,7 +221,7 @@ unsafe fn syscall(nr: u32, a: impl Fn(u32) -> u32) -> i64 {
     }
 }
 
-/// Port of C `m32_raw_syscall` (src/m32_selfload.c:97): sysenter, or int 0x80.
+/// sysenter, or int 0x80.
 ///
 /// # Safety
 ///
@@ -258,7 +256,7 @@ pub unsafe fn m32_raw_syscall(_vm: *mut Vm, cpu: *mut Cpu, sysenter: i32) -> i32
     STEP_OK as i32
 }
 
-/// Port of C `m32_dyld_entry` (src/m32_selfload.c:207): the M32_ID_DYLD trap.
+/// The M32_ID_DYLD trap.
 ///
 /// # Safety
 ///

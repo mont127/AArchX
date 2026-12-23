@@ -91,7 +91,7 @@
 //! condition in JTF across the load, and an arm that borrowed JTF made a cmov
 //! from a straddling address take the wrong side.
 //!
-//! With hardware TSO (ocerz_hwtso_on, src/cpu.c) the processor keeps the order
+//! With hardware TSO (ocerz_hwtso_on, cpu.rs) the processor keeps the order
 //! for every thread that runs translated code, so an ordered translation's loads
 //! and stores, scalar and vector, are the plain forms (mem_plain_access_ok and
 //! the helpers that ask it, hw_tso_ordered).  Its atomics are not: the plain
@@ -105,7 +105,7 @@
 //! block is no use to a thread without the order, so its translation-cache key
 //! says it was made for it (tc_key), and a thread that is refused the order
 //! while the process has it retires every ordered block before it runs one
-//! (ocerz_jit_hwtso_lost); the threads that have the order may finish the block
+//! (jit_hwtso_lost); the threads that have the order may finish the block
 //! they are in.
 //!
 //! ---- flags ----
@@ -161,7 +161,7 @@
 //! off-chain copy of the operand the result overwrites (found by fp_loop_nan).
 //!
 //! All of that is what a processor without FPCR.AH needs.  With the bit set
-//! (ocerz_afp, src/cpu.c) arm64's add, subtract, multiply, divide and square
+//! (afp, cpu.rs) arm64's add, subtract, multiply, divide and square
 //! root give x86's NaN results themselves as long as the x86 destination is the
 //! first arm64 operand, which is how they were already emitted, so they go out
 //! bare, and a batch made only of those, moves, shuffles, compares and stores
@@ -255,7 +255,7 @@
 //! goes through memory).  OCERZ_NO_JIT_MMX=1 interprets them again.
 //!
 //! ---- x87 ----
-//! The x87 registers stay where src/x87.c keeps them, in the cpu struct: ST(i)
+//! The x87 registers stay where x87.rs keeps them, in the cpu struct: ST(i)
 //! is fpr[(ftop + i) & 7] at x20 + 8p.  fcw, fsw, the abridged tag word, ftop
 //! and the image bits fpr_x_ok are one aligned 8-byte word, which a run of
 //! translated instructions loads once into X87S and every instruction that
@@ -290,7 +290,7 @@
 //! emitted only when something in the run rounds; FLDCW and FNINIT end a run.
 //! Every exit from a run, the guard's or an instruction's, enters one call that
 //! interprets from that instruction to the end of the run
-//! (ocerz_jit_exec_run_at).  An fcmovcc right after fcomi(p) branches on that
+//! (jit_exec_run_at).  An fcmovcc right after fcomi(p) branches on that
 //! compare's own flags.  FILD qword followed by FISTP qword, Delphi's
 //! eight-byte Move(), stores the integer rebuilt from the image FILD just made,
 //! so the copy is exact.  32-bit blocks take the same forms through
@@ -370,13 +370,13 @@
 //! ---- bridged calls ----
 //! In native mode a guest call into a system library lands on a synthesized
 //! stub, `mov r11d, <export id>` then `jmp qword [rip + slot]`, whose slot holds
-//! the one trap address every export shares (vdylib.h).  Taken as an ordinary
+//! the one trap address every export shares (vdylib.rs).  Taken as an ordinary
 //! indirect jump, that address has no translation: the block leaves, the run
 //! loop finds the rip in the trap window, the interpreter's trap check hands it
 //! to the bridge, and the return address comes back in through the dispatcher
 //! with the host shadow stack abandoned, so the caller's own ret leaves once
 //! more.  When a block ends in that pair and the slot holds the trap address as
-//! the block is translated, the jump becomes a call to ocerz_vdylib_fastcall made
+//! the block is translated, the jump becomes a call to vdylib_fastcall made
 //! from inside the block, followed by the ret the export's own code would have
 //! ended with.
 //!
@@ -456,13 +456,13 @@
 //! CGLFlushDrawable, or in native mode at its virtual stub, gets four
 //! instructions at its head that increment a counter, and a thread prints the
 //! rate to stderr once a second.  Native mode also counts -[NSOpenGLContext
-//! flushBuffer], whose swap never reaches the stub (src/objcbridge.c).  The
+//! flushBuffer], whose swap never reaches the stub (objcbridge.rs).  The
 //! guest sees nothing of it.  It is how a game's frame rate under ocerz is
 //! measured when Steam's overlay counter, which relies on dyld interposing, is
 //! not there.
 //!
 //! OCERZ_TRIPSTAT=1 counts the times translated code leaves to the dispatcher,
-//! which ocerz_jit_step sees once each, and samples one in 64 of their guest
+//! which jit_step sees once each, and samples one in 64 of their guest
 //! destinations; every ten seconds a thread prints trips per second and the
 //! twenty commonest destinations with the state of the block at each.  At
 //! Brawlhalla's menu it showed 6.6 million trips a second, ten destinations
@@ -486,34 +486,34 @@
 //! Eleven libSystem exports do not cross at all.  strlen, strnlen, strcmp,
 //! strncmp, memcmp, bcmp, strchr, memchr, memcpy, memmove and memset are called
 //! constantly, do very little, and cost several times their own work to reach
-//! through a crossing, so src/leaf.s holds arm64 versions that read rdi, rsi and
+//! through a crossing, so asm/leaf.s holds arm64 versions that read rdi, rsi and
 //! rdx from the registers full pinning keeps them in and leave rax in its own
-//! (ocerz_vdylib_leaf names the routine for an export id).  The block checks its
+//! (vdylib_leaf names the routine for an export id).  The block checks its
 //! slot as before, branches to the routine with nothing spilled, pops the return
 //! address and runs the same ret.  A routine that writes guest memory is only
 //! used for lengths up to the limit the lookup gives, may decline in x9, and has
 //! the retire count read before and after it, a change sending the return through
 //! the dispatcher for the reason the helper's own check gives; any of the three
 //! falls through to the ordinary fast call emitted next.  A fault inside a
-//! routine is attributed to the branch that reached it (ocerz_leaf_site), so the
+//! routine is attributed to the branch that reached it (leaf_site), so the
 //! guest sees a fault at the stub with its registers exact, where a fault inside
 //! a crossing ends the process.  The routines are reached through a copy made
 //! at the start of the code arena, so the branch is a direct one.  In the Wine
 //! layout the stub's block translates the pointers first and puts the guest's
 //! back after, as cache mode's does below (LeafLow, leaf_low_native_ok), and
-//! src/vm.c rebuilds rdi and rsi from where they wait when a fault or a
-//! suspension finds the thread inside a routine (ocerz_leaf_guest_args):
+//! vm.rs rebuilds rdi and rsi from where they wait when a fault or a
+//! suspension finds the thread inside a routine (leaf_guest_args):
 //! strlen on short strings went from 8.3 to 0.84 times Rosetta's time there,
 //! and memcpy onto a read-only page reaches the handler where it ended the
 //! process.
 //!
 //! Cache mode uses the same routines from the other side.  There the guest's
 //! strlen is Apple's x86 code, and when a block starts at the exported entry of
-//! one of ten of those functions (ocerz_dyldapi_leaf_entry) the same call and
+//! one of ten of those functions (dyldapi_leaf_entry) the same call and
 //! ret are emitted ahead of its first instruction, with the translation of the
 //! x86 code following as what runs when the routine declines.  No length limit
 //! applies, since what it would fall back to is slower at every length.  A
-//! fault inside a routine is not delivered from there: src/vm.c makes the
+//! fault inside a routine is not delivered from there: vm.rs makes the
 //! routine decline, and the x86 code takes the same fault with every detail
 //! right.  A block with a branch back to its own start is left alone, since
 //! its lanes may be live where the call would leave.  In the Wine layout the
@@ -534,7 +534,7 @@
 //! load all sixteen.  A crossing that leaves loads all sixteen from the cpu,
 //! where a signal frame may have replaced them.  OCERZ_NO_BRIDGE_FASTCALL=1
 //! keeps the trap path everywhere.  fork and vfork keep it always
-//! (ocerz_vdylib_trap_only): the fork child starts without the parent's
+//! (vdylib_trap_only): the fork child starts without the parent's
 //! translations, and a crossing made from inside a block would return into code
 //! the child no longer has, so their stubs leave the block and trap from the
 //! dispatcher, the way the fork syscall does.
@@ -579,7 +579,7 @@
 //! also does, because only a flush gives them back.  No thread may still be
 //! running translated code when that happens.  Each thread counts the
 //! translated frames it is in and how many of them are parked in a syscall made
-//! through the slow path, ocerz_jit_exec_one; any other slow-path call returns
+//! through the slow path, jit_exec_one; any other slow-path call returns
 //! soon enough to leave by a stop site, and parking every call cost R.E.P.O.'s
 //! worker threads a tenth to a quarter of their busy time in atomics and
 //! thread-local lookups.  The flusher bumps a generation, patches every stop
@@ -608,7 +608,7 @@
 //! the allocator mid-update) and builds a fresh one on its next step.
 //!
 //! ---- kept translations ----
-//! Unless OCERZ_TCACHE=off, a translation is written to src/tcache.c's store,
+//! Unless OCERZ_TCACHE=off, a translation is written to tcache.rs's store,
 //! and the next process to need the same key loads it instead of translating.
 //! Code whose address is the same from run to run is kept under that address:
 //! everything in a Wine process, whose low-shadow layout and fixed image bases
@@ -649,7 +649,7 @@
 //!
 //! Image records.  The key of a disk image's block is OCERZ_TC_KEY_IMAGE over a
 //! hash of the image's identity and the block's offset in it; the identity
-//! (ocerz_dyld_image_ident) is the image's LC_UUID and span, or its path, size,
+//! (dyld_image_ident) is the image's LC_UUID and span, or its path, size,
 //! mtime and load commands when it has no UUID, so a rebuilt file keys afresh.
 //! Such a translation also holds the image's own guest addresses - return
 //! addresses, branch targets, what a rip-relative operand names, GOT slots - and
@@ -674,12 +674,12 @@
 //! is never slid the move is zero anyway.  A warm `python3 -c pass` translated
 //! 13.4k blocks of Python3 every launch and took 0.25 s; it now translates a few
 //! dozen and takes 0.19 s.  OCERZ_NO_TCACHE_IMAGES=1 keeps image code out of the
-//! store, and OCERZ_GUEST_SLIDE (src/mem.c) moves the images, which is how
+//! store, and OCERZ_GUEST_SLIDE (mem.rs) moves the images, which is how
 //! verify checks image records at another slide; under verify an image record's
 //! relocated instructions must match the fresh decode too.
 //!
-//! Ahead of time.  `ocerz -aot` (src/main.c, src/dyld.c) loads a program as for
-//! a launch, maps and binds it and its dependencies, and hands ocerz_jit_aot
+//! Ahead of time.  `ocerz -aot` (cli.rs, dyld) loads a program as for
+//! a launch, maps and binds it and its dependencies, and hands jit_aot
 //! where the images' code is entered instead of jumping to the entry point:
 //! every LC_FUNCTION_STARTS entry, every exported function, the entry point,
 //! every case of a jump table LC_DATA_IN_CODE lists, and every pointer in a
@@ -691,7 +691,7 @@
 //! jcc, since a flipped superblock leaves through it at run time.  It stops at
 //! indirect branches and returns.  A block that already has a record is decoded
 //! for its successors rather than loaded.  Everything is walked twice, under the
-//! plain memory model and again after ocerz_jit_require_ordered, because a
+//! plain memory model and again after jit_require_ordered, because a
 //! process keys its blocks by the model it runs under and goes ordered with its
 //! second thread; and the walk stops once the store holds half of
 //! OCERZ_TCACHE_MAX_MB, since a full store is emptied by the next process that
@@ -707,14 +707,14 @@
 //! -aot took 0.04 s for either and the launch after it was nearly as slow as a
 //! cold one (ruby 0.39 s, cold 0.47, warm 0.24; tclsh 0.27, 0.30, 0.12).  So
 //! every launch notes the shared-cache blocks it loads or keeps (tc_prof_note)
-//! in its program's profile (src/tcache.c, "profiles"), and -aot seeds the
+//! in its program's profile (tcache.rs, "profiles"), and -aot seeds the
 //! profile's rips that lie in a code section of their cache image, with
 //! nothing followed from them: a walk from ruby's 30k executed rips reached
 //! 450k blocks, for 600 fewer misses.  Each is translated under the memory
 //! models it ran under only, and when none ran ordered the ordered pass is
 //! left out for the program's own code too.  A program the profiled runs
 //! executed (python3's xcrun shim runs python3.9 and Python.app, ruby runs
-//! uname) gets the same after it, in a process of its own (src/main.c).  With
+//! uname) gets the same after it, in a process of its own (cli.rs).  With
 //! the profile of one earlier run, in a store that run did not fill, the first
 //! launch after -aot takes ruby 0.25 s, tclsh 0.12, python3 0.23 (0.33 with
 //! -aot as it was, which never reached python3.9) and sqlite3 0.044 (0.069),
@@ -728,7 +728,7 @@
 //! and ruby's interpreters are disk dylibs, and ruby opens a dozen bundles
 //! (encodings, stringio, json) by dlopen, which no static walk finds.  So a
 //! launch notes the disk images it loads, those dlopened included, in the
-//! profile's .images (src/tcache.c), and -aot does them along with the named
+//! profile's .images (tcache.rs), and -aot does them along with the named
 //! images; with no record of any it does the program's static dependencies,
 //! as -aot-deps always does.  The first launch after -aot then takes perl
 //! 0.021 s (0.032 when -aot did the executable alone), ruby 0.163 (0.249),
@@ -802,7 +802,7 @@
 //! block (emit_bridge_fastcall32), as a 64-bit one does through the bridge.
 //!
 //! An fs- or gs-relative operand adds the segment base to the wrapped address
-//! without wrapping the sum, as ocerz_ea does, and then takes the same guard and
+//! without wrapping the sum, as ea does, and then takes the same guard and
 //! translation as any other operand.  32-bit Windows code reads `fs:[0]` for every
 //! SEH frame it pushes and pops and `fs:[0x18]` and `fs:[0x2c]` for the TEB and its
 //! TLS slots, and each of those was a slow call.  push and pop with a memory
@@ -842,7 +842,6 @@
 
 use crate::prelude::*;
 
-/// C `OcerzJitFaultInfo` (jit.h:28).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitFaultInfo {
@@ -875,7 +874,6 @@ impl Default for JitFaultInfo {
     }
 }
 
-/// C `OcerzJitAotStats` (jit.h:42).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct JitAotStats {
@@ -910,7 +908,6 @@ impl Default for JitAotStats {
     }
 }
 
-/// Port of C `ocerz_jit_retire_epoch` (include/ocerz/jit.h).
 pub fn jit_retire_epoch() -> u64 {
     JIT_RETIRE_COUNT.load(core::sync::atomic::Ordering::Acquire)
 }

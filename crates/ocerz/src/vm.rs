@@ -34,7 +34,7 @@
 //! SIGALRMs, and under Wine the SuspendThread that Mono's collector sends a busy
 //! thread waited for the loop to end.  A thread in translated code reaches the
 //! run loop only when its blocks exit to it, so the handler also has the JIT
-//! stop the loop the thread is in (ocerz_jit_signal_stop), and the dispatch stub
+//! stop the loop the thread is in (jit_signal_stop), and the dispatch stub
 //! returns to the run loop while a signal the thread does not block is pending.
 //! The dynamic test loop_signal pins it; OCERZ_NO_SIGNAL_STOP=1 goes back.
 //!
@@ -82,10 +82,10 @@
 //! everything else: the native Swift runtime calling a guest Swift class's
 //! destroy function when a native release drops an object's last reference.
 //! The jump into guest memory faults on the instruction fetch, and
-//! ocerz_objcbridge_swift_destroy_fault recognizes the destroy function from the
+//! objcbridge_swift_destroy_fault recognizes the destroy function from the
 //! object in x20; the handler then resumes the thread in
-//! ocerz_objcbridge_swift_destroy, which runs the guest function and returns to
-//! the native caller, as src/objcclass.c explains.
+//! objcbridge_swift_destroy, which runs the guest function and returns to
+//! the native caller, as objcclass.rs explains.
 //!
 //! What is not recognised is handed to the guest as an access violation at the
 //! faulting instruction rather than killing the thread: killing it leaves every
@@ -109,16 +109,16 @@
 //! kicked; a cpu in a read, recvmsg, poll or fcntl lock sets block_nokick and is
 //! left alone, because those never return EINTR on their own and apps rightly do
 //! not expect it.  OCERZ_UNSTICK_ALL=1 kicks those too.  A native-mode ulock wait
-//! (bridge.c) sets block_sigonly instead: it is kicked only once a guest signal
+//! (bridge.rs) sets block_sigonly instead: it is kicked only once a guest signal
 //! is pending for it.  Any blocked cpu with a guest signal pending for 50 ms is
 //! kicked, read and recvmsg included: that is a signal that landed between the
 //! guest's last check and the kernel wait (or whose host handler restarted it),
 //! and the EINTR lets its handler run; a call the handler asked to restart
-//! (SA_RESTART) is made again rather than returning it (syscall.c).  A SIGUSR1
+//! (SA_RESTART) is made again rather than returning it (syscall).  A SIGUSR1
 //! into a thread parked in read(), as wineserver suspends one, was lost about
 //! once in thirty runs of tests/dynamic/thread_signal.c.  The same no-op handler
 //! doubles as a context-synchronization event, so a thread spinning in JIT code
-//! observes the stop-site patches made by ocerz_jit_request_stop.
+//! observes the stop-site patches made by jit_request_stop.
 //!
 //! ---- diagnostics ----
 //! SIGINFO is always armed and dumps every guest thread - host tid, rip/rsp, the
@@ -133,7 +133,7 @@
 //! so the TEB ocerz saw it install is used instead.  Each cpu also records its
 //! host thread's TSD base, which is how a host thread_info answer is mapped back
 //! to the guest thread it describes, and the asynchronous-signal handler records
-//! a signal on the cpu of the thread that received it (see syscall.c).
+//! a signal on the cpu of the thread that received it (see syscall).
 //! OCERZ_WINEFAULTLOG prints the faulting thread's first TSD slots next to its
 //! TEB, which tells a missing TEB from a wrong gs.
 //! OCERZ_PORTDUMP names the conversation behind a lost-wakeup wedge; the
@@ -159,7 +159,7 @@
 //! 39% of a core while it used 4.7%.  A pc inside a translated block counts
 //! against that block's guest rip, anything else against the cpu's current
 //! guest rip with the host symbol beside it and, when the thread is inside
-//! ocerz_jit_exec_one, the form of the instruction being interpreted - opcode,
+//! jit_exec_one, the form of the instruction being interpreted - opcode,
 //! operand kinds, operand size and immediate, or the number of a syscall.  Every OCERZ_GUESTPROF_PERIOD seconds (10 by default)
 //! it prints the translator's counts for the period (blocks translated, blocks
 //! live, retirements, branch flips and the time spent translating), the images
@@ -189,7 +189,7 @@
 //! cleared before sigsetjmp captures it, since every fault recovery siglongjmps
 //! back and restores whatever was saved.  The same jump brings back a slow-path
 //! call that returns after the JIT arena was flushed under it
-//! (ocerz_vm_jit_escape), carrying the call's result into the loop as if the
+//! (vm_jit_escape), carrying the call's result into the loop as if the
 //! step had returned it, and both this loop and ocerz_vm_call put the thread's
 //! count of translated frames back to what it was at their recovery point,
 //! since a jump skips the decrements.  A fork child drops the inherited
@@ -218,7 +218,7 @@
 //! deliver when it ends, with its signal counts; dropping the copy used to drop
 //! those signals with it.  Code that saves a whole cpu around host work that runs
 //! guest code - the dyld API's dlopen paths - puts it back with
-//! ocerz_cpu_restore_saved rather than a struct copy, because a copy also rolls
+//! cpu_restore_saved rather than a struct copy, because a copy also rolls
 //! back what the host signal handler and other threads wrote in the meantime.
 //! That lost a wineserver suspend: Chromium's stack sampler suspends Steam's CEF
 //! browser main thread every 100 ms, a SIGUSR1 that landed during a dlopen was
@@ -229,7 +229,7 @@
 //! interrupt and suspend requests and the syscall ring, with host signals
 //! blocked across the copy so none lands halfway through it.
 //!
-//! ocerz_vm_call_abi is the same call with the whole System V placement, for
+//! vm_call_abi is the same call with the whole System V placement, for
 //! native code calling a guest function, as native qsort calls a guest
 //! comparator.  Integer arguments go in RDI..R9, floating-point ones in the low
 //! half of XMM0..XMM7 with the high half zeroed, and stacked ones in an area
@@ -242,10 +242,10 @@
 //! are thin wrappers around one core rather than two copies of it: several of
 //! the steps above are there because a real program broke without them, and a
 //! second copy would be one fix behind the first the next time that happens.
-//! ocerz_vm_call_swift_context is the third wrapper, for the one Swift
+//! vm_call_swift_context is the third wrapper, for the one Swift
 //! convention native code reaches guest code through: a heap object's destroy
 //! function takes the object in the context register, which is R13 on x86-64,
-//! and nothing else (src/objcclass.c).
+//! and nothing else (objcclass.rs).
 //!
 //! OCERZ_ICAP and OCERZ_PROFILE are read once, like the knobs beside them.  An
 //! initializer enters guest code once, but a callback enters it once per
@@ -259,7 +259,7 @@
 //! enter guest code as it stands.  A guest call runs a copy of the thread's
 //! current cpu on the guest stack that cpu points at, and this thread has neither,
 //! while borrowing the main thread's cpu would put two threads' frames on one
-//! guest stack and hand both the same gs.  ocerz_thread_attach gives it a
+//! guest stack and hand both the same gs.  thread_attach gives it a
 //! personality of its own the first time and the same one on every call after: a
 //! cpu in the state the main thread's starts in, a 2 MB guest region holding its
 //! stack and its thread block, and a place in the cpu registry, so a guest
@@ -272,7 +272,7 @@
 //! bridged to the host's, which keeps its thread state in arm64 structures, so
 //! nothing will ever read a pointer cookie or a TSD slot past gs, and writing them
 //! would only invent state for a library that is not there.  What is kept is what
-//! the main thread already gets from dyld.c: the word at gs points back at the
+//! the main thread already gets from dyld: the word at gs points back at the
 //! start of the block that holds it, and the host thread id sits just below gs,
 //! so ocerz's own dumps and a guest reading its thread pointer off gs find every
 //! thread shaped alike.  The stack is the rest of the region, below the block, and
@@ -285,7 +285,7 @@
 //! observer the JIT was never told about; missing it crashes nothing, it leaves two
 //! threads racing on guest memory through code translated for one.
 //!
-//! ocerz_thread_detach removes a personality attach created and nothing else; on
+//! thread_detach removes a personality attach created and nothing else; on
 //! the main thread, or on a thread ocerz started itself, it does nothing at all.
 //! Those cpus belong to the VM or to the worker running their loop, and are not
 //! attach's to unmap or free - freeing one would pull a cpu out from under a run
@@ -353,10 +353,8 @@ use crate::util::{atomic_i32, atomic_ptr, atomic_u64, cond_wait_ns};
 use crate::util::{getenv, locked, mutex_lock, mutex_unlock};
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 
-/// C `OCERZ_PSC_COLS`.
 pub const PSC_COLS: u64 = 32u64;
 
-/// C `OcerzVM` (vm.h:44).
 #[repr(C)]
 #[derive(Debug)]
 pub struct Vm {
@@ -403,7 +401,6 @@ impl Default for Vm {
     }
 }
 
-/// C `OcerzGuestCall` (vm.h:84).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GuestCall {
@@ -438,63 +435,47 @@ impl Default for GuestCall {
     }
 }
 
-/// C `static OcerzVM * g_vm` (src/vm.c:381).
 static G_VM: core::sync::atomic::AtomicPtr<Vm> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 thread_local! {
-    /// C `static __thread OcerzCPU * g_cur_cpu` (src/vm.c:382).
     static G_CUR_CPU: core::cell::Cell<*mut Cpu> = const { core::cell::Cell::new(core::ptr::null_mut()) };
 }
 
 thread_local! {
-    /// C `__thread const char * ocerz_internal_thread`.
     pub static INTERNAL_THREAD: core::cell::Cell<*const c_char> = const { core::cell::Cell::new(core::ptr::null()) };
 }
 
-/// C `OCERZ_MAX_CPUS` (src/vm.c:385).
 const MAX_CPUS: u64 = 512u64;
 
-/// C `static uint64_t g_image_slide` (src/vm.c:386).
 static G_IMAGE_SLIDE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static OcerzCPU *[512] g_cpus` (src/vm.c:387).
 static G_CPUS: crate::util::RacyCell<[*mut Cpu; 512]> =
-    // SAFETY: all-zero bytes are a valid `[*mut Cpu; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut Cpu; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_t[512] g_cpu_threads` (src/vm.c:388).
 static G_CPU_THREADS: crate::util::RacyCell<[libc::pthread_t; 512]> =
-    // SAFETY: all-zero bytes are a valid `[libc::pthread_t; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[libc::pthread_t; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_cpus_n` (src/vm.c:389).
 static G_CPUS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static pthread_mutex_t g_cpus_lock` (src/vm.c:390).
 static G_CPUS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `uint64_t ocerz_exc_trap_rip`.
 pub static EXC_TRAP_RIP: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_cxa_throw_rip`.
 pub static CXA_THROW_RIP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static volatile int g_btrace_req` (src/vm.c:395).
 static G_BTRACE_REQ: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/vm.c:396
-/// C `static int g_btrace_on` (src/vm.c:396).
 static G_BTRACE_ON: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static OcerzCPU * g_fork_surviving_cpu` (src/vm.c:397).
 static G_FORK_SURVIVING_CPU: core::sync::atomic::AtomicPtr<Cpu> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_unstick_started` (src/vm.c:398).
 static G_UNSTICK_STARTED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_cpu_register` (src/vm.c:398): enters a cpu in the registry the profilers and SIGINFO walk.
+/// Enters a cpu in the registry the profilers and SIGINFO walk.
 ///
 /// # Safety
 ///
@@ -546,56 +527,45 @@ unsafe fn cpu_register(cpu: *mut Cpu) {
     }
 }
 
-/// C `GP_SLOTS` (src/vm.c:434).
 const GP_SLOTS: u64 = 1u64 << 16u64;
 
-/// C `static uint64_t[65536] g_gp_key` (src/vm.c:435).
 static G_GP_KEY: crate::util::RacyCell<[u64; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t[65536] g_gp_cnt` (src/vm.c:436).
 static G_GP_CNT: crate::util::RacyCell<[u32; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t[65536] g_gh_key` (src/vm.c:437).
 static G_GH_KEY: crate::util::RacyCell<[u64; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t[65536] g_gh_cnt` (src/vm.c:438).
 static G_GH_CNT: crate::util::RacyCell<[u32; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t g_gp_samples` (src/vm.c:439).
 static G_GP_SAMPLES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_gp_jit` (src/vm.c:439).
 static G_GP_JIT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t[65536] g_gf_key` (src/vm.c:440).
 static G_GF_KEY: crate::util::RacyCell<[u64; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t[65536] g_gf_cnt` (src/vm.c:441).
 static G_GF_CNT: crate::util::RacyCell<[u32; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t[65536] g_go_key` (src/vm.c:442).
 static G_GO_KEY: crate::util::RacyCell<[u64; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t[65536] g_go_cnt` (src/vm.c:443).
 static G_GO_CNT: crate::util::RacyCell<[u32; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `gp_bump` (src/vm.c:440): adds `w` to `key`'s count in an open-addressed table.
+/// Adds `w` to `key`'s count in an open-addressed table.
 fn gp_bump(keys: &mut [u64; GP_SLOTS as usize], cnts: &mut [u32; GP_SLOTS as usize], key: u64, w: u32) {
     let mask = GP_SLOTS as u32 - 1;
     let mut h = ((key.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 48) as u32 & mask;
@@ -614,7 +584,6 @@ fn gp_bump(keys: &mut [u64; GP_SLOTS as usize], cnts: &mut [u32; GP_SLOTS as usi
     }
 }
 
-/// C `GpTop` (vm.c:456).
 #[derive(Clone, Copy, Debug)]
 pub struct GpTop {
     pub key: u64,
@@ -636,7 +605,7 @@ impl Default for GpTop {
     }
 }
 
-/// Port of C `gp_top` (src/vm.c:458): the `top.len()` heaviest keys, heaviest first.
+/// The `top.len()` heaviest keys, heaviest first.
 fn gp_top(keys: &[u64; GP_SLOTS as usize], cnts: &[u32; GP_SLOTS as usize], top: &mut [GpTop]) -> usize {
     let want = top.len();
     let mut n = 0;
@@ -668,17 +637,14 @@ fn gp_top(keys: &[u64; GP_SLOTS as usize], cnts: &[u32; GP_SLOTS as usize], top:
     n
 }
 
-/// C `static OcerzVM * g_gp_vm` (src/vm.c:485).
 static G_GP_VM: core::sync::atomic::AtomicPtr<Vm> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static pthread_mutex_t g_gp_lock` (src/vm.c:486).
 static G_GP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static uint64_t g_gp_start` (src/vm.c:487).
 static G_GP_START: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `gp_report` (src/vm.c:488): one period of the guest profile.  The caller holds G_GP_LOCK.
+/// One period of the guest profile.  The caller holds G_GP_LOCK.
 fn gp_report(secs: f64) {
     // SAFETY: the profile tables are only touched under G_GP_LOCK, which the caller holds.
     let (gp_key, gp_cnt, gh_key, gh_cnt, gf_key, gf_cnt, go_key, go_cnt) = unsafe {
@@ -951,7 +917,7 @@ fn gp_report(secs: f64) {
     G_GP_JIT.store(0, Relaxed);
 }
 
-/// Port of C `guestprof_thread` (src/vm.c:678): the OCERZ_GUESTPROF sampler.
+/// The OCERZ_GUESTPROF sampler.
 extern "C" fn guestprof_thread(arg: *mut c_void) -> *mut c_void {
     let vm = arg.cast::<Vm>();
     let us: u64 = getenv(c"OCERZ_GUESTPROF").map_or(1000, strtoul0) as u32 as u64;
@@ -1088,12 +1054,11 @@ extern "C" fn guestprof_thread(arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `guestprof_atexit` (src/vm.c:775).
 extern "C" fn guestprof_atexit() {
     guestprof_final();
 }
 
-/// Port of C `ocerz_guestprof_final` (src/vm.c:779): the profile counted so far, as the process ends.
+/// The profile counted so far, as the process ends.
 pub fn guestprof_final() {
     if G_GP_VM.load(Relaxed).is_null() {
         return;
@@ -1104,8 +1069,6 @@ pub fn guestprof_final() {
     }
 }
 
-/// Port of C `guestprof_start` (src/vm.c:790).
-///
 /// # Safety
 ///
 /// `vm` must be null or live for the process.
@@ -1125,28 +1088,21 @@ unsafe fn guestprof_start(vm: *mut Vm) {
     }
 }
 
-/// C `TIER_USEC` (src/vm.c:844).
 const TIER_USEC: u64 = 500u64;
 
-/// C `TIER_SCAN` (src/vm.c:845).
 const TIER_SCAN: u64 = 64u64;
 
-/// C `TIER_PCS` (src/vm.c:846).
 const TIER_PCS: u64 = 8u64;
 
-/// C `TIER_WINDOW` (src/vm.c:847).
 const TIER_WINDOW: u64 = 16u64;
 
-/// C `TIER_IDLE_USEC` (src/vm.c:848).
 const TIER_IDLE_USEC: u64 = 20000u64;
 
-/// C `TIER_IDLE_MAX_USEC` (src/vm.c:849).
 const TIER_IDLE_MAX_USEC: u64 = 250000u64;
 
-/// C `TIER_FORK_BLOCKS` (src/vm.c:850).
 const TIER_FORK_BLOCKS: u64 = 32u64;
 
-/// Port of C `tier_sampler_main` (src/vm.c:888): the second tier's eyes (see the module documentation and the
+/// The second tier's eyes (see the module documentation and the
 /// JIT's "two tiers").
 extern "C" fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
     let vm = arg.cast::<Vm>();
@@ -1352,10 +1308,9 @@ extern "C" fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// C `static int g_tier_log` (src/vm.c:997).
 static G_TIER_LOG: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_tier_final` (src/vm.c:997): with OCERZ_TIER_LOG the counts are printed once more as the
+/// With OCERZ_TIER_LOG the counts are printed once more as the
 /// process ends: a program of a second ends between two of the sampler's own lines.  The exit system call comes
 /// here itself, since it leaves with _exit.
 pub extern "C" fn tier_final() {
@@ -1381,14 +1336,10 @@ pub extern "C" fn tier_final() {
     );
 }
 
-/// C `static int g_tier_started` (src/vm.c:1012).
 static G_TIER_STARTED: AtomicI32 = AtomicI32::new(0);
 
-/// C `int ocerz_tier_forked`.
 pub static TIER_FORKED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tier_start` (src/vm.c:1014).
-///
 /// # Safety
 ///
 /// `vm` must be null or live for the process.
@@ -1420,7 +1371,7 @@ unsafe fn tier_start(vm: *mut Vm) {
     unsafe { spawn_detached(tier_sampler_main, vm.cast()) };
 }
 
-/// Port of C `ocerz_vm_tier_forked` (src/vm.c:1037): the dispatcher calls this for every block a fork's child
+/// The dispatcher calls this for every block a fork's child
 /// translates (the JIT's `jit_step`): the child is given a sampler of its own once it has translated
 /// TIER_FORK_BLOCKS of them, so not when all it does is exec.
 ///
@@ -1439,7 +1390,6 @@ pub unsafe fn vm_tier_forked(vm: *mut Vm) {
     unsafe { tier_start(vm) };
 }
 
-/// Port of C `ocerz_cpu_unregister` (src/vm.c:1048).
 fn cpu_unregister(cpu: *mut Cpu) {
     let _g = locked(&G_CPUS_LOCK);
     // SAFETY: under G_CPUS_LOCK.
@@ -1457,15 +1407,13 @@ fn cpu_unregister(cpu: *mut Cpu) {
     }
 }
 
-/// C `static pthread_mutex_t g_susp_lock` (src/vm.c:1064).
 static G_SUSP_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// C `static pthread_cond_t g_susp_cv` (src/vm.c:1065).
 static G_SUSP_CV: crate::util::RacyCell<libc::pthread_cond_t> =
     crate::util::RacyCell::new(libc::PTHREAD_COND_INITIALIZER);
 
-/// Port of C `host_tsd_self` (src/vm.c:1066): the calling thread's TSD base.
+/// The calling thread's TSD base.
 fn host_tsd_self() -> u64 {
     let v: u64;
     // SAFETY: reading TPIDRRO_EL0 has no side effect.
@@ -1473,7 +1421,6 @@ fn host_tsd_self() -> u64 {
     v & !7
 }
 
-/// Port of C `cpu_guest_tsd` (src/vm.c:1073).
 fn cpu_guest_tsd(c: &Cpu) -> u64 {
     if crate::cpu::gs_is_teb_band(c.gs_base) != 0 {
         c.unix_gs_base
@@ -1482,7 +1429,7 @@ fn cpu_guest_tsd(c: &Cpu) -> u64 {
     }
 }
 
-/// Port of C `ocerz_vm_guest_tsd_for_host` (src/vm.c:1080): the guest TSD of the thread whose host TSD is given.
+/// The guest TSD of the thread whose host TSD is given.
 pub fn vm_guest_tsd_for_host(host_tsd: u64) -> u64 {
     if host_tsd == 0 {
         return 0;
@@ -1504,7 +1451,7 @@ pub fn vm_guest_tsd_for_host(host_tsd: u64) -> u64 {
         .map_or(0, |&c| cpu_guest_tsd(unsafe { &*c }))
 }
 
-/// Port of C `cpu_by_kport_locked` (src/vm.c:1095).  The caller holds G_CPUS_LOCK.
+/// The caller holds G_CPUS_LOCK.
 fn cpu_by_kport_locked(port: u32) -> *mut Cpu {
     // SAFETY: the caller holds G_CPUS_LOCK.
     let cpus = unsafe { &*G_CPUS.get() };
@@ -1516,7 +1463,7 @@ fn cpu_by_kport_locked(port: u32) -> *mut Cpu {
         .unwrap_or(core::ptr::null_mut())
 }
 
-/// Port of C `ocerz_vm_suspend_point` (src/vm.c:1103): parks the thread while a guest suspend holds it.
+/// Parks the thread while a guest suspend holds it.
 ///
 /// # Safety
 ///
@@ -1539,7 +1486,7 @@ pub unsafe fn vm_suspend_point(cpu: *mut Cpu) {
     }
 }
 
-/// Port of C `susp_stop_is_safe` (src/vm.c:1117): whether a thread stopped by the kernel holds no ocerz lock,
+/// Whether a thread stopped by the kernel holds no ocerz lock,
 /// recording its guest registers when it is in translated code.  The caller holds G_CPUS_LOCK.
 ///
 /// # Safety
@@ -1586,7 +1533,7 @@ unsafe fn susp_stop_is_safe(t: *mut Cpu) -> bool {
     }
 }
 
-/// Port of C `ocerz_vm_thread_suspend` (src/vm.c:1137): a guest thread_suspend of a thread running guest code
+/// A guest thread_suspend of a thread running guest code
 /// (see the module documentation).
 ///
 /// # Safety
@@ -1638,7 +1585,6 @@ pub unsafe fn vm_thread_suspend(self_: *mut Cpu, port: u32) -> i32 {
     }
 }
 
-/// Port of C `ocerz_vm_thread_resume` (src/vm.c:1185).
 pub fn vm_thread_resume(port: u32) -> i32 {
     let _g = locked(&G_CPUS_LOCK);
     let t = cpu_by_kport_locked(port);
@@ -1660,19 +1606,15 @@ pub fn vm_thread_resume(port: u32) -> i32 {
     libc::KERN_SUCCESS
 }
 
-/// C `SUSP_NATIVE_TRIES` (src/vm.c:1208).
 const SUSP_NATIVE_TRIES: u64 = 50000u64;
 
-/// C `SUSP_FRAMES` (src/vm.c:1209).
 const SUSP_FRAMES: u64 = 12u64;
 
-/// C `static uint64_t g_malloc_lo` (src/vm.c:1211).
 static G_MALLOC_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_malloc_hi` (src/vm.c:1211).
 static G_MALLOC_HI: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `susp_malloc_range` (src/vm.c:1211): the text of the library malloc lives in.
+/// The text of the library malloc lives in.
 fn susp_malloc_range() {
     // SAFETY: the C structure is plain data, for which all zero bytes are a value.
     let mut di: libc::Dl_info = unsafe { core::mem::zeroed() };
@@ -1698,7 +1640,7 @@ fn susp_malloc_range() {
     }
 }
 
-/// Port of C `susp_in_allocator` (src/vm.c:1232): whether a stopped thread is inside malloc.
+/// Whether a stopped thread is inside malloc.
 fn susp_in_allocator(port: u32) -> bool {
     let hi = G_MALLOC_HI.load(Relaxed);
     if hi == 0 {
@@ -1736,7 +1678,7 @@ fn susp_in_allocator(port: u32) -> bool {
     pcs.iter().any(|&p| (lo..hi).contains(&(p & 0x0000_ffff_ffff_ffff)))
 }
 
-/// Port of C `ocerz_vm_thread_suspend_native` (src/vm.c:1259): a guest thread_suspend in native mode, retried
+/// A guest thread_suspend in native mode, retried
 /// while the target holds the JIT lock or is inside the allocator.
 pub fn vm_thread_suspend_native(port: u32) -> i32 {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -1808,7 +1750,6 @@ pub fn vm_thread_suspend_native(port: u32) -> i32 {
     }
 }
 
-/// Port of C `ocerz_vm_thread_resume_native` (src/vm.c:1302).
 pub fn vm_thread_resume_native(port: u32) -> i32 {
     {
         let _g = locked(&G_CPUS_LOCK);
@@ -1822,7 +1763,7 @@ pub fn vm_thread_resume_native(port: u32) -> i32 {
     unsafe { crate::machx::thread_resume(port) }
 }
 
-/// Port of C `ocerz_vm_thread_regs` (src/vm.c:1312): the guest registers of a suspended thread.
+/// The guest registers of a suspended thread.
 ///
 /// # Safety
 ///
@@ -1847,7 +1788,7 @@ pub unsafe fn vm_thread_regs(port: u32, gpr: *mut u64, rip: *mut u64, rflags: *m
     0
 }
 
-/// Port of C `ras_clear` (src/vm.c:1325): empties a cpu's return-address stack.
+/// empties a cpu's return-address stack.
 ///
 /// # Safety
 ///
@@ -1863,8 +1804,6 @@ unsafe fn ras_clear(cpu: *mut Cpu) {
     }
 }
 
-/// Port of C `ras_clear_if` (src/vm.c:1333).
-///
 /// # Safety
 ///
 /// As `ras_clear`; `stale` must be sound to call with `arg`.
@@ -1885,8 +1824,6 @@ unsafe fn ras_clear_if(
     }
 }
 
-/// Port of C `ocerz_vm_purge_jit_ras_if` (src/vm.c:1341).
-///
 /// # Safety
 ///
 /// `vm` must be null or valid; `stale` must be sound to call with `arg`.
@@ -1902,8 +1839,6 @@ pub unsafe fn vm_purge_jit_ras_if(
     unsafe { for_each_vm_cpu(vm, |c| ras_clear_if(c, stale, arg)) };
 }
 
-/// Port of C `ocerz_vm_purge_jit_refs` (src/vm.c:1354).
-///
 /// # Safety
 ///
 /// `vm` must be null or valid.
@@ -1925,8 +1860,6 @@ pub unsafe fn vm_purge_jit_refs(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ocerz_vm_purge_jit_ras` (src/vm.c:1367).
-///
 /// # Safety
 ///
 /// `vm` must be null or valid.
@@ -1939,22 +1872,18 @@ pub unsafe fn vm_purge_jit_ras(vm: *mut Vm) {
 }
 
 thread_local! {
-    /// C `static __thread volatile uint32_t g_pending_async_mask` (src/vm.c:1380).
     static G_PENDING_ASYNC_MASK: AtomicU32 = const { AtomicU32::new(0) };
 }
 
-/// Port of C `ocerz_peek_pending_async_sig` (src/vm.c:1382).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_peek_pending_async_sig() -> u32 {
     G_PENDING_ASYNC_MASK.with(|m| m.load(SeqCst))
 }
 
-/// Port of C `ocerz_take_pending_async_sig` (src/vm.c:1387).
 pub fn take_pending_async_sig() -> u32 {
     G_PENDING_ASYNC_MASK.with(|m| m.swap(0, SeqCst))
 }
 
-/// Port of C `ocerz_take_pending_async_sig_mask` (src/vm.c:1392).
 pub fn take_pending_async_sig_mask(accept: u32) -> u32 {
     G_PENDING_ASYNC_MASK.with(|m| {
         let mut old = m.load(SeqCst);
@@ -1969,26 +1898,23 @@ pub fn take_pending_async_sig_mask(accept: u32) -> u32 {
 }
 
 thread_local! {
-    /// C `static __thread sigjmp_buf * g_sig_recover` (src/vm.c:1404).
     static G_SIG_RECOVER: core::cell::Cell<*mut crate::recover::RecoverBuf> = const { core::cell::Cell::new(core::ptr::null_mut()) };
 }
 
 thread_local! {
-    /// C `static __thread int t_jit_escape_r` (src/vm.c:1406).
     static T_JIT_ESCAPE_R: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
 thread_local! {
-    /// C `static __thread int t_guest_loops` (src/vm.c:1411).
     static T_GUEST_LOOPS: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
-/// C `OCERZ_UC_RESET_ALT_STACK` (src/vm.c:1418): XNU's sigreturn with this infostyle only clears the thread's
+/// XNU's sigreturn with this infostyle only clears the thread's
 /// on-signal-stack flag (bsd/dev/arm/unix_signal.c in Apple's open-source XNU); libc's siglongjmp does the same
 /// when it leaves a handler.
 const UC_RESET_ALT_STACK: u64 = 0x8000_0000;
 
-/// Port of C `callback_recovered` (src/vm.c:1427): a callback's recovery point is taken without the signal mask,
+/// A callback's recovery point is taken without the signal mask,
 /// which spares the sigprocmask and sigaltstack calls a mask-saving sigsetjmp makes on every callback.  A jump back
 /// to it comes from crash_handler, which may have run on the signal stack, or from `vm_jit_escape`; this does what
 /// siglongjmp of a mask-saving buffer would have: the host mask empty, as the callback's entry left it, and the
@@ -2010,7 +1936,7 @@ fn callback_recovered(frame: *const c_void) {
     }
 }
 
-/// Port of C `ocerz_vm_jit_escape` (src/vm.c:1440): a slow-path call that returns after the JIT arena was flushed
+/// A slow-path call that returns after the JIT arena was flushed
 /// under it goes back to the run loop's recovery point, carrying its result.
 pub fn vm_jit_escape(r: i32) -> ! {
     T_JIT_ESCAPE_R.set(r);
@@ -2018,7 +1944,6 @@ pub fn vm_jit_escape(r: i32) -> ! {
     unsafe { crate::recover::jump(G_SIG_RECOVER.get(), 2) }
 }
 
-/// C `OCERZ_SIG_MAX_REPEAT` (src/vm.c:1446).
 const SIG_MAX_REPEAT: u64 = 16;
 
 /// One entry of the recovery ring (C `g_recov_ring.e[]`).
@@ -2070,7 +1995,7 @@ impl Default for GRecovRingT {
 }
 
 thread_local! {
-    /// C `static __thread g_recov_ring` (src/vm.c:1449).  A `Cell`: a signal handler may note an entry while the
+    /// A `Cell`: a signal handler may note an entry while the
     /// thread is inside another.
     static G_RECOV_RING: core::cell::Cell<GRecovRingT> = const { core::cell::Cell::new(GRecovRingT {
         n: 0,
@@ -2078,7 +2003,6 @@ thread_local! {
     }) };
 }
 
-/// C `g_recov_names` (src/vm.c:1450).
 static G_RECOV_NAMES: [&str; 8] = [
     "?",
     "ras-overflow",
@@ -2090,7 +2014,6 @@ static G_RECOV_NAMES: [&str; 8] = [
     "cache-patch",
 ];
 
-/// Port of C `ocerz_recov_note` (src/vm.c:1451).
 pub fn recov_note(kind: i32, rip: u64) {
     let vm = G_VM.load(Relaxed);
     // SAFETY: the process VM lives for the process; its count is a plain counter.
@@ -2108,7 +2031,7 @@ pub fn recov_note(kind: i32, rip: u64) {
     });
 }
 
-/// Port of C `ocerz_recov_dump` (src/vm.c:1458), to standard error, as every caller passed.
+/// To standard error, as every caller passed.
 pub fn recov_dump() {
     G_RECOV_RING.with(|r| {
         let r = r.get();
@@ -2128,24 +2051,20 @@ pub fn recov_dump() {
 }
 
 thread_local! {
-    /// C `static __thread uint64_t g_riphist[32]` (src/vm.c:1469): the last guest rips this thread ran.  Atomics,
+    /// The last guest rips this thread ran.  Atomics,
     /// read by signal handlers that interrupt the thread.
     static G_RIPHIST: [AtomicU64; 32] = const { [const { AtomicU64::new(0) }; 32] };
 }
 
 thread_local! {
-    /// C `static __thread unsigned int g_riphist_n` (src/vm.c:1465).
     static G_RIPHIST_N: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
 }
 
-/// C `static int g_crash_stack` (src/vm.c:1466).
 static G_CRASH_STACK: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/vm.c:1483
-/// C `static int g_fork_keepjit` (src/vm.c:1483).
 static G_FORK_KEEPJIT: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `fork_keepjit_default` (src/vm.c:1487): whether a fork child keeps the parent's translations (see
+/// Whether a fork child keeps the parent's translations (see
 /// the module documentation): on by default from macOS 27, where it was tested.
 fn fork_keepjit_default() -> i32 {
     let mut v = [0 as c_char; 32];
@@ -2165,7 +2084,7 @@ fn fork_keepjit_default() -> i32 {
     }
 }
 
-/// Port of C `ocerz_vm_atfork_prepare` (src/vm.c:1494): takes the cpu registry for the fork and notes the
+/// Takes the cpu registry for the fork and notes the
 /// forking thread's cpu.  The registry stays locked until `vm_atfork_parent` or `vm_atfork_child`.
 pub fn vm_atfork_prepare() {
     // SAFETY: pthread_self(3).
@@ -2191,13 +2110,12 @@ pub fn vm_atfork_prepare() {
     }
 }
 
-/// Port of C `ocerz_vm_atfork_parent` (src/vm.c:1510).
 pub fn vm_atfork_parent() {
     G_FORK_SURVIVING_CPU.store(core::ptr::null_mut(), Relaxed);
     mutex_unlock(&G_CPUS_LOCK);
 }
 
-/// Port of C `ocerz_vm_atfork_child` (src/vm.c:1516): the child's only thread is the forking one.
+/// The child's only thread is the forking one.
 pub fn vm_atfork_child() {
     let survivor = G_FORK_SURVIVING_CPU.load(Relaxed);
     if G_TIER_STARTED.load(Relaxed) != 0 {
@@ -2245,7 +2163,7 @@ pub fn vm_atfork_child() {
     mutex_unlock(&G_CPUS_LOCK);
 }
 
-/// Port of C `ocerz_vm_riphist` (src/vm.c:1549): the last guest rips this thread ran, newest first.
+/// The last guest rips this thread ran, newest first.
 ///
 /// # Safety
 ///
@@ -2260,37 +2178,27 @@ pub unsafe fn vm_riphist(out: *mut u64, max: u32) -> u32 {
     n
 }
 
-/// C `static int g_sigtrace` (src/vm.c:1557).
 static G_SIGTRACE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_winefaultlog` (src/vm.c:1558).
 static G_WINEFAULTLOG: AtomicI32 = AtomicI32::new(0);
 
-/// C `uint64_t ocerz_watch_addr`.
 pub static WATCH_ADDR: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_watch_len`.
 pub static WATCH_LEN: AtomicU64 = AtomicU64::new(8);
 
-/// C `uint64_t ocerz_watch_val`.
 pub static WATCH_VAL: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_watch_shadow`.
 pub static WATCH_SHADOW: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_exc_trap`.
 pub static EXC_TRAP: AtomicU64 = AtomicU64::new(0);
 
-/// C `int ocerz_init_tolerant`.
 pub static INIT_TOLERANT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t ocerz_sel_trap` (src/vm.c:1568).
 static OCERZ_SEL_TRAP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t ocerz_ctx_trap` (src/vm.c:1570).
 static OCERZ_CTX_TRAP: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ctx_trap_report` (src/vm.c:1574): OCERZ_CTX_TRAP's view of a Windows CONTEXT being restored.
+/// OCERZ_CTX_TRAP's view of a Windows CONTEXT being restored.
 fn ctx_trap_report(c: &Cpu) {
     static HITS: AtomicI32 = AtomicI32::new(0);
     if HITS.load(Relaxed) >= 12 {
@@ -2320,16 +2228,13 @@ fn ctx_trap_report(c: &Cpu) {
     );
 }
 
-/// C `uint64_t ocerz_bt_lo`.
 pub static BT_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_bt_hi`.
 pub static BT_HI: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int ocerz_bt_done` (src/vm.c:1596).
 static OCERZ_BT_DONE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_bt_report` (src/vm.c:1598): OCERZ_BT_LO/HI's frame-pointer chain, once.
+/// OCERZ_BT_LO/HI's frame-pointer chain, once.
 pub fn bt_report(c: &Cpu) {
     if OCERZ_BT_DONE.swap(1, Relaxed) != 0 {
         return;
@@ -2350,7 +2255,7 @@ pub fn bt_report(c: &Cpu) {
     diag!("{}\n", s);
 }
 
-/// Port of C `exc_dump_cfstr` (src/vm.c:1614): a guest CFString as text.
+/// A guest CFString as text.
 fn exc_dump_cfstr(out: &mut String, tag: &str, s: u64) {
     if s < 0x1_0000_0000 {
         out.push_str(&format!(" {}=<{}>", tag, Hx(s)));
@@ -2378,7 +2283,7 @@ fn exc_dump_cfstr(out: &mut String, tag: &str, s: u64) {
     }
 }
 
-/// Port of C `ocerz_exc_report` (src/vm.c:1640): OCERZ_EXC_TRAP's view of an NSException being raised.
+/// OCERZ_EXC_TRAP's view of an NSException being raised.
 pub fn exc_report(c: &Cpu) {
     let exc = c.gpr[RDI as usize];
     let mut s = format!("ocerz: EXCTRAP exc={} isa={}", Hx(exc), Hx(ld(exc, 8)));
@@ -2387,10 +2292,9 @@ pub fn exc_report(c: &Cpu) {
     diag!("{}\n", s);
 }
 
-/// C `uint64_t ocerz_arg_trap`.
 pub static ARG_TRAP: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `arg_trap_report` (src/vm.c:1652): OCERZ_ARG_TRAP's view of a call's arguments.
+/// OCERZ_ARG_TRAP's view of a call's arguments.
 fn arg_trap_report(c: &Cpu) {
     const A: [(&str, u32); 6] = [
         ("rdi", RDI),
@@ -2442,7 +2346,7 @@ fn arg_trap_report(c: &Cpu) {
     diag!("{}\n", s);
 }
 
-/// Port of C `sel_trap_report` (src/vm.c:1695): OCERZ_SEL_TRAP's view of an objc_msgSend.
+/// OCERZ_SEL_TRAP's view of an objc_msgSend.
 fn sel_trap_report(c: &Cpu) {
     let recv = c.gpr[RDI as usize];
     let sel = c.gpr[RSI as usize];
@@ -2479,39 +2383,35 @@ fn sel_trap_report(c: &Cpu) {
     }
 }
 
-/// Port of C `ocerz_vm_current_cpu` (src/vm.c:1719): the cpu the calling thread runs, or null.
+/// The cpu the calling thread runs, or null.
 pub fn vm_current_cpu() -> *mut Cpu {
     G_CUR_CPU.get()
 }
 
-/// Port of C `ocerz_vm_process` (src/vm.c:1724): the process's VM, or null before one runs.
+/// The process's VM, or null before one runs.
 pub fn vm_process() -> *mut Vm {
     G_VM.load(Relaxed)
 }
 
-/// Port of C `ocerz_current_guest_rip` (src/vm.c:1729).
 pub fn current_guest_rip() -> u64 {
     cur_cpu().map_or(0, |c| c.rip)
 }
 
-/// Port of C `ocerz_current_guest_rsp` (src/vm.c:1734).
 pub fn current_guest_rsp() -> u64 {
     cur_cpu().map_or(0, |c| c.gpr[RSP as usize])
 }
 
-/// Port of C `ocerz_current_guest_gpr` (src/vm.c:1739).
 pub fn current_guest_gpr(i: i32) -> u64 {
     cur_cpu()
         .filter(|_| (0..16).contains(&i))
         .map_or(0, |c| c.gpr[i as usize])
 }
 
-/// Port of C `ocerz_current_dbg_ind_src` (src/vm.c:1743).
 pub fn current_dbg_ind_src() -> u64 {
     cur_cpu().map_or(0, |c| c.dbg_ind_src)
 }
 
-/// Port of C `ocerz_watch_hit` (src/vm.c:1748): OCERZ_WATCH's report of a store to the watched range.
+/// OCERZ_WATCH's report of a store to the watched range.
 pub fn watch_hit(gaddr: u64, size: i32, lo: u64, hi: u64) {
     let vm = G_VM.load(Relaxed);
     // SAFETY: the process VM lives for the process.
@@ -2551,7 +2451,7 @@ pub fn watch_hit(gaddr: u64, size: i32, lo: u64, hi: u64) {
     }
 }
 
-/// Port of C `hex_into` (src/vm.c:1784): `v` as `0x..` into a buffer, async-signal-safely; the end.
+/// `v` as `0x..` into a buffer, async-signal-safely; the end.
 fn hex_into(buf: &mut [u8], mut at: usize, v: u64) -> usize {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     for &b in b"0x" {
@@ -2574,7 +2474,7 @@ fn hex_into(buf: &mut [u8], mut at: usize, v: u64) -> usize {
     at
 }
 
-/// Port of C `str_into` (src/vm.c:1799): a string into a buffer, async-signal-safely; the end.
+/// A string into a buffer, async-signal-safely; the end.
 fn str_into(buf: &mut [u8], mut at: usize, s: &[u8]) -> usize {
     for &b in s {
         if at < buf.len() {
@@ -2585,7 +2485,7 @@ fn str_into(buf: &mut [u8], mut at: usize, s: &[u8]) -> usize {
     at
 }
 
-/// Port of C `ocerz_host_sigmask_clear` (src/vm.c:1806): the host thread must never block asynchronous signals
+/// The host thread must never block asynchronous signals
 /// (see the module documentation).
 fn host_sigmask_clear(where_: &str) {
     let mut v = 0u32;
@@ -2617,10 +2517,9 @@ fn host_sigmask_clear(where_: &str) {
     }
 }
 
-/// C `static int g_async_shared_only` (src/vm.c:1812).
 static G_ASYNC_SHARED_ONLY: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_cpu_restore_saved` (src/vm.c:1826): a cpu put back to a saved copy, keeping what other
+/// A cpu put back to a saved copy, keeping what other
 /// threads and signal handlers may have recorded on it meanwhile.
 ///
 /// # Safety
@@ -2666,7 +2565,6 @@ pub unsafe fn cpu_restore_saved(cpu: *mut Cpu, saved: *const Cpu) {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/vm.c:1856:8)` (vm.c:1856).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GHsigRingT {
@@ -2695,18 +2593,15 @@ impl Default for GHsigRingT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/vm.c:1856:8)[512] g_hsig_ring` (src/vm.c:1856).
 static G_HSIG_RING: crate::util::RacyCell<[GHsigRingT; 512]> =
-    // SAFETY: all-zero bytes are a valid `[GHsigRingT; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GHsigRingT; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t g_hsig_n` (src/vm.c:1857).
 static G_HSIG_N: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_no_signal_stop` (src/vm.c:1861).
 static G_NO_SIGNAL_STOP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `async_sig_handler` (src/vm.c:1875): marks an asynchronous signal pending on the thread's cpu and has
+/// Marks an asynchronous signal pending on the thread's cpu and has
 /// a thread inside translated code stop its loop (see the module documentation).
 extern "C" fn async_sig_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
     {
@@ -2758,7 +2653,7 @@ extern "C" fn async_sig_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_
     }
 }
 
-/// Port of C `ocerz_vm_mirror_host_signal` (src/vm.c:1894): a guest sigaction of an asynchronous signal installs
+/// A guest sigaction of an asynchronous signal installs
 /// the matching host disposition: ignored, default, or `async_sig_handler`.
 pub fn vm_mirror_host_signal(sig: i32, kind: i32) {
     if sig == libc::SIGUSR1 && getenv(c"OCERZ_PORTDUMP").is_some() {
@@ -2818,8 +2713,6 @@ pub fn vm_mirror_host_signal(sig: i32, kind: i32) {
     unsafe { libc::sigaction(sig, &raw const sa, core::ptr::null_mut()) };
 }
 
-/// Port of C `host_addr_is_guest_page` (src/vm.c:1932).
-///
 /// # Safety
 ///
 /// None beyond the address being any value.
@@ -2828,7 +2721,7 @@ unsafe fn host_addr_is_guest_page(h: *const c_void) -> bool {
     unsafe { crate::mem::host_in_guest_space(h) != 0 || crate::mem::ocerz_addr_committed(crate::mem::h2g(h)) == 1 }
 }
 
-/// Port of C `ripdump_handler` (src/vm.c:1937): OCERZ_RIPDUMP's SIGUSR1 handler, where each guest thread says
+/// OCERZ_RIPDUMP's SIGUSR1 handler, where each guest thread says
 /// what it runs: its registers, rip history, guest frame chain and the bytes at the recent rips.  Written with
 /// write(2) only.
 extern "C" fn ripdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c_void) {
@@ -2840,7 +2733,7 @@ extern "C" fn ripdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c
         let now = uptime_ns();
         let prev = LAST_FAN.load(Relaxed);
         if now - prev > 1_000_000_000 && LAST_FAN.compare_exchange(prev, now, Relaxed, Relaxed).is_ok() {
-            // SAFETY: signalling the registered threads, read without the lock as C did.
+            // SAFETY: signalling the registered threads, read without the lock.
             unsafe {
                 let self_ = libc::pthread_self();
                 let threads = &*G_CPU_THREADS.get();
@@ -2972,7 +2865,7 @@ extern "C" fn ripdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c
     }
 }
 
-/// Port of C `wild_dump` (src/vm.c:2283): the state of a thread whose rip left every mapping.
+/// The state of a thread whose rip left every mapping.
 fn wild_dump() {
     let Some(c) = cur_cpu() else { return };
     crate::cpu::cpu_dump(c);
@@ -2990,11 +2883,9 @@ fn wild_dump() {
     diag!("{}\n", s);
 }
 
-// TODO(port): initializer at src/vm.c:2319
-/// C `static int g_diag_fd` (src/vm.c:2319).
 static G_DIAG_FD: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `ocerz_diag_init` (src/vm.c:2321): the standard error ocerz started with, kept for fatal reports (see
+/// The standard error ocerz started with, kept for fatal reports (see
 /// the module documentation).
 pub fn diag_init() {
     if G_DIAG_FD.load(Relaxed) < 0 {
@@ -3003,7 +2894,7 @@ pub fn diag_init() {
     }
 }
 
-/// Port of C `abort_report` (src/vm.c:2341): OCERZ_ABORT_REPORT's SIGABRT handler, naming the host frames an
+/// OCERZ_ABORT_REPORT's SIGABRT handler, naming the host frames an
 /// abort came from and the guest instruction its thread was at, then aborting as before.
 extern "C" fn abort_report(sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c_void) {
     let mut frames = [core::ptr::null_mut::<c_void>(); 48];
@@ -3040,36 +2931,36 @@ extern "C" fn abort_report(sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c_voi
     }
 }
 
-/// C `int (*)(int, siginfo_t *, void *) ocerz_engine_fault` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_FAULT: crate::util::RacyCell<
     Option<unsafe extern "C" fn(i32, *mut libc::siginfo_t, *mut c_void) -> i32>,
 > = crate::util::RacyCell::new(None);
 
-/// C `int (*)(void *) ocerz_engine_async` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_ASYNC: crate::util::RacyCell<Option<unsafe extern "C" fn(*mut c_void) -> i32>> =
     crate::util::RacyCell::new(None);
 
-/// C `void (*)(uint64_t, uint64_t) ocerz_engine_invalidate` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_INVALIDATE: crate::util::RacyCell<Option<unsafe extern "C" fn(u64, u64)>> =
     crate::util::RacyCell::new(None);
 
-/// C `void (*)(uint32_t, uint64_t) ocerz_engine_ldt` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_LDT: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u64)>> = crate::util::RacyCell::new(None);
 
-/// C `int (*)(OcerzCPU *, const void *, uint64_t *) ocerz_engine_gprs_at` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_GPRS_AT: crate::util::RacyCell<
     Option<unsafe extern "C" fn(*mut Cpu, *const c_void, *mut u64) -> i32>,
 > = crate::util::RacyCell::new(None);
 
-/// C `void (*)(uint32_t, uint32_t, uint32_t *) ocerz_engine_cpuid` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_CPUID: crate::util::RacyCell<Option<unsafe extern "C" fn(u32, u32, *mut u32)>> =
     crate::util::RacyCell::new(None);
 
-/// C `int (*)(const void *) ocerz_engine_pc_in_code` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_PC_IN_CODE: crate::util::RacyCell<Option<unsafe extern "C" fn(*const c_void) -> i32>> =
     crate::util::RacyCell::new(None);
 
-/// Port of C `crash_handler` (src/vm.c:2367): the handler of SIGSEGV, SIGBUS, SIGILL, SIGTRAP and SIGSYS.  A fault
+/// The handler of SIGSEGV, SIGBUS, SIGILL, SIGTRAP and SIGSYS.  A fault
 /// of translated code is turned into the guest's own signal, or recovered from where ocerz caused it; anything else
 /// is reported and ends the process.
 extern "C" fn crash_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void) {
@@ -3077,8 +2968,6 @@ extern "C" fn crash_handler(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_void
     unsafe { crash_handler_inner(sig, si, ctx) }
 }
 
-/// Port of C `ocerz_vm_init` (src/vm.c:3661).
-///
 /// # Safety
 ///
 /// `vm` must be valid for writes.
@@ -3094,16 +2983,13 @@ pub unsafe fn vm_init(vm: *mut Vm) -> i32 {
     OK
 }
 
-/// C `static volatile int g_hostsig_probe_state` (src/vm.c:3673).
 static G_HOSTSIG_PROBE_STATE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint32_t g_hostsig_probe_mask` (src/vm.c:3674).
 static G_HOSTSIG_PROBE_MASK: AtomicU32 = AtomicU32::new(0);
 
-/// C `static uint32_t g_hostsig_probe_pend` (src/vm.c:3674).
 static G_HOSTSIG_PROBE_PEND: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `hostsig_probe_handler` (src/vm.c:3676): reports the interrupted thread's host signal mask and
+/// Reports the interrupted thread's host signal mask and
 /// pending set.
 extern "C" fn hostsig_probe_handler(_sig: i32, _si: *mut libc::siginfo_t, uc: *mut c_void) {
     let (mut m, mut p) = (0u32, 0u32);
@@ -3126,7 +3012,7 @@ extern "C" fn hostsig_probe_handler(_sig: i32, _si: *mut libc::siginfo_t, uc: *m
     G_HOSTSIG_PROBE_STATE.store(2, Release);
 }
 
-/// Port of C `hostsig_probe` (src/vm.c:3692): OCERZ_HOSTSIG_PROBE asks a guest thread for its host signal mask
+/// OCERZ_HOSTSIG_PROBE asks a guest thread for its host signal mask
 /// with a SIGPROF of its own.
 fn hostsig_probe(c: &Cpu, th: libc::pthread_t) {
     // SAFETY: pthread_equal(3), pthread_self(3).
@@ -3172,12 +3058,12 @@ fn hostsig_probe(c: &Cpu, th: libc::pthread_t) {
     }
 }
 
-/// Port of C `threaddump_handler` (src/vm.c:3717): OCERZ_THREADDUMP's SIGQUIT handler, every guest thread's state.
+/// OCERZ_THREADDUMP's SIGQUIT handler, every guest thread's state.
 extern "C" fn threaddump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c_void) {
     let now = uptime_ns();
     let n = G_CPUS_N.load(Relaxed) as usize;
     diag!("ocerz: THREADDUMP[{}] begin cpus={}\n", getpid(), n);
-    // SAFETY: the registry is read without its lock, as C did: the dump runs when a program hangs.
+    // SAFETY: the registry is read without its lock: the dump runs when a program hangs.
     let (cpus, threads) = unsafe { (&*G_CPUS.get(), &*G_CPU_THREADS.get()) };
     for i in 0..n {
         let cp = cpus[i];
@@ -3258,7 +3144,7 @@ extern "C" fn threaddump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mu
     }
     if getenv(c"OCERZ_HOSTSIG_PROBE").is_some() {
         let n = G_HSIG_N.load(Relaxed);
-        // SAFETY: the ring is read without a lock, as C did.
+        // SAFETY: the ring is read without a lock.
         let ring = unsafe { &*G_HSIG_RING.get() };
         for k in n.saturating_sub(512)..n {
             let e = &ring[(k % 512) as usize];
@@ -3284,7 +3170,7 @@ extern "C" fn threaddump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mu
     diag!("ocerz: THREADDUMP[{}] end\n", getpid());
 }
 
-/// Port of C `portdump_handler` (src/vm.c:3773): OCERZ_PORTDUMP's SIGUSR2 handler, the guest threads' Mach state
+/// OCERZ_PORTDUMP's SIGUSR2 handler, the guest threads' Mach state
 /// and every receive right with messages waiting.
 #[allow(clippy::too_many_lines)]
 extern "C" fn portdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut c_void) {
@@ -3307,7 +3193,7 @@ extern "C" fn portdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut 
         types = core::ptr::null_mut();
     }
     diag!("ocerz: PORTDUMP[{}] rights={}\n", pid, ncnt);
-    // SAFETY: the registry is read without its lock, as C did.
+    // SAFETY: the registry is read without its lock.
     let cpus = unsafe { &*G_CPUS.get() };
     {
         let now = uptime_ns();
@@ -3554,7 +3440,7 @@ extern "C" fn portdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut 
     }
 }
 
-/// Port of C `ocerz_vm_install_handlers` (src/vm.c:3910): the process's signal handlers and the diagnostic traps
+/// The process's signal handlers and the diagnostic traps
 /// the environment asks for; the VM becomes the process's.
 ///
 /// # Safety
@@ -3659,7 +3545,7 @@ pub unsafe fn vm_install_handlers(vm: *mut Vm) {
     }
 }
 
-/// Port of C `ocerz_peek_dump` (src/vm.c:4006): OCERZ_PEEK's words, with the host region each lies in.
+/// OCERZ_PEEK's words, with the host region each lies in.
 pub fn peek_dump(tag: &str) {
     let Some(pk) = getenv(c"OCERZ_PEEK") else { return };
     let mut s = format!("ocerz: peek({}):", tag);
@@ -3727,10 +3613,9 @@ pub fn peek_dump(tag: &str) {
     diag!("{}\n", s);
 }
 
-/// C `static uint64_t g_call_sentinel` (src/vm.c:4042).
 static G_CALL_SENTINEL: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `call_sentinel_init` (src/vm.c:4045): a page of int3 at 0x500000000 a guest call returns into.
+/// A page of int3 at 0x500000000 a guest call returns into.
 fn call_sentinel_init() -> u64 {
     let want = 0x5_0000_0000usize as *mut c_void;
     // SAFETY: an anonymous mapping at a hint, kept for the process.
@@ -3757,13 +3642,12 @@ fn call_sentinel_init() -> u64 {
     s
 }
 
-/// Port of C `ocerz_vm_call_sentinel` (src/vm.c:4060).
 #[unsafe(no_mangle)]
 pub extern "C" fn ocerz_vm_call_sentinel() -> u64 {
     vm_call_sentinel()
 }
 
-/// Port of C `cpu_copy_for_call` (src/vm.c:4070): a callback's cpu starts as a copy of its caller's, less two
+/// A callback's cpu starts as a copy of its caller's, less two
 /// rings it has no use for, which are 6 of the struct's 8 KB and made copying it most of what a callback cost.
 /// Its return-address stack starts empty: a translated ret pops only what the callback's own calls pushed, finds
 /// ras_top 0 below that and looks its target up, as it would after a mismatch (where the ring wraps without that
@@ -3793,7 +3677,7 @@ unsafe fn cpu_copy_for_call(dst: *mut Cpu, src: *const Cpu) {
     }
 }
 
-/// Port of C `vm_call_core` (src/vm.c:4086): runs the guest function `func` on the calling thread as a callback,
+/// Runs the guest function `func` on the calling thread as a callback,
 /// with its own copy of the caller's cpu, until it returns to the sentinel.  1 when the call did not return
 /// (the process exited, or the thread was ended), 0 when it did.
 ///
@@ -4064,7 +3948,7 @@ unsafe fn vm_call_core(
     i32::from(local.rip != sentinel || vmr.exited != 0)
 }
 
-/// Port of C `ocerz_vm_call32` (src/vm.c:4390): an i386 guest call with its own sentinel.
+/// An i386 guest call with its own sentinel.
 ///
 /// # Safety
 ///
@@ -4074,18 +3958,16 @@ pub unsafe fn vm_call32(vm: *mut Vm, func: u32, call: *mut GuestCall, stack_top:
     unsafe { vm_call_core(vm, u64::from(func), call, 0, 0, u64::from(stack_top), None, sentinel) }
 }
 
-/// Port of C `ocerz_vm_call` (src/vm.c:4395).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Pointer arguments must be valid, or null where the function checks for it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ocerz_vm_call(vm: *mut Vm, func: u64, args: *const u64, nargs: i32, stack_top: u64) -> u64 {
     // SAFETY: per the contract.
     unsafe { vm_call(vm, func, args, nargs, stack_top) }
 }
 
-/// Port of C `ocerz_vm_call_abi` (src/vm.c:4405): a guest call with the System V argument registers set.
+/// A guest call with the System V argument registers set.
 ///
 /// # Safety
 ///
@@ -4095,7 +3977,7 @@ pub unsafe fn vm_call_abi(vm: *mut Vm, func: u64, call: *mut GuestCall, stack_to
     unsafe { vm_call_core(vm, func, call, 6, 8, stack_top, None, 0) }
 }
 
-/// Port of C `ocerz_vm_call_swift_context` (src/vm.c:4410): a Swift guest call with its context in r13.
+/// A Swift guest call with its context in r13.
 ///
 /// # Safety
 ///
@@ -4108,13 +3990,10 @@ pub unsafe fn vm_call_swift_context(vm: *mut Vm, func: u64, context: u64, stack_
     }
 }
 
-/// C `OCERZ_ATTACH_REGION` (src/vm.c:4417).
 const ATTACH_REGION: u64 = 0x200000u64;
 
-/// C `OCERZ_ATTACH_BLOCK` (src/vm.c:4418).
 const ATTACH_BLOCK: u64 = 0x1f0000u64;
 
-/// C `AttachedThread` (vm.c:4421).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AttachedThread {
@@ -4137,15 +4016,12 @@ impl Default for AttachedThread {
     }
 }
 
-/// C `OCERZ_ATTACH_MAX` (src/vm.c:4426).
 const ATTACH_MAX: u64 = 1024u64;
 
 thread_local! {
-    /// C `static __thread AttachedThread * g_attached` (src/vm.c:4428).
     static G_ATTACHED: core::cell::Cell<*mut AttachedThread> = const { core::cell::Cell::new(core::ptr::null_mut()) };
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/vm.c:4429:8)` (vm.c:4429).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GAttachStacksT {
@@ -4168,21 +4044,17 @@ impl Default for GAttachStacksT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/vm.c:4429:8)[1024] g_attach_stacks` (src/vm.c:4432).
 static G_ATTACH_STACKS: crate::util::RacyCell<[GAttachStacksT; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[GAttachStacksT; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GAttachStacksT; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_attach_stacks_n` (src/vm.c:4433).
 static G_ATTACH_STACKS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static pthread_key_t g_attach_key` (src/vm.c:4434).
 static G_ATTACH_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic int g_attach_key_ok` (src/vm.c:4435).
 static G_ATTACH_KEY_OK: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `attach_release` (src/vm.c:4438): a host thread's guest personality torn down.
+/// A host thread's guest personality torn down.
 ///
 /// # Safety
 ///
@@ -4221,7 +4093,7 @@ unsafe fn attach_release(at: *mut AttachedThread) {
     }
 }
 
-/// Port of C `attach_thread_exit` (src/vm.c:4466): the pthread key's destructor.
+/// The pthread key's destructor.
 unsafe extern "C" fn attach_thread_exit(arg: *mut c_void) {
     if !arg.is_null() {
         // SAFETY: the key holds the exiting thread's record.
@@ -4229,7 +4101,6 @@ unsafe extern "C" fn attach_thread_exit(arg: *mut c_void) {
     }
 }
 
-/// Port of C `attach_key_init` (src/vm.c:4472).
 fn attach_key_init() {
     let mut key: libc::pthread_key_t = 0;
     // SAFETY: pthread_key_create(3) with a destructor of this module.
@@ -4239,7 +4110,7 @@ fn attach_key_init() {
     }
 }
 
-/// Port of C `attach_record` (src/vm.c:4478): the calling thread's attached record, if any.
+/// The calling thread's attached record, if any.
 fn attach_record() -> *mut AttachedThread {
     let at = G_ATTACHED.get();
     if !at.is_null() {
@@ -4252,7 +4123,7 @@ fn attach_record() -> *mut AttachedThread {
     unsafe { libc::pthread_getspecific(G_ATTACH_KEY.load(Relaxed) as libc::pthread_key_t) }.cast()
 }
 
-/// Port of C `attach_cpu_number` (src/vm.c:4487): the cpu number an attached thread reports, round robin over the
+/// The cpu number an attached thread reports, round robin over the
 /// host's cpus but the first.
 fn attach_cpu_number() -> i32 {
     static SEQ: AtomicI32 = AtomicI32::new(0);
@@ -4280,7 +4151,7 @@ fn attach_cpu_number() -> i32 {
     1 + idx % if n > 1 { n - 1 } else { 1 }
 }
 
-/// Port of C `ocerz_thread_attach` (src/vm.c:4502): gives a host thread that calls into guest code (a native
+/// Gives a host thread that calls into guest code (a native
 /// callback in native mode) a guest personality of its own: a cpu, a guest stack and a thread block.
 ///
 /// # Safety
@@ -4388,19 +4259,16 @@ pub unsafe fn thread_attach(vm: *mut Vm) -> *mut Cpu {
     }
 }
 
-/// C `static uint64_t g_main_stack_lo` (src/vm.c:4587).
 static G_MAIN_STACK_LO: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_main_stack_hi` (src/vm.c:4587).
 static G_MAIN_STACK_HI: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `ocerz_vm_set_main_stack` (src/vm.c:4589).
 pub fn vm_set_main_stack(lo: u64, hi: u64) {
     G_MAIN_STACK_LO.store(lo, Relaxed);
     G_MAIN_STACK_HI.store(hi, Relaxed);
 }
 
-/// Port of C `ocerz_vm_guest_stack` (src/vm.c:4595): the guest stack of a host thread running guest code.
+/// The guest stack of a host thread running guest code.
 ///
 /// # Safety
 ///
@@ -4439,7 +4307,7 @@ pub unsafe fn vm_guest_stack(vm: *mut Vm, host_pthread: *mut c_void) -> Option<(
     None
 }
 
-/// Port of C `ocerz_thread_detach` (src/vm.c:4619): a host thread gives its guest personality up.
+/// A host thread gives its guest personality up.
 pub fn thread_detach() {
     let at = attach_record();
     if at.is_null() {
@@ -4467,7 +4335,7 @@ pub fn thread_detach() {
     }
 }
 
-/// Port of C `ocerz_kick_handler` (src/vm.c:4637): SIGEMT, sent to wake a thread from a wait.
+/// SIGEMT, sent to wake a thread from a wait.
 extern "C" fn kick_handler(_sig: i32, _si: *mut libc::siginfo_t, uc: *mut c_void) {
     // SAFETY: the engine hook is set once before threads run.
     if let Some(f) = unsafe { ENGINE_ASYNC.read() }
@@ -4478,7 +4346,6 @@ extern "C" fn kick_handler(_sig: i32, _si: *mut libc::siginfo_t, uc: *mut c_void
     }
 }
 
-/// Port of C `ocerz_install_kick_handler` (src/vm.c:4643).
 fn install_kick_handler() {
     // SAFETY: installing a handler of this module.
     unsafe {
@@ -4490,7 +4357,7 @@ fn install_kick_handler() {
     }
 }
 
-/// Port of C `ocerz_unstick_thread` (src/vm.c:4653): wakes guest threads that wait too long with a signal pending,
+/// Wakes guest threads that wait too long with a signal pending,
 /// reports long waits, and dumps the block traces OCERZ_BTRACE asked for.
 #[allow(clippy::too_many_lines)]
 extern "C" fn unstick_thread(_arg: *mut c_void) -> *mut c_void {
@@ -4620,7 +4487,6 @@ extern "C" fn unstick_thread(_arg: *mut c_void) -> *mut c_void {
     }
 }
 
-/// Port of C `ocerz_unstick_start` (src/vm.c:4759).
 pub fn unstick_start() {
     if getenv(c"OCERZ_NO_UNSTICK").is_some() {
         return;
@@ -4634,7 +4500,7 @@ pub fn unstick_start() {
     }
 }
 
-/// Port of C `ocerz_vm_request_exit` (src/vm.c:4782): exit stops every other guest thread: their loops leave at
+/// Exit stops every other guest thread: their loops leave at
 /// the stop sites the JIT rewrites, and the signal below interrupts their waits.  A process whose only guest
 /// thread is the one exiting has nobody to stop, and rewriting every stop site and invalidating the whole arena
 /// cost a warm tclsh start 3 ms of its 87, so then only the flag is set.
@@ -4673,7 +4539,7 @@ pub unsafe fn vm_request_exit(vm: *mut Vm, code: i32) {
     }
 }
 
-/// Port of C `vm_fatal_where` (src/vm.c:4807): the guest frames of a fatal stop, by image.
+/// The guest frames of a fatal stop, by image.
 fn vm_fatal_where(cpu: &Cpu) {
     let mut at = vec![cpu.rip];
     let mut fp = cpu.gpr[RBP as usize];
@@ -4701,11 +4567,11 @@ fn vm_fatal_where(cpu: &Cpu) {
     diag!("{}\n", s);
 }
 
-/// C `int (*)(OcerzVM *, OcerzCPU *) ocerz_engine_run` (a replaceable hook, set once at startup).
+/// A replaceable hook, set once at startup.
 pub static ENGINE_RUN: crate::util::RacyCell<Option<unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32>> =
     crate::util::RacyCell::new(None);
 
-/// Port of C `ocerz_vm_run_cpu` (src/vm.c:4836): runs a guest thread's cpu until the thread or the process ends.
+/// Runs a guest thread's cpu until the thread or the process ends.
 ///
 /// # Safety
 ///
@@ -4723,7 +4589,7 @@ pub unsafe fn vm_run_cpu(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Port of C `ocerz_test_async_stop` (src/vm.c:5000): OCERZ_TEST_ASYNC_STOP_ICOUNT's thread, which ends the
+/// OCERZ_TEST_ASYNC_STOP_ICOUNT's thread, which ends the
 /// process from outside once the guest has run that many instructions.
 extern "C" fn test_async_stop(p: *mut c_void) -> *mut c_void {
     let vm = p.cast::<Vm>();
@@ -4740,7 +4606,7 @@ extern "C" fn test_async_stop(p: *mut c_void) -> *mut c_void {
     core::ptr::null_mut()
 }
 
-/// Port of C `ocerz_test_async_stop_ms` (src/vm.c:5012): OCERZ_TEST_ASYNC_STOP_MS's thread.
+/// OCERZ_TEST_ASYNC_STOP_MS's thread.
 extern "C" fn test_async_stop_ms(p: *mut c_void) -> *mut c_void {
     let vm = p.cast::<Vm>();
     // SAFETY: strtol(3) of a NUL-terminated string.
@@ -4754,7 +4620,7 @@ extern "C" fn test_async_stop_ms(p: *mut c_void) -> *mut c_void {
     core::ptr::null_mut()
 }
 
-/// Port of C `ocerz_vm_run` (src/vm.c:5029): runs the guest's main thread; its exit code.
+/// Runs the guest's main thread; its exit code.
 ///
 /// # Safety
 ///
@@ -4791,7 +4657,6 @@ fn getpid() -> i32 {
     unsafe { libc::getpid() }
 }
 
-/// C `strtoul(s, NULL, 0)`.
 fn strtoul0(s: &core::ffi::CStr) -> u64 {
     // SAFETY: a NUL-terminated string.
     unsafe { libc::strtoull(s.as_ptr(), core::ptr::null_mut(), 0) }
@@ -4942,7 +4807,7 @@ fn ld_or0(a: u64) -> u64 {
     if addr_readable(a) != 0 { ld(a, 8) } else { 0 }
 }
 
-/// Port of the Mach part of C `ripdump_handler` (src/vm.c:1960): every port set and its members' queue lengths,
+/// The Mach part of `ripdump_handler`: every port set and its members' queue lengths,
 /// and every pipe with bytes waiting.
 fn ripdump_ports_and_pipes() {
     use crate::machx::{
@@ -5024,7 +4889,7 @@ fn strtoull0(s: &core::ffi::CStr) -> u64 {
     unsafe { libc::strtoull(s.as_ptr(), core::ptr::null_mut(), 0) }
 }
 
-/// Port of the OCERZ_MACDRVDUMP part of C `ripdump_handler` (src/vm.c:2065): Wine's winemac.drv event queue, by
+/// The OCERZ_MACDRVDUMP part of `ripdump_handler`: Wine's winemac.drv event queue, by
 /// the offsets of one build of it.
 fn ripdump_macdrv(mbase: u64) {
     let mut mb = SigBuf::<512>::new();
@@ -5147,7 +5012,7 @@ fn ripdump_macdrv(mbase: u64) {
     }
 }
 
-/// Port of C `diag_stream` (src/vm.c:2329): the descriptor fatal reports go to.
+/// The descriptor fatal reports go to.
 fn diag_fd() -> i32 {
     let fd = G_DIAG_FD.load(Relaxed);
     if fd >= 0 { fd } else { 2 }
@@ -5180,13 +5045,9 @@ unsafe fn cbytes(p: *const c_char, or: &[u8]) -> &[u8] {
 }
 
 thread_local! {
-    /// C `static __thread volatile int depth` of `crash_handler`.
     static CRASH_DEPTH: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
-    /// C `static __thread uint64_t last_alias_page` of `crash_handler`.
     static LAST_ALIAS_PAGE: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
-    /// C `static __thread uint64_t retry_addr` of `crash_handler`.
     static RETRY_ADDR: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
-    /// C `static __thread int retry_n` of `crash_handler`.
     static RETRY_N: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
@@ -5200,7 +5061,7 @@ unsafe fn mctx<'a>(ctx: *mut c_void) -> &'a mut libc::__darwin_mcontext64 {
     unsafe { &mut *(*ctx.cast::<libc::ucontext_t>()).uc_mcontext }
 }
 
-/// Port of C `siglongjmp(*g_sig_recover, 1)` from `crash_handler`: the handler's return resumes at the run loop's
+/// From `crash_handler`: the handler's return resumes at the run loop's
 /// recovery point, which sigreturn leaves with the mask and signal stack of before the fault.
 ///
 /// # Safety
@@ -6729,11 +6590,10 @@ fn codey(v: u64) -> bool {
     (0x6fff_0000_0000..0x7ffc_0000_0000).contains(&v) || (0x1_0000_0000..0x2_0000_0000).contains(&v)
 }
 
-/// C `OCERZ_CALL_SENTINEL` (src/vm.c:378): the return address a guest call starts with when no page at
+/// The return address a guest call starts with when no page at
 /// 0x500000000 could be had.
 pub const CALL_SENTINEL: u64 = 0x0000_0000_dead_ca11;
 
-/// C `OCERZ_ATTACH_GS` (src/vm.c:4419).
 const ATTACH_GS: u64 = 0xe0;
 
 /// `strtoull(s, NULL, 0)` of an optional variable.
@@ -6741,7 +6601,6 @@ fn env_u64(name: &core::ffi::CStr) -> Option<u64> {
     getenv(name).map(strtoull0)
 }
 
-/// Port of C `ocerz_vm_call_sentinel` (src/vm.c:4060).
 pub fn vm_call_sentinel() -> u64 {
     static S: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let s = *S.get_or_init(call_sentinel_init);
@@ -6936,7 +6795,7 @@ fn call_fatal(vm: &Vm, local: &Cpu, func: u64) {
     unsafe { libc::_exit(125) };
 }
 
-/// Port of C `ocerz_vm_call` (src/vm.c:4395): a guest call with up to six integer arguments; its rax.
+/// A guest call with up to six integer arguments; its rax.
 ///
 /// # Safety
 ///
@@ -7016,8 +6875,6 @@ fn run_fatal(vm: &Vm, cpu: &Cpu) {
     diag!("ocerz: {} instructions executed\n", vm.insn_count);
 }
 
-/// Port of C `vm_run_cpu` (src/vm.c:4845).
-///
 /// # Safety
 ///
 /// As `vm_run_cpu`.

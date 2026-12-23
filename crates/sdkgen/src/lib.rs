@@ -12,7 +12,7 @@ pub mod overrides;
 pub mod parse;
 pub mod tbd;
 
-/// Prints `<tool>: <message>` to standard error and exits with status 1, as the C `die` of each tool did.
+/// Prints `<tool>: <message>` to standard error and exits with status 1.
 pub fn die_with(tool: &str, args: std::fmt::Arguments<'_>) -> ! {
     eprint!("{tool}: {args}");
     std::process::exit(1)
@@ -26,7 +26,7 @@ macro_rules! die {
     };
 }
 
-/// C `atoi`: optional leading white space, an optional sign, then decimal digits; anything else is 0.
+/// Optional leading white space, an optional sign, then decimal digits; anything else is 0.
 pub fn atoi(s: &str) -> i32 {
     let b = s.as_bytes();
     let mut i = 0;

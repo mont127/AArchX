@@ -1,4 +1,4 @@
-//! m32's CoreFoundation pieces (include/ocerz/m32.h): the guest's constant strings and the CF calls that
+//! m32's CoreFoundation pieces (m32.rs): the guest's constant strings and the CF calls that
 //! take arrays of object pointers.
 //!
 //! An i386 CFSTR("...") is a 16-byte structure in the image's __DATA,__cfstring {isa, flags, const char *str,
@@ -101,7 +101,7 @@ fn hptr(g: u32) -> P {
     if g == 0 { core::ptr::null_mut() } else { m32_h(g) }
 }
 
-/// Port of C `m32_cf_alias_strings` (src/m32_cf.c:39): the image's constant strings get host twins.
+/// The image's constant strings get host twins.
 ///
 /// # Safety
 ///
@@ -1214,7 +1214,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_cf_specials`.
 pub static M32_CF_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_NewPtr" => sp_new_ptr, c"_NewPtrClear" => sp_new_ptr_clear, c"_DisposePtr" => sp_dispose_ptr,
     c"_TempNewHandle" => sp_temp_new_handle, c"_TempHLock" => sp_temp_h_lock, c"_TempHUnlock" => sp_temp_h_lock,

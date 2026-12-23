@@ -18,7 +18,7 @@ pub fn vm() -> *mut Vm {
     VM.load(Relaxed)
 }
 
-/// The VM's CPU.  Each use is a short borrow, as the C harness's `cpu()` was.
+/// The VM's CPU.  Each use is a short borrow.
 pub fn cpu() -> &'static mut Cpu {
     // SAFETY: the adopted VM lives for the process; one test thread.
     unsafe { &mut (*vm()).cpu }

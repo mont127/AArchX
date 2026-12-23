@@ -1,9 +1,9 @@
 //! The routines translated code calls with the guest's registers in place.
 //!
-//! src/leaf.s holds arm64 versions of the string and memory routines a guest
+//! asm/leaf.s holds arm64 versions of the string and memory routines a guest
 //! calls most and that do least: they read rdi, rsi and rdx from the host
 //! registers full pinning keeps them in, leave the result in the one that holds
-//! rax, and change nothing else the translation depends on, so src/jit.c calls
+//! rax, and change nothing else the translation depends on, so jit calls
 //! one from inside a stub's block without spilling anything.  The file's own
 //! prose states the contract.  None of them is a C function and none may be
 //! called as one; they are declared here only so their addresses can be taken.
@@ -12,22 +12,21 @@
 //! holds, after such a call to memmove or memset, whether the routine declined.
 //!
 //! ocerz_leaf_lo and ocerz_leaf_hi bound their code.  The translator does not
-//! branch to it there.  src/jit.c copies those bytes, which refer to nothing
+//! branch to it there.  jit copies those bytes, which refer to nothing
 //! outside themselves, to the start of its code arena, where a block reaches a
 //! routine with a direct branch and the distance between the two does not change
 //! from one run to the next; ocerz_leaf_near_lo and ocerz_leaf_near_hi bound the
-//! copy, and are zero until there is one.  ocerz_leaf_site answers,
+//! copy, and are zero until there is one.  leaf_site answers,
 //! for a host program counter and the link register that goes with it, the
 //! program counter to attribute the moment to: the instruction that branched to
 //! the routine when the counter lies within either pair of bounds, which the routines
 //! make recoverable by never writing the link register, and the counter itself
-//! otherwise.  src/vm.c uses it wherever it maps a host program counter to a
+//! otherwise.  vm.rs uses it wherever it maps a host program counter to a
 //! translated block, so a fault in a routine or a thread stopped in one is
 //! reported as the stub's instruction with the guest's registers intact.
 
 use core::sync::atomic::Ordering;
 
-/// Port of C `ocerz_leaf_site` (include/ocerz/leaf.h).
 pub fn leaf_site(pc: u64, lr: u64) -> u64 {
     let at = pc & 0x0000ffffffffffff;
     let lo = ocerz_leaf_lo.as_ptr() as u64;
@@ -41,11 +40,9 @@ pub fn leaf_site(pc: u64, lr: u64) -> u64 {
     pc
 }
 
-/// Port of C `ocerz_leaf_guest_args` (include/ocerz/leaf.h).
-///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract.
+/// Pointer arguments must be valid, or null where the function checks for it.
 pub unsafe fn leaf_guest_args(pc: u64, lr: u64, wine_layout: i32, x: *mut u64) {
     if wine_layout != 0 && leaf_site(pc, lr) != pc {
         // SAFETY: `x` points to a register copy of at least 29 words, as the caller guarantees.

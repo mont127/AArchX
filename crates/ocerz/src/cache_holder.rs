@@ -88,8 +88,6 @@ unsafe fn holder_lock_path(uuid: *const u8, store: *const c_char, out: *mut c_ch
     (k > 0 && k < n) as i32
 }
 
-/// Port of C `ocerz_cache_holder_note`.
-///
 /// # Safety
 ///
 /// `uuid` points to 16 bytes and `dir` to a NUL-terminated string, or either is null.
@@ -303,8 +301,6 @@ unsafe fn held_store(store: *const c_char) {
     }
 }
 
-/// Port of C `ocerz_cache_holder_main`.
-///
 /// # Safety
 ///
 /// `argv` points to `argc` NUL-terminated strings.

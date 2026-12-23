@@ -1431,7 +1431,7 @@ impl Gen {
         }
     }
 
-    /// cmp or test against an immediate, of the register `reg_modrm` or memory `m`.
+    /// Cmp or test against an immediate, of the register `reg_modrm` or memory `m`.
     fn cmp_test_imm(&self, cmp: bool, sz8: bool, op16: bool, m: Option<&Mf>) {
         if cmp {
             let k = if sz8 {
@@ -1709,7 +1709,7 @@ impl Gen {
         }
     }
 
-    /// add, adc and sbb into memory, as i386 code adds 64-bit values (add `[m]`, lo; adc `[m+4]`, hi): the JIT translates an
+    /// Add, adc and sbb into memory, as i386 code adds 64-bit values (add `[m]`, lo; adc `[m+4]`, hi): the JIT translates an
     /// adc or sbb into memory whose flags are dead, so half the time a cmp kills them and half the time a setc or an adc
     /// reads them (`emit_rmw_mem`).
     fn t_adcmem(&self) {

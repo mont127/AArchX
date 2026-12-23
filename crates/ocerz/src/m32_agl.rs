@@ -1,10 +1,10 @@
-//! AGL, Carbon's OpenGL, for i386 guests (include/ocerz/m32.h).  Apple silicon still exports AGL and it still works:
+//! AGL, Carbon's OpenGL, for i386 guests (m32.rs).  Apple silicon still exports AGL and it still works:
 //! a context set on a compositing window with aglSetWindowRef draws there (a native probe cleared one and read the
 //! color back).  No SDK has AGL's headers any more, so these specials keep agl.h's documented signatures and call the
 //! host's AGL:
 //!
 //!   objects    pixel formats, contexts and renderer infos are guest handles of the host's
-//!   devices    AGL's GDHandles are QuickDraw's, which m32 makes in guest memory (src/m32_qd.c): a list of them
+//!   devices    AGL's GDHandles are QuickDraw's, which m32 makes in guest memory (m32_qd.rs): a list of them
 //!              chooses among every display, as no list does
 //!   drawables  an AGLDrawable is a QuickDraw port.  64-bit AGL has no ports (aglSetDrawable refuses every one), so a
 //!              window's port is set as its window with aglSetWindowRef, a GWorld's as its pixels with
@@ -466,7 +466,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_agl_specials`.
 pub static M32_AGL_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_aglChoosePixelFormat" => sp_choose_pixel_format, c"_aglCreatePixelFormat" => sp_create_pixel_format,
     c"_aglDestroyPixelFormat" => sp_destroy_pixel_format, c"_aglNextPixelFormat" => sp_next_pixel_format,

@@ -17,7 +17,6 @@ use crate::macho::*;
 use crate::mem::{map_fixed, ocerz_g2h, protect};
 use crate::types::{EFORMAT, EIO, ENOMEM, OK};
 
-/// C `OcerzImage` (loader.h:11).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Image {
@@ -52,23 +51,19 @@ impl Default for Image {
     }
 }
 
-/// C `OCERZ_X86_THREAD_STATE64` (src/loader.c:20).
 const X86_THREAD_STATE64: u64 = 4u64;
 
-/// C `OCERZ_X86_THREAD_STATE64_RIP_INDEX` (src/loader.c:21).
 const X86_THREAD_STATE64_RIP_INDEX: u64 = 16u64;
 
-/// Port of C `swap32` (src/loader.c:23).
 fn swap32(v: u32) -> u32 {
     v.swap_bytes()
 }
 
-/// Port of C `swap64` (src/loader.c:29).
 fn swap64(v: u64) -> u64 {
     v.swap_bytes()
 }
 
-/// Port of C `read_exact` (src/loader.c:34): `EIO` on a read error, `EFORMAT` when the file ends first.
+/// `EIO` on a read error, `EFORMAT` when the file ends first.
 fn read_exact(file: &File, buf: &mut [u8], off: u64) -> i32 {
     let mut got = 0;
     while got < buf.len() {
@@ -93,7 +88,7 @@ fn read_pod<T: Copy + Default>(file: &File, off: u64) -> Result<T, i32> {
     }
 }
 
-/// Port of C `select_fat_slice` (src/loader.c:49): the file offset of the x86_64 slice.
+/// The file offset of the x86_64 slice.
 fn select_fat_slice(file: &File, magic: u32) -> Result<u64, i32> {
     let is_64 = magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64;
     let Ok(fh) = read_pod::<FatHeader>(file, 0) else {
@@ -125,8 +120,6 @@ fn select_fat_slice(file: &File, magic: u32) -> Result<u64, i32> {
     Err(EFORMAT)
 }
 
-/// Port of C `ocerz_load_image` (src/loader.c:88).
-///
 /// # Safety
 ///
 /// `path` must be a NUL-terminated string and `img` valid for writes.

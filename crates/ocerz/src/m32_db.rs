@@ -26,7 +26,6 @@ pub const M32_DB_DATA: u32 = 2;
 /// An export that cannot cross, with the reason.
 pub const M32_DB_BAD: u32 = 3;
 
-/// C `M32DbRec` (m32_db.h).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32DbRec {
@@ -39,7 +38,7 @@ pub struct M32DbRec {
     pub host: *mut c_char,
     pub guest_size: i32,
     pub host_size: i32,
-    /// ptr, int, blob (data32).
+    /// Ptr, int, blob (data32).
     pub data_kind: *mut c_char,
     /// bad32.
     pub reason: *mut c_char,
@@ -97,7 +96,7 @@ static G_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
         .map(|best| macos.join(best))
 });
 
-/// Port of C `m32_db_dir` (src/m32_db.c:67): the database directory, or null.
+/// The database directory, or null.
 ///
 /// # Safety
 ///
@@ -195,7 +194,7 @@ const FALLBACK: [&[u8]; 8] = [
     b"OpenGL",
 ];
 
-/// Port of C `m32_db_lookup` (src/m32_db.c:142): 1 with `out` filled when the database knows the symbol.
+/// 1 with `out` filled when the database knows the symbol.
 ///
 /// # Safety
 ///

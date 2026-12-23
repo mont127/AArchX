@@ -1,4 +1,4 @@
-//! Lines 1-4328 of the C file `src/dyld.c`, part 1 of 2 of [`super`].
+//! Part 1 of 2 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -14,23 +14,16 @@ use crate::types::{EFORMAT, ENOMEM, EUNSUP, OK};
 use crate::util::{cbuf, cbuf_set, cstr_bytes};
 use crate::vm::Vm;
 
-/// C `DYN_ARENA_SIZE` (src/dyld.c:616).
 pub(super) const DYN_ARENA_SIZE: u64 = 256u64 << 30u64;
 
-/// C `DYN_STACK_SIZE` (src/dyld.c:617).
 pub(super) const DYN_STACK_SIZE: u64 = 8u64 << 20u64;
 
-/// C `MISS_LIST_MAX` (src/dyld.c:618).
 pub(super) const MISS_LIST_MAX: u64 = 24u64;
 
-/// C `BIND_ORDINAL_FLAT_LOOKUP` (src/dyld.c:619).
 pub(super) const BIND_ORDINAL_FLAT_LOOKUP: i64 = -2i64;
 
-/// C `static unsigned long g_dynlookup_miss` (src/dyld.c:621).
 pub(super) static G_DYNLOOKUP_MISS: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `rd32` (src/dyld.c:623).
-///
 /// # Safety
 ///
 /// `p` must be readable for 4 bytes.
@@ -39,8 +32,6 @@ pub(super) unsafe fn rd32(p: *const u8) -> u32 {
     unsafe { p.cast::<u32>().read_unaligned() }
 }
 
-/// Port of C `rd64` (src/dyld.c:624).
-///
 /// # Safety
 ///
 /// `p` must be readable for 8 bytes.
@@ -49,8 +40,6 @@ pub(super) unsafe fn rd64(p: *const u8) -> u64 {
     unsafe { p.cast::<u64>().read_unaligned() }
 }
 
-/// Port of C `wr64` (src/dyld.c:625).
-///
 /// # Safety
 ///
 /// `p` must be writable for 8 bytes.
@@ -59,8 +48,6 @@ pub(super) unsafe fn wr64(p: *mut u8, v: u64) {
     unsafe { p.cast::<u64>().write_unaligned(v) }
 }
 
-/// Port of C `rd16` (src/dyld.c:626).
-///
 /// # Safety
 ///
 /// `p` must be readable for 2 bytes.
@@ -69,10 +56,8 @@ pub(super) unsafe fn rd16(p: *const u8) -> u16 {
     unsafe { p.cast::<u16>().read_unaligned() }
 }
 
-/// C `RF_MAX` (src/dyld.c:637).
 pub(super) const RF_MAX: u64 = 1024u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyld.c:638:8)` (dyld.c:638).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GRfT {
@@ -95,19 +80,16 @@ impl Default for GRfT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/dyld.c:638:8)[1024] g_rf` (src/dyld.c:638).
 pub(super) static G_RF: crate::util::RacyCell<[GRfT; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[GRfT; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GRfT; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_rf_n` (src/dyld.c:639).
 pub(super) static G_RF_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static pthread_mutex_t g_rf_lock` (src/dyld.c:640).
 pub(super) static G_RF_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `read_file` (src/dyld.c:642): a file's bytes, mapped (or read when the map table is full or
+/// A file's bytes, mapped (or read when the map table is full or
 /// OCERZ_NO_MAP_FILES is set); null when it cannot be read or is empty.
 ///
 /// # Safety
@@ -160,8 +142,6 @@ pub(super) unsafe fn read_file(path: *const c_char, len_out: *mut usize) -> *mut
     }
 }
 
-/// Port of C `free_file` (src/dyld.c:675).
-///
 /// # Safety
 ///
 /// `p` must be null or a buffer `read_file` returned.
@@ -186,7 +166,7 @@ pub(super) unsafe fn free_file(p: *mut c_void) {
     }
 }
 
-/// Port of C `select_slice` (src/dyld.c:691): the x86-64 Mach-O in a thin or fat file, or null.
+/// The x86-64 Mach-O in a thin or fat file, or null.
 ///
 /// # Safety
 ///
@@ -236,7 +216,7 @@ pub(super) unsafe fn select_slice(buf: *const u8, len: usize) -> *const u8 {
     }
 }
 
-/// Port of C `ocerz_peek_dynamic` (src/dyld.c:719): 1 for an executable dyld loads, 0 for a static one, -1 when
+/// 1 for an executable dyld loads, 0 for a static one, -1 when
 /// it cannot be read, -2 when it has no x86-64 slice.
 ///
 /// # Safety
@@ -276,10 +256,8 @@ pub unsafe fn peek_dynamic(path: *const c_char) -> i32 {
     }
 }
 
-/// C `DYN_SEG_MAX` (src/dyld.c:751).
 pub(super) const DYN_SEG_MAX: u64 = 16u64;
 
-/// C `DynImage` (dyld.c:753).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DynImage {
@@ -392,54 +370,40 @@ impl Default for DynImage {
     }
 }
 
-/// C `DYN_DIMG_MAX` (src/dyld.c:799).
 pub(super) const DYN_DIMG_MAX: u64 = 2048u64;
 
-/// C `static DynImage[2048] g_dimgs` (src/dyld.c:800).
 pub(super) static G_DIMGS: crate::util::RacyCell<[DynImage; 2048]> =
-    // SAFETY: all-zero bytes are a valid `[DynImage; 2048]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[DynImage; 2048]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_dimgs_n` (src/dyld.c:801).
 pub(super) static G_DIMGS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static _Atomic(unsigned int) g_dimgs_gen` (src/dyld.c:806).
 pub(super) static G_DIMGS_GEN: crate::util::RacyCell<AtomicU32> =
-    // SAFETY: all-zero bytes are a valid `AtomicU32`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `AtomicU32`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static DynImage g_main_dimg` (src/dyld.c:807).
 pub(super) static G_MAIN_DIMG: crate::util::RacyCell<DynImage> =
-    // SAFETY: all-zero bytes are a valid `DynImage`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `DynImage`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_main_dimg_valid` (src/dyld.c:808).
 pub(super) static G_MAIN_DIMG_VALID: AtomicI32 = AtomicI32::new(0);
 
-/// C `static DynImage * g_main_loading` (src/dyld.c:810).
 pub(super) static G_MAIN_LOADING: core::sync::atomic::AtomicPtr<DynImage> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static char[1024] g_main_hostpath` (src/dyld.c:811).
 pub(super) static G_MAIN_HOSTPATH: crate::util::RacyCell<[c_char; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[c_char; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t g_main_dev` (src/dyld.c:812).
 pub(super) static G_MAIN_DEV: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_main_ino` (src/dyld.c:812).
 pub(super) static G_MAIN_INO: AtomicU64 = AtomicU64::new(0);
 
-/// C `uint64_t ocerz_main_mh`.
 pub static MAIN_MH: AtomicU64 = AtomicU64::new(0);
 
-/// C `static OcerzCache * g_run_cache` (src/dyld.c:816).
 pub(super) static G_RUN_CACHE: core::sync::atomic::AtomicPtr<Cache> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `ocerz_dyld_resolve_guest_sym` (src/dyld.c:817).
-///
 /// # Safety
 ///
 /// `name` must be null or a C string.
@@ -462,49 +426,37 @@ pub unsafe fn dyld_resolve_guest_sym(name: *const c_char) -> u64 {
     }
 }
 
-/// C `static struct OcerzVM * g_run_vm` (src/dyld.c:831).
 pub(super) static G_RUN_VM: core::sync::atomic::AtomicPtr<Vm> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static uint64_t[5] g_run_init_args` (src/dyld.c:832).
 pub(super) static G_RUN_INIT_ARGS: crate::util::RacyCell<[u64; 5]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 5]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 5]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_run_init_ready` (src/dyld.c:833).
 pub(super) static G_RUN_INIT_READY: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_dlerror_g` (src/dyld.c:834).
 pub(super) static G_DLERROR_G: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `dimg_changed` (src/dyld.c:834).
 pub(super) fn dimg_changed() {
     // SAFETY: a static atomic.
     unsafe { &*G_DIMGS_GEN.get() }.fetch_add(1, AcqRel);
 }
 
-/// Port of C `dimg_gen` (src/dyld.c:839).
 pub(super) fn dimg_gen() -> u64 {
     // SAFETY: a static atomic.
     (u64::from(unsafe { &*G_DIMGS_GEN.get() }.load(Acquire)) << 32) | u64::from(G_DIMGS_N.load(Relaxed) as u32)
 }
 
-/// C `DIMGIDX_BITS` (src/dyld.c:850).
 pub(super) const DIMGIDX_BITS: u64 = 14u64;
 
-/// C `DIMG_KEY_PATH` (src/dyld.c).
 pub(super) const DIMG_KEY_PATH: i64 = 0;
 
-/// C `DIMG_KEY_INSTALL` (src/dyld.c).
 pub(super) const DIMG_KEY_INSTALL: i64 = 1;
 
-/// C `DIMG_KEY_ID` (src/dyld.c).
 pub(super) const DIMG_KEY_ID: i64 = 2;
 
-/// C `DIMG_KEYS` (src/dyld.c).
 pub(super) const DIMG_KEYS: i64 = 4;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyld.c:852:8)` (dyld.c:852).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GDimgidxT {
@@ -529,16 +481,12 @@ impl Default for GDimgidxT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/dyld.c:852:8)[16384] g_dimgidx` (src/dyld.c:852).
 pub(super) static G_DIMGIDX: crate::util::RacyCell<[GDimgidxT; 16384]> =
-    // SAFETY: all-zero bytes are a valid `[GDimgidxT; 16384]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GDimgidxT; 16384]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static unsigned int g_dimgidx_n` (src/dyld.c:853).
 pub(super) static G_DIMGIDX_N: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `dimg_key` (src/dyld.c:853).
-///
 /// # Safety
 ///
 /// `d` must be valid.
@@ -554,7 +502,6 @@ pub(super) unsafe fn dimg_key(d: *const DynImage, kind: i32) -> *const c_char {
     }
 }
 
-/// Port of C `dimg_index_put` (src/dyld.c:859).
 pub(super) fn dimg_index_put(idx: i32, kind: i32) {
     // SAFETY: the image list and index are changed under the dyld lock, as in C.
     unsafe {
@@ -583,8 +530,6 @@ pub(super) fn dimg_index_put(idx: i32, kind: i32) {
     }
 }
 
-/// Port of C `dimg_index` (src/dyld.c:877).
-///
 /// # Safety
 ///
 /// `d` must be an entry of the image list.
@@ -607,8 +552,6 @@ pub(super) unsafe fn dimg_index(d: *mut DynImage) {
     }
 }
 
-/// Port of C `dimg_index_find` (src/dyld.c:891).
-///
 /// # Safety
 ///
 /// `key` must be a C string.
@@ -646,8 +589,6 @@ pub(super) unsafe fn dimg_index_find(key: *const c_char, by_name: i32) -> *mut D
     }
 }
 
-/// Port of C `dimg_find_by_path` (src/dyld.c:909).
-///
 /// # Safety
 ///
 /// `path` must be a C string.
@@ -656,8 +597,6 @@ pub(super) unsafe fn dimg_find_by_path(path: *const c_char) -> *mut DynImage {
     unsafe { dimg_index_find(path, 0) }
 }
 
-/// Port of C `dimg_find_by_install_name` (src/dyld.c:914).
-///
 /// # Safety
 ///
 /// `iname` must be a C string.
@@ -666,7 +605,7 @@ pub(super) unsafe fn dimg_find_by_install_name(iname: *const c_char) -> *mut Dyn
     unsafe { dimg_index_find(iname, 1) }
 }
 
-/// Port of C `dimg_record_id` (src/dyld.c:919): the LC_ID_DYLIB name into `id_name`.
+/// The LC_ID_DYLIB name into `id_name`.
 ///
 /// # Safety
 ///
@@ -691,8 +630,6 @@ pub(super) unsafe fn dimg_record_id(d: *mut DynImage) {
     }
 }
 
-/// Port of C `file_identity` (src/dyld.c:935).
-///
 /// # Safety
 ///
 /// `path` must be a C string; `dev` and `ino` writable.
@@ -715,8 +652,6 @@ pub(super) unsafe fn file_identity(path: *const c_char, dev: *mut u64, ino: *mut
     }
 }
 
-/// Port of C `dimg_find_by_identity` (src/dyld.c:951).
-///
 /// # Safety
 ///
 /// As `dimgs`.
@@ -728,7 +663,6 @@ pub(super) unsafe fn dimg_find_by_identity(dev: u64, ino: u64) -> *mut DynImage 
         .map_or(core::ptr::null_mut(), |d| d as *mut DynImage)
 }
 
-/// Port of C `ocerz_dyld_dump_images` (src/dyld.c:959).
 pub fn dyld_dump_images() {
     // SAFETY: read as C read it.
     let ims = unsafe { dimgs() };
@@ -758,7 +692,7 @@ pub fn dyld_dump_images() {
     diag!("{}", s);
 }
 
-/// Port of C `ocerz_dyld_name_for_addr` (src/dyld.c:976): the image an address falls in, by the nearest load
+/// The image an address falls in, by the nearest load
 /// base below it.
 ///
 /// # Safety
@@ -793,7 +727,7 @@ pub unsafe fn dyld_name_for_addr(addr: u64, base_out: *mut u64) -> *const c_char
     }
 }
 
-/// Port of C `dimg_record_extent` (src/dyld.c:996): the image's mapped and executable ranges, cached for
+/// The image's mapped and executable ranges, cached for
 /// `dimg_segments_overlap`.
 ///
 /// # Safety
@@ -829,8 +763,6 @@ pub(super) unsafe fn dimg_record_extent(d: *mut DynImage) {
     }
 }
 
-/// Port of C `dimg_segments_overlap` (src/dyld.c:1023).
-///
 /// # Safety
 ///
 /// `d` must be valid; its slice, when set, mapped.
@@ -872,7 +804,6 @@ pub(super) unsafe fn dimg_segments_overlap(d: *const DynImage, lo: u64, hi: u64,
     }
 }
 
-/// Port of C `ocerz_dyld_guest_root_containing` (src/dyld.c:1049).
 pub fn dyld_guest_root_containing(addr: u64) -> i32 {
     // SAFETY: read as C read it.
     for d in unsafe { dimgs() }.iter() {
@@ -884,7 +815,7 @@ pub fn dyld_guest_root_containing(addr: u64) -> i32 {
     0
 }
 
-/// Port of C `ocerz_dyld_path_containing` (src/dyld.c:1059): the file of the guest image whose segments hold
+/// The file of the guest image whose segments hold
 /// `addr`.
 ///
 /// # Safety
@@ -905,8 +836,6 @@ pub unsafe fn dyld_path_containing(addr: u64) -> *const c_char {
     core::ptr::null()
 }
 
-/// Port of C `ocerz_dyld_image_overlapping` (src/dyld.c:1069).
-///
 /// # Safety
 ///
 /// `base_out` null or writable.
@@ -929,8 +858,6 @@ pub unsafe fn dyld_image_overlapping(lo: u64, hi: u64, exec_only: i32, base_out:
     core::ptr::null()
 }
 
-/// Port of C `dimg_containing` (src/dyld.c:1082).
-///
 /// # Safety
 ///
 /// As `dimgs`.
@@ -952,7 +879,7 @@ pub(super) unsafe fn dimg_containing(addr: u64) -> *mut DynImage {
     core::ptr::null_mut()
 }
 
-/// Port of C `ident_mix` (src/dyld.c:1094): FNV-1a over `n` bytes.
+/// FNV-1a over `n` bytes.
 ///
 /// # Safety
 ///
@@ -964,7 +891,7 @@ pub(super) unsafe fn ident_mix(h: u64, p: *const c_void, n: usize) -> u64 {
         .fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// Port of C `ocerz_dyld_image_ident` (src/dyld.c:1104): the extent and identity of the image holding `addr`.
+/// The extent and identity of the image holding `addr`.
 ///
 /// # Safety
 ///
@@ -984,7 +911,7 @@ pub unsafe fn dyld_image_ident(addr: u64, lo: *mut u64, hi: *mut u64, ident: *mu
     1
 }
 
-/// Port of C `ocerz_dyld_image_of_ident` (src/dyld.c:1117): the image whose identity [`dyld_image_ident`] gave as
+/// The image whose identity [`dyld_image_ident`] gave as
 /// `ident`, where it is now.
 ///
 /// # Safety
@@ -1015,7 +942,7 @@ pub unsafe fn dyld_image_of_ident(ident: u64, lo: *mut u64, hi: *mut u64) -> i32
     0
 }
 
-/// Port of C `dimg_tc_ident` (src/dyld.c:1131): an identity for the image's code, for the translation cache.
+/// An identity for the image's code, for the translation cache.
 ///
 /// # Safety
 ///
@@ -1054,8 +981,6 @@ pub(super) unsafe fn dimg_tc_ident(d: *mut DynImage) -> u64 {
     }
 }
 
-/// Port of C `profile_ident` (src/dyld.c:1166).
-///
 /// # Safety
 ///
 /// `slice` a whole Mach-O header and commands, `path` a C string.
@@ -1070,8 +995,6 @@ pub(super) unsafe fn profile_ident(slice: *const u8, path: *const c_char) -> u64
     }
 }
 
-/// Port of C `launch_profile_ident` (src/dyld.c:1189).
-///
 /// The profile a launch keeps (tcache.rs): its program's, except in the Wine layout, where every process runs the same
 /// loader and the loader's profile would be every Windows program's at once.  There the first .exe on the command line
 /// (its summary, cli.rs) is part of it, so services.exe, cmd.exe and each game have their own.
@@ -1100,7 +1023,7 @@ pub(super) unsafe fn launch_profile_ident(slice: *const u8, path: *const c_char)
     }
 }
 
-/// Port of C `ocerz_dyld_file_ident` (src/dyld.c:1211): the profile identity of the executable at `path`, or 0.
+/// The profile identity of the executable at `path`, or 0.
 ///
 /// # Safety
 ///
@@ -1131,8 +1054,6 @@ pub unsafe fn dyld_file_ident(path: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `ocerz_dyld_main_path` (src/dyld.c:1224).
-///
 /// # Safety
 ///
 /// Set before guest threads run.
@@ -1142,8 +1063,6 @@ pub unsafe fn dyld_main_path() -> *const c_char {
     if path[0] != 0 { path.as_ptr() } else { core::ptr::null() }
 }
 
-/// Port of C `ocerz_dyld_set_main_path` (src/dyld.c:1229).
-///
 /// # Safety
 ///
 /// `path` a C string; before guest threads run.
@@ -1152,7 +1071,7 @@ pub unsafe fn dyld_set_main_path(path: *const c_char) {
     unsafe { cbuf_set(&mut *G_MAIN_HOSTPATH.get(), core::ffi::CStr::from_ptr(path).to_bytes()) };
 }
 
-/// Port of C `map_segments` (src/dyld.c:1232): maps an image read-write, copies its segments and records its entry
+/// Maps an image read-write, copies its segments and records its entry
 /// points and linkedit ranges.
 ///
 /// # Safety
@@ -1297,8 +1216,6 @@ pub(super) unsafe fn map_segments(img: *mut DynImage, is_main: i32) -> i32 {
     OK
 }
 
-/// Port of C `self_uleb` (src/dyld.c:1389).
-///
 /// # Safety
 ///
 /// `*pp..end` readable.
@@ -1320,7 +1237,7 @@ pub(super) unsafe fn self_uleb(pp: *mut *const u8, end: *const u8) -> u64 {
     r
 }
 
-/// Port of C `image_export_trie` (src/dyld.c:1403): the file offset of the export trie, 0 without one.
+/// The file offset of the export trie, 0 without one.
 ///
 /// # Safety
 ///
@@ -1343,7 +1260,6 @@ pub(super) unsafe fn image_export_trie(slice: *const u8, size_out: *mut u32) -> 
     0
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyld.c:1447:5)` (dyld.c:1447).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SymIndexEnt {
@@ -1366,7 +1282,6 @@ impl Default for SymIndexEnt {
     }
 }
 
-/// C `SymIndex` (dyld.c:1443).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SymIndex {
@@ -1393,8 +1308,6 @@ impl Default for SymIndex {
     }
 }
 
-/// Port of C `symidx_hash` (src/dyld.c:1449).
-///
 /// # Safety
 ///
 /// `s` a C string.
@@ -1406,8 +1319,6 @@ pub(super) unsafe fn symidx_hash(s: *const c_char) -> u32 {
         .fold(2_166_136_261u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
 }
 
-/// Port of C `symidx_build` (src/dyld.c:1457).
-///
 /// Exports of an image that has no export trie.  A dylib built by an old enough toolchain, or linked without one,
 /// carries its exports only in the classic symbol table that LC_SYMTAB points at, and says nothing in LC_DYLD_INFO or
 /// LC_DYLD_EXPORTS_TRIE.  Resolving through the trie alone therefore finds nothing in it at all, and every import
@@ -1488,8 +1399,6 @@ pub(super) unsafe fn symidx_build(slice: *const u8, text_vmaddr: u64) -> *mut Sy
     }
 }
 
-/// Port of C `symtab_export_resolve` (src/dyld.c:1511).
-///
 /// # Safety
 ///
 /// `img` a mapped image, `sym` a C string, `found` null or writable.
@@ -1539,7 +1448,7 @@ pub(super) unsafe fn symtab_export_resolve(img: *mut DynImage, sym: *const c_cha
     }
 }
 
-/// Port of C `ocerz_dyld_trie_resolve` (src/dyld.c:1537): looks `sym` up in the image's export trie.  `found` says
+/// Looks `sym` up in the image's export trie.  `found` says
 /// whether it is exported; a re-export answers as not found.
 ///
 /// # Safety
@@ -1601,7 +1510,6 @@ pub unsafe fn dyld_trie_resolve(slice: *const u8, load_base: u64, sym: *const c_
     0
 }
 
-/// C `TrieWalk` (dyld.c:1596).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TrieWalk {
@@ -1636,7 +1544,7 @@ impl Default for TrieWalk {
     }
 }
 
-/// Port of C `trie_walk` (src/dyld.c:1597): visits every export under the node at `off`.
+/// Visits every export under the node at `off`.
 ///
 /// # Safety
 ///
@@ -1701,7 +1609,7 @@ pub(super) unsafe fn trie_walk(w: *mut TrieWalk, off: u64, len: usize, depth: i3
     0
 }
 
-/// Port of C `ocerz_dyld_trie_each` (src/dyld.c:1640): calls `visit` with each export; the number visited, or -1 for a
+/// Calls `visit` with each export; the number visited, or -1 for a
 /// malformed trie.
 ///
 /// # Safety
@@ -1735,7 +1643,7 @@ pub unsafe fn dyld_trie_each(slice: *const u8, load_base: u64, visit: TrieVisit,
     }
 }
 
-/// Port of C `ocerz_image_self_resolve_ex` (src/dyld.c:1660): `sym` as the image itself exports it.
+/// `sym` as the image itself exports it.
 ///
 /// # Safety
 ///
@@ -1773,8 +1681,6 @@ pub(super) unsafe fn image_self_resolve_ex(img: *mut DynImage, sym: *const c_cha
     }
 }
 
-/// Port of C `ocerz_image_self_resolve` (src/dyld.c:1689).
-///
 /// # Safety
 ///
 /// As [`image_self_resolve_ex`].
@@ -1783,7 +1689,7 @@ pub(super) unsafe fn image_self_resolve(img: *mut DynImage, sym: *const c_char) 
     unsafe { image_self_resolve_ex(img, sym, core::ptr::null_mut()) }
 }
 
-/// Port of C `ocerz_dyld_guest_export` (src/dyld.c:1694): `sym` as the guest's own library `install_name` exports it.
+/// `sym` as the guest's own library `install_name` exports it.
 ///
 /// # Safety
 ///
@@ -1801,27 +1707,20 @@ pub unsafe fn dyld_guest_export(install_name: *const c_char, sym: *const c_char,
     }
 }
 
-/// Port of C `ocerz_dyld_generation` (src/dyld.c:1701).
 pub fn dyld_generation() -> u32 {
     G_DIMGS_N.load(Relaxed) as u32
 }
 
-/// C `static const DynImage * g_ord_img` (src/dyld.c:1717).
 pub(super) static G_ORD_IMG: core::sync::atomic::AtomicPtr<DynImage> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static const char ** g_ord_name` (src/dyld.c:1718).
 pub(super) static G_ORD_NAME: core::sync::atomic::AtomicPtr<*const c_char> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_ord_n` (src/dyld.c:1719).
 pub(super) static G_ORD_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ord_cap` (src/dyld.c:1719).
 pub(super) static G_ORD_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `dimg_ordinal_name` (src/dyld.c:1712).
-///
 /// The dylib load commands' names of the image being bound, by ordinal, read once for all of its imports.
 /// apply_fixups and apply_classic_fixups drop it, so an image that comes to occupy a freed one's DynImage reads its own.
 ///
@@ -1868,7 +1767,7 @@ pub(super) unsafe fn dimg_ordinal_name(img: *mut DynImage, ord: i32) -> *const c
     }
 }
 
-/// Port of C `disk_flat_resolve_ex` (src/dyld.c:1746): `name` in the first disk image that exports it.
+/// `name` in the first disk image that exports it.
 ///
 /// # Safety
 ///
@@ -1891,8 +1790,6 @@ pub(super) unsafe fn disk_flat_resolve_ex(name: *const c_char, found: *mut i32) 
     0
 }
 
-/// Port of C `dimg_is_guest_system` (src/dyld.c:1766).
-///
 /// An image from a guest root (runtime/guest: the x86 libc++, libc++abi, libunwind and Swift, and runtime/guest-gnu:
 /// libstdc++, which stand in for the system's).  The real ones live in the shared cache, whose weak references dyld
 /// answers from the cache and the main executable's overrides only, never from another dylib: Unity 2019's UnityPlayer
@@ -1928,8 +1825,6 @@ pub(super) unsafe fn dimg_is_guest_system(d: *const DynImage) -> i32 {
     0
 }
 
-/// Port of C `disk_flat_resolve` (src/dyld.c:1780).
-///
 /// # Safety
 ///
 /// `name` a C string.
@@ -1939,7 +1834,7 @@ pub(super) unsafe fn disk_flat_resolve(name: *const c_char) -> u64 {
     unsafe { disk_flat_resolve_ex(name, &raw mut f) }
 }
 
-/// Port of C `virt_flat_resolve_ex` (src/dyld.c:1791): `name` in the first virtual library that exports it, `want`
+/// `name` in the first virtual library that exports it, `want`
 /// excluded.
 ///
 /// # Safety
@@ -1971,7 +1866,7 @@ pub(super) unsafe fn virt_flat_resolve_ex(
     0
 }
 
-/// Port of C `virt_ondemand_resolve_ex` (src/dyld.c:1810): loads the virtual library the API database says exports
+/// Loads the virtual library the API database says exports
 /// `name`, and resolves it there.
 ///
 /// # Safety
@@ -2015,10 +1910,8 @@ pub(super) unsafe fn virt_ondemand_resolve_ex(
     0
 }
 
-/// C `NATIVE_MISS_MAX` (src/dyld.c:1846).
 pub(super) const NATIVE_MISS_MAX: u64 = 256u64;
 
-/// C `native_miss` (dyld.c:1847).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NativeMiss {
@@ -2043,18 +1936,15 @@ impl Default for NativeMiss {
     }
 }
 
-/// C `static struct native_miss[256] g_native_miss` (src/dyld.c:1848).
 pub(super) static G_NATIVE_MISS: crate::util::RacyCell<[NativeMiss; 256]> =
-    // SAFETY: all-zero bytes are a valid `[NativeMiss; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[NativeMiss; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_native_miss_n` (src/dyld.c:1849).
 pub(super) static G_NATIVE_MISS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_native_miss_dropped` (src/dyld.c:1850).
 pub(super) static G_NATIVE_MISS_DROPPED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `native_miss_add` (src/dyld.c:1845): records an import no library provides, for the report.
+/// Records an import no library provides, for the report.
 ///
 /// # Safety
 ///
@@ -2083,8 +1973,6 @@ pub(super) unsafe fn native_miss_add(lib: *const c_char, sym: *const c_char, fro
     }
 }
 
-/// Port of C `native_guest_runtime_for` (src/dyld.c:1869).
-///
 /// An import whose crossing is guest code of runtime/guest's: libSystem's unwinder calls belong to libunwind, and
 /// libobjc's exception calls are made of libc++abi's (objcbridge.rs).  The library is loaded while the import binds, so
 /// it is mapped, bound and initialized with the image that needs it.
@@ -2137,7 +2025,7 @@ pub(super) unsafe fn native_guest_runtime_for(
     }
 }
 
-/// Port of C `native_foundation_overlay_resolve` (src/dyld.c:1896): with OCERZ_SWIFT_FOUNDATION_OVERLAY, binds Swift
+/// With OCERZ_SWIFT_FOUNDATION_OVERLAY, binds Swift
 /// imports of Foundation in libswiftFoundation.
 ///
 /// # Safety
@@ -2198,8 +2086,6 @@ pub(super) unsafe fn native_foundation_overlay_resolve(
     }
 }
 
-/// Port of C `stub_missing_enabled` (src/dyld.c:1940).
-///
 /// OCERZ_STUB_MISSING=1 binds an import that no virtual library exports to a placeholder instead of refusing the load,
 /// which in native mode fails the whole image, or a dlopen of a game's own bundle, on the first one.  A game usually
 /// reaches few of the symbols it imports.  A class becomes an empty Objective-C class that answers every message with
@@ -2210,7 +2096,7 @@ pub(super) fn stub_missing_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_STUB_MISSING").is_some()))
 }
 
-/// Port of C `missing_nil_imp` (src/dyld.c:1948): the method of a stubbed class, which answers nil.
+/// The method of a stubbed class, which answers nil.
 ///
 /// # Safety
 ///
@@ -2219,7 +2105,7 @@ pub(super) unsafe extern "C" fn missing_nil_imp(_self: *mut c_void, _sel: *mut c
     core::ptr::null_mut()
 }
 
-/// Port of C `missing_resolve_instance` (src/dyld.c:1954): +resolveInstanceMethod: of a stubbed class.
+/// +resolveInstanceMethod: of a stubbed class.
 ///
 /// # Safety
 ///
@@ -2230,7 +2116,7 @@ pub(super) unsafe extern "C" fn missing_resolve_instance(cls: *mut c_void, _sel:
     1
 }
 
-/// Port of C `missing_resolve_class` (src/dyld.c:1961): +resolveClassMethod: of a stubbed class.
+/// +resolveClassMethod: of a stubbed class.
 ///
 /// # Safety
 ///
@@ -2241,7 +2127,7 @@ pub(super) unsafe extern "C" fn missing_resolve_class(cls: *mut c_void, _sel: *m
     1
 }
 
-/// Port of C `missing_null_class` (src/dyld.c:1969): the placeholder class (or metaclass) for a missing `cname`.
+/// The placeholder class (or metaclass) for a missing `cname`.
 ///
 /// # Safety
 ///
@@ -2287,8 +2173,6 @@ pub(super) unsafe fn missing_null_class(cname: *const c_char, meta: i32) -> u64 
     }
 }
 
-/// Port of C `removed_system_library` (src/dyld.c:2006).
-///
 /// A library Apple shipped for Intel Macs that no macOS on Apple silicon has at all: under /System/Library or
 /// /usr/lib, on no disk, in neither the host's shared cache nor a guest root, and in no database.  QTKit,
 /// VideoDecodeAcceleration and the 0.9.x libcrypto are.  Rosetta's x86_64 cache still holds them, so an Intel program
@@ -2322,7 +2206,7 @@ pub(super) unsafe fn removed_system_library(path: *const c_char) -> i32 {
     }
 }
 
-/// Port of C `native_missing_stub` (src/dyld.c:2018): the placeholder bound for a missing import `name` of `lib`.
+/// The placeholder bound for a missing import `name` of `lib`.
 ///
 /// # Safety
 ///
@@ -2380,8 +2264,6 @@ pub(super) unsafe fn native_missing_stub(name: *const c_char, lib: *const c_char
     }
 }
 
-/// Port of C `native_ivar_offset` (src/dyld.c:2075).
-///
 /// An `_OBJC_IVAR_$_<class>.<ivar>` import is the offset a guest subclass reads a superclass's field at, which the
 /// databases omit (tools/sdkgen, objc-ivar).  In native mode the object is the native class's, so the offset is the
 /// native runtime's, ivar_getOffset, in a cell of its own: x86_64 reads the variable as 64 bits where arm64 declares it
@@ -2435,21 +2317,17 @@ pub(super) unsafe fn native_ivar_offset(name: *const c_char, found: *mut i32) ->
     }
 }
 
-/// Port of C `flat_walk_first` (src/dyld.c:2117).
-///
 /// A flat lookup the way dyld makes one: the images the guest has loaded, the first that exports the name.
-/// ocerz_cache_resolve_ex asks every image of the shared cache instead, about 2,000 export tries for a name it does not
+/// cache_resolve_ex asks every image of the shared cache instead, about 2,000 export tries for a name it does not
 /// find, and a flat lookup made that walk before it looked at the loaded disk images: perl -MPOSIX's POSIX.bundle and
 /// Fcntl.bundle import a hundred Perl_* names flat, every one of them from libperl, a disk image, and the walks were
 /// 23 ms of a 70 ms launch.  So the cache images the guest has loaded are asked first, in load order
-/// (ocerz_dyldapi_loaded_images), then the disk images, and only a name none of them exports goes to the walk, as
+/// (dyldapi_loaded_images), then the disk images, and only a name none of them exports goes to the walk, as
 /// before.  OCERZ_NO_FLAT_LOADED=1 walks the cache first again.
 pub(super) fn flat_walk_first() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_FLAT_LOADED").is_some()))
 }
 
-/// Port of C `cache_flat_loaded_ex` (src/dyld.c:2125).
-///
 /// # Safety
 ///
 /// `cache` null or valid, `name` a C string, `found` writable.
@@ -2478,13 +2356,10 @@ pub(super) unsafe fn cache_flat_loaded_ex(cache: *mut Cache, name: *const c_char
     0
 }
 
-/// C `int ocerz_native_check`.
 pub static NATIVE_CHECK: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_check_lazy` (src/dyld.c:2153).
 pub(super) static G_CHECK_LAZY: AtomicI32 = AtomicI32::new(0);
 
-/// C `NativeCheck` (dyld.c:2155).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NativeCheck {
@@ -2515,18 +2390,13 @@ impl Default for NativeCheck {
     }
 }
 
-/// C `static NativeCheck * g_check` (src/dyld.c:2160).
 pub(super) static G_CHECK: core::sync::atomic::AtomicPtr<NativeCheck> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_check_n` (src/dyld.c:2161).
 pub(super) static G_CHECK_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_check_cap` (src/dyld.c:2161).
 pub(super) static G_CHECK_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `native_check_kind` (src/dyld.c:2169).
-///
 /// # Safety
 ///
 /// `e` a database record.
@@ -2543,7 +2413,7 @@ pub(super) unsafe fn native_check_kind(e: *const ApiEntry) -> *const c_char {
     kind.as_ptr()
 }
 
-/// Port of C `native_check_note` (src/dyld.c:2181): records how -check saw an import answered.
+/// Records how -check saw an import answered.
 ///
 /// -check (cli.rs) asks whether a program can run in native mode without running it: the program and every library it
 /// loads at launch are loaded and bound as for a run, each import is noted here with how it was answered, and the run
@@ -2604,11 +2474,11 @@ pub(super) unsafe fn native_check_note(
         } else if placeholder != 0 {
             kind = c"placeholder".as_ptr();
         } else if cstr_bytes(name) == b"dyld_stub_binder" {
-            // bridge.c's special, reached only by a lazy flat import nothing defined at launch
+            // bridge.rs's special, reached only by a lazy flat import nothing defined at launch
             kind = c"ocerz".as_ptr();
         } else {
             // Where the import bound decides first: libSystem's unwinder names bind in the guest's libunwind
-            // (ocerz_image_self_resolve_ex) though libSystem's database stubs them.  A specials' trampoline page and a
+            // (image_self_resolve_ex) though libSystem's database stubs them.  A specials' trampoline page and a
             // data export's native address lie in no image, and the library the import names says what they are.
             let main: *const DynImage = if G_MAIN_DIMG_VALID.load(Relaxed) != 0 {
                 G_MAIN_DIMG.get()
@@ -2685,7 +2555,7 @@ pub(super) unsafe fn native_check_note(
     }
 }
 
-/// Port of C `native_check_order` (src/dyld.c:2241): by kind, library and name.
+/// By kind, library and name.
 ///
 /// # Safety
 ///
@@ -2702,8 +2572,6 @@ pub(super) unsafe fn native_check_order(a: *const c_void, b: *const c_void) -> i
     }
 }
 
-/// Port of C `native_check_report` (src/dyld.c:2255).
-///
 /// The report, on stdout: a summary and every import that keeps the program from running or may stop it, or with
 /// OCERZ_CHECK_ALL=1 every import as tab-separated kind, library, name, reason and first importer (what
 /// tools/native-coverage.sh reads).  Exit status: 0 when everything binds to something that runs, 1 when some imports
@@ -2812,8 +2680,6 @@ pub(super) unsafe fn native_check_report(path: *const c_char) -> i32 {
     }
 }
 
-/// Port of C `reexported_half_resolve` (src/dyld.c:2300).
-///
 /// A cache library that re-exports a synthesized one re-exports its Swift half with it.  libswiftFoundation is the
 /// case: a program built for a macOS from before Foundation took its overlay in names that library for Data, and all
 /// the cache's copy still holds of it is the re-export of Foundation.
@@ -2848,7 +2714,7 @@ pub(super) unsafe fn reexported_half_resolve(
     0
 }
 
-/// Port of C `resolve_import` (src/dyld.c:2317): the address one import of `img` binds to, 0 when nothing exports it.
+/// The address one import of `img` binds to, 0 when nothing exports it.
 ///
 /// # Safety
 ///
@@ -3060,19 +2926,14 @@ pub(super) unsafe fn resolve_import(
     value
 }
 
-/// C `SEG_FLAG_READ_ONLY` (src/dyld.c:2485).
 pub(super) const SEG_FLAG_READ_ONLY: u64 = 0x10u64;
 
-/// C `static DynImage *[2048] g_ro_pending` (src/dyld.c:2487).
 pub(super) static G_RO_PENDING: crate::util::RacyCell<[*mut DynImage; 2048]> =
-    // SAFETY: all-zero bytes are a valid `[*mut DynImage; 2048]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut DynImage; 2048]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_ro_pending_n` (src/dyld.c:2488).
 pub(super) static G_RO_PENDING_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `apply_seg_prots` (src/dyld.c:2491).
-///
 /// # Safety
 ///
 /// `img` a mapped image.
@@ -3109,8 +2970,6 @@ pub(super) unsafe fn apply_seg_prots(img: *mut DynImage) {
     }
 }
 
-/// Port of C `protect_ro_segments` (src/dyld.c:2525).
-///
 /// The protections an image's segments are meant to have, applied once its fixups and ocerz's own writes into it are
 /// done.  A segment is mapped writable while it is being bound, and dyld then puts each one at its initprot; a segment
 /// carrying SG_READ_ONLY, which is what __DATA_CONST is, ends up read-only rather than at the read-write initprot it
@@ -3125,7 +2984,7 @@ pub(super) unsafe fn apply_seg_prots(img: *mut DynImage) {
 ///
 /// This runs after canonicalize_objc_selrefs, because the selector references it rewrites live in __DATA_CONST, and
 /// after the fixups for the same reason.  Native mode has a third writer to wait for: there the objc bridge builds the
-/// image's classes itself, and ocerz_objcbridge_define_image writes them into the same read-only segment long after the
+/// image's classes itself, and objcbridge_define_image writes them into the same read-only segment long after the
 /// image is loaded.  So native mode queues each image and protects the batch once the bridge has defined it -
 /// protecting at load time bus-errored ocerz itself, inside its own loader, before the guest ran a single instruction.
 /// OCERZ_NO_TEXT_RO=1 leaves every segment as it was mapped.
@@ -3153,7 +3012,6 @@ pub(super) unsafe fn protect_ro_segments(img: *mut DynImage) {
     }
 }
 
-/// Port of C `protect_ro_flush` (src/dyld.c:2539).
 pub(super) fn protect_ro_flush() {
     let n = G_RO_PENDING_N.swap(0, Relaxed) as usize;
     for i in 0..n {
@@ -3162,8 +3020,6 @@ pub(super) fn protect_ro_flush() {
     }
 }
 
-/// Port of C `protect_ro_drop` (src/dyld.c:2547).
-///
 /// # Safety
 ///
 /// On the loading thread.
@@ -3181,10 +3037,9 @@ pub(super) unsafe fn protect_ro_drop(img: *const DynImage) {
     G_RO_PENDING_N.store(n as i32, Relaxed);
 }
 
-/// C `static int g_flat_defer` (src/dyld.c:2554).
 pub(super) static G_FLAT_DEFER: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `apply_fixups` (src/dyld.c:2567): applies an image's chained fixups.
+/// applies an image's chained fixups.
 ///
 /// # Safety
 ///
@@ -3296,8 +3151,6 @@ pub(super) unsafe fn apply_fixups(img: *mut DynImage, cache: *mut Cache) -> i32 
     OK
 }
 
-/// Port of C `self_sleb` (src/dyld.c:2668).
-///
 /// # Safety
 ///
 /// `*pp..end` readable.
@@ -3323,7 +3176,6 @@ pub(super) unsafe fn self_sleb(pp: *mut *const u8, end: *const u8) -> i64 {
     r
 }
 
-/// C `ClassicMemo` (dyld.c:2681).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ClassicMemo {
@@ -3352,7 +3204,7 @@ impl Default for ClassicMemo {
     }
 }
 
-/// Port of C `classic_resolve` (src/dyld.c:2690): [`resolve_import`], remembering the last answer for a run of binds of
+/// [`resolve_import`], remembering the last answer for a run of binds of
 /// one symbol.
 ///
 /// # Safety
@@ -3383,8 +3235,6 @@ pub(super) unsafe fn classic_resolve(
     }
 }
 
-/// Port of C `scan_rebase` (src/dyld.c:2718).
-///
 /// Rebases a slid non-PIE executable (see map_segments).  x86_64 Darwin code is always position-independent, and
 /// -no_pie only drops the rebase information, so its absolute pointers are in the file-backed sections of its __DATA
 /// segments: Objective-C metadata, CFStrings, initializers, vtables, lazy pointers.  An aligned word there that points
@@ -3452,7 +3302,7 @@ pub(super) unsafe fn scan_rebase(img: *mut DynImage) {
     }
 }
 
-/// Port of C `classic_rebase` (src/dyld.c:2766): runs the rebase opcode stream.
+/// Runs the rebase opcode stream.
 ///
 /// # Safety
 ///
@@ -3516,7 +3366,6 @@ pub(super) unsafe fn classic_rebase(img: *mut DynImage) {
     }
 }
 
-/// C `FlatPending` (dyld.c:2839).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FlatPending {
@@ -3547,18 +3396,13 @@ impl Default for FlatPending {
     }
 }
 
-/// C `static FlatPending * g_flat_pending` (src/dyld.c:2840).
 pub(super) static G_FLAT_PENDING: core::sync::atomic::AtomicPtr<FlatPending> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_flat_pending_n` (src/dyld.c:2841).
 pub(super) static G_FLAT_PENDING_N: AtomicUsize = AtomicUsize::new(0);
 
-/// C `static size_t g_flat_pending_cap` (src/dyld.c:2841).
 pub(super) static G_FLAT_PENDING_CAP: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `flat_defer` (src/dyld.c:2854).
-///
 /// dyld binds a launch's images once all of them are loaded, and a lazy flat-namespace bind only on first call, so a
 /// flat lookup sees every image the program loads at launch.  ocerz binds eagerly as each image loads: LÖVE's
 /// love.framework imports Lua's API flat while the executable loads Lua.framework after it, and Photoshop's
@@ -3604,10 +3448,10 @@ pub(super) unsafe fn flat_defer(
     1
 }
 
-/// Port of C `flat_flush` (src/dyld.c:2871): resolves the deferred flat binds.
+/// Resolves the deferred flat binds.
 ///
 /// In native mode a lazy one that nothing loaded by then defines stays as the image left it, its lazy pointer on the
-/// __stub_helper entry, and binds on its first call through dyld_stub_binder (ocerz_dyld_lazy_bind), as under dyld,
+/// __stub_helper entry, and binds on its first call through dyld_stub_binder (dyld_lazy_bind), as under dyld,
 /// for a program that loads the definition itself later.  Cache mode still writes 0 there.
 ///
 /// # Safety
@@ -3637,7 +3481,7 @@ pub(super) unsafe fn flat_flush(cache: *mut Cache) {
     G_FLAT_PENDING_CAP.store(0, Relaxed);
 }
 
-/// Port of C `classic_bind` (src/dyld.c:2900): one bind of the classic streams.  A lazy flat bind outside the launch (a
+/// One bind of the classic streams.  A lazy flat bind outside the launch (a
 /// dlopened library's) that nothing defines yet is left on its stub helper in native mode, to bind on first call.
 ///
 /// # Safety
@@ -3676,7 +3520,7 @@ pub(super) unsafe fn classic_bind(
     }
 }
 
-/// Port of C `classic_bind_stream` (src/dyld.c:2918): runs a bind, weak-bind or lazy-bind opcode stream.
+/// Runs a bind, weak-bind or lazy-bind opcode stream.
 ///
 /// The weak-bind stream (weak_stream) names no library: each of its binds is a weak-def lookup, which is how dyld runs
 /// it.  ocerz took it as ordinal 0, the image itself, but asked the whole cache first, so every template copy a C++
@@ -3770,7 +3614,7 @@ pub(super) unsafe fn classic_bind_stream(
     }
 }
 
-/// Port of C `legacy_ordinal` (src/dyld.c:3013): the bind ordinal of a symbol table entry.
+/// The bind ordinal of a symbol table entry.
 ///
 /// # Safety
 ///
@@ -3786,7 +3630,7 @@ pub(super) unsafe fn legacy_ordinal(img: *const DynImage, n_desc: u16) -> i32 {
     if ord == 0xfe { -1 } else { ord }
 }
 
-/// Port of C `legacy_symbol` (src/dyld.c:3024): the value of symbol `index` for a legacy relocation or pointer.
+/// The value of symbol `index` for a legacy relocation or pointer.
 ///
 /// # Safety
 ///
@@ -3831,7 +3675,7 @@ pub(super) unsafe fn legacy_symbol(
     }
 }
 
-/// Port of C `apply_legacy_relocations` (src/dyld.c:3045): the relocations and indirect symbol pointers of an image
+/// The relocations and indirect symbol pointers of an image
 /// without dyld info.
 ///
 /// # Safety
@@ -3939,12 +3783,11 @@ pub(super) unsafe fn apply_legacy_relocations(img: *mut DynImage, cache: *mut Ca
     OK
 }
 
-/// Port of C `weak_stream_enabled` (src/dyld.c:3134).
 pub(super) fn weak_stream_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_WEAK_STREAM").is_none()))
 }
 
-/// Port of C `apply_classic_fixups` (src/dyld.c:3142): the fixups of an image without chained fixups.
+/// The fixups of an image without chained fixups.
 ///
 /// # Safety
 ///
@@ -3972,7 +3815,6 @@ pub(super) unsafe fn apply_classic_fixups(img: *mut DynImage, cache: *mut Cache)
     OK
 }
 
-/// C `DynFrame` (dyld.c:3128).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DynFrame {
@@ -4007,7 +3849,7 @@ impl Default for DynFrame {
     }
 }
 
-/// Port of C `put_str` (src/dyld.c:3170): pushes a string below `*sp` in guest memory.
+/// Pushes a string below `*sp` in guest memory.
 ///
 /// # Safety
 ///
@@ -4022,7 +3864,7 @@ pub(super) unsafe fn put_str(sp: *mut u64, s: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `build_frame` (src/dyld.c:3178): the main thread's guest stack, strings and vectors.
+/// The main thread's guest stack, strings and vectors.
 ///
 /// # Safety
 ///
@@ -4153,7 +3995,7 @@ pub(super) unsafe fn build_frame(
     OK
 }
 
-/// Port of C `find_dylib_init` (src/dyld.c:3283): the first initializer of the cache image whose path contains
+/// The first initializer of the cache image whose path contains
 /// `substr`.
 ///
 /// # Safety
@@ -4193,8 +4035,6 @@ pub(super) unsafe fn find_dylib_init(cache: *mut Cache, substr: *const c_char) -
     0
 }
 
-/// Port of C `depmap_hash` (src/dyld.c:3316).
-///
 /// # Safety
 ///
 /// `s` a C string.
@@ -4203,7 +4043,7 @@ pub(super) unsafe fn depmap_hash(s: *const c_char) -> u32 {
     unsafe { symidx_hash(s) }
 }
 
-/// Port of C `dep_find` (src/dyld.c:3323): a cache image by its path, through cache.rs's index of them (the first image
+/// A cache image by its path, through cache.rs's index of them (the first image
 /// of a path, as dyld takes), else an alias.
 ///
 /// # Safety
@@ -4224,7 +4064,7 @@ pub(super) unsafe fn dep_find(cache: *mut Cache, path: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `dep_mh` (src/dyld.c:3331): the header of the image a load command's `path` names.
+/// The header of the image a load command's `path` names.
 ///
 /// # Safety
 ///
@@ -4244,8 +4084,6 @@ pub(super) unsafe fn dep_mh(cache: *mut Cache, path: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `image_slide_d` (src/dyld.c:3346).
-///
 /// The slide of an image from its header: the segment that starts the file, or failing one, __TEXT.  An image of the
 /// shared cache has no segment at file offset 0, since its __TEXT's offset is where it lies in the cache's file, and in
 /// native mode such an image is mapped slid (cacheguest.rs).
@@ -4266,7 +4104,6 @@ pub(super) fn image_slide_d(mh: u64) -> i64 {
     text_slide
 }
 
-/// C `seg_ent` (dyld.c:3328).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct SegEnt {
@@ -4291,22 +4128,18 @@ impl Default for SegEnt {
     }
 }
 
-/// C `static struct seg_ent[32768] g_segs` (src/dyld.c:3330).
 pub(super) static G_SEGS: crate::util::RacyCell<[SegEnt; 32768]> =
-    // SAFETY: all-zero bytes are a valid `[SegEnt; 32768]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[SegEnt; 32768]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_segs_n` (src/dyld.c:3331).
 pub(super) static G_SEGS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static OcerzCache * g_segs_cache` (src/dyld.c:3332).
 pub(super) static G_SEGS_CACHE: core::sync::atomic::AtomicPtr<Cache> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_segs_built` (src/dyld.c:3333).
 pub(super) static G_SEGS_BUILT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `build_segs` (src/dyld.c:3374): every segment of every cache image, sorted.
+/// Every segment of every cache image, sorted.
 ///
 /// # Safety
 ///
@@ -4341,7 +4174,7 @@ pub(super) unsafe fn build_segs(cache: *mut Cache) {
     G_SEGS_N.store(n as i32, Relaxed);
 }
 
-/// Port of C `seg_search` (src/dyld.c:3399): the segment of the sorted `segs` holding `addr`, or -1.
+/// The segment of the sorted `segs` holding `addr`, or -1.
 ///
 /// # Safety
 ///
@@ -4358,38 +4191,30 @@ pub(super) unsafe fn seg_search(segs: *const SegEnt, n: i32, addr: u64) -> i32 {
     }
 }
 
-/// Port of C `seg_index` (src/dyld.c:3409).
 pub(super) fn seg_index(addr: u64) -> i32 {
     // SAFETY: the table holds G_SEGS_N sorted entries.
     unsafe { seg_search(G_SEGS.get().cast(), G_SEGS_N.load(Relaxed), addr) }
 }
 
-/// C `EAGER_MAX` (src/dyld.c:3382).
 pub(super) const EAGER_MAX: u64 = 4096u64;
 
-/// C `static uint64_t[4096] g_eager` (src/dyld.c:3383).
 pub(super) static G_EAGER: crate::util::RacyCell<[u64; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_eager_n` (src/dyld.c:3384).
 pub(super) static G_EAGER_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t[8192] g_eager_set` (src/dyld.c:3386).
 pub(super) static G_EAGER_SET: crate::util::RacyCell<[u64; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_eager_set_n` (src/dyld.c:3387).
 pub(super) static G_EAGER_SET_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `eager_slot` (src/dyld.c:3420).
 pub(super) fn eager_slot(mh: u64) -> u32 {
     // SAFETY: the sets are the loading thread's.
     unsafe { set_slot(&*G_EAGER_SET.get(), mh) }
 }
 
-/// Port of C `eager_has` (src/dyld.c:3428).
 pub(super) fn eager_has(mh: u64) -> i32 {
     let n = G_EAGER_N.load(Relaxed);
     // SAFETY: the sets are the loading thread's.
@@ -4407,7 +4232,6 @@ pub(super) fn eager_has(mh: u64) -> i32 {
     }
 }
 
-/// Port of C `eager_add` (src/dyld.c:3438).
 pub(super) fn eager_add(mh: u64) {
     let n = G_EAGER_N.load(Relaxed);
     if mh != 0 && eager_has(mh) == 0 && (n as u64) < EAGER_MAX {
@@ -4422,13 +4246,10 @@ pub(super) fn eager_add(mh: u64) {
     }
 }
 
-/// C `static uint64_t[8192] g_delayed_set` (src/dyld.c:3420).
 pub(super) static G_DELAYED_SET: crate::util::RacyCell<[u64; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `delayed_slot` (src/dyld.c:3453).
-///
 /// Images a delayed-init link reaches from the eager set.  A pointer into one of them - a prebound GOT slot, say - does
 /// not make it eager: dyld would not have initialized it either, and the client dlopens it before using it.
 pub(super) fn delayed_slot(mh: u64) -> u32 {
@@ -4436,19 +4257,14 @@ pub(super) fn delayed_slot(mh: u64) -> u32 {
     unsafe { set_slot(&*G_DELAYED_SET.get(), mh) }
 }
 
-/// C `static struct seg_ent[32768] g_esegs` (src/dyld.c:3436).
 pub(super) static G_ESEGS: crate::util::RacyCell<[SegEnt; 32768]> =
-    // SAFETY: all-zero bytes are a valid `[SegEnt; 32768]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[SegEnt; 32768]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_esegs_n` (src/dyld.c:3437).
 pub(super) static G_ESEGS_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_esegs_of` (src/dyld.c:3437).
 pub(super) static G_ESEGS_OF: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `eseg_index` (src/dyld.c:3470).
-///
 /// The segments of the eager images alone, which is where nearly every pointer scan_uses reads leads; it searches them
 /// first, and g_segs - every segment of all 3,900 cache images, whose headers it takes 4 ms to read - only for a pointer
 /// that leads elsewhere.  Rebuilt when the set has grown since.
@@ -4483,7 +4299,7 @@ pub(super) fn eseg_index(addr: u64) -> i32 {
     }
 }
 
-/// Port of C `scan_uses` (src/dyld.c:3494): adds to the eager set the images that `mh`'s pointers lead into.
+/// Adds to the eager set the images that `mh`'s pointers lead into.
 pub(super) fn scan_uses(mh: u64) {
     let slide = image_slide_d(mh) as u64;
     // SAFETY: `mh` is a mapped image; the segment tables are the loading thread's.
@@ -4529,16 +4345,12 @@ pub(super) fn scan_uses(mh: u64) {
     }
 }
 
-/// C `static uint64_t[256] g_unres` (src/dyld.c:3534).
 pub(super) static G_UNRES: crate::util::RacyCell<[u64; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_unres_n` (src/dyld.c:3535).
 pub(super) static G_UNRES_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `dylib_lc_is_weak` (src/dyld.c:3555).
-///
 /// # Safety
 ///
 /// `lc` a whole dylib load command.
@@ -4553,8 +4365,6 @@ pub(super) unsafe fn dylib_lc_is_weak(lc: *const u8) -> i32 {
     }
 }
 
-/// Port of C `scan_needed` (src/dyld.c:3563).
-///
 /// # Safety
 ///
 /// `cache` valid; on the loading thread.
@@ -4571,8 +4381,6 @@ pub(super) unsafe fn scan_needed(cache: *mut Cache, mh: u64) -> i32 {
     i32::from(unres.contains(&mh))
 }
 
-/// Port of C `eager_add_direct_deps` (src/dyld.c:3575).
-///
 /// Cache images with a link this could not resolve are noted.  The pointer scan is for links the walk did not follow: a
 /// cache image whose links all resolved was bound by the cache builder to those images and no others, so its pointers
 /// lead nowhere the walk has not been (but into delayed-init images, which stay out).  Scanning every cache image read
@@ -4610,8 +4418,6 @@ pub(super) unsafe fn eager_add_direct_deps(cache: *mut Cache, mh: u64) {
     }
 }
 
-/// Port of C `is_libsystem_path` (src/dyld.c:3600).
-///
 /// # Safety
 ///
 /// `p` a C string.
@@ -4621,8 +4427,6 @@ pub(super) unsafe fn is_libsystem_path(p: *const c_char) -> i32 {
     i32::from(p.windows(16).any(|w| w == b"/usr/lib/system/") || p == b"/usr/lib/libSystem.B.dylib")
 }
 
-/// Port of C `closure_links_cf` (src/dyld.c:3606).
-///
 /// # Safety
 ///
 /// `cache` null or valid; on the loading thread.
@@ -4665,7 +4469,7 @@ pub(super) unsafe fn closure_links_cf(cache: *mut Cache, main_mh: u64) -> i32 {
     0
 }
 
-/// Port of C `compute_eager_set` (src/dyld.c:3648): the images to initialize before main.
+/// The images to initialize before main.
 ///
 /// # Safety
 ///
@@ -4714,25 +4518,20 @@ pub(super) unsafe fn compute_eager_set(cache: *mut Cache, main_mh: u64) {
     }
 }
 
-/// C `TLV_REG_MAX` (src/dyld.c:3662).
 pub(super) const TLV_REG_MAX: u64 = 4096u64;
 
-/// C `static uint64_t[4096] g_tlv_registered` (src/dyld.c:3663).
 pub(super) static G_TLV_REGISTERED: crate::util::RacyCell<[u64; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_tlv_registered_n` (src/dyld.c:3664).
 pub(super) static G_TLV_REGISTERED_N: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tlv_is_registered` (src/dyld.c:3681).
 pub(super) fn tlv_is_registered(mh: u64) -> i32 {
     // SAFETY: the list is the loading thread's.
     let list = unsafe { &(&*G_TLV_REGISTERED.get())[..G_TLV_REGISTERED_N.load(Relaxed) as usize] };
     i32::from(list.contains(&mh))
 }
 
-/// C `TlvSections` (dyld.c:3674).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TlvSections {
@@ -4761,7 +4560,7 @@ impl Default for TlvSections {
     }
 }
 
-/// Port of C `tlv_find_sections` (src/dyld.c:3697): the thread-local descriptors and initial image of `mh`.
+/// The thread-local descriptors and initial image of `mh`.
 ///
 /// # Safety
 ///
@@ -4800,7 +4599,7 @@ pub(super) unsafe fn tlv_find_sections(mh: u64, ts: *mut TlvSections) -> i32 {
     1
 }
 
-/// Port of C `tlv_pack_descriptors` (src/dyld.c:3739): rewrites each descriptor to (thunk, key, offset, template
+/// Rewrites each descriptor to (thunk, key, offset, template
 /// delta, block size).
 ///
 /// # Safety
@@ -4835,7 +4634,7 @@ pub(super) unsafe fn tlv_pack_descriptors(ts: *const TlvSections, thunk: u64, ke
     }
 }
 
-/// Port of C `ocerz_tlv_register_image` (src/dyld.c:3757): sets up an image's thread locals in cache mode, with a
+/// Sets up an image's thread locals in cache mode, with a
 /// pthread key of the guest's libpthread.
 ///
 /// # Safety
@@ -4904,21 +4703,17 @@ pub(super) unsafe fn tlv_register_image(vm: *mut Vm, cache: *mut Cache, mh: u64,
     }
 }
 
-/// C `NATIVE_TLV_KEYS` (src/dyld.c:3790).
 pub(super) const NATIVE_TLV_KEYS: u64 = DYN_DIMG_MAX + 1u64;
 
-/// C `NATIVE_TLV_TABLE_BYTES` (src/dyld.c:3791).
 pub(super) const NATIVE_TLV_TABLE_BYTES: u64 = (NATIVE_TLV_KEYS + 1u64) * 8u64;
 
-/// C `static uint32_t[2050] g_native_tlv_size` (src/dyld.c:3793).
 pub(super) static G_NATIVE_TLV_SIZE: crate::util::RacyCell<[u32; 2050]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 2050]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 2050]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `g_native_tlv_keys`: the last key given to a native thread-local block.
+/// The last key given to a native thread-local block.
 pub(super) static G_NATIVE_TLV_KEYS: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `native_tlv_register_image` (src/dyld.c:3814).
 pub(super) fn native_tlv_register_image(mh: u64) {
     if mh == 0 || tlv_is_registered(mh) != 0 {
         return;
@@ -4958,7 +4753,6 @@ pub(super) fn native_tlv_register_image(mh: u64) {
     );
 }
 
-/// Port of C `native_tlv_register_loaded` (src/dyld.c:3839).
 pub(super) fn native_tlv_register_loaded(main_mh: u64) {
     native_tlv_register_image(main_mh);
     // SAFETY: the list is the loading thread's.
@@ -4968,7 +4762,7 @@ pub(super) fn native_tlv_register_loaded(main_mh: u64) {
     }
 }
 
-/// Port of C `native_tlv_first_touch` (src/dyld.c:3846): the calling thread's block of a key, made and filled.
+/// The calling thread's block of a key, made and filled.
 pub(super) fn native_tlv_first_touch(gs_base: u64, desc: u64, key: u32, off: u32, size: u32) -> u64 {
     use crate::mem::{g2h, ld, ocerz_map_anywhere, ocerz_st};
     let rw = libc::PROT_READ | libc::PROT_WRITE;
@@ -5016,7 +4810,7 @@ pub(super) fn native_tlv_first_touch(gs_base: u64, desc: u64, key: u32, off: u32
     block + u64::from(off)
 }
 
-/// Port of C `ocerz_tlv_address` (src/dyld.c:3880): the calling thread's address of a native-mode thread local.
+/// The calling thread's address of a native-mode thread local.
 ///
 /// # Safety
 ///
@@ -5042,7 +4836,6 @@ pub unsafe fn tlv_address(cpu: *mut Cpu, desc: u64) -> u64 {
     native_tlv_first_touch(gs_base, desc, key, off, size)
 }
 
-/// Port of C `ocerz_tlv_release_thread` (src/dyld.c:3897).
 pub fn tlv_release_thread(gs_base: u64) {
     use crate::mem::{ld, ocerz_st, unmap};
     if crate::globals::MODE.load(Relaxed) != crate::mode::MODE_NATIVE as i32 || gs_base == 0 {
@@ -5066,8 +4859,6 @@ pub fn tlv_release_thread(gs_base: u64) {
     unmap(table, NATIVE_TLV_TABLE_BYTES);
 }
 
-/// Port of C `ocerz_tlv_register_closure` (src/dyld.c:3915).
-///
 /// # Safety
 ///
 /// As [`tlv_register_image`].
@@ -5091,7 +4882,7 @@ pub(super) unsafe fn tlv_register_closure(vm: *mut Vm, cache: *mut Cache, main_m
     }
 }
 
-/// Port of C `image_id_name` (src/dyld.c:3924): the LC_ID_DYLIB name of the image at `mh`, or null.
+/// The LC_ID_DYLIB name of the image at `mh`, or null.
 ///
 /// # Safety
 ///
@@ -5109,13 +4900,10 @@ pub(super) unsafe fn image_id_name(mh: u64) -> *const c_char {
     }
 }
 
-/// C `static int g_init_dlopen_restricted` (src/dyld.c:3921).
 pub(super) static G_INIT_DLOPEN_RESTRICTED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_foundation_inited` (src/dyld.c:3922).
 pub(super) static G_FOUNDATION_INITED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `image_is_objc_core` (src/dyld.c:3943).
 pub(super) fn image_is_objc_core(mh: u64) -> i32 {
     image_id_has(
         mh,
@@ -5127,12 +4915,11 @@ pub(super) fn image_is_objc_core(mh: u64) -> i32 {
     )
 }
 
-/// Port of C `image_is_foundation` (src/dyld.c:3950).
 pub(super) fn image_is_foundation(mh: u64) -> i32 {
     image_id_has(mh, &[b"/Foundation.framework/"])
 }
 
-/// Port of C `run_image_inits` (src/dyld.c:3956): runs one image's initializers.
+/// Runs one image's initializers.
 ///
 /// # Safety
 ///
@@ -5194,47 +4981,37 @@ pub(super) unsafe fn run_image_inits(vm: *mut Vm, mh: u64, ia: *const u64, stack
     }
 }
 
-/// C `static uint64_t[8192] g_init_visited` (src/dyld.c:4007).
 pub(super) static G_INIT_VISITED: crate::util::RacyCell<[u64; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t[8192] g_init_gen` (src/dyld.c:4008).
 pub(super) static G_INIT_GEN: crate::util::RacyCell<[u32; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[8192] g_init_done` (src/dyld.c:4009).
 pub(super) static G_INIT_DONE: crate::util::RacyCell<[u8; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[8192] g_load_done` (src/dyld.c:4010).
 pub(super) static G_LOAD_DONE: crate::util::RacyCell<[u8; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[8192] g_init_being` (src/dyld.c:4011).
 pub(super) static G_INIT_BEING: crate::util::RacyCell<[u8; 8192]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 8192]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 8192]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_init_visited_n` (src/dyld.c:4012).
 pub(super) static G_INIT_VISITED_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint32_t g_init_cur_gen` (src/dyld.c:4013).
 pub(super) static G_INIT_CUR_GEN: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_init_force` (src/dyld.c:4014).
 pub(super) static G_INIT_FORCE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_init_collect_depth` (src/dyld.c:4015).
 pub(super) static G_INIT_COLLECT_DEPTH: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t g_libsys_mh` (src/dyld.c:4016).
 pub(super) static G_LIBSYS_MH: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `init_mark` (src/dyld.c:4034): the index of `mh` in the visited table, adding it; -1 when full.
+/// The index of `mh` in the visited table, adding it; -1 when full.
 pub(super) fn init_mark(mh: u64) -> i32 {
     let n = G_INIT_VISITED_N.load(Relaxed) as usize;
     // SAFETY: the tables are the initializing thread's.
@@ -5255,7 +5032,6 @@ pub(super) fn init_mark(mh: u64) -> i32 {
     n as i32
 }
 
-/// Port of C `init_is_done` (src/dyld.c:4050).
 pub(super) fn init_is_done(mh: u64) -> i32 {
     let n = G_INIT_VISITED_N.load(Relaxed) as usize;
     // SAFETY: the tables are the initializing thread's.
@@ -5267,8 +5043,6 @@ pub(super) fn init_is_done(mh: u64) -> i32 {
     }
 }
 
-/// Port of C `is_umbrella_path` (src/dyld.c:4058).
-///
 /// # Safety
 ///
 /// `p` null or a C string.
@@ -5277,7 +5051,7 @@ pub(super) unsafe fn is_umbrella_path(p: *const c_char) -> i32 {
     i32::from(unsafe { cstr_bytes(p) }.starts_with(b"/usr/lib/system/"))
 }
 
-/// Port of C `init_mark_done_closure` (src/dyld.c:4063): marks `mh` and the libsystem images it links as initialized.
+/// Marks `mh` and the libsystem images it links as initialized.
 ///
 /// # Safety
 ///
@@ -5313,12 +5087,10 @@ pub(super) unsafe fn init_mark_done_closure(cache: *mut Cache, mh: u64) {
     }
 }
 
-/// Port of C `upward_init_enabled` (src/dyld.c:4090).
 pub(super) fn upward_init_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_UPWARD_INIT").is_none()))
 }
 
-/// Port of C `dlopen_upward_enabled` (src/dyld.c:4097).
 pub(super) fn dlopen_upward_enabled() -> i32 {
     cached!(
         i32,
@@ -5326,7 +5098,7 @@ pub(super) fn dlopen_upward_enabled() -> i32 {
     )
 }
 
-/// Port of C `dylib_lc_is_init_dep` (src/dyld.c:4104): whether initialization follows this load command.
+/// Whether initialization follows this load command.
 ///
 /// # Safety
 ///
@@ -5345,8 +5117,6 @@ pub(super) unsafe fn dylib_lc_is_init_dep(lc: *const u8) -> i32 {
     }
 }
 
-/// Port of C `dylib_lc_is_upward_dep` (src/dyld.c:4117).
-///
 /// # Safety
 ///
 /// `lc` a whole load command.
@@ -5366,7 +5136,7 @@ pub(super) unsafe fn dylib_lc_is_upward_dep(lc: *const u8) -> i32 {
     }
 }
 
-/// Port of C `init_collect` (src/dyld.c:4131): appends `mh`'s uninitialized closure to `list`, dependencies first.
+/// Appends `mh`'s uninitialized closure to `list`, dependencies first.
 ///
 /// # Safety
 ///
@@ -5408,10 +5178,9 @@ pub(super) unsafe fn init_collect(cache: *mut Cache, mh: u64, list: *mut u64, n:
     }
 }
 
-/// C `INIT_CLOSURE_CAP` (src/dyld.c:4152).
 pub(super) const INIT_CLOSURE_CAP: u64 = 4096u64;
 
-/// Port of C `init_closure` (src/dyld.c:4169): initializes `mh` and everything it needs that is not yet initialized.
+/// Initializes `mh` and everything it needs that is not yet initialized.
 ///
 /// # Safety
 ///
@@ -5479,7 +5248,6 @@ pub(super) unsafe fn init_closure(vm: *mut Vm, cache: *mut Cache, mh: u64, ia: *
     }
 }
 
-/// C `InitUpward` (dyld.c:4206).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct InitUpward {
@@ -5504,8 +5272,6 @@ impl Default for InitUpward {
     }
 }
 
-/// Port of C `init_upward_add` (src/dyld.c:4231).
-///
 /// # Safety
 ///
 /// `up` null or valid.
@@ -5533,7 +5299,7 @@ pub(super) unsafe fn init_upward_add(up: *mut InitUpward, mh: u64) {
     }
 }
 
-/// Port of C `run_init_phase` (src/dyld.c:4247): initializes `mh`'s dependencies, then `mh` when it is eager; upward
+/// Initializes `mh`'s dependencies, then `mh` when it is eager; upward
 /// links are collected in `up` for afterwards.
 ///
 /// # Safety
@@ -5634,8 +5400,6 @@ pub(super) unsafe fn run_init_phase(
     }
 }
 
-/// Port of C `run_init_root` (src/dyld.c:4320).
-///
 /// # Safety
 ///
 /// As [`init_closure`].
@@ -5809,13 +5573,13 @@ unsafe fn map_fixed_executable(img: &DynImage) -> i32 {
     OK
 }
 
-/// C `N_EXT` (mach-o/nlist.h).
+/// Mach-o/nlist.h.
 const N_EXT: u8 = 0x01;
 
-/// C `N_TYPE` (mach-o/nlist.h).
+/// Mach-o/nlist.h.
 const N_TYPE: u8 = 0x0e;
 
-/// C `N_SECT` (mach-o/nlist.h).
+/// Mach-o/nlist.h.
 const N_SECT: u8 = 0x0e;
 
 /// Whether `sym` is one of the unwinder's entry points.

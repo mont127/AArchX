@@ -1,15 +1,13 @@
-//! i386 imports the JIT calls straight from an import stub's block (src/jit.c emit_bridge_fastcall32), with no
+//! i386 imports the JIT calls straight from an import stub's block (jit emit_bridge_fastcall32), with no
 //! crossing: the small libc functions Batman: Arkham Asylum's threads call millions of times a second
 //! (`pthread_[gs]etspecific`, wcscmp, memcpy, memcmp, strlen, bzero, the clock), the CGL context calls Feral's
 //! IndirectX wraps every OpenGL call in and Valve's ToGL asks before them, and OpenGL functions that take only integers, booleans and pointers.
 //!
-//! This file is built with -mgeneral-regs-only (Makefile): the guest's xmm registers stay pinned in vector registers
-//! across the call, so nothing here may touch a SIMD register.  The libc functions called from here
-//! (pthread_*specific, clock_gettime_nsec_np, __tolower) are integer code; the CGL and OpenGL leaves call OpenGL,
-//! which may not be, so they are marked simd and the JIT saves xmm0-7 around them.
+//! The guest's xmm registers stay pinned in vector registers across the call, and Rust cannot be told to keep a
+//! function off those, so every leaf is marked simd and the JIT saves xmm0-7 around it.
 //!
 //! Pointer arguments arrive as host addresses (guest base + guest address).  Results are what the m32 specials
-//! these stand in for answer (src/m32_libsystem.c, src/m32_thread.c, src/m32_stdio.c), byte for byte.  The copies
+//! these stand in for answer (m32_libsystem.rs, m32_thread.rs, m32_stdio.rs), byte for byte.  The copies
 //! are plain word loops: a copy of megabytes runs about 8 bytes a cycle, which is fine for what a game copies.
 
 use crate::cached;
@@ -310,7 +308,7 @@ unsafe fn gl_leaf(id: u32, e: &M32Export) -> Option<&'static M32Leaf> {
 
 type F7 = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64) -> u64;
 
-/// Port of C `m32_leaf_tramp` (src/m32_leaf.c:176): calls a GL function with its pointer arguments translated.
+/// Calls a GL function with its pointer arguments translated.
 ///
 /// # Safety
 ///
@@ -356,7 +354,7 @@ pub unsafe extern "C" fn m32_leaf_tramp(
     }
 }
 
-/// Port of C `m32_leaf_for` (src/m32_leaf.c:196): the leaf that answers a trap, or null.
+/// The leaf that answers a trap, or null.
 ///
 /// # Safety
 ///

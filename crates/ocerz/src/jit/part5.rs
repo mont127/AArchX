@@ -1,4 +1,4 @@
-//! Lines 22063-29145 of the C file `src/jit.c`, part 5 of 6 of [`super`].
+//! Part 5 of 6 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -13,7 +13,7 @@ use crate::decode::X86Operand;
 use crate::tcache::TcRecHead;
 use crate::vm::Vm;
 
-/// Port of C `veneer_make` (src/jit.c:22063): an absolute jump to `dst` in the pool nearest `site`, or null when none
+/// An absolute jump to `dst` in the pool nearest `site`, or null when none
 /// is in reach.
 ///
 /// # Safety
@@ -55,8 +55,6 @@ pub(super) unsafe fn veneer_make(jit: *mut Jit, site: *const u32, dst: *const c_
     }
 }
 
-/// Port of C `seam_on` (src/jit.c:22098).
-///
 /// A branch chained to the word after it is a nop (`seam_nop`): the bodies of a function's blocks follow each other in
 /// a window, and the one a call returns to, or a jump goes to, is very often the next.  The return then lands on a word
 /// that does nothing instead of one that branches, which is what the first tier's placed continuation has over a split
@@ -67,7 +65,7 @@ pub(super) fn seam_on() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_NO_SEAM").is_none()))
 }
 
-/// Port of C `chain_activate` (src/jit.c:22104): the branch at `patch_b` pointed at `dst`, through a veneer when it
+/// The branch at `patch_b` pointed at `dst`, through a veneer when it
 /// is out of reach.
 ///
 /// # Safety
@@ -165,7 +163,6 @@ pub(super) unsafe fn chain_activate(patch_b: *mut u32, mut dst: *mut c_void) {
     }
 }
 
-/// C `PendingChain` (jit.c:22178).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PendingChain {
@@ -204,24 +201,18 @@ impl Default for PendingChain {
     }
 }
 
-/// C `PEND_BITS` (src/jit.c:22190).
 pub(super) const PEND_BITS: u32 = 15;
 
-/// C `PEND_SIZE` (src/jit.c:22191).
 pub(super) const PEND_SIZE: usize = 1 << PEND_BITS;
 
-/// C `PEND_MASK` (src/jit.c:22192).
 pub(super) const PEND_MASK: usize = PEND_SIZE - 1;
 
-/// C `static PendingChain *[32768] g_pending` (src/jit.c:22193).
 pub(super) static G_PENDING: crate::util::RacyCell<[*mut PendingChain; 32768]> =
-    // SAFETY: all-zero bytes are a valid `[*mut PendingChain; 32768]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut PendingChain; 32768]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `POOL_REFILL` (src/jit.c:22202).
 pub(super) const POOL_REFILL: usize = 256;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:22203:48)` (jit.c:22203).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PredQuadV {
@@ -244,7 +235,6 @@ impl Default for PredQuadV {
     }
 }
 
-/// C `PredQuad` (jit.c:22203).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union PredQuad {
@@ -267,16 +257,12 @@ impl Default for PredQuad {
     }
 }
 
-/// C `static PendingChain * g_pend_free` (src/jit.c:22204).
 pub(super) static G_PEND_FREE: core::sync::atomic::AtomicPtr<PendingChain> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static PredQuad * g_pq_free` (src/jit.c:22205).
 pub(super) static G_PQ_FREE: core::sync::atomic::AtomicPtr<PredQuad> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `pend_new` (src/jit.c:22207).
-///
 /// A warm launch adds and drains pending entries by the tens of thousands (tclsh: 33k), and gives most of its blocks a
 /// first array of predecessors, so both come from free lists the JIT lock guards, refilled 256 at a time, rather than
 /// from malloc and free: an entry goes back to its list when it is drained or dropped, an array of four when it grows
@@ -300,8 +286,6 @@ pub(super) unsafe fn pend_new() -> *mut PendingChain {
     }
 }
 
-/// Port of C `pend_del` (src/jit.c:22223).
-///
 /// # Safety
 ///
 /// `e` from [`pend_new`]; under the JIT lock.
@@ -311,7 +295,7 @@ pub(super) unsafe fn pend_del(e: *mut PendingChain) {
     G_PEND_FREE.store(e, Relaxed);
 }
 
-/// Port of C `pq_new` (src/jit.c:22229): an array of four predecessors from its free list.
+/// An array of four predecessors from its free list.
 ///
 /// # Safety
 ///
@@ -331,7 +315,7 @@ pub(super) unsafe fn pq_new() -> *mut c_void {
     }
 }
 
-/// Port of C `preds_free` (src/jit.c:22246): a block's predecessor array back to its list or to free, by its capacity.
+/// A block's predecessor array back to its list or to free, by its capacity.
 ///
 /// # Safety
 ///
@@ -349,7 +333,7 @@ pub(super) unsafe fn preds_free(b: *mut JitBlock) {
     }
 }
 
-/// Port of C `pred_add` (src/jit.c:22257): notes that edge `e` of `src` is chained to `target`.
+/// Notes that edge `e` of `src` is chained to `target`.
 ///
 /// # Safety
 ///
@@ -402,7 +386,7 @@ pub(super) unsafe fn pred_add(target: *mut JitBlock, src: *mut JitBlock, e: i32)
     }
 }
 
-/// Port of C `pending_add` (src/jit.c:22279): a branch to chain when the block for `target_key` is translated.
+/// A branch to chain when the block for `target_key` is translated.
 ///
 /// # Safety
 ///
@@ -439,17 +423,14 @@ pub(super) unsafe fn pending_add(
     }
 }
 
-/// C `RAS_SLOT_CAP` (src/jit.c:22300).
 pub(super) const RAS_SLOT_CAP: usize = 1 << 18;
 
-/// C `static void ** g_ras_slots` (src/jit.c:22301).
 pub(super) static G_RAS_SLOTS: core::sync::atomic::AtomicPtr<*mut c_void> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static unsigned int g_ras_slot_n` (src/jit.c:22302).
 pub(super) static G_RAS_SLOT_N: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `ras_slot_alloc` (src/jit.c:22304): a word of the return-address slots, or null when they are all used.
+/// A word of the return-address slots, or null when they are all used.
 ///
 /// # Safety
 ///
@@ -489,7 +470,7 @@ pub(super) unsafe fn ras_slot_alloc() -> *mut *mut c_void {
     }
 }
 
-/// Port of C `pending_add_ras` (src/jit.c:22323): a return-address slot to fill when the block for `target_key` is
+/// A return-address slot to fill when the block for `target_key` is
 /// translated.
 ///
 /// # Safety
@@ -518,7 +499,7 @@ pub(super) unsafe fn pending_add_ras(target_key: u64, ras_slot: *mut *mut c_void
     }
 }
 
-/// Port of C `body_entry_for` (src/jit.c:22341): the entry a chained edge takes into `t`: past the reloads when both
+/// The entry a chained edge takes into `t`: past the reloads when both
 /// blocks hoisted the same.
 ///
 /// # Safety
@@ -534,7 +515,7 @@ pub(super) unsafe fn body_entry_for(t: *const JitBlock, src_sig: u64) -> *mut c_
     t.body_code.cast()
 }
 
-/// Port of C `pending_drain` (src/jit.c:22348): chains what was waiting for `key` to `target`.
+/// Chains what was waiting for `key` to `target`.
 ///
 /// # Safety
 ///
@@ -578,7 +559,7 @@ pub(super) unsafe fn pending_drain(key: u64, target: *mut JitBlock) {
     }
 }
 
-/// Port of C `emit_body_chain_tail` (src/jit.c:22381): a static edge to another block's body, chained by patching the
+/// A static edge to another block's body, chained by patching the
 /// branch it returns; until then it leaves through the epilogue with the target in RIP.
 ///
 /// # Safety
@@ -668,7 +649,7 @@ pub(super) unsafe fn emit_body_chain_tail(
     }
 }
 
-/// Port of C `emit_chain_tail` (src/jit.c:22435): a static edge to another block's entry, out of this one's frame.
+/// A static edge to another block's entry, out of this one's frame.
 ///
 /// # Safety
 ///
@@ -707,8 +688,6 @@ pub(super) unsafe fn emit_chain_tail(b: *mut A64Buf, poll: i32) -> *mut u32 {
     }
 }
 
-/// Port of C `emit_static_chain_tail` (src/jit.c:22465).
-///
 /// # Safety
 ///
 /// As [`emit_body_chain_tail`].
@@ -730,7 +709,7 @@ pub(super) unsafe fn emit_static_chain_tail(
     }
 }
 
-/// Port of C `insn_may_write_gpr` (src/jit.c:22477): whether an instruction may write guest register `reg`.
+/// Whether an instruction may write guest register `reg`.
 ///
 /// # Safety
 ///
@@ -761,10 +740,8 @@ pub(super) unsafe fn insn_may_write_gpr(in_: *const X86Insn, reg: u32) -> i32 {
     i32::from(implicit || operands.first().is_some_and(is))
 }
 
-/// C `LOWHOIST_N` (src/jit.c:22540).
 pub(super) const LOWHOIST_N: usize = 4096;
 
-/// C `MarkSet` (jit.c:22542).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MarkSet {
@@ -787,7 +764,7 @@ impl Default for MarkSet {
     }
 }
 
-/// Port of C `mark_has` (src/jit.c:22543): whether `key` is marked to translate without an assumption that failed it
+/// Whether `key` is marked to translate without an assumption that failed it
 /// (every key once the set is full).
 ///
 /// # Safety
@@ -812,8 +789,6 @@ pub(super) unsafe fn mark_has(m: *mut MarkSet, key: u64) -> i32 {
     0
 }
 
-/// Port of C `mark_add` (src/jit.c:22554).
-///
 /// # Safety
 ///
 /// `m` valid.
@@ -830,34 +805,29 @@ pub(super) unsafe fn mark_add(m: *mut MarkSet, key: u64) {
     }
 }
 
-/// C `static MarkSet g_lowhoist_marks` (src/jit.c:22565).
 pub(super) static G_LOWHOIST_MARKS: crate::util::RacyCell<MarkSet> =
-    // SAFETY: all-zero bytes are a valid `MarkSet`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `MarkSet`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static MarkSet g_llhwide_marks` (src/jit.c:22565).
 pub(super) static G_LLHWIDE_MARKS: crate::util::RacyCell<MarkSet> =
-    // SAFETY: all-zero bytes are a valid `MarkSet`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `MarkSet`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static MarkSet g_x87spec_marks` (src/jit.c:22565).
 pub(super) static G_X87SPEC_MARKS: crate::util::RacyCell<MarkSet> =
-    // SAFETY: all-zero bytes are a valid `MarkSet`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `MarkSet`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `lowhoist_marked` (src/jit.c:22566).
 pub(super) fn lowhoist_marked(key: u64) -> i32 {
     // SAFETY: the set is only accessed atomically.
     unsafe { mark_has(G_LOWHOIST_MARKS.get(), key) }
 }
 
-/// Port of C `lowhoist_mark` (src/jit.c:22567).
 pub(super) fn lowhoist_mark(key: u64) {
     // SAFETY: the set is only accessed atomically.
     unsafe { mark_add(G_LOWHOIST_MARKS.get(), key) };
 }
 
-/// Port of C `llh_step` (src/jit.c:22569): add, sub, inc or dec of the 64-bit register r by a constant: how far it
+/// Add, sub, inc or dec of the 64-bit register r by a constant: how far it
 /// steps.
 ///
 /// # Safety
@@ -894,7 +864,7 @@ pub(super) unsafe fn llh_step(in_: *const X86Insn, r: u32, by: *mut i64) -> i32 
     }
 }
 
-/// Port of C `llh_roles` (src/jit.c:22590): the registers a memory operand the hoist may cover is based on (*rb) and
+/// The registers a memory operand the hoist may cover is based on (*rb) and
 /// indexed by (*rx, or -1), swapped when the scale is 1 and only the index is left alone.  An operand reads a
 /// register's value from before its own instruction, so one on a base that instruction writes still counts when the
 /// instruction is a plain load: mov rax, \[rax+8\].
@@ -956,7 +926,7 @@ pub(super) unsafe fn llh_roles(
     1
 }
 
-/// Port of C `select_low_hoist` (src/jit.c:22610): the block's hoist: its bases, index and covered operands; `G_LLH_N`
+/// The block's hoist: its bases, index and covered operands; `G_LLH_N`
 /// stays 0 when nothing pays.
 ///
 /// # Safety
@@ -1135,7 +1105,7 @@ pub(super) unsafe fn select_low_hoist(insns: *const X86Insn, n: i32, rip: u64) {
     }
 }
 
-/// Port of C `emit_llh_base` (src/jit.c:22773): JMEMBASEn from its base, without touching the flags: the base with
+/// JMEMBASEn from its base, without touching the flags: the base with
 /// `low_base` set, or in the wide form plus `low_base` when its span starts below 12 GB.
 ///
 /// # Safety
@@ -1167,8 +1137,6 @@ pub(super) unsafe fn emit_llh_base(b: *mut A64Buf, k: i32) {
     }
 }
 
-/// Port of C `emit_low_hoist_setup` (src/jit.c:22799).
-///
 /// The checks for the bases settled before the loop (pre) or each time round.  Per base B with span \[lo, hi), all
 /// without touching the flags, which a block may be entered with live in NZCV: B + lo must not go below zero, and the
 /// span's end, 2 GB further on when the index reaches there, must be below 12 GB.  (B | end) >> 32 below 3 says both,
@@ -1273,7 +1241,7 @@ pub(super) unsafe fn emit_low_hoist_setup(b: *mut A64Buf, pre: i32) {
     }
 }
 
-/// Port of C `emit_low_hoist_index_check` (src/jit.c:22868): each time round: the index, scaled, is below 2 GB, or in
+/// Each time round: the index, scaled, is below 2 GB, or in
 /// the wide form within \[-JMEMAUX, 2 GB - JMEMAUX).
 ///
 /// # Safety
@@ -1299,7 +1267,7 @@ pub(super) unsafe fn emit_low_hoist_index_check(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_low_hoist_bail` (src/jit.c:22883): out of line: leave before the block's first instruction, with
+/// Out of line: leave before the block's first instruction, with
 /// `side_idx` -2 asking C to retire it, or -4 from the hoist's narrow form, which asks for the wide one.  It returns
 /// `OCERZ_STEP_PROFILE`, as a probe's side exit does: `STEP_OK` goes to the in-arena dispatcher, which would enter the
 /// same block again without C ever seeing `side_blk`.
@@ -1333,7 +1301,7 @@ pub(super) unsafe fn emit_low_hoist_bail(b: *mut A64Buf, rip: u64, epi_sites: *m
     }
 }
 
-/// Port of C `select_mem_base_hoist` (src/jit.c:22913): the up to three registers a looping block uses most as memory
+/// The up to three registers a looping block uses most as memory
 /// bases without writing them, to be rebased once.  Returns the first, -1 for none.
 ///
 /// # Safety
@@ -1432,8 +1400,6 @@ pub(super) unsafe fn select_mem_base_hoist(insns: *const X86Insn, n: i32, rip: u
     }
 }
 
-/// Port of C `fault_recipe_native_mov` (src/jit.c:23010).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -1460,8 +1426,6 @@ pub(super) unsafe fn fault_recipe_native_mov(insn: *const X86Insn) -> i32 {
     0
 }
 
-/// Port of C `fault_recipe_add_shape` (src/jit.c:23026).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -1482,8 +1446,6 @@ pub(super) unsafe fn fault_recipe_add_shape(insn: *const X86Insn) -> i32 {
     i32::from(u32::from(s.kind) == OPK_REG && s.high8 == 0 && s.reg != d.reg)
 }
 
-/// Port of C `fault_recipe_matching_inc` (src/jit.c:23040).
-///
 /// # Safety
 ///
 /// `add` and `inc` valid.
@@ -1503,18 +1465,14 @@ pub(super) unsafe fn fault_recipe_matching_inc(add: *const X86Insn, inc: *const 
     )
 }
 
-/// C `static uint8_t[256] g_ff_exact` (src/jit.c:23070).
 pub(super) static G_FF_EXACT: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_ff_dead` (src/jit.c:23070).
 pub(super) static G_FF_DEAD: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `ff_exact_at` (src/jit.c:23072).
-///
 /// The flags a fault leaves.  A block does not keep the guest's flags current across every instruction that can fault
 /// (that is `OCERZ_FAULT_FLAG_BARRIER`, and costs a record at every producer): a producer whose reader was answered
 /// some other way, a dec whose jz became a cbz on its register, leaves none.  A handler that mends the fault and
@@ -1533,8 +1491,6 @@ pub(super) fn ff_exact_at(i: i32) -> i32 {
     unsafe { i32::from((&*G_FF_EXACT.get())[i as usize] != 0 || (&*G_FF_DEAD.get())[i as usize] != 0) }
 }
 
-/// Port of C `ff_faultable` (src/jit.c:23074).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -1555,8 +1511,6 @@ pub(super) unsafe fn ff_faultable(insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `ff_reg_any` (src/jit.c:23092).
-///
 /// # Safety
 ///
 /// `o` valid.
@@ -1568,8 +1522,6 @@ pub(super) unsafe fn ff_reg_any(o: *const X86Operand) -> i32 {
     )
 }
 
-/// Port of C `ff_reg` (src/jit.c:23096).
-///
 /// # Safety
 ///
 /// `o` valid.
@@ -1578,7 +1530,7 @@ pub(super) unsafe fn ff_reg(o: *const X86Operand) -> i32 {
     unsafe { i32::from(ff_reg_any(o) != 0 && u32::from((*o).reg) != crate::cpu::RSP) }
 }
 
-/// Port of C `ff_intact` (src/jit.c:23099): nothing after `insns[from]` and before `insns[to]` writes the register.
+/// Nothing after `insns[from]` and before `insns[to]` writes the register.
 ///
 /// # Safety
 ///
@@ -1588,8 +1540,8 @@ pub(super) unsafe fn ff_intact(insns: *const X86Insn, from: i32, to: i32, reg: u
     i32::from((from + 1..to).all(|k| unsafe { insn_may_write_gpr(insns.add(k as usize), reg) } == 0))
 }
 
-/// Port of C `ff_writes_flags` (src/jit.c:23111): whether the instruction may write the flags.  The table behind
-/// `ocerz_flags_defuse` errs towards "defines less, uses more", which is the safe side for liveness and the wrong one
+/// Whether the instruction may write the flags.  The table behind
+/// `flags_defuse` errs towards "defines less, uses more", which is the safe side for liveness and the wrong one
 /// here: an instruction it does not know, or one that may or may not write them (a shift by cl), is given no
 /// definition and every use, and counts as a writer whose flags no register can give back.
 ///
@@ -1603,7 +1555,7 @@ pub(super) unsafe fn ff_writes_flags(insn: *const X86Insn) -> i32 {
     i32::from(def & JIT_ARITH_FLAGS != 0 || uses & JIT_ARITH_FLAGS == JIT_ARITH_FLAGS)
 }
 
-/// Port of C `ff_recipe_for` (src/jit.c:23119): how the flags `insns[j]` left are rebuilt at a fault of `insns[i]`, or
+/// How the flags `insns[j]` left are rebuilt at a fault of `insns[i]`, or
 /// `JFF_NONE`.
 ///
 /// # Safety
@@ -1703,7 +1655,7 @@ pub(super) unsafe fn ff_recipe_for(insns: *const X86Insn, j: i32, i: i32) -> u8 
     }
 }
 
-/// Port of C `build_fault_flag_recipes` (src/jit.c:23161): the recipes of a block's faultable instructions; returns how
+/// The recipes of a block's faultable instructions; returns how
 /// many there are.
 ///
 /// # Safety
@@ -1765,7 +1717,7 @@ pub(super) unsafe fn build_fault_flag_recipes(insns: *const X86Insn, n: i32, rec
     }
 }
 
-/// Port of C `code_index_append_locked` (src/jit.c:23203): puts a block in the code-address indexes.
+/// Puts a block in the code-address indexes.
 ///
 /// # Safety
 ///
@@ -1780,7 +1732,7 @@ pub(super) unsafe fn code_index_append_locked(jit: *mut Jit, block: *mut JitBloc
     }
 }
 
-/// Port of C `code_index_append_to` (src/jit.c:23210): appends to an index readers walk without a lock: a full one is
+/// Appends to an index readers walk without a lock: a full one is
 /// copied into one twice the size, the old kept for readers still in it.
 ///
 /// # Safety
@@ -1833,10 +1785,8 @@ pub(super) unsafe fn code_index_append_to(slot: *mut *mut JitCodeIndex, block: *
     1
 }
 
-/// C `OOLSLOW_MAX` (src/jit.c:23244).
 pub(super) const OOLSLOW_MAX: i32 = 32;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:23245:8)` (jit.c:23245).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GOolslowT {
@@ -1873,15 +1823,13 @@ impl Default for GOolslowT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:23245:8)[32] g_oolslow` (src/jit.c:23246).
 pub(super) static G_OOLSLOW: crate::util::RacyCell<[GOolslowT; 32]> =
-    // SAFETY: all-zero bytes are a valid `[GOolslowT; 32]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GOolslowT; 32]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_oolslow` (src/jit.c:23247).
 pub(super) static G_N_OOLSLOW: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `emit_l0_flush_from` (src/jit.c:23248): the lanes a saved state holds dirty, back to their registers.
+/// The lanes a saved state holds dirty, back to their registers.
 ///
 /// # Safety
 ///
@@ -1899,8 +1847,6 @@ pub(super) unsafe fn emit_l0_flush_from(b: *mut A64Buf, l0: *const i8, l0_dbl: *
     }
 }
 
-/// Port of C `emit_l0_reload_from` (src/jit.c:23256).
-///
 /// # Safety
 ///
 /// As [`emit_l0_flush_from`].
@@ -1916,7 +1862,7 @@ pub(super) unsafe fn emit_l0_reload_from(b: *mut A64Buf, l0: *const i8, l0_dbl: 
     }
 }
 
-/// Port of C `emit_slowcall_keep_lanes` (src/jit.c:23264): a slow call in the middle of code that keeps its lanes.
+/// A slow call in the middle of code that keeps its lanes.
 ///
 /// # Safety
 ///
@@ -1936,7 +1882,7 @@ pub(super) unsafe fn emit_slowcall_keep_lanes(
     G_L0_DIRTY.store(dirty, Relaxed);
 }
 
-/// Port of C `oolslow_add` (src/jit.c:23271): keeps a slow call for the end of the block, reached from `sites` and
+/// Keeps a slow call for the end of the block, reached from `sites` and
 /// returning to `back`; 0 when it has to be emitted in place.
 ///
 /// # Safety
@@ -1967,7 +1913,7 @@ pub(super) unsafe fn oolslow_add(insn: *const X86Insn, sites: *mut *mut u32, nsi
     1
 }
 
-/// Port of C `patch_any_branch` (src/jit.c:23287): points a cbz, tbz, b.cond or b at `target`.
+/// Points a cbz, tbz, b.cond or b at `target`.
 ///
 /// # Safety
 ///
@@ -1988,7 +1934,7 @@ pub(super) unsafe fn patch_any_branch(site: *mut u32, target: *mut u32) {
     }
 }
 
-/// Port of C `emit_oolslow_arms` (src/jit.c:23295): the block's deferred slow calls.
+/// The block's deferred slow calls.
 ///
 /// # Safety
 ///
@@ -2040,7 +1986,7 @@ pub(super) unsafe fn emit_oolslow_arms(b: *mut A64Buf, exit_sites: *mut *mut u32
     G_N_OOLSLOW.store(0, Relaxed);
 }
 
-/// Port of C `x87_frag_exact` (src/jit.c:23330): the exactness test for VX2 = VX0 op VX1: falls through when exact, or
+/// The exactness test for VX2 = VX0 op VX1: falls through when exact, or
 /// branches to `pe[]` or `ok[]`.
 ///
 /// # Safety
@@ -2108,7 +2054,7 @@ pub(super) unsafe fn x87_frag_exact(
     }
 }
 
-/// Port of C `x87_emit_frag` (src/jit.c:23367): the out-of-line tail of fragment `f`.
+/// The out-of-line tail of fragment `f`.
 ///
 /// # Safety
 ///
@@ -2215,7 +2161,7 @@ pub(super) unsafe fn x87_emit_frag(b: *mut A64Buf, f: i32) {
     }
 }
 
-/// Port of C `emit_x87_arms` (src/jit.c:23461): each run that can leave its fast path gets one call into the
+/// Each run that can leave its fast path gets one call into the
 /// interpreter for the rest of the run, entered with the index of the first instruction to run.
 ///
 /// # Safety
@@ -2305,7 +2251,7 @@ pub(super) unsafe fn emit_x87_arms(
     x87_reset();
 }
 
-/// Port of C `emit_misaligned_pieces_st` (src/jit.c:23533): a release store of `rv` in `n` pieces.
+/// A release store of `rv` in `n` pieces.
 ///
 /// # Safety
 ///
@@ -2329,7 +2275,7 @@ pub(super) unsafe fn emit_misaligned_pieces_st(
     }
 }
 
-/// Port of C `emit_misaligned_arm` (src/jit.c:23541): an ordered access that faulted on alignment, done plain (a load,
+/// An ordered access that faulted on alignment, done plain (a load,
 /// with a barrier) or in aligned release pieces (a store).
 ///
 /// # Safety
@@ -2406,7 +2352,7 @@ pub(super) unsafe fn emit_misaligned_arm(b: *mut A64Buf, o: *const OrderedSlowPe
     }
 }
 
-/// Port of C `emit_guard_arms` (src/jit.c:23597): the out-of-line arms of the block's memory guards.
+/// The out-of-line arms of the block's memory guards.
 ///
 /// # Safety
 ///
@@ -2480,7 +2426,7 @@ pub(super) unsafe fn emit_guard_arms(b: *mut A64Buf, entry: *const u32) {
     G_N_GARM.store(0, Relaxed);
 }
 
-/// Port of C `emit_ordered_slow_arms` (src/jit.c:23656): the misaligned arms of the block's ordered accesses, and the
+/// The misaligned arms of the block's ordered accesses, and the
 /// map from each arm's words to its instruction.
 ///
 /// # Safety
@@ -2523,81 +2469,64 @@ pub(super) unsafe fn emit_ordered_slow_arms(b: *mut A64Buf, blk: *mut JitBlock, 
     G_N_OSLOW.store(0, Relaxed);
 }
 
-/// C `static uint8_t[256] g_ic_kind` (src/jit.c:23689).
 pub(super) static G_IC_KIND: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t[256] g_ic_expect` (src/jit.c:23690).
 pub(super) static G_IC_EXPECT: crate::util::RacyCell<[u64; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_ic_pushelide` (src/jit.c:23691).
 pub(super) static G_IC_PUSHELIDE: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int32_t[256] g_ic_pair_rj` (src/jit.c:23692).
 pub(super) static G_IC_PAIR_RJ: crate::util::RacyCell<[i32; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i32; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i32; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_promo_reg` (src/jit.c:23693).
 pub(super) static G_PROMO_REG: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int32_t[256] g_promo_mate` (src/jit.c:23694).
 pub(super) static G_PROMO_MATE: crate::util::RacyCell<[i32; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i32; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i32; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int32_t[256] g_promo_push_of` (src/jit.c:23695).
 pub(super) static G_PROMO_PUSH_OF: crate::util::RacyCell<[i32; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i32; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i32; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static unsigned long long[256] g_promo_seq` (src/jit.c:23696).
 pub(super) static G_PROMO_SEQ: crate::util::RacyCell<[u64; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `DEP_SCAN` (src/jit.c).
 pub(super) const DEP_SCAN: i32 = 12;
 
-/// C `static uint8_t[256] g_dep_plain` (src/jit.c:23738).
 pub(super) static G_DEP_PLAIN: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int16_t[256] g_dep_by` (src/jit.c:23741).
 pub(super) static G_DEP_BY: crate::util::RacyCell<[i16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static const uint32_t *[257] g_dep_at` (src/jit.c:23742).
 pub(super) static G_DEP_AT: crate::util::RacyCell<[*const u32; 257]> =
-    // SAFETY: all-zero bytes are a valid `[*const u32; 257]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*const u32; 257]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_dep_slow` (src/jit.c:23743).
 pub(super) static G_DEP_SLOW: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `dep_wide` (src/jit.c:23744).
 pub(super) fn dep_wide() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_NO_DEP_WIDE").is_none()))
 }
 
-/// Port of C `dep_tls_plain` (src/jit.c:23750).
 pub(super) fn dep_tls_plain() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_NO_TLS_PLAIN").is_none()))
 }
 
-/// Port of C `dep_gpr` (src/jit.c:23756).
-///
 /// # Safety
 ///
 /// `o` valid.
@@ -2607,7 +2536,7 @@ pub(super) unsafe fn dep_gpr(o: *const X86Operand) -> i32 {
     i32::from(u32::from(o.kind) == crate::decode::OPK_REG && o.reg & !15 == 0)
 }
 
-/// Port of C `dep_load_dest` (src/jit.c:23757): the register a plain-able load fills, -1 when the instruction is not
+/// The register a plain-able load fills, -1 when the instruction is not
 /// one.
 ///
 /// # Safety
@@ -2646,7 +2575,7 @@ pub(super) unsafe fn dep_load_dest(in_: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `dep_consumer_mem` (src/jit.c:23776): the operand an instruction loads, before any other access of its
+/// The operand an instruction loads, before any other access of its
 /// own, as an acquire; null when it has none.
 ///
 /// # Safety
@@ -2707,7 +2636,7 @@ pub(super) unsafe fn dep_consumer_mem(in_: *const X86Insn) -> *const X86Operand 
     }
 }
 
-/// Port of C `dep_addr_from` (src/jit.c:23803): whether the address of `a` is computed from a register in the set `t`
+/// Whether the address of `a` is computed from a register in the set `t`
 /// and its load is not one left plain.
 ///
 /// # Safety
@@ -2729,7 +2658,7 @@ pub(super) unsafe fn dep_addr_from(a: *const X86Operand, t: u32) -> i32 {
     }
 }
 
-/// Port of C `dep_reg_step` (src/jit.c:23818): one instruction between the load and the load it addresses, which may
+/// One instruction between the load and the load it addresses, which may
 /// only compute in registers: `*t` is the set of registers whose value is computed from what was loaded, and the run
 /// ends (0) at anything else or when the set empties.  A register stays in the set only through an operation that
 /// translated code really computes from it, so one that leaves a constant whatever its input takes it out: a mov of an
@@ -2820,8 +2749,6 @@ pub(super) unsafe fn dep_reg_step(in_: *const X86Insn, t: *mut u32) -> i32 {
     }
 }
 
-/// Port of C `dep_store_release` (src/jit.c:23886).
-///
 /// A store between the load and the load it addresses keeps the rule sound when the store is a release, as every
 /// scalar store is in ordered memory but those through rsp: the release orders the plain load before it, as x86 has a
 /// load before a later store.  A plain store, through rsp or of a vector, could pass the plain load, so it ends the run
@@ -2867,8 +2794,6 @@ pub(super) unsafe fn dep_store_release(in_: *const X86Insn) -> i32 {
     i32::from(d.riprel != 0 || (base != REG_NONE && base & 15 != RSP))
 }
 
-/// Port of C `dep_plain_mark` (src/jit.c:23907).
-///
 /// In ordered memory, every scalar load is an acquire (ldapr), so that no later access passes it, as x86 requires.
 /// The acquire itself is cheap; what it costs is what the processor does ahead of time for a plain load and not for it
 /// (a store and a load of one slot take 4 cycles plain and 7 to 8 ordered, a load that returns the same value again 1
@@ -2955,7 +2880,7 @@ pub(super) unsafe fn dep_plain_mark(insns: *const X86Insn, n: i32) {
     }
 }
 
-/// Port of C `a64_is_acquire_load` (src/jit.c:23939): ldapr, ldapur and ldapurs, or ldar.
+/// ldapr, ldapur and ldapurs, or ldar.
 pub(super) fn a64_is_acquire_load(w: u32) -> i32 {
     i32::from(
         w & 0x3fff_fc00 == 0x38bf_c000
@@ -2964,7 +2889,7 @@ pub(super) fn a64_is_acquire_load(w: u32) -> i32 {
     )
 }
 
-/// Port of C `dep_plain_check` (src/jit.c:23954): OCERZ_DEP_PLAIN_CHECK=1, after a block's instructions are
+/// OCERZ_DEP_PLAIN_CHECK=1, after a block's instructions are
 /// translated: every load [`dep_plain_mark`] left plain for a later one must have an acquire load in the code from its
 /// own translation to the end of that later instruction's, unless the later one went to the interpreter, whose loads
 /// are acquires, or is plain by the rule itself and so checked in its turn.  `G_DEP_AT` holds where each instruction's
@@ -3024,11 +2949,8 @@ pub(super) unsafe fn dep_plain_check(insns: *const X86Insn, n: i32, end: *const 
     }
 }
 
-/// C `STACK_RUN_MAX` (src/jit.c:24036).
 pub(super) const STACK_RUN_MAX: usize = 16;
 
-/// Port of C `stack_pair_reg` (src/jit.c:24037).
-///
 /// A run of pushes, or of pops, of 64-bit registers: every access is relative to rsp as it was before the run, as stp,
 /// ldp and single stores or loads at offsets, and rsp moves once, after them.  Each push or pop on its own moves rsp
 /// with a pre- or post-indexed access, and each of those waits for the last one's write-back, so fib's four pushes and
@@ -3099,7 +3021,7 @@ pub(super) unsafe fn stack_pair_reg(in_: *const X86Insn, op: i32) -> i32 {
     if s < 0 { -1 } else { pin_hreg(s) }
 }
 
-/// Port of C `stack_run_rsp_mov` (src/jit.c:24045): the host register a mov of rsp writes, -1 when it is not one.
+/// The host register a mov of rsp writes, -1 when it is not one.
 ///
 /// # Safety
 ///
@@ -3123,7 +3045,7 @@ pub(super) unsafe fn stack_run_rsp_mov(in_: *const X86Insn) -> i32 {
     if ds < 0 { -1 } else { pin_hreg(ds) }
 }
 
-/// Port of C `frame_leaves` (src/jit.c:24054): whether the code from `rip` reaches a leave before a ret.
+/// Whether the code from `rip` reaches a leave before a ret.
 pub(super) fn frame_leaves(rip: u64) -> i32 {
     // set outside the guarded closure: a fault part way keeps what was found
     let leaves = AtomicI32::new(0);
@@ -3147,14 +3069,14 @@ pub(super) fn frame_leaves(rip: u64) -> i32 {
     leaves.load(Relaxed)
 }
 
-/// Port of C `stack_run_alone` (src/jit.c:24076): a register a frame with a leave stores alone.
+/// A register a frame with a leave stores alone.
 pub(super) fn stack_run_alone(g: i32) -> i32 {
     use crate::cpu::{R8, R11, RAX, RBP, RCX, RDX};
     let g = g as u32;
     i32::from(g == RBP || g == RAX || g == RCX || g == RDX || (R8..=R11).contains(&g))
 }
 
-/// Port of C `emit_stack_run` (src/jit.c:24081): the run of pushes or pops starting at instruction `i`; returns how
+/// The run of pushes or pops starting at instruction `i`; returns how
 /// many it covers, 0 when there is no run.
 ///
 /// # Safety
@@ -3320,7 +3242,7 @@ pub(super) unsafe fn emit_stack_run(b: *mut A64Buf, insns: *const X86Insn, i: i3
     }
 }
 
-/// Port of C `emit_add_rsp_pops` (src/jit.c:24196): add rsp, N right before a run of pops, as an epilogue drops its
+/// Add rsp, N right before a run of pops, as an epilogue drops its
 /// locals and restores the registers it saved: the pops load N bytes above rsp, paired as a run of pops pairs them
 /// (from the top), and rsp moves once, after them, by N plus the pops.  That was an add, the loads and a second add,
 /// each load waiting for the first add.  A fault in a load restarts at the add with only loaded registers changed.
@@ -3419,8 +3341,6 @@ pub(super) unsafe fn emit_add_rsp_pops(b: *mut A64Buf, insns: *const X86Insn, i:
     1
 }
 
-/// Port of C `low_splice_ok` (src/jit.c:24245).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -3437,8 +3357,6 @@ pub(super) unsafe fn low_splice_ok(insn: *const X86Insn) -> i32 {
     )
 }
 
-/// Port of C `rsp_run_member` (src/jit.c:24252).
-///
 /// # Safety
 ///
 /// `insns` holds `n` instructions.
@@ -3453,7 +3371,7 @@ pub(super) unsafe fn rsp_run_member(insns: *const X86Insn, j: i32, n: i32, fast3
     i32::from((promo != 0 && pop) || (ic == 3 && fast3 != 0))
 }
 
-/// Port of C `lazy_rsp_mov` (src/jit.c:24259): a mov of rsp into a 64-bit register.
+/// A mov of rsp into a 64-bit register.
 ///
 /// # Safety
 ///
@@ -3480,8 +3398,6 @@ pub(super) unsafe fn lazy_rsp_mov(in_: *const X86Insn) -> i32 {
     )
 }
 
-/// Port of C `lazy_names_rsp` (src/jit.c:24266).
-///
 /// # Safety
 ///
 /// `in_` valid.
@@ -3496,7 +3412,7 @@ pub(super) unsafe fn lazy_names_rsp(in_: *const X86Insn) -> i32 {
     }))
 }
 
-/// Port of C `lazy_rsp_scan` (src/jit.c:24282): a spliced call region whose rsp can stay behind: its accesses are the
+/// A spliced call region whose rsp can stay behind: its accesses are the
 /// region's own pushes and pops, every other rsp read is a mov of it into a 64-bit register, nested calls are spliced
 /// with their pushes elided too, and the deepest offset fits an unscaled access.  A region inside one that stays behind
 /// rides on it.  OCERZ_NO_LAZY_RSP=1 moves rsp at every step again.
@@ -3572,7 +3488,7 @@ pub(super) unsafe fn lazy_rsp_scan(insns: *const X86Insn, n: i32) {
     }
 }
 
-/// Port of C `lazy_rsp_start_ok` (src/jit.c:24309): rsp's register is a host pointer the accesses use as it is, and
+/// rsp's register is a host pointer the accesses use as it is, and
 /// every elided call inside can be recorded.
 pub(super) fn lazy_rsp_start_ok(ci: i32) -> i32 {
     // SAFETY: the translator's tables, under the JIT lock.
@@ -3588,12 +3504,11 @@ pub(super) fn lazy_rsp_start_ok(ci: i32) -> i32 {
     i32::from(G_N_PE_REAL.load(Relaxed) + calls <= PE_MAX)
 }
 
-/// Port of C `inline_calls_off` (src/jit.c:24317).
 pub(super) fn inline_calls_off() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_NO_INLINE_CALL").is_some()))
 }
 
-/// Port of C `splice_callee` (src/jit.c:24323): appends the straight-line callee at `target` (and the callees it calls,
+/// Appends the straight-line callee at `target` (and the callees it calls,
 /// two deep) to `scratch`, marking the calls and returns; 0, with nothing added, when it is not one that can be
 /// spliced.
 ///
@@ -3663,12 +3578,11 @@ pub(super) unsafe fn splice_callee(
     0
 }
 
-/// Port of C `ret_flags_live` (src/jit.c:24370).
 pub(super) fn ret_flags_live() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_RET_FLAGS_LIVE").is_some()))
 }
 
-/// Port of C `ret_flags_live_at` (src/jit.c:24376): OCERZ_RETFL_LO/HI limit it to a range of rets, for bisection.
+/// OCERZ_RETFL_LO/HI limit it to a range of rets, for bisection.
 pub(super) fn ret_flags_live_at(rip: u64) -> i32 {
     let range = cached!(Option<(u64, u64)>, {
         let parse = |name| {
@@ -3683,8 +3597,6 @@ pub(super) fn ret_flags_live_at(rip: u64) -> i32 {
     }
 }
 
-/// Port of C `jmp_reg_flags_dead` (src/jit.c:24403).
-///
 /// Flags at a jump-table jmp: movsxd rax, \[table+idx*4\]; add rax, table; jmp rax.  The add's flags come from working
 /// out the target, so nothing at any of its targets can mean them, and SQLite's VM switch stored the add's record
 /// before every opcode it dispatched.  Only that shape: a target worked out some other way may come with flags it
@@ -3733,7 +3645,7 @@ pub(super) unsafe fn jmp_reg_flags_dead(insns: *const X86Insn, n: i32) -> i32 {
     0
 }
 
-/// Port of C `ret_flag_producer` (src/jit.c:24427): whether an instruction that writes the flags may be returning an
+/// Whether an instruction that writes the flags may be returning an
 /// answer in them ([`ret_seam_live`]).
 pub(super) fn ret_flag_producer(op: u32) -> i32 {
     use crate::decode::*;
@@ -3743,7 +3655,7 @@ pub(super) fn ret_flag_producer(op: u32) -> i32 {
     ))
 }
 
-/// Port of C `xlive_resolve` (src/jit.c:24444): settles `XLIVE_RETDEP` in liveness reaching the instruction at `upto`:
+/// Settles `XLIVE_RETDEP` in liveness reaching the instruction at `upto`:
 /// the last flag writer before it decides, as at a ret.  With no writer before it the mark stays, for the block before
 /// to settle.
 ///
@@ -3768,7 +3680,7 @@ pub(super) unsafe fn xlive_resolve(live: u64, insns: *const X86Insn, upto: i32) 
     }
 }
 
-/// Port of C `ret_seam_live` (src/jit.c:24457): the flags a ret hands its caller.
+/// The flags a ret hands its caller.
 ///
 /// # Safety
 ///
@@ -3781,7 +3693,7 @@ pub(super) unsafe fn ret_seam_live(insns: *const X86Insn, n: i32) -> u64 {
     }
 }
 
-/// Port of C `compact_block` (src/jit.c:24478): once translated, a block keeps only the instructions its slow paths and
+/// Once translated, a block keeps only the instructions its slow paths and
 /// fault recipes need, and a short reference for each of the rest.
 ///
 /// # Safety
@@ -3860,35 +3772,26 @@ pub(super) unsafe fn compact_block(blk: *mut JitBlock) {
     G_CUR_BLK.store(core::ptr::null_mut(), Relaxed);
 }
 
-/// C `static uint32_t g_tc_pool_off` (src/jit.c:24510).
 pub(super) static G_TC_POOL_OFF: AtomicU32 = AtomicU32::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_ok` (src/jit.c:24511).
 pub(super) static G_TC_N_OK: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_bad` (src/jit.c:24511).
 pub(super) static G_TC_N_BAD: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_pcrel` (src/jit.c:24511).
 pub(super) static G_TC_N_PCREL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_mism` (src/jit.c:24511).
 pub(super) static G_TC_N_MISM: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_const` (src/jit.c:24511).
 pub(super) static G_TC_N_CONST: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_full` (src/jit.c:24511).
 pub(super) static G_TC_N_FULL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static int g_tc_log` (src/jit.c:24512).
 pub(super) static G_TC_LOG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static FILE * g_tc_lf` (src/jit.c:24513).
 pub(super) static G_TC_LF: core::sync::atomic::AtomicPtr<libc::FILE> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `tc_value` (src/jit.c:24515): the value a relocation of a kept translation takes in this process; `*ok`
+/// The value a relocation of a kept translation takes in this process; `*ok`
 /// is cleared when there is none.
 ///
 /// # Safety
@@ -3981,7 +3884,7 @@ pub(super) unsafe fn tc_value(jit: *const Jit, blk: *const JitBlock, kind: i32, 
     0
 }
 
-/// Port of C `tc_imm_read` (src/jit.c:24568): the constant a movz and three movk build.
+/// The constant a movz and three movk build.
 ///
 /// # Safety
 ///
@@ -3994,7 +3897,7 @@ pub(super) unsafe fn tc_imm_read(w: *const u32) -> u64 {
     })
 }
 
-/// Port of C `tc_imm_shape` (src/jit.c:24576): whether four words are a movz and three movk of one register.
+/// Whether four words are a movz and three movk of one register.
 ///
 /// # Safety
 ///
@@ -4006,8 +3909,6 @@ pub(super) unsafe fn tc_imm_shape(w: *const u32) -> i32 {
     i32::from(w[0] & 0xffe0_0000 == 0xd280_0000 && (1..4).all(movk))
 }
 
-/// Port of C `tc_imm_write` (src/jit.c:24586).
-///
 /// # Safety
 ///
 /// `w` holds the four words of a constant, writable.
@@ -4021,7 +3922,7 @@ pub(super) unsafe fn tc_imm_write(w: *mut u32, v: u64) {
     }
 }
 
-/// Port of C `tc_ras_fill` (src/jit.c:24592): a return-address cell given the block of `retaddr`, now or when it is
+/// A return-address cell given the block of `retaddr`, now or when it is
 /// translated.
 ///
 /// # Safety
@@ -4040,12 +3941,11 @@ pub(super) unsafe fn tc_ras_fill(jit: *mut Jit, cell: *mut *mut c_void, retaddr:
     }
 }
 
-/// C `static uint64_t[1024] g_tc_val` (src/jit.c:24603).
 pub(super) static G_TC_VAL: crate::util::RacyCell<[u64; 1024]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 1024]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 1024]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `tc_bind` (src/jit.c:24605): writes a kept translation's relocations into `code`; 0 when one cannot be.
+/// Writes a kept translation's relocations into `code`; 0 when one cannot be.
 ///
 /// # Safety
 ///
@@ -4114,7 +4014,7 @@ pub(super) unsafe fn tc_bind(
     1
 }
 
-/// Port of C `tc_pcrel_target` (src/jit.c:24650): where a pc-relative word points; null for an adrp, the word itself
+/// Where a pc-relative word points; null for an adrp, the word itself
 /// for one that is not pc-relative.
 ///
 /// # Safety
@@ -4140,7 +4040,6 @@ pub(super) unsafe fn tc_pcrel_target(w: *const u32) -> *const u32 {
     w.wrapping_byte_offset(off as isize)
 }
 
-/// Port of C `tc_is_reloc_word` (src/jit.c:24670).
 pub(super) fn tc_is_reloc_word(w: u32) -> i32 {
     // SAFETY: the translator's table, under the JIT lock.
     let rel = unsafe { tc_relocs() };
@@ -4150,7 +4049,7 @@ pub(super) fn tc_is_reloc_word(w: u32) -> i32 {
     }))
 }
 
-/// Port of C `tc_insn_at` (src/jit.c:24680): the instruction whose code holds word `w`, -1 for none.
+/// The instruction whose code holds word `w`, -1 for none.
 ///
 /// # Safety
 ///
@@ -4170,7 +4069,7 @@ pub(super) unsafe fn tc_insn_at(blk: *const JitBlock, w: u32) -> i32 {
     }
 }
 
-/// Port of C `tc_report` (src/jit.c:24689): names, under OCERZ_TCACHE_LOG, why a translation could not be kept.
+/// Names, under OCERZ_TCACHE_LOG, why a translation could not be kept.
 ///
 /// # Safety
 ///
@@ -4194,7 +4093,7 @@ pub(super) unsafe fn tc_report(blk: *const JitBlock, what: *const c_char, w: u32
     }
 }
 
-/// Port of C `tc_host_const` (src/jit.c:24702): whether `x` is an address of this process that a kept translation may
+/// Whether `x` is an address of this process that a kept translation may
 /// not carry.
 ///
 /// # Safety
@@ -4256,7 +4155,7 @@ pub(super) unsafe fn tc_host_const(jit: *const Jit, blk: *const JitBlock, x: u64
     0
 }
 
-/// Port of C `tc_scan` (src/jit.c:24732): whether a translation holds something that would not survive being moved: a
+/// Whether a translation holds something that would not survive being moved: a
 /// pc-relative word leaving it, or a host address built in place without a relocation.
 ///
 /// # Safety
@@ -4303,94 +4202,64 @@ pub(super) unsafe fn tc_scan(jit: *const Jit, blk: *const JitBlock, code: *const
     bad
 }
 
-/// C `static _Atomic(unsigned long long) g_tc_n_ahead` (src/jit.c:24769).
 pub(super) static G_TC_N_AHEAD: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_epis` (src/jit.c:24769).
 pub(super) static G_TC_N_EPIS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_words` (src/jit.c:24769).
 pub(super) static G_TC_N_WORDS: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_prep` (src/jit.c:24769).
 pub(super) static G_TC_N_PREP: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_pristine` (src/jit.c:24769).
 pub(super) static G_TC_N_PRISTINE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_inst` (src/jit.c:24769).
 pub(super) static G_TC_N_INST: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_load` (src/jit.c:24770).
 pub(super) static G_TC_N_LOAD: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_put` (src/jit.c:24770).
 pub(super) static G_TC_N_PUT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_stale` (src/jit.c:24770).
 pub(super) static G_TC_N_STALE: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_rej` (src/jit.c:24770).
 pub(super) static G_TC_N_REJ: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_vok` (src/jit.c:24770).
 pub(super) static G_TC_N_VOK: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_vvar` (src/jit.c:24770).
 pub(super) static G_TC_N_VVAR: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_vbad` (src/jit.c:24770).
 pub(super) static G_TC_N_VBAD: AtomicU64 = AtomicU64::new(0);
 
-/// C `TCI_EDGE` (src/jit.c).
 pub(super) const TCI_EDGE: usize = 1;
 
-/// C `TCI_INSN` (src/jit.c).
 pub(super) const TCI_INSN: usize = 2;
 
-/// C `TCI_DEP` (src/jit.c).
 pub(super) const TCI_DEP: usize = 3;
 
-/// C `TCI_RAS` (src/jit.c).
 pub(super) const TCI_RAS: usize = 4;
 
-/// C `TCI_ELIDE` (src/jit.c).
 pub(super) const TCI_ELIDE: usize = 5;
 
-/// C `TCI_CODE` (src/jit.c).
 pub(super) const TCI_CODE: usize = 6;
 
-/// C `static _Atomic(unsigned long long) g_tc_n_ifind` (src/jit.c:24772).
 pub(super) static G_TC_N_IFIND: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_iwarm` (src/jit.c:24772).
 pub(super) static G_TC_N_IWARM: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_iahead` (src/jit.c:24772).
 pub(super) static G_TC_N_IAHEAD: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_iload` (src/jit.c:24772).
 pub(super) static G_TC_N_ILOAD: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_iput` (src/jit.c:24772).
 pub(super) static G_TC_N_IPUT: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_ivok` (src/jit.c:24772).
 pub(super) static G_TC_N_IVOK: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_ivvar` (src/jit.c:24772).
 pub(super) static G_TC_N_IVVAR: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long)[7] g_tc_n_ibad` (src/jit.c:24772).
 pub(super) static G_TC_N_IBAD: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
-/// C `static _Atomic(unsigned long long) g_tc_n_sfind` (src/jit.c:24773).
 pub(super) static G_TC_N_SFIND: AtomicU64 = AtomicU64::new(0);
 
-/// C `static _Atomic(unsigned long long) g_tc_n_sload` (src/jit.c:24773).
 pub(super) static G_TC_N_SLOAD: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `tc_branch_op` (src/jit.c:24777).
 pub(super) fn tc_branch_op(op: u32) -> i32 {
     use crate::decode::*;
     i32::from(matches!(
@@ -4399,14 +4268,12 @@ pub(super) fn tc_branch_op(op: u32) -> i32 {
     ))
 }
 
-/// Port of C `tc_img_addr_ok` (src/jit.c:24783): whether a guest address can be kept: inside the image, or never
+/// Whether a guest address can be kept: inside the image, or never
 /// moving.
 pub(super) fn tc_img_addr_ok(a: u64) -> i32 {
     i32::from(tc_in_img(a) != 0 || tc_fixed(a) != 0)
 }
 
-/// Port of C `tc_insn_img_ok` (src/jit.c:24788).
-///
 /// # Safety
 ///
 /// `in_` valid.
@@ -4428,7 +4295,7 @@ pub(super) unsafe fn tc_insn_img_ok(in_: *const X86Insn) -> i32 {
     1
 }
 
-/// Port of C `tc_insn_shift` (src/jit.c:24802): an instruction of a disk image's record moved to where the image is.
+/// An instruction of a disk image's record moved to where the image is.
 ///
 /// # Safety
 ///
@@ -4449,7 +4316,7 @@ pub(super) unsafe fn tc_insn_shift(in_: *mut X86Insn) {
     }
 }
 
-/// Port of C `tc_img_const` (src/jit.c:24814): whether a constant is an address of a loaded image.
+/// Whether a constant is an address of a loaded image.
 pub(super) fn tc_img_const(v: u64) -> i32 {
     let (mut lo, mut hi, mut id) = (0, 0, 0);
     i32::from(
@@ -4461,7 +4328,7 @@ pub(super) fn tc_img_const(v: u64) -> i32 {
     )
 }
 
-/// Port of C `tc_img_why` (src/jit.c:24822): why a translation of a disk image's code cannot be kept, or 0: a guest
+/// Why a translation of a disk image's code cannot be kept, or 0: a guest
 /// address it holds outside the image and outside what never moves.
 ///
 /// # Safety
@@ -4532,7 +4399,7 @@ pub(super) unsafe fn tc_img_why(blk: *const JitBlock, code: *const u32, words: u
     0
 }
 
-/// Port of C `tc_summary` (src/jit.c:24871): the translation cache's counts, at exit under OCERZ_TCACHE_LOG.
+/// The translation cache's counts, at exit under OCERZ_TCACHE_LOG.
 pub(super) extern "C" fn tc_summary() {
     let n = |c: &AtomicU64| c.load(Relaxed);
     let pid = std::process::id();
@@ -4595,7 +4462,6 @@ pub(super) extern "C" fn tc_summary() {
     }
 }
 
-/// Port of C `ocerz_jit_tcache_final` (src/jit.c:24900).
 pub fn jit_tcache_final() {
     crate::tcache::tcache_flush();
     if G_TC_LOG.load(Relaxed) > 0 {
@@ -4603,7 +4469,7 @@ pub fn jit_tcache_final() {
     }
 }
 
-/// Port of C `tc_roundtrip` (src/jit.c:24907): OCERZ_TCACHE=roundtrip: moves a fresh translation through its
+/// OCERZ_TCACHE=roundtrip: moves a fresh translation through its
 /// relocations to show it can be kept; the old words are poisoned.  Null when it cannot.
 ///
 /// # Safety
@@ -4697,32 +4563,22 @@ pub(super) unsafe fn tc_roundtrip(jit: *mut Jit, blk: *mut JitBlock, entry: *mut
     }
 }
 
-// TODO(port): C macro TC_RB = ( p ) ( ( p ) ? ( p ) + d : NULL ) (src/jit.c:24959)
-
-/// C `TC_BATCH_MAX` (src/jit.c:24986).
 pub(super) const TC_BATCH_MAX: usize = 256;
 
-/// C `TCB_SLOTS` (src/jit.c:24987).
 pub(super) const TCB_SLOTS: usize = 512;
 
-/// C `static JitBlock *[256] g_tcb_blk` (src/jit.c:24988).
 pub(super) static G_TCB_BLK: crate::util::RacyCell<[*mut JitBlock; 256]> =
-    // SAFETY: all-zero bytes are a valid `[*mut JitBlock; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut JitBlock; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t[512] g_tcb_ix` (src/jit.c:24989).
 pub(super) static G_TCB_IX: crate::util::RacyCell<[u16; 512]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_tcb_n` (src/jit.c:24990).
 pub(super) static G_TCB_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_tcb_on` (src/jit.c:24990).
 pub(super) static G_TCB_ON: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tcb_add` (src/jit.c:24992).
-///
 /// The records `tc_load_ahead` loads in one go, not in the cache yet (`tc_batch_end`), and an index of them by key:
 /// every edge of the batch whose target is not in the cache asks it, so scanning the batch made bigger batches cost
 /// more than the misses they save.
@@ -4745,15 +4601,12 @@ pub(super) unsafe fn tcb_add(blk: *mut JitBlock) {
     }
 }
 
-/// Port of C `tcb_clear` (src/jit.c:25001).
 pub(super) fn tcb_clear() {
     G_TCB_N.store(0, Relaxed);
     // SAFETY: the batch index, under the JIT lock.
     unsafe { (&mut *G_TCB_IX.get()).fill(0) };
 }
 
-/// Port of C `tcb_find` (src/jit.c:25007).
-///
 /// # Safety
 ///
 /// Under the JIT lock.
@@ -4777,7 +4630,7 @@ pub(super) unsafe fn tcb_find(key: u64) -> *mut JitBlock {
     core::ptr::null_mut()
 }
 
-/// Port of C `blk_chain_edges` (src/jit.c:25017): chains a block's edges to what is translated and pends the rest.
+/// Chains a block's edges to what is translated and pends the rest.
 ///
 /// # Safety
 ///
@@ -4826,7 +4679,7 @@ pub(super) unsafe fn blk_chain_edges(jit: *mut Jit, blk: *mut JitBlock) {
     }
 }
 
-/// Port of C `blk_chain_install` (src/jit.c:25050): a new block's edges chained, and what waited for it.
+/// A new block's edges chained, and what waited for it.
 ///
 /// # Safety
 ///
@@ -4844,7 +4697,6 @@ pub(super) unsafe fn blk_chain_install(jit: *mut Jit, blk: *mut JitBlock) {
     chain_batch_end();
 }
 
-/// C `TcRec` (jit.c:25060).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcRec {
@@ -4935,7 +4787,6 @@ impl Default for TcRec {
     }
 }
 
-/// C `TcDep` (jit.c:25074).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcDep {
@@ -4958,7 +4809,6 @@ impl Default for TcDep {
     }
 }
 
-/// C `TcStop` (jit.c:25075).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcStop {
@@ -4981,7 +4831,6 @@ impl Default for TcStop {
     }
 }
 
-/// C `TcEdge` (jit.c:25076).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcEdge {
@@ -5022,7 +4871,6 @@ impl Default for TcEdge {
     }
 }
 
-/// C `TcProf` (jit.c:25081).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcProf {
@@ -5045,34 +4893,24 @@ impl Default for TcProf {
     }
 }
 
-/// C `TCF_COMPACT` (src/jit.c).
 pub(super) const TCF_COMPACT: u8 = 1;
 
-/// C `TCF_FAULTF` (src/jit.c).
 pub(super) const TCF_FAULTF: u8 = 2;
 
-/// C `TCF_PROF` (src/jit.c).
 pub(super) const TCF_PROF: u8 = 4;
 
-/// C `TCF_LEARNED` (src/jit.c).
 pub(super) const TCF_LEARNED: u8 = 8;
 
-/// C `TCF_PRISTINE` (src/jit.c).
 pub(super) const TCF_PRISTINE: u8 = 16;
 
-/// C `TCF_LOWSPEC` (src/jit.c).
 pub(super) const TCF_LOWSPEC: u8 = 32;
 
-/// C `TC_NONE` (src/jit.c:25083).
 pub(super) const TC_NONE: u32 = u32::MAX;
 
-/// C `TC_OUT_MAX` (src/jit.c:25084).
 pub(super) const TC_OUT_MAX: usize = 256 << 10;
 
-/// C `TC_HASH_SEED` (src/jit.c:25085).
 pub(super) const TC_HASH_SEED: u64 = 0x243f6a8885a308d3u64;
 
-/// C `TcView` (jit.c:25088).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcView {
@@ -5121,27 +4959,21 @@ impl Default for TcView {
     }
 }
 
-/// C `static uint64_t g_tc_key` (src/jit.c:25106).
 pub(super) static G_TC_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// C `static TcDep[4096] g_tc_mdep` (src/jit.c:25107).
 pub(super) static G_TC_MDEP: crate::util::RacyCell<[TcDep; 4096]> =
-    // SAFETY: all-zero bytes are a valid `[TcDep; 4096]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[TcDep; 4096]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[65536] g_tc_mbytes` (src/jit.c:25108).
 pub(super) static G_TC_MBYTES: crate::util::RacyCell<[u8; 65536]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 65536]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 65536]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t * g_tc_out` (src/jit.c:25109).
 pub(super) static G_TC_OUT: core::sync::atomic::AtomicPtr<u8> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static size_t g_tc_opos` (src/jit.c:25110).
 pub(super) static G_TC_OPOS: AtomicUsize = AtomicUsize::new(0);
 
-/// Port of C `tc_log_init` (src/jit.c:25112).
 pub(super) fn tc_log_init() {
     if G_TC_LOG.load(Relaxed) >= 0 {
         return;
@@ -5164,7 +4996,7 @@ pub(super) fn tc_log_init() {
     }
 }
 
-/// Port of C `tc_usable` (src/jit.c:25124): whether translations are kept in this process.
+/// Whether translations are kept in this process.
 ///
 /// # Safety
 ///
@@ -5180,14 +5012,14 @@ pub(super) unsafe fn tc_usable(jit: *const Jit) -> i32 {
     )
 }
 
-/// Port of C `tc_fixed` (src/jit.c:25130): whether guest address `a` is where it will be in every process.
+/// Whether guest address `a` is where it will be in every process.
 pub(super) fn tc_fixed(a: u64) -> i32 {
     i32::from(
         crate::mem::LOW_BASE.load(Relaxed) != 0 || crate::cache::ocerz_cache_region(crate::mem::g2h(a) as usize) != 0,
     )
 }
 
-/// Port of C `tc_image_of` (src/jit.c:25135): whether `rip` is in a disk image whose translations can be kept, noting
+/// Whether `rip` is in a disk image whose translations can be kept, noting
 /// which.
 pub(super) fn tc_image_of(rip: u64) -> i32 {
     static LO: AtomicU64 = AtomicU64::new(0);
@@ -5217,7 +5049,6 @@ pub(super) fn tc_image_of(rip: u64) -> i32 {
     1
 }
 
-/// Port of C `tc_keepable` (src/jit.c:25157).
 pub(super) fn tc_keepable(rip: u64, mode32: i32) -> i32 {
     G_TC_IMG_LO.store(0, Relaxed);
     G_TC_IMG_HI.store(0, Relaxed);
@@ -5228,16 +5059,13 @@ pub(super) fn tc_keepable(rip: u64, mode32: i32) -> i32 {
     i32::from(tc_fixed(rip) != 0 || (mode32 == 0 && tc_image_of(rip) != 0))
 }
 
-/// C `static int g_tc_from_profile` (src/jit.c:25166).
 pub(super) static G_TC_FROM_PROFILE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tc_prof_note` (src/jit.c:25180).
-///
 /// A launch's records go into its profile twice: a shared-cache block's rip, tagged with its memory model, for -aot
 /// (.rips), and every block's record key, a disk image's as well, for the warm thread (.keys, built from when there is
 /// one).  perl's 2.7k libperl and program records were found and decoded on the guest's thread at each launch, being in
 /// no profile.  A record the warm set held is not noted again in the list the set came from.  The Wine layout notes
-/// keys too, each Windows program in a profile of its own (`launch_profile_ident`, src/dyld.c), and no rips, which -aot
+/// keys too, each Windows program in a profile of its own (`launch_profile_ident`, dyld), and no rips, which -aot
 /// reads as the identity layout's: its processes found every one of their 11-42K records on a miss.
 pub(super) fn tc_prof_note(rip: u64) {
     use crate::tcache::*;
@@ -5261,17 +5089,13 @@ pub(super) fn tc_prof_note(rip: u64) {
     }
 }
 
-/// Port of C `tc_mix` (src/jit.c:25192).
 pub(super) fn tc_mix(h: u64, w: u64) -> u64 {
     let h = (h ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     h ^ (h >> 29)
 }
 
-/// C `TC_HWTSO_SALT` (src/jit.c:25205).
 pub(super) const TC_HWTSO_SALT: u64 = 0x48775453784f5244u64;
 
-/// Port of C `tc_key` (src/jit.c:25206).
-///
 /// An ordered block made for hardware TSO accesses memory plainly and is wrong for a process without the order, so its
 /// key differs from a software-ordered one's: `OCERZ_TC_KEY_HWTSO` above an address, or the hash mixed once more for a
 /// disk image's block, whose key has no bit to spare.  A process keeps finding and loading only the model it runs,
@@ -5294,14 +5118,12 @@ pub(super) fn tc_key(rip: u64, mode32: i32) -> u64 {
     k | if mode32 != 0 { TC_KEY_M32 } else { 0 } | if plain { TC_KEY_PLAIN } else { 0 }
 }
 
-/// Port of C `tc_key_rip` (src/jit.c:25219): the address of an address-keyed record's block.
+/// The address of an address-keyed record's block.
 pub(super) fn tc_key_rip(key: u64) -> u64 {
     use crate::tcache::{TC_KEY_HWTSO, TC_KEY_IMAGE, TC_KEY_PLAIN};
     key & !(TC_KEY_PLAIN | if key & TC_KEY_IMAGE != 0 { 0 } else { TC_KEY_HWTSO })
 }
 
-/// Port of C `tc_hash_range` (src/jit.c:25224).
-///
 /// # Safety
 ///
 /// `p` holds `n` bytes.
@@ -5321,7 +5143,7 @@ pub(super) unsafe fn tc_hash_range(h: u64, lo: u64, p: *const u8, n: u64) -> u64
     }
 }
 
-/// Port of C `tc_deps_build` (src/jit.c:25248): the decode log merged into the block's dependencies and their hash; 0
+/// The decode log merged into the block's dependencies and their hash; 0
 /// when the bytes changed between two reads.
 ///
 /// # Safety
@@ -5383,14 +5205,11 @@ pub(super) unsafe fn tc_deps_build(ndep: *mut u32, hash: *mut u64) -> i32 {
     1
 }
 
-/// C `static int g_cache_text_touched` (src/jit.c:25300).
 pub(super) static G_CACHE_TEXT_TOUCHED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tc_cache_tag` (src/jit.c:25302).
-///
 /// A shared-cache record whose deps all lie in the cache's code, made while nothing had touched that code in its
 /// process (no protection to writable, mapping over or unmapping of it: every such change goes through
-/// `ocerz_jit_invalidate_range`), is pristine, and carries 48 bits of the cache's UUID.  Loading it in a process whose
+/// `jit_invalidate_range`), is pristine, and carries 48 bits of the cache's UUID.  Loading it in a process whose
 /// cache code is untouched too, under the same cache, needs no deps check: those bytes are the cache file's, as they
 /// were.  The check hashed 82 bytes in 3 ranges of each of tclsh's 27k loads.  A disk image's record, and every record
 /// in the Wine layout, is checked as before.  OCERZ_NO_TCACHE_PRISTINE=1 checks every record.
@@ -5413,7 +5232,6 @@ pub(super) fn tc_cache_tag() -> u64 {
     tag
 }
 
-/// Port of C `tc_pristine_on` (src/jit.c:25315).
 pub(super) fn tc_pristine_on() -> i32 {
     let on = cached!(bool, getenv(c"OCERZ_NO_TCACHE_PRISTINE").is_none());
     i32::from(
@@ -5423,8 +5241,6 @@ pub(super) fn tc_pristine_on() -> i32 {
     )
 }
 
-/// Port of C `tc_rec_pristine` (src/jit.c:25322).
-///
 /// # Safety
 ///
 /// `r` valid.
@@ -5436,7 +5252,7 @@ pub(super) unsafe fn tc_rec_pristine(r: *const TcRec) -> i32 {
     i32::from(r.flags & TCF_PRISTINE != 0 && u64::from_le_bytes(t) == tc_cache_tag() && tc_pristine_on() != 0)
 }
 
-/// Port of C `tc_deps_check` (src/jit.c:25329): whether the bytes a record was made from are still what they hash to.
+/// Whether the bytes a record was made from are still what they hash to.
 ///
 /// # Safety
 ///
@@ -5465,7 +5281,7 @@ pub(super) unsafe fn tc_deps_check(d: *const TcDep, n: u32, want: u64) -> i32 {
     i32::from(got.flatten() == Some(want))
 }
 
-/// Port of C `tc_out` (src/jit.c:25354): appends to the record being made, padded to eight bytes; 0 when it is too
+/// Appends to the record being made, padded to eight bytes; 0 when it is too
 /// long.
 ///
 /// # Safety
@@ -5489,7 +5305,7 @@ pub(super) unsafe fn tc_out(p: *const c_void, n: usize) -> i32 {
     1
 }
 
-/// Port of C `tc_off` (src/jit.c:25366): a code address as a word offset in its block.
+/// A code address as a word offset in its block.
 ///
 /// # Safety
 ///
@@ -5503,7 +5319,7 @@ pub(super) unsafe fn tc_off(blk: *const JitBlock, p: *const u32) -> u32 {
     ((p as isize - code as isize) / 4) as u32
 }
 
-/// Port of C `stop_sites_running` (src/jit.c:25374): whether every stop site with a known running word holds it.  A
+/// Whether every stop site with a known running word holds it.  A
 /// block whose loop is stopped, by an exit or a signal, would come back from the cache stopped for good, so it is not
 /// saved.
 ///
@@ -5522,13 +5338,10 @@ pub(super) unsafe fn stop_sites_running(b: *const JitBlock) -> i32 {
     }
 }
 
-/// C `EPI_MAX_WORDS` (src/jit.c:25398).
 pub(super) const EPI_MAX_WORDS: usize = 256;
 
-/// C `EPI_MAX_REL` (src/jit.c:25399).
 pub(super) const EPI_MAX_REL: usize = 4;
 
-/// C `EpiShare` (jit.c:25400).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct EpiShare {
@@ -5559,8 +5372,6 @@ impl Default for EpiShare {
     }
 }
 
-/// Port of C `epi_share_on` (src/jit.c:25408).
-///
 /// Every block ended in the same 50-odd words that put the guest's registers back in the cpu, restore the host's and
 /// return or go on to the dispatch stub: a quarter of an average block, copied and cache-synced at each load and spread
 /// between the bodies the guest runs.  A block now emits them last, and when a copy of the same words (relocated ones
@@ -5572,7 +5383,7 @@ pub(super) fn epi_share_on() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_NO_EPI_SHARE").is_none()))
 }
 
-/// Port of C `epi_norm` (src/jit.c:25416): an epilogue's words at `base` in a block with what its relocations write
+/// An epilogue's words at `base` in a block with what its relocations write
 /// masked out, and its key; 0 if it cannot be shared.
 ///
 /// # Safety
@@ -5631,8 +5442,6 @@ pub(super) unsafe fn epi_norm(
     }
 }
 
-/// Port of C `epi_rel_same` (src/jit.c:25446).
-///
 /// # Safety
 ///
 /// `a` and `b` hold `n` relocations.
@@ -5644,7 +5453,7 @@ pub(super) unsafe fn epi_rel_same(a: *const TcReloc, b: *const TcReloc, n: u32) 
     }))
 }
 
-/// Port of C `epi_share_find` (src/jit.c:25455): a shared copy of these words a b at `site` reaches.
+/// A shared copy of these words a b at `site` reaches.
 ///
 /// # Safety
 ///
@@ -5673,8 +5482,6 @@ pub(super) unsafe fn epi_share_find(
     }
 }
 
-/// Port of C `epi_share_add` (src/jit.c:25469).
-///
 /// # Safety
 ///
 /// As [`epi_share_find`], `addr` the epilogue's words.
@@ -5722,8 +5529,6 @@ pub(super) unsafe fn epi_share_add(
     }
 }
 
-/// Port of C `epi_share_reset` (src/jit.c:25495).
-///
 /// # Safety
 ///
 /// As [`epi_share_find`].
@@ -5737,15 +5542,13 @@ pub(super) unsafe fn epi_share_reset(jit: *mut Jit) {
     }
 }
 
-/// C `static uint32_t[256] g_epi_save` (src/jit.c:25502).
 pub(super) static G_EPI_SAVE: crate::util::RacyCell<[u32; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u32; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u32; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t g_epi_key` (src/jit.c:25503).
 pub(super) static G_EPI_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `epi_share_find_key` (src/jit.c:25506): a copy of the epilogue with this key and size a b at `site`
+/// A copy of the epilogue with this key and size a b at `site`
 /// reaches: the key is the words' and relocations' hash.
 ///
 /// # Safety
@@ -5760,7 +5563,7 @@ pub(super) unsafe fn epi_share_find_key(jit: *const Jit, key: u64, n: u32, site:
     }
 }
 
-/// Port of C `tc_put` (src/jit.c:25517): saves a block's translation in the cache.
+/// Saves a block's translation in the cache.
 ///
 /// # Safety
 ///
@@ -5870,9 +5673,7 @@ pub(super) unsafe fn tc_put(jit: *mut Jit, blk: *mut JitBlock) {
     }
 }
 
-// TODO(port): C macro TC_TAKE = ( dst , type , count ) do { size_t nb_ = ( size_t ) ( count ) * sizeof ( type ) ; if ( p > end || ( size_t ) ( end - p ) < nb_ ) return 0 ; ( dst ) = ( const type * ) ( const void * ) p ; p += ( nb_ + 7 ) & ~ ( size_t ) 7 ; } while ( 0 ) (src/jit.c:25647)
-
-/// Port of C `tc_parse` (src/jit.c:25654): a view of a record's parts; 0 when it is malformed.
+/// A view of a record's parts; 0 when it is malformed.
 ///
 /// # Safety
 ///
@@ -5992,7 +5793,7 @@ pub(super) unsafe fn tc_parse(h: *const TcRecHead, v: *mut TcView) -> i32 {
     1
 }
 
-/// Port of C `tc_free_blk` (src/jit.c:25716): frees a block that never went into the cache.
+/// Frees a block that never went into the cache.
 ///
 /// # Safety
 ///
@@ -6022,9 +5823,7 @@ pub(super) unsafe fn tc_free_blk(b: *mut JitBlock) {
     }
 }
 
-// TODO(port): C function-like macro `TC_R16` at src/jit.c:25738
-
-/// Port of C `tc_carve` (src/jit.c:25740): the next `n` bytes of a slab, copied from `src` or zeroed; null for none.
+/// The next `n` bytes of a slab, copied from `src` or zeroed; null for none.
 ///
 /// # Safety
 ///
@@ -6046,7 +5845,7 @@ pub(super) unsafe fn tc_carve(at: *mut *mut u8, src: *const c_void, n: usize) ->
     }
 }
 
-/// Port of C `tc_dup` (src/jit.c:25753): a malloc'd copy of `n` bytes, null for none; sets `*fail` when it cannot.
+/// A malloc'd copy of `n` bytes, null for none; sets `*fail` when it cannot.
 ///
 /// # Safety
 ///
@@ -6067,7 +5866,7 @@ pub(super) unsafe fn tc_dup(p: *const c_void, n: usize, fail: *mut i32) -> *mut 
     }
 }
 
-/// Port of C `tc_reloc_begin` (src/jit.c:25765): sets the relocation a record of `rip` needs (`tc_rip`): one of a disk
+/// Sets the relocation a record of `rip` needs (`tc_rip`): one of a disk
 /// image moves by its image's slide since it was kept, and must name the image now there.
 ///
 /// # Safety
@@ -6093,7 +5892,7 @@ pub(super) unsafe fn tc_reloc_begin(v: *const TcView, rip: u64) -> i32 {
     }
 }
 
-/// Port of C `tc_load` (src/jit.c:25780): the block a record describes, loaded for `rip`; null when it cannot be.
+/// The block a record describes, loaded for `rip`; null when it cannot be.
 ///
 /// # Safety
 ///
@@ -6114,10 +5913,9 @@ pub(super) unsafe fn tc_load(jit: *mut Jit, h: *const TcRecHead, rip: u64, mode3
     b
 }
 
-/// C `static int g_tc_slab` (src/jit.c:25800).
 pub(super) static G_TC_SLAB: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `tc_build_blk` (src/jit.c:25802): the block a record describes, as far as it does not depend on where its
+/// The block a record describes, as far as it does not depend on where its
 /// words go: what `tc_load_rec` copies out of the record into one allocation (the slab) or several.  Nothing here reads
 /// or writes the JIT's state, so the warm thread runs it too (`tc_prep`).
 ///
@@ -6254,7 +6052,6 @@ pub(super) unsafe fn tc_build_blk(vp: *const TcView, rip: u64, mode32: i32) -> *
     }
 }
 
-/// C `TcPrep` (jit.c:25885).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcPrep {
@@ -6277,10 +6074,8 @@ impl Default for TcPrep {
     }
 }
 
-/// Port of C `tc_prep` (src/jit.c:25890).
-///
-/// A record the warm thread decoded, parsed and built there (tcache.c calls this on its thread,
-/// `ocerz_tcache_set_prep`): a load on the guest's thread then only checks, places, binds, chains and inserts it.  A
+/// A record the warm thread decoded, parsed and built there (tcache.rs calls this on its thread,
+/// `tcache_set_prep`): a load on the guest's thread then only checks, places, binds, chains and inserts it.  A
 /// disk image's record is built as kept; its key and the slide to where its image is now are the load's
 /// (`tc_load_prepped`).
 ///
@@ -6307,8 +6102,6 @@ pub(super) unsafe extern "C" fn tc_prep(h: *const TcRecHead, key: u64) -> *mut c
     }
 }
 
-/// Port of C `tc_unprep` (src/jit.c:25902).
-///
 /// # Safety
 ///
 /// `pp` null or from [`tc_prep`], not used again.
@@ -6323,10 +6116,8 @@ pub(super) unsafe extern "C" fn tc_unprep(pp: *mut c_void) {
     }
 }
 
-/// C `static int g_tc_prep_on` (src/jit.c:25911).
 pub(super) static G_TC_PREP_ON: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `tc_prep_init` (src/jit.c:25913).
 pub(super) fn tc_prep_init() {
     tc_slab();
     cont_promote_n();
@@ -6340,8 +6131,6 @@ pub(super) fn tc_prep_init() {
     }
 }
 
-/// Port of C `tc_load_rec` (src/jit.c:25927).
-///
 /// # Safety
 ///
 /// As [`tc_load_built`].
@@ -6350,7 +6139,7 @@ pub(super) unsafe fn tc_load_rec(jit: *mut Jit, vp: *const TcView, rip: u64, mod
     unsafe { tc_load_built(jit, vp, rip, mode32, core::ptr::null_mut()) }
 }
 
-/// Port of C `tc_load_prepped` (src/jit.c:25937): a load of a record [`tc_prep`] made: the deps and the image check are
+/// A load of a record [`tc_prep`] made: the deps and the image check are
 /// the guest thread's, as for any load, and so is what depends on where the record's image is now, its key and the
 /// slide [`tc_load_built`] applies (`G_TC_RD`).
 ///
@@ -6375,7 +6164,7 @@ pub(super) unsafe fn tc_load_prepped(jit: *mut Jit, h: *const TcRecHead, p: *mut
     b
 }
 
-/// Port of C `tc_load_built` (src/jit.c:25955): places a record's words in the arena and puts its block in the cache.
+/// Places a record's words in the arena and puts its block in the cache.
 ///
 /// # Safety
 ///
@@ -6542,9 +6331,7 @@ pub(super) unsafe fn tc_load_built(
     blk
 }
 
-// TODO(port): C macro TC_AT = ( o ) ( ( o ) == TC_NONE ? NULL : c + ( o ) ) (src/jit.c:26034)
-
-/// Port of C `tc_batch_end` (src/jit.c:26139): the end of a batch `tc_load_ahead` loaded: the blocks chain to each
+/// The end of a batch `tc_load_ahead` loaded: the blocks chain to each
 /// other and to what is in the cache, then one barrier pair makes all of their words and the chain words older loads
 /// deferred visible to instruction fetch, where each block paid its own (half of an 860-byte block's sync is the two
 /// barriers, 190 ns against 80 without them), and only then do they go into the cache, where another thread's dispatch
@@ -6593,7 +6380,7 @@ pub(super) unsafe fn tc_batch_end(jit: *mut Jit) {
     jit_wx(1);
 }
 
-/// Port of C `tc_image_rec_rip` (src/jit.c:26187): where a disk image's record is now: its first instruction's rip as
+/// Where a disk image's record is now: its first instruction's rip as
 /// kept, moved by however far its image (by identity) is from where it was then.  0 when that image is not loaded.
 ///
 /// # Safety
@@ -6625,7 +6412,6 @@ pub(super) unsafe fn tc_image_rec_rip(h: *const TcRecHead, p: *const TcPrep) -> 
     }
 }
 
-/// C `TcAheadSave` (jit.c:26201).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TcAheadSave {
@@ -6656,12 +6442,11 @@ impl Default for TcAheadSave {
     }
 }
 
-/// Port of C `tc_wx_hold_on` (src/jit.c:26206).
 pub(super) fn tc_wx_hold_on() -> i32 {
     i32::from(cached!(bool, getenv(c"OCERZ_NO_WX_HOLD").is_none()))
 }
 
-/// Port of C `tc_ahead_begin` (src/jit.c:26214): what loading records ahead changes, kept to put back in
+/// What loading records ahead changes, kept to put back in
 /// [`tc_ahead_end`]; the JIT lock is held.
 ///
 /// # Safety
@@ -6693,7 +6478,7 @@ pub(super) unsafe fn tc_ahead_begin(sv: *mut TcAheadSave) {
     G_TC_FROM_PROFILE.store(1, Relaxed);
 }
 
-/// Port of C `tc_ahead_one` (src/jit.c:26237): one record of the warm set loaded ahead, with the checks a miss's load
+/// One record of the warm set loaded ahead, with the checks a miss's load
 /// makes; `rec` and `prep` are consumed; 1 when it went in.
 ///
 /// # Safety
@@ -6749,8 +6534,6 @@ pub(super) unsafe fn tc_ahead_one(jit: *mut Jit, rec: *mut TcRecHead, key: u64, 
     }
 }
 
-/// Port of C `tc_ahead_end` (src/jit.c:26265).
-///
 /// # Safety
 ///
 /// `jit` valid, `sv` from the matching [`tc_ahead_begin`].
@@ -6774,8 +6557,6 @@ pub(super) unsafe fn tc_ahead_end(jit: *mut Jit, sv: *const TcAheadSave) {
     }
 }
 
-/// Port of C `tc_load_ahead` (src/jit.c:26293).
-///
 /// After a miss loaded a record the warm thread had decoded, the next ones its profile names are loaded too, while the
 /// JIT lock is held anyway: they are the blocks the launch ran next last time.  Each such block costs the guest no trip
 /// out of translated code, no lookup, lock or find, and its exits chain as it goes in.  The same checks as a miss's
@@ -6805,22 +6586,16 @@ pub(super) unsafe fn tc_load_ahead(jit: *mut Jit) {
     }
 }
 
-/// C `TCI_BATCH` (src/jit.c:26332).
 pub(super) const TCI_BATCH: i32 = 32;
 
-/// C `TCI_IDLE_NS` (src/jit.c:26333).
 pub(super) const TCI_IDLE_NS: u64 = 3000000000u64;
 
-/// C `TCI_MIN` (src/jit.c:26334).
 pub(super) const TCI_MIN: i64 = 12000;
 
-/// C `TCI_DEFER` (src/jit.c:26335).
 pub(super) const TCI_DEFER: usize = 4096;
 
-/// C `static int g_tci_started` (src/jit.c:26337).
 pub(super) static G_TCI_STARTED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `tc_installer_on` (src/jit.c:26339).
 pub(super) fn tc_installer_on() -> i32 {
     let on = cached!(bool, getenv(c"OCERZ_NO_TCACHE_INSTALLER").is_none());
     let min = cached!(
@@ -6834,8 +6609,6 @@ pub(super) fn tc_installer_on() -> i32 {
     )
 }
 
-/// Port of C `tc_installer_main` (src/jit.c:26349).
-///
 /// The installer: a thread of ocerz's that loads the warm set's records ahead of the guest, in the profile's order,
 /// while the guest's thread runs the code already in place.  Loading them on the guest's thread, a batch after each miss
 /// the warm set answered, was a third of a warm launch (8.4 of perl -MPOSIX's 30 ms, 11 of tclsh's 33).  It takes the
@@ -6951,7 +6724,7 @@ pub(super) extern "C" fn tc_installer_main(arg: *mut c_void) -> *mut c_void {
     core::ptr::null_mut()
 }
 
-/// Port of C `tc_installer_start` (src/jit.c:26431): the guest's first miss the warm set answered starts it
+/// The guest's first miss the warm set answered starts it
 /// (`translate_one`).
 ///
 /// # Safety
@@ -6975,7 +6748,7 @@ pub(super) unsafe fn tc_installer_start(jit: *mut Jit) {
     }
 }
 
-/// Port of C `tc_verify` (src/jit.c:26447): OCERZ_TCACHE=verify: compares a fresh translation with its record.
+/// OCERZ_TCACHE=verify: compares a fresh translation with its record.
 ///
 /// # Safety
 ///
@@ -6993,7 +6766,7 @@ pub(super) unsafe fn tc_verify(jit: *mut Jit, blk: *mut JitBlock, h: *const TcRe
     tc_reloc_end();
 }
 
-/// Port of C `tc_insns_differ` (src/jit.c:26457): whether the record's instructions, moved to where the image is, are
+/// Whether the record's instructions, moved to where the image is, are
 /// not the block's.
 ///
 /// # Safety
@@ -7024,7 +6797,7 @@ pub(super) unsafe fn tc_insns_differ(blk: *const JitBlock, v: *const TcView) -> 
         for i in 0..k {
             let mut t = v.insns.add(i).read();
             tc_insn_shift(&raw mut t);
-            // compared byte for byte, as the C's memcmp does
+            // compared byte for byte
             if libc::memcmp((&raw const t).cast(), mine.add(i).cast(), size_of::<X86Insn>()) != 0 {
                 return 1;
             }
@@ -7033,8 +6806,6 @@ pub(super) unsafe fn tc_insns_differ(blk: *const JitBlock, v: *const TcView) -> 
     0
 }
 
-/// Port of C `tc_verify_rec` (src/jit.c:26476).
-///
 /// # Safety
 ///
 /// As [`tc_verify`], `vp` parsed and under `tc_reloc_begin`.
@@ -7075,7 +6846,7 @@ pub(super) unsafe fn tc_verify_rec(jit: *mut Jit, blk: *mut JitBlock, vp: *const
     }
 }
 
-/// Port of C `pending_drop` (src/jit.c:26590): forgets the pending chain of edge `edge` of `src` to `key`.
+/// Forgets the pending chain of edge `edge` of `src` to `key`.
 ///
 /// # Safety
 ///
@@ -7101,7 +6872,7 @@ pub(super) unsafe fn pending_drop(key: u64, src: *const JitBlock, edge: i32) {
     }
 }
 
-/// Port of C `cont_publish` (src/jit.c:26605): the copy is complete and in the code index: take the caller's edge out
+/// The copy is complete and in the code index: take the caller's edge out
 /// of service and open H.
 ///
 /// # Safety
@@ -7121,7 +6892,7 @@ pub(super) unsafe fn cont_publish(blk: *mut JitBlock) {
     }
 }
 
-/// Port of C `cont_unplace` (src/jit.c:26620): H back to the edge's fallback, and the edge back in service.
+/// H back to the edge's fallback, and the edge back in service.
 /// `l->child` stays, since its words are still its.
 ///
 /// # Safety
@@ -7138,7 +6909,7 @@ pub(super) unsafe fn cont_unplace(l: *mut JitLayout) {
     }
 }
 
-/// Port of C `cont_detach` (src/jit.c:26632): `blk` is being retired: if it is the copy H opens into, close H and
+/// `blk` is being retired: if it is the copy H opens into, close H and
 /// chain the edge to whatever the cache holds now.
 ///
 /// # Safety
@@ -7161,7 +6932,7 @@ pub(super) unsafe fn cont_detach(jit: *mut Jit, blk: *mut JitBlock) {
     }
 }
 
-/// Port of C `cont_place` (src/jit.c:26644): translates the return-address block into the caller's reservation.
+/// Translates the return-address block into the caller's reservation.
 ///
 /// # Safety
 ///
@@ -7201,7 +6972,7 @@ pub(super) unsafe fn cont_place(jit: *mut Jit, l: *mut JitLayout) {
     }
 }
 
-/// Port of C `translate` (src/jit.c:26668): translates the block at `rip`, then the continuation copy it reserved.
+/// Translates the block at `rip`, then the continuation copy it reserved.
 ///
 /// # Safety
 ///
@@ -7219,7 +6990,7 @@ pub(super) unsafe fn translate(jit: *mut Jit, rip: u64, mode32: i32) -> *mut Jit
     }
 }
 
-/// C `VENEER_REACH`: how far a veneer pool may be from the branch that uses it.
+/// How far a veneer pool may be from the branch that uses it.
 pub(super) const VENEER_REACH: isize = 120 << 20;
 
 /// Notes a patched word for the chain batch's one flush, or flushes it now.
@@ -11849,7 +11620,7 @@ fn xlat_failed(rip: u64, reason: u32, n: i32) {
     }
 }
 
-/// Port of C `translate_one` (src/jit.c:26679): translates the block at `rip` and installs it; returns it, or null when
+/// Translates the block at `rip` and installs it; returns it, or null when
 /// it is not to be translated.
 ///
 /// # Safety

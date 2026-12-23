@@ -22,11 +22,9 @@ use crate::flags::trunc;
 use crate::mem::{ld, ld128, ocerz_st, st128};
 use crate::types::Vec128;
 
-/// C `OCERZ_REG_NONE`: the "no register" value of an operand's base/index.
+/// The "no register" value of an operand's base/index.
 pub const REG_NONE: u8 = 0xff;
 
-/// Port of C `ocerz_ea` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu`, `insn` and `op` must be valid for reads.
@@ -71,8 +69,6 @@ pub unsafe fn ea(cpu: *const Cpu, insn: *const X86Insn, op: *const X86Operand) -
     a
 }
 
-/// Port of C `ocerz_read_gpr` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu` must be valid for reads and `reg` below 16.
@@ -86,8 +82,6 @@ pub unsafe fn read_gpr(cpu: *const Cpu, reg: u32, size: i32, high8: i32) -> u64 
     trunc(v, size)
 }
 
-/// Port of C `ocerz_write_gpr` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu` must be valid for writes and `reg` below 16.
@@ -107,8 +101,6 @@ pub unsafe fn write_gpr(cpu: *mut Cpu, reg: u32, size: i32, high8: i32, v: u64) 
     }
 }
 
-/// Port of C `ocerz_read_op` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid for reads.
@@ -126,8 +118,6 @@ pub unsafe fn read_op(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand
     }
 }
 
-/// Port of C `ocerz_write_op` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -144,8 +134,6 @@ pub unsafe fn write_op(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operan
     }
 }
 
-/// Port of C `ocerz_read_op128` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid for reads.
@@ -168,8 +156,6 @@ pub unsafe fn read_op128(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Oper
     }
 }
 
-/// Port of C `ocerz_write_op128` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// Pointer arguments must be valid.
@@ -191,14 +177,11 @@ pub unsafe fn write_op128(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Ope
     }
 }
 
-/// Port of C `ocerz_stack_wrap` (include/ocerz/interp_common.h).
 #[inline(always)]
 pub fn stack_wrap(sp: u64, mode32: i32) -> u64 {
     if mode32 != 0 { sp as u32 as u64 } else { sp }
 }
 
-/// Port of C `ocerz_push_mode` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu` must be valid for reads and writes.
@@ -211,8 +194,6 @@ pub unsafe fn push_mode(cpu: *mut Cpu, size: i32, v: u64, mode32: i32) {
     unsafe { (*cpu).gpr[RSP as usize] = sp };
 }
 
-/// Port of C `ocerz_pop_mode` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu` must be valid for reads and writes.
@@ -226,8 +207,6 @@ pub unsafe fn pop_mode(cpu: *mut Cpu, size: i32, mode32: i32) -> u64 {
     v
 }
 
-/// Port of C `ocerz_push` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu` must be valid for reads and writes.
@@ -237,8 +216,6 @@ pub unsafe fn push(cpu: *mut Cpu, size: i32, v: u64) {
     unsafe { push_mode(cpu, size, v, 0) }
 }
 
-/// Port of C `ocerz_pop` (include/ocerz/interp_common.h).
-///
 /// # Safety
 ///
 /// `cpu` must be valid for reads and writes.

@@ -2,7 +2,7 @@
 #![no_main]
 
 /// The process entry. `ocerz` takes over the C runtime's `main` instead of Rust's runtime start, so the process
-/// starts exactly as the C tree's did: no SIGPIPE disposition changed, no stack-overflow handler installed on the
+/// starts as a C program does: no SIGPIPE disposition changed, no stack-overflow handler installed on the
 /// signals the translator itself must own.
 #[unsafe(no_mangle)]
 #[allow(clippy::not_unsafe_ptr_arg_deref)] // the C runtime calls it
@@ -11,7 +11,7 @@ pub extern "C" fn main(argc: i32, argv: *mut *mut core::ffi::c_char) -> i32 {
     unsafe { ocerz::cli::main(argc, argv) }
 }
 
-/// The import check of `ocerz::syslink`, run by dyld before anything else, as the C tree's constructor was.
+/// The import check of `ocerz::syslink`, run by dyld before anything else.
 #[used]
 #[unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs")]
 static SYSLINK_CHECK: ocerz::syslink::Initializer = ocerz::syslink::sl_check;

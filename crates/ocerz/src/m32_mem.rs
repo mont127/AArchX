@@ -1,4 +1,4 @@
-//! m32's window memory (include/ocerz/m32.h).
+//! m32's window memory (m32.rs).
 //!
 //! m32_static_alloc hands out zeroed guest memory that lives for the whole run (data import variables, pooled
 //! strings, per-image tables); it grows in 1 MB chunks from the window's arena.
@@ -18,7 +18,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Port of C `m32_map` (src/m32_mem.c:24): a fresh read-write mapping of `n` bytes anywhere below the handle cells, or
+/// A fresh read-write mapping of `n` bytes anywhere below the handle cells, or
 /// 0.  One that reaches past them is given back (`m32_run` reserves the cells and the top first, so none should).
 pub fn m32_map(n: u64) -> u32 {
     let g = crate::mem::ocerz_map_anywhere(n, libc::PROT_READ | libc::PROT_WRITE);
@@ -61,12 +61,12 @@ fn pool_alloc(pool: &Mutex<Pool>, size: u32, align: u32) -> u32 {
     at
 }
 
-/// Port of C `m32_static_alloc` (src/m32_mem.c:57): zeroed guest memory kept for the whole run.
+/// Zeroed guest memory kept for the whole run.
 pub fn m32_static_alloc(size: u32, align: u32) -> u32 {
     pool_alloc(&G_DATA, size, align)
 }
 
-/// Port of C `m32_static_code` (src/m32_mem.c:61).  The i386 code m32 generates gets pages of its own: the JIT
+/// The i386 code m32 generates gets pages of its own: the JIT
 /// write-protects a page holding translated code it believes writable, so a data cell beside it (a thread's errno)
 /// would fault and drop the translations at every store.
 pub fn m32_static_code(size: u32) -> u32 {
@@ -169,7 +169,7 @@ unsafe fn usable_size(p: *const u8) -> usize {
     (head & !FLAGS) - overhead
 }
 
-/// Port of C `m32_heap_init` (src/m32_mem.c:123): 0, or -1 when the window has no room for a heap.
+/// 0, or -1 when the window has no room for a heap.
 pub fn m32_heap_init() -> i32 {
     // the first segment; later ones come as needed (OCERZ_M32_HEAP_MB)
     let mb = getenv(c"OCERZ_M32_HEAP_MB").map_or(0, crate::util::atoi);
@@ -191,13 +191,11 @@ fn to_guest(p: *mut u8) -> u32 {
     if p.is_null() { 0 } else { m32_g(p.cast()) }
 }
 
-/// Port of C `m32_malloc` (src/m32_mem.c:136).
 pub fn m32_malloc(n: u32) -> u32 {
     // SAFETY: any size may be asked for.
     to_guest(unsafe { lock(&G_HEAP).c_malloc(n.max(1) as usize) })
 }
 
-/// Port of C `m32_calloc` (src/m32_mem.c:137).
 pub fn m32_calloc(n: u32, size: u32) -> u32 {
     let total = u64::from(n) * u64::from(size);
     if total > 0xffff_ffff {
@@ -214,14 +212,13 @@ pub fn m32_calloc(n: u32, size: u32) -> u32 {
     }
 }
 
-/// Port of C `m32_memalign` (src/m32_mem.c:142).
 pub fn m32_memalign(align: u32, n: u32) -> u32 {
     let align = (align as usize).max(1).next_power_of_two();
     // SAFETY: a power-of-two alignment.
     to_guest(unsafe { lock(&G_HEAP).c_memalign(align, n.max(1) as usize) })
 }
 
-/// Port of C `m32_msize` (src/m32_mem.c:143): 0 for a pointer outside the heap.
+/// 0 for a pointer outside the heap.
 pub fn m32_msize(g: u32) -> u32 {
     // SAFETY: a pointer into a heap segment is a block the guest holds.
     if in_heap(g) {
@@ -232,7 +229,6 @@ pub fn m32_msize(g: u32) -> u32 {
     }
 }
 
-/// Port of C `m32_free` (src/m32_mem.c:145).
 pub fn m32_free(g: u32) {
     if g == 0 {
         return;
@@ -256,7 +252,6 @@ unsafe extern "C" {
     fn malloc_size(p: *const c_void) -> usize;
 }
 
-/// Port of C `m32_realloc` (src/m32_mem.c:157).
 pub fn m32_realloc(g: u32, n: u32) -> u32 {
     if g == 0 {
         return m32_malloc(n);
@@ -278,7 +273,7 @@ pub fn m32_realloc(g: u32, n: u32) -> u32 {
     fresh
 }
 
-/// Port of C `m32_strdup_host` (src/m32_mem.c:176): a guest-heap copy of a host string, which the guest may free.
+/// A guest-heap copy of a host string, which the guest may free.
 ///
 /// # Safety
 ///

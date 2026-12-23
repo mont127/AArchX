@@ -15,18 +15,15 @@ use crate::mem::{ocerz_g2h, ocerz_map_anywhere, ocerz_st};
 use crate::types::{ENOMEM, OK};
 use crate::vm::Vm;
 
-/// C `OCERZ_GUEST_STACK_SIZE` (src/stack.c:15).
 const GUEST_STACK_SIZE: u64 = 8u64 << 20u64;
 
-/// C `OCERZ_STACK_TOP_PAD` (src/stack.c:16).
 const STACK_TOP_PAD: u64 = 16u64;
 
-/// Port of C `align_down16` (src/stack.c:18).
 fn align_down16(v: u64) -> u64 {
     v & !0xf
 }
 
-/// Port of C `push_string` (src/stack.c:23): copies `s` with its NUL below `*top` and returns its guest address.
+/// copies `s` with its NUL below `*top` and returns its guest address.
 fn push_string(top: &mut u64, s: &CStr) -> u64 {
     let bytes = s.to_bytes_with_nul();
     let at = *top - bytes.len() as u64;
@@ -36,8 +33,6 @@ fn push_string(top: &mut u64, s: &CStr) -> u64 {
     at
 }
 
-/// Port of C `ocerz_setup_stack` (src/stack.c:32).
-///
 /// # Safety
 ///
 /// `vm` and `img` must be valid; `argv` must hold `argc` NUL-terminated strings and `envp` must be null or a

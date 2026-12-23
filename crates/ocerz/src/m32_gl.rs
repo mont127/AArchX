@@ -1,4 +1,4 @@
-//! Mapped OpenGL buffers for i386 guests (include/ocerz/m32.h).
+//! Mapped OpenGL buffers for i386 guests (m32.rs).
 //!
 //! glMapBuffer hands back driver memory far outside the guest's 4 GB window, so a guest could never write its vertices
 //! there (handed a handle instead, the writes went nowhere and every 3D draw came out empty).  A mapping gets a shadow
@@ -144,7 +144,7 @@ fn binds() -> Option<&'static Binds> {
     Some(&G_BINDS[found])
 }
 
-/// Port of C `m32_gl_ptr_kind` (src/m32_gl.c:139): what a GL call's pointer is.
+/// What a GL call's pointer is.
 ///
 /// # Safety
 ///
@@ -196,7 +196,7 @@ pub unsafe fn m32_gl_ptr_kind(name: *const c_char) -> i32 {
     kind as i32
 }
 
-/// Port of C `m32_gl_ptr` (src/m32_gl.c:164): the host value of a GL pointer argument: the offset itself with a buffer
+/// The host value of a GL pointer argument: the offset itself with a buffer
 /// bound, else the guest pointer's address.
 pub fn m32_gl_ptr(kind: i32, g: u32) -> u64 {
     let buffer = binds().map_or(0, |b| {
@@ -217,7 +217,7 @@ pub fn m32_gl_ptr(kind: i32, g: u32) -> u64 {
     }
 }
 
-/// Port of C `m32_gl_bound` (src/m32_gl.c:171): records glBindBuffer and glBindVertexArray.
+/// Records glBindBuffer and glBindVertexArray.
 pub fn m32_gl_bound(kind: i32, target: u32, buffer: u32) {
     let Some(b) = binds() else { return };
     if kind == M32_GL_BIND_VAO as i32 {
@@ -749,7 +749,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_gl_specials`.
 pub static M32_GL_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_glutInit" => sp_glut_init,
     c"_CGLSetCurrentContext" => sp_set_current_context, c"_CGLLockContext" => sp_lock_context,

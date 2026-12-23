@@ -12,72 +12,53 @@
 
 use crate::cpu::Cpu;
 
-/// C `OCERZ_CC_NONE`.
 pub const CC_NONE: u32 = 0;
 
-/// C `OCERZ_CC_ADD`.
 pub const CC_ADD: u32 = 1;
 
-/// C `OCERZ_CC_SUB`.
 pub const CC_SUB: u32 = 2;
 
-/// C `OCERZ_CC_LOGIC`.
 pub const CC_LOGIC: u32 = 3;
 
-/// C `OCERZ_CC_INC`.
 pub const CC_INC: u32 = 4;
 
-/// C `OCERZ_CC_DEC`.
 pub const CC_DEC: u32 = 5;
 
-/// C `OCERZ_CC_SHL`.
 pub const CC_SHL: u32 = 6;
 
-/// C `OCERZ_CC_SHR`.
 pub const CC_SHR: u32 = 7;
 
-/// C `OCERZ_CC_SAR`.
 pub const CC_SAR: u32 = 8;
 
-/// C `OCERZ_CC_MUL`.
 pub const CC_MUL: u32 = 9;
 
-/// C `OCERZ_CC_IMUL`.
 pub const CC_IMUL: u32 = 10;
 
-/// C `OCERZ_CC_SHLD`.
 pub const CC_SHLD: u32 = 11;
 
-/// C `OCERZ_CC_SHRD`.
 pub const CC_SHRD: u32 = 12;
 
-/// Port of C `ocerz_mask` (include/ocerz/flags.h).
 #[inline]
 pub fn mask(size: i32) -> u64 {
     if size >= 8 { !0u64 } else { (1u64 << (size * 8)) - 1 }
 }
 
-/// Port of C `ocerz_trunc` (include/ocerz/flags.h).
 #[inline]
 pub fn trunc(v: u64, size: i32) -> u64 {
     v & mask(size)
 }
 
-/// Port of C `ocerz_sext` (include/ocerz/flags.h).
 #[inline]
 pub fn sext(v: u64, size: i32) -> i64 {
     let shift = 64 - size * 8;
     (v.wrapping_shl(shift as u32) as i64).wrapping_shr(shift as u32)
 }
 
-/// Port of C `ocerz_msb` (include/ocerz/flags.h).
 #[inline]
 pub fn msb(v: u64, size: i32) -> i32 {
     ((v.wrapping_shr((size * 8 - 1) as u32)) & 1) as i32
 }
 
-/// Port of C `ocerz_flag_assign` (include/ocerz/flags.h).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -93,17 +74,14 @@ pub unsafe fn flag_assign(cpu: *mut Cpu, mask: u64, set: i32) {
     }
 }
 
-/// Port of C `ocerz_cc_pack` (include/ocerz/flags.h).
 #[inline]
 pub fn cc_pack(kind: u32, size: i32, aux: u32) -> u32 {
     kind | ((size as u32) << 8) | (aux << 16)
 }
 
-/// C `OCERZ_ARITH_FLAGS` (src/flags.c:16).
 const ARITH_FLAGS: u64 =
     crate::cpu::CF | crate::cpu::PF | crate::cpu::AF | crate::cpu::ZF | crate::cpu::SF | crate::cpu::OF;
 
-/// Port of C `szp_bits` (src/flags.c:18).
 fn szp_bits(size: i32, res: u64) -> u64 {
     let mut f = 0;
     let res = res & mask(size);
@@ -119,8 +97,6 @@ fn szp_bits(size: i32, res: u64) -> u64 {
     f
 }
 
-/// Port of C `put_arith` (src/flags.c:31).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -129,8 +105,6 @@ unsafe fn put_arith(cpu: *mut Cpu, f: u64) {
     unsafe { (*cpu).rflags = ((*cpu).rflags & !ARITH_FLAGS) | f };
 }
 
-/// Port of C `ocerz_flags_szp` (src/flags.c:36).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -141,8 +115,6 @@ pub unsafe fn flags_szp(cpu: *mut Cpu, size: i32, res: u64) {
     }
 }
 
-/// Port of C `ocerz_flags_add` (src/flags.c:41).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -165,8 +137,6 @@ pub unsafe fn flags_add(cpu: *mut Cpu, size: i32, a: u64, b: u64, cin: i32, res:
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_sub` (src/flags.c:57).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -189,8 +159,6 @@ pub unsafe fn flags_sub(cpu: *mut Cpu, size: i32, a: u64, b: u64, cin: i32, res:
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_logic` (src/flags.c:73).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -199,8 +167,6 @@ pub unsafe fn flags_logic(cpu: *mut Cpu, size: i32, res: u64) {
     unsafe { put_arith(cpu, szp_bits(size, res)) };
 }
 
-/// Port of C `ocerz_flags_inc` (src/flags.c:78).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -219,8 +185,6 @@ pub unsafe fn flags_inc(cpu: *mut Cpu, size: i32, res: u64) {
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_dec` (src/flags.c:90).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -239,8 +203,6 @@ pub unsafe fn flags_dec(cpu: *mut Cpu, size: i32, res: u64) {
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_shl` (src/flags.c:102).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -263,8 +225,6 @@ pub unsafe fn flags_shl(cpu: *mut Cpu, size: i32, val: u64, cnt: u32, res: u64) 
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_shr` (src/flags.c:118).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -283,8 +243,6 @@ pub unsafe fn flags_shr(cpu: *mut Cpu, size: i32, val: u64, cnt: u32, res: u64) 
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_shrd` (src/flags.c:131).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -298,8 +256,6 @@ pub unsafe fn flags_shrd(cpu: *mut Cpu, size: i32, val: u64, cnt: u32, res: u64)
     }
 }
 
-/// Port of C `ocerz_flags_sar` (src/flags.c:138).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -318,8 +274,6 @@ pub unsafe fn flags_sar(cpu: *mut Cpu, size: i32, val: u64, cnt: u32, res: u64) 
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_mul` (src/flags.c:151).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -332,8 +286,6 @@ pub unsafe fn flags_mul(cpu: *mut Cpu, size: i32, _lo: u64, hi: u64) {
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_imul` (src/flags.c:160).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -348,8 +300,6 @@ pub unsafe fn flags_imul(cpu: *mut Cpu, size: i32, lo: u64, hi: u64) {
     unsafe { put_arith(cpu, f) };
 }
 
-/// Port of C `ocerz_flags_materialize` (src/flags.c:170).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid, exclusively accessible pointer.
@@ -392,8 +342,6 @@ pub unsafe extern "C" fn ocerz_flags_materialize(cpu: *mut Cpu) {
     }
 }
 
-/// Port of C `ocerz_cc_eval` (src/flags.c:224).
-///
 /// # Safety
 ///
 /// `cpu` must be a valid pointer.

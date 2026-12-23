@@ -1,4 +1,4 @@
-//! Lines 11288-16560 of the C file `src/jit.c`, part 3 of 6 of [`super`].
+//! Part 3 of 6 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -9,12 +9,12 @@ use crate::a64emit::*;
 use crate::decode::X86Insn;
 use crate::decode::X86Operand;
 
-/// Port of C `fpb_v1` (src/jit.c:11288): OCERZ_FPB_V1=1 uses the first batching scheme.
+/// OCERZ_FPB_V1=1 uses the first batching scheme.
 pub(super) fn fpb_v1() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_FPB_V1").is_some()))
 }
 
-/// Port of C `fpb_scan` (src/jit.c:11294): the block's floating-point batches, by the scheme in use.
+/// The block's floating-point batches, by the scheme in use.
 ///
 /// # Safety
 ///
@@ -39,12 +39,12 @@ pub(super) unsafe fn fpb_scan(insns: *const X86Insn, n: i32, bat: *mut i8) {
     }
 }
 
-/// Port of C `unsafe_nocheckbr` (src/jit.c:11307): OCERZ_UNSAFE_NOCHECKBR=1 drops the batches' NaN branches.
+/// OCERZ_UNSAFE_NOCHECKBR=1 drops the batches' NaN branches.
 pub(super) fn unsafe_nocheckbr() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_UNSAFE_NOCHECKBR").is_some()))
 }
 
-/// Port of C `fpb_replay_prelude` (src/jit.c:11314): a batch's registers as they were before it, to replay it.
+/// A batch's registers as they were before it, to replay it.
 ///
 /// # Safety
 ///
@@ -67,7 +67,7 @@ pub(super) unsafe fn fpb_replay_prelude(b: *mut A64Buf, fb: *const FpBatch, l0: 
     }
 }
 
-/// Port of C `fpb_emit_check` (src/jit.c:11326): the NaN check at the end of a batch: the maximum of its unchecked
+/// The NaN check at the end of a batch: the maximum of its unchecked
 /// values compared with itself, branching to the replay when one is a NaN.
 ///
 /// # Safety
@@ -179,25 +179,21 @@ pub(super) unsafe fn fpb_emit_check(b: *mut A64Buf, fb: *mut FpBatch) {
     }
 }
 
-/// C `static int8_t[16] g_l0` (src/jit.c:11408).
 pub(super) static G_L0: crate::util::RacyCell<[i8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[16] g_l0_dbl` (src/jit.c:11409).
 pub(super) static G_L0_DBL: crate::util::RacyCell<[u8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t[12] g_l0_owners` (src/jit.c:11410).
 pub(super) static G_L0_OWNERS: crate::util::RacyCell<[u16; 12]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 12]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 12]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static unsigned int g_l0_next` (src/jit.c:11411).
 pub(super) static G_L0_NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `fpb_site_emit` (src/jit.c:11413): a branch to replay the open batch when the flags say unordered.
+/// A branch to replay the open batch when the flags say unordered.
 ///
 /// # Safety
 ///
@@ -224,7 +220,7 @@ pub(super) unsafe fn fpb_site_emit(b: *mut A64Buf, end: i32, va: i32, vb: i32, d
     G_N_FPB_SITES.store(n + 1, Relaxed);
 }
 
-/// Port of C `fpb_det_here` (src/jit.c:11424): whether the open batch is checked at this comparison.
+/// Whether the open batch is checked at this comparison.
 pub(super) fn fpb_det_here(idx: i32) -> i32 {
     let open = G_FPB_OPEN.load(Relaxed);
     let of = G_FPB_OF.load(Relaxed);
@@ -235,7 +231,7 @@ pub(super) fn fpb_det_here(idx: i32) -> i32 {
     i32::from(unsafe { (*G_FPB_DET.get())[idx as usize] != 0 && i32::from(*of.add(idx as usize)) == open })
 }
 
-/// Port of C `fpb_emit_regs_check` (src/jit.c:11428): a NaN check of the registers in `regs` with its replay site.
+/// A NaN check of the registers in `regs` with its replay site.
 ///
 /// # Safety
 ///
@@ -287,25 +283,20 @@ pub(super) unsafe fn fpb_emit_regs_check(
     G_N_FPB_SITES.store(n + 1, Relaxed);
 }
 
-/// Port of C `l0_enabled` (src/jit.c:11461): the scalar lane cache (OCERZ_NO_L0CACHE=1 turns it off).
+/// The scalar lane cache (OCERZ_NO_L0CACHE=1 turns it off).
 pub(super) fn l0_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_L0CACHE").is_none()))
 }
 
-/// C `static uint16_t g_l0_dirty` (src/jit.c:11467).
 pub(super) static G_L0_DIRTY: AtomicU16 = AtomicU16::new(0);
 
-// TODO(port): C macro YMMH_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , ymmh ) ) (src/jit.c:11468)
-
-/// C `static int8_t[16] g_yc` (src/jit.c:11471).
 pub(super) static G_YC: crate::util::RacyCell<[i8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t g_yc_dirty` (src/jit.c:11472).
 pub(super) static G_YC_DIRTY: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `yc_flush_all` (src/jit.c:11473): the dirty cached ymm high halves stored.
+/// The dirty cached ymm high halves stored.
 ///
 /// # Safety
 ///
@@ -316,8 +307,6 @@ pub(super) unsafe fn yc_flush_all(b: *mut A64Buf) {
     G_YC_DIRTY.store(0, Relaxed);
 }
 
-/// Port of C `yc_flush_from` (src/jit.c:11480).
-///
 /// # Safety
 ///
 /// As [`yc_flush_all`].
@@ -332,8 +321,6 @@ pub(super) unsafe fn yc_flush_from(b: *mut A64Buf, dirty: u16) {
     }
 }
 
-/// Port of C `yc_reload_all` (src/jit.c:11486).
-///
 /// # Safety
 ///
 /// As [`yc_flush_all`].
@@ -348,15 +335,13 @@ pub(super) unsafe fn yc_reload_all(b: *mut A64Buf) {
     }
 }
 
-/// C `static struct JitLaneRec[512] g_lanerec` (src/jit.c:11492).
 pub(super) static G_LANEREC: crate::util::RacyCell<[JitLaneRec; 512]> =
-    // SAFETY: all-zero bytes are a valid `[JitLaneRec; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[JitLaneRec; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_lanerec` (src/jit.c:11493).
 pub(super) static G_N_LANEREC: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `lanerec_note` (src/jit.c:11494): where the lanes are from code offset `off` on, for fault recovery.
+/// Where the lanes are from code offset `off` on, for fault recovery.
 pub(super) fn lanerec_note(off: u32) {
     let (l0, l0_dbl) = l0_snapshot();
     let yc = yc_map();
@@ -389,7 +374,7 @@ pub(super) fn lanerec_note(off: u32) {
     }
 }
 
-/// Port of C `l0_reset` (src/jit.c:11509): nothing cached.
+/// Nothing cached.
 pub(super) fn l0_reset() {
     // SAFETY: the translator's tables, under the JIT lock.
     unsafe {
@@ -399,12 +384,12 @@ pub(super) fn l0_reset() {
     G_L0_DIRTY.store(0, Relaxed);
 }
 
-/// Port of C `l0_defer` (src/jit.c:11515): whether a scalar result may stay in its lane (OCERZ_NO_L0_DEFER=1 no).
+/// Whether a scalar result may stay in its lane (OCERZ_NO_L0_DEFER=1 no).
 pub(super) fn l0_defer() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_L0_DEFER").is_none()))
 }
 
-/// Port of C `l0_flush_reg` (src/jit.c:11521): a register's cached scalar put back into it.
+/// A register's cached scalar put back into it.
 ///
 /// # Safety
 ///
@@ -424,7 +409,7 @@ pub(super) unsafe fn l0_flush_reg(b: *mut A64Buf, r: u32) {
     unsafe { emit_lane_back(b, l0_dbl[r as usize], xmm_vreg(r), i32::from(lane)) };
 }
 
-/// Port of C `l0_flush_all` (src/jit.c:11531): every cached scalar and ymm half written back.
+/// Every cached scalar and ymm half written back.
 ///
 /// # Safety
 ///
@@ -443,7 +428,7 @@ pub(super) unsafe fn l0_flush_all(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `l0_defer_take` (src/jit.c:11537): whether the scalar just computed in lane `vs` may stay there.
+/// Whether the scalar just computed in lane `vs` may stay there.
 pub(super) fn l0_defer_take(vs: i32, xr: u32, size: i32) -> i32 {
     if G_XLAT_MODE32.load(Relaxed) != 0 {
         return 0;
@@ -462,7 +447,7 @@ pub(super) fn l0_defer_take(vs: i32, xr: u32, size: i32) -> i32 {
     1
 }
 
-/// Port of C `l0_inval` (src/jit.c:11547): a register's cached scalar forgotten.
+/// A register's cached scalar forgotten.
 pub(super) fn l0_inval(r: u32) {
     if r < 16 {
         // SAFETY: the translator's tables, under the JIT lock.
@@ -478,20 +463,17 @@ pub(super) fn l0_inval(r: u32) {
     }
 }
 
-/// C `static int8_t[16] g_l0_fixed_lane` (src/jit.c:11553).
 pub(super) static G_L0_FIXED_LANE: crate::util::RacyCell<[i8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[16] g_l0_fixed_dbl` (src/jit.c:11554).
 pub(super) static G_L0_FIXED_DBL: crate::util::RacyCell<[u8; 16]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t g_l0_fixed_dirty` (src/jit.c:11555).
 pub(super) static G_L0_FIXED_DIRTY: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `l0_fixed_map` (src/jit.c:11556): the cache set to a loop's fixed lanes.
+/// The cache set to a loop's fixed lanes.
 pub(super) fn l0_fixed_map() {
     G_L0_DIRTY.store(0, Relaxed);
     let fixed_dirty = G_L0_FIXED_DIRTY.load(Relaxed);
@@ -515,7 +497,7 @@ pub(super) fn l0_fixed_map() {
     }
 }
 
-/// Port of C `insn_writes_xmm0` (src/jit.c:11567): whether an instruction writes its first XMM operand.
+/// Whether an instruction writes its first XMM operand.
 ///
 /// # Safety
 ///
@@ -533,7 +515,7 @@ pub(super) unsafe fn insn_writes_xmm0(in_: *const X86Insn) -> i32 {
     ))
 }
 
-/// Port of C `l0_alloc2` (src/jit.c:11578): a lane for register `r`'s scalar: its fixed one in a loop (-1 when it
+/// A lane for register `r`'s scalar: its fixed one in a loop (-1 when it
 /// has none), else the next in turn.
 ///
 /// # Safety
@@ -564,9 +546,7 @@ pub(super) unsafe fn l0_alloc2(b: *mut A64Buf, r: u32, dbl: i32) -> i32 {
     }
 }
 
-// TODO(port): C function-like macro `l0_alloc` at src/jit.c:11611
-
-/// Port of C `l0_src2` (src/jit.c:11612): the host register holding register `r`'s low value at the width asked.
+/// The host register holding register `r`'s low value at the width asked.
 ///
 /// # Safety
 ///
@@ -582,7 +562,7 @@ pub(super) unsafe fn l0_src2(b: *mut A64Buf, r: u32, dbl: i32) -> i32 {
     xmm_vreg(r)
 }
 
-/// Port of C `fpb_emit_store_check` (src/jit.c:11618): the check of a value a batch is about to store.
+/// The check of a value a batch is about to store.
 ///
 /// # Safety
 ///
@@ -612,7 +592,7 @@ pub(super) unsafe fn fpb_emit_store_check(b: *mut A64Buf, i: i32, batch: i32) {
     }
 }
 
-/// Port of C `fpb_emit_undo_save` (src/jit.c:11633): the memory a store in a batch is about to overwrite, loaded
+/// The memory a store in a batch is about to overwrite, loaded
 /// into its undo register.
 ///
 /// # Safety
@@ -644,7 +624,7 @@ pub(super) unsafe fn fpb_emit_undo_save(
     }
 }
 
-/// Port of C `fpb_emit_undo_restore` (src/jit.c:11646): the overwritten memory put back, last store first.
+/// The overwritten memory put back, last store first.
 ///
 /// # Safety
 ///
@@ -681,7 +661,7 @@ pub(super) unsafe fn fpb_emit_undo_restore(
     }
 }
 
-/// Port of C `mov128_pair_kind` (src/jit.c:11660): whether two adjacent 16-byte moves can be one ldp (1) or stp
+/// Whether two adjacent 16-byte moves can be one ldp (1) or stp
 /// (2), 0 not (OCERZ_NO_LDP_PAIR=1 never).
 ///
 /// # Safety
@@ -730,7 +710,7 @@ pub(super) unsafe fn mov128_pair_kind(a: *const X86Insn, c: *const X86Insn) -> i
     if load { 1 } else { 2 }
 }
 
-/// Port of C `emit_mov128_pair` (src/jit.c:11680): the pair of moves at `i` and `i + 1` as one.
+/// The pair of moves at `i` and `i + 1` as one.
 ///
 /// # Safety
 ///
@@ -792,7 +772,7 @@ pub(super) unsafe fn emit_mov128_pair(b: *mut A64Buf, a: *const X86Insn, c: *con
     1
 }
 
-/// Port of C `fpb_emit_exit_check` (src/jit.c:11706): the check left for the block's exit.
+/// The check left for the block's exit.
 ///
 /// # Safety
 ///
@@ -828,7 +808,7 @@ pub(super) unsafe fn fpb_emit_exit_check(b: *mut A64Buf) {
     G_FPB_EXIT_MASK.store(0, Relaxed);
 }
 
-/// Port of C `l0_share` (src/jit.c:11715): `dst` now holds what `src` does, so it shares `src`'s lane.
+/// `dst` now holds what `src` does, so it shares `src`'s lane.
 pub(super) fn l0_share(dst: u32, src: u32) {
     l0_inval(dst);
     // SAFETY: the translator's tables, under the JIT lock.
@@ -846,7 +826,7 @@ pub(super) fn l0_share(dst: u32, src: u32) {
     }
 }
 
-/// Port of C `vex_cmps_blendv_pair` (src/jit.c:11726): a VEX cmpss/cmpsd whose mask only the following blendv
+/// A VEX cmpss/cmpsd whose mask only the following blendv
 /// reads, both on pinned registers, translated together through the lane cache.
 ///
 /// # Safety
@@ -902,7 +882,7 @@ pub(super) unsafe fn vex_cmps_blendv_pair(c: *const X86Insn, v: *const X86Insn) 
     l0_enabled()
 }
 
-/// Port of C `l0_fixed_setup` (src/jit.c:11742): a self loop's most used scalar registers given fixed lanes.
+/// A self loop's most used scalar registers given fixed lanes.
 ///
 /// # Safety
 ///
@@ -1022,7 +1002,7 @@ pub(super) unsafe fn l0_fixed_setup(b: *mut A64Buf, insns: *const X86Insn, n: i3
     1
 }
 
-/// Port of C `yc_setup` (src/jit.c:11813): the ymm high halves a block uses most kept in free lanes
+/// The ymm high halves a block uses most kept in free lanes
 /// (OCERZ_NO_YMMH_CACHE=1 none).
 ///
 /// # Safety
@@ -1090,7 +1070,7 @@ pub(super) unsafe fn yc_setup(b: *mut A64Buf, insns: *const X86Insn, n: i32) -> 
     1
 }
 
-/// Port of C `l0_fixed_restore` (src/jit.c:11851): the lanes put back as a loop's head expects them.
+/// The lanes put back as a loop's head expects them.
 ///
 /// # Safety
 ///
@@ -1156,7 +1136,6 @@ pub(super) unsafe fn l0_fixed_restore(b: *mut A64Buf) {
     l0_fixed_map();
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:11910:8)` (jit.c:11910).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GStopFlushT {
@@ -1180,12 +1159,11 @@ impl Default for GStopFlushT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:11910:8) g_stop_flush` (src/jit.c:11910).
 pub(super) static G_STOP_FLUSH: crate::util::RacyCell<GStopFlushT> =
-    // SAFETY: all-zero bytes are a valid `GStopFlushT`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `GStopFlushT`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `stop_flush_note` (src/jit.c:11911): the batch exit state at a self loop's back edge, saved for its
+/// The batch exit state at a self loop's back edge, saved for its
 /// stop target.
 ///
 /// A self-loop's back edge is also its stop patch: retiring the block, or a stop request, turns the branch to the
@@ -1204,7 +1182,7 @@ pub(super) fn stop_flush_note() {
     }
 }
 
-/// Port of C `stop_flush_emit` (src/jit.c:11918): at a self loop's stop target, what its fall-through would have
+/// At a self loop's stop target, what its fall-through would have
 /// flushed and checked.
 ///
 /// # Safety
@@ -1237,8 +1215,6 @@ pub(super) unsafe fn stop_flush_emit(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `l0_fixed_backedge` (src/jit.c:11940).
-///
 /// # Safety
 ///
 /// As [`l0_fixed_restore`].
@@ -1249,8 +1225,6 @@ pub(super) unsafe fn l0_fixed_backedge(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `l0_fixed_fallthrough` (src/jit.c:11945).
-///
 /// # Safety
 ///
 /// As [`l0_fixed_restore`].
@@ -1261,10 +1235,9 @@ pub(super) unsafe fn l0_fixed_fallthrough(b: *mut A64Buf) {
     }
 }
 
-/// C `static int g_cmps_mask_idx` (src/jit.c:11951).
 pub(super) static G_CMPS_MASK_IDX: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `cmps_blendv_fusable` (src/jit.c:11952): an SSE cmpss/cmpsd into xmm0 whose mask the following blendv
+/// An SSE cmpss/cmpsd into xmm0 whose mask the following blendv
 /// consumes.
 pub(super) fn cmps_blendv_fusable(cmps_idx: i32) -> i32 {
     use crate::decode::*;
@@ -1300,7 +1273,7 @@ pub(super) fn cmps_blendv_fusable(cmps_idx: i32) -> i32 {
     i32::from(u32::from(v.seg) == crate::cpu::SEG_NONE && l0_enabled() != 0)
 }
 
-/// Port of C `vex_lane_aware` (src/jit.c:11967): a VEX instruction whose translation works with the lane cache.
+/// A VEX instruction whose translation works with the lane cache.
 ///
 /// # Safety
 ///
@@ -1337,7 +1310,7 @@ pub(super) unsafe fn vex_lane_aware(insn: *const X86Insn) -> i32 {
     i32::from(l0_scalar_op(op))
 }
 
-/// Port of C `l0_pre_insn` (src/jit.c:11994): before an instruction the lane cache does not handle, the registers
+/// Before an instruction the lane cache does not handle, the registers
 /// it reads written back and the ones it writes forgotten.
 ///
 /// # Safety
@@ -1379,7 +1352,7 @@ pub(super) unsafe fn l0_pre_insn(b: *mut A64Buf, insn: *const X86Insn) {
     }
 }
 
-/// Port of C `l0_aware_op` (src/jit.c:12013): the non-VEX ops the lane cache handles.
+/// The non-VEX ops the lane cache handles.
 pub(super) fn l0_aware_op(op: u32) -> i32 {
     use crate::decode::*;
     i32::from(
@@ -1391,7 +1364,7 @@ pub(super) fn l0_aware_op(op: u32) -> i32 {
     )
 }
 
-/// Port of C `emit_sse_fp_extra` (src/jit.c:12039): rcpps, rcpss, rsqrtps and rsqrtss as the interpreter computes
+/// rcpps, rcpss, rsqrtps and rsqrtss as the interpreter computes
 /// them (in full precision), and haddps, haddpd, hsubps, hsubpd, addsubps and addsubpd with addps's NaN rule
 /// (OCERZ_NO_SSE_FP_EXTRA=1 interprets them).
 ///
@@ -1480,7 +1453,7 @@ pub(super) unsafe fn emit_sse_fp_extra(
     1
 }
 
-/// Port of C `emit_v_lanemask` (src/jit.c:12103): all ones in the lanes `bits` selects, zero in the others.
+/// All ones in the lanes `bits` selects, zero in the others.
 ///
 /// # Safety
 ///
@@ -1504,7 +1477,7 @@ pub(super) unsafe fn emit_v_lanemask(b: *mut A64Buf, vd: i32, dbl: i32, bits: u3
     }
 }
 
-/// Port of C `emit_sse_dpp` (src/jit.c:12118): dpps and dppd as the interpreter computes them
+/// dpps and dppd as the interpreter computes them
 /// (OCERZ_NO_INLINE_DPP=1 interprets them).
 ///
 /// # Safety
@@ -1558,7 +1531,7 @@ pub(super) unsafe fn emit_sse_dpp(
     1
 }
 
-/// Port of C `emit_sse_fparith` (src/jit.c:12150): SSE add, sub, mul, div, max, min and sqrt, scalar and packed,
+/// SSE add, sub, mul, div, max, min and sqrt, scalar and packed,
 /// with x86's NaN results (OCERZ_INEXACT_NAN=1 takes the host's).
 ///
 /// # Safety
@@ -1702,115 +1675,79 @@ pub(super) unsafe fn emit_sse_fparith(
     1
 }
 
-/// C `SIK_XOR` (src/jit.c).
 pub(super) const SIK_XOR: i32 = 1;
 
-/// C `SIK_AND` (src/jit.c).
 pub(super) const SIK_AND: i32 = 2;
 
-/// C `SIK_OR` (src/jit.c).
 pub(super) const SIK_OR: i32 = 3;
 
-/// C `SIK_ANDN` (src/jit.c).
 pub(super) const SIK_ANDN: i32 = 4;
 
-/// C `SIK_ADD` (src/jit.c).
 pub(super) const SIK_ADD: i32 = 5;
 
-/// C `SIK_SUB` (src/jit.c).
 pub(super) const SIK_SUB: i32 = 6;
 
-/// C `SIK_CMPEQ` (src/jit.c).
 pub(super) const SIK_CMPEQ: i32 = 7;
 
-/// C `SIK_CMPGT` (src/jit.c).
 pub(super) const SIK_CMPGT: i32 = 8;
 
-/// C `SIK_UMIN` (src/jit.c).
 pub(super) const SIK_UMIN: i32 = 9;
 
-/// C `SIK_UMAX` (src/jit.c).
 pub(super) const SIK_UMAX: i32 = 10;
 
-/// C `SIK_SMIN` (src/jit.c).
 pub(super) const SIK_SMIN: i32 = 11;
 
-/// C `SIK_SMAX` (src/jit.c).
 pub(super) const SIK_SMAX: i32 = 12;
 
-/// C `SIK_MUL` (src/jit.c).
 pub(super) const SIK_MUL: i32 = 13;
 
-/// C `SIK_UQADD` (src/jit.c).
 pub(super) const SIK_UQADD: i32 = 14;
 
-/// C `SIK_UQSUB` (src/jit.c).
 pub(super) const SIK_UQSUB: i32 = 15;
 
-/// C `SIK_SQADD` (src/jit.c).
 pub(super) const SIK_SQADD: i32 = 16;
 
-/// C `SIK_SQSUB` (src/jit.c).
 pub(super) const SIK_SQSUB: i32 = 17;
 
-/// C `SIK_AVG` (src/jit.c).
 pub(super) const SIK_AVG: i32 = 18;
 
-/// C `SIK_MADDWD` (src/jit.c).
 pub(super) const SIK_MADDWD: i32 = 19;
 
-/// C `SIK_MULHRSW` (src/jit.c).
 pub(super) const SIK_MULHRSW: i32 = 20;
 
-/// C `SIK_PACKSSDW` (src/jit.c).
 pub(super) const SIK_PACKSSDW: i32 = 21;
 
-/// C `SIK_PACKUSWB` (src/jit.c).
 pub(super) const SIK_PACKUSWB: i32 = 22;
 
-/// C `SIK_MULUDQ` (src/jit.c).
 pub(super) const SIK_MULUDQ: i32 = 23;
 
-/// C `SIK_MULHW` (src/jit.c).
 pub(super) const SIK_MULHW: i32 = 24;
 
-/// C `SIK_MULHUW` (src/jit.c).
 pub(super) const SIK_MULHUW: i32 = 25;
 
-/// C `SIK_PACKSSWB` (src/jit.c).
 pub(super) const SIK_PACKSSWB: i32 = 26;
 
-/// C `SIK_PACKUSDW` (src/jit.c).
 pub(super) const SIK_PACKUSDW: i32 = 27;
 
-/// C `SIK_MULDQ` (src/jit.c).
 pub(super) const SIK_MULDQ: i32 = 28;
 
-/// C `SIK_SADBW` (src/jit.c).
 pub(super) const SIK_SADBW: i32 = 29;
 
-/// C `SIK_MADDUBSW` (src/jit.c).
 pub(super) const SIK_MADDUBSW: i32 = 30;
 
-/// C `SIK_ABS` (src/jit.c).
 pub(super) const SIK_ABS: i32 = 31;
 
-/// C `SIK_SIGN` (src/jit.c).
 pub(super) const SIK_SIGN: i32 = 32;
 
-/// C `SIK_HADD` (src/jit.c).
 pub(super) const SIK_HADD: i32 = 33;
 
-/// C `SIK_HSUB` (src/jit.c).
 pub(super) const SIK_HSUB: i32 = 34;
 
-/// C `SIK_HADDS` (src/jit.c).
 pub(super) const SIK_HADDS: i32 = 35;
 
-/// C `SIK_HSUBS` (src/jit.c).
 pub(super) const SIK_HSUBS: i32 = 36;
 
-/// Port of C `sse_int_kind` (src/jit.c:12292): the integer or bitwise operation an op does (SIK_*, 0 none), and
+/// The integer or bitwise operation an op does (SIK_*, 0 none), and
 /// its element size's log2 in `esz`.
 ///
 /// # Safety
@@ -1894,7 +1831,7 @@ pub(super) unsafe fn sse_int_kind(op: u32, esz: *mut i32) -> i32 {
     kind
 }
 
-/// Port of C `sse_int_self_zero` (src/jit.c:12339): whether the operation of a register with itself is zero.
+/// Whether the operation of a register with itself is zero.
 pub(super) fn sse_int_self_zero(kind: i32) -> i32 {
     i32::from(matches!(
         kind,
@@ -1902,7 +1839,7 @@ pub(super) fn sse_int_self_zero(kind: i32) -> i32 {
     ))
 }
 
-/// Port of C `emit_sse_int_op` (src/jit.c:12344): the operation `kind` on `va` and `vb` into `vd`, VX2 and VX3 as
+/// The operation `kind` on `va` and `vb` into `vd`, VX2 and VX3 as
 /// scratch.
 ///
 /// # Safety
@@ -2022,7 +1959,7 @@ pub(super) unsafe fn emit_sse_int_op(b: *mut A64Buf, kind: i32, esz: i32, vd: i3
     }
 }
 
-/// Port of C `emit_sse_bitwise` (src/jit.c:12454): the integer and bitwise SSE ops.
+/// The integer and bitwise SSE ops.
 ///
 /// # Safety
 ///
@@ -2071,7 +2008,7 @@ pub(super) unsafe fn emit_sse_bitwise(
     1
 }
 
-/// Port of C `emit_sse_pblendw_palignr` (src/jit.c:12475): pblendw and the XMM palignr.
+/// pblendw and the XMM palignr.
 ///
 /// # Safety
 ///
@@ -2125,7 +2062,7 @@ pub(super) unsafe fn emit_sse_pblendw_palignr(
     1
 }
 
-/// Port of C `emit_sse_pshuflhw` (src/jit.c:12503): pshuflw and pshufhw.
+/// pshuflw and pshufhw.
 ///
 /// # Safety
 ///
@@ -2180,7 +2117,7 @@ pub(super) unsafe fn emit_sse_pshuflhw(
     1
 }
 
-/// Port of C `emit_sse_bytesh` (src/jit.c:12526): pslldq and psrldq of a pinned register.
+/// pslldq and psrldq of a pinned register.
 ///
 /// # Safety
 ///
@@ -2214,7 +2151,7 @@ pub(super) unsafe fn emit_sse_bytesh(b: *mut A64Buf, insn: *const X86Insn) -> i3
     1
 }
 
-/// Port of C `emit_sse_blendp` (src/jit.c:12540): blendps and blendpd.
+/// Blendps and blendpd.
 ///
 /// # Safety
 ///
@@ -2265,7 +2202,7 @@ pub(super) unsafe fn emit_sse_blendp(
     1
 }
 
-/// Port of C `emit_sse_movsdup` (src/jit.c:12561): movsldup and movshdup.
+/// movsldup and movshdup.
 ///
 /// # Safety
 ///
@@ -2307,7 +2244,7 @@ pub(super) unsafe fn emit_sse_movsdup(
     1
 }
 
-/// Port of C `emit_sse_movmskp` (src/jit.c:12578): movmskps and movmskpd, of 16 or 32 bytes
+/// movmskps and movmskpd, of 16 or 32 bytes
 /// (OCERZ_NO_VMOVMSK256=1 interprets the latter).
 ///
 /// # Safety
@@ -2376,7 +2313,7 @@ pub(super) unsafe fn emit_sse_movmskp(b: *mut A64Buf, insn: *const X86Insn) -> i
     1
 }
 
-/// Port of C `emit_sse_cmpp` (src/jit.c:12619): cmpps and cmppd.
+/// cmpps and cmppd.
 ///
 /// # Safety
 ///
@@ -2443,7 +2380,7 @@ pub(super) unsafe fn emit_sse_cmpp(
     1
 }
 
-/// Port of C `emit_sse_cvtpd2dq` (src/jit.c:12652): cvtpd2dq and cvttpd2dq: a lane out of int32's range, NaN
+/// cvtpd2dq and cvttpd2dq: a lane out of int32's range, NaN
 /// included, gets the integer indefinite (OCERZ_NO_CVTPD2DQ=1 interprets them).
 ///
 /// # Safety
@@ -2496,7 +2433,7 @@ pub(super) unsafe fn emit_sse_cvtpd2dq(
     1
 }
 
-/// Port of C `emit_sse_cvtp` (src/jit.c:12682): the packed conversions.
+/// The packed conversions.
 ///
 /// # Safety
 ///
@@ -2552,8 +2489,6 @@ pub(super) unsafe fn emit_sse_cvtp(
     1
 }
 
-/// Port of C `emit_v_literal` (src/jit.c:12711).
-///
 /// # Safety
 ///
 /// As [`push_v_literal`].
@@ -2562,7 +2497,7 @@ pub(super) unsafe fn emit_v_literal(b: *mut A64Buf, vt: i32, lo: u64, hi: u64) {
     unsafe { push_v_literal(b, vt, lo, hi) };
 }
 
-/// Port of C `emit_sse_aes` (src/jit.c:12723): the AES round, key-generation and inverse-mix-columns ops on the
+/// The AES round, key-generation and inverse-mix-columns ops on the
 /// host's AES instructions.
 ///
 /// # Safety
@@ -2635,7 +2570,7 @@ pub(super) unsafe fn emit_sse_aes(
     1
 }
 
-/// Port of C `emit_sse_pclmul` (src/jit.c:12767): pclmulqdq.
+/// pclmulqdq.
 ///
 /// # Safety
 ///
@@ -2689,7 +2624,7 @@ pub(super) unsafe fn emit_sse_pclmul(
     1
 }
 
-/// Port of C `emit_crc32` (src/jit.c:12792): the SSE4.2 crc32 instruction.
+/// The SSE4.2 crc32 instruction.
 ///
 /// # Safety
 ///
@@ -2737,7 +2672,7 @@ pub(super) unsafe fn emit_crc32(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
     1
 }
 
-/// Port of C `emit_sse_comis` (src/jit.c:12818): comiss, comisd, ucomiss and ucomisd, their flags into rflags
+/// comiss, comisd, ucomiss and ucomisd, their flags into rflags
 /// unless they are dead or a fused consumer compares the operands itself.
 ///
 /// # Safety
@@ -2825,7 +2760,7 @@ pub(super) unsafe fn emit_sse_comis(
     1
 }
 
-/// Port of C `emit_sse_ptest` (src/jit.c:12884): ptest and vptest: ZF when dst & src is all zero, CF when
+/// ptest and vptest: ZF when dst & src is all zero, CF when
 /// src & ~dst is.  The 256-bit form folds the upper halves in, a & b and then b ^ (a & b), in two registers
 /// (OCERZ_NO_VPTEST256=1 interprets it).
 ///
@@ -2931,7 +2866,7 @@ pub(super) unsafe fn emit_sse_ptest(
     1
 }
 
-/// Port of C `emit_sse_cvt` (src/jit.c:12949): the scalar conversions and cvtdq2ps.  cvtsd2si and cvtss2si round
+/// The scalar conversions and cvtdq2ps.  cvtsd2si and cvtss2si round
 /// by MXCSR.RC, which the host FPCR's rounding mode always follows, so they are a frinti into VX0 and then
 /// cvttsd2si's own conversion (OCERZ_NO_CVT_ROUND=1 interprets them).
 ///
@@ -3015,7 +2950,7 @@ pub(super) unsafe fn emit_sse_cvt(
     }
 }
 
-/// Port of C `emit_sse_movd` (src/jit.c:13071): movd between XMM, general registers and memory.
+/// Movd between XMM, general registers and memory.
 ///
 /// # Safety
 ///
@@ -3082,7 +3017,7 @@ pub(super) unsafe fn emit_sse_movd(
     0
 }
 
-/// Port of C `emit_sse_movq` (src/jit.c:13108): movq with pinned XMM registers.
+/// Movq with pinned XMM registers.
 ///
 /// # Safety
 ///
@@ -3167,7 +3102,7 @@ pub(super) unsafe fn emit_sse_movq(
     0
 }
 
-/// Port of C `emit_sse_pshufd` (src/jit.c:13161): pshufd, as a dup, ext or rev where the pattern allows, else a
+/// pshufd, as a dup, ext or rev where the pattern allows, else a
 /// table lookup.
 ///
 /// # Safety
@@ -3227,7 +3162,7 @@ pub(super) unsafe fn emit_sse_pshufd(
     1
 }
 
-/// Port of C `emit_sse_pshufb` (src/jit.c:13193): pshufb, as a table lookup of the selectors masked to 0x8f.
+/// pshufb, as a table lookup of the selectors masked to 0x8f.
 ///
 /// # Safety
 ///
@@ -3250,7 +3185,7 @@ pub(super) unsafe fn emit_sse_pshufb(
     1
 }
 
-/// Port of C `emit_sse_punpck` (src/jit.c:13209): the integer unpacks.
+/// The integer unpacks.
 ///
 /// # Safety
 ///
@@ -3282,7 +3217,7 @@ pub(super) unsafe fn emit_sse_punpck(
     1
 }
 
-/// Port of C `emit_sse_unpck` (src/jit.c:13232): the floating-point unpacks, movlhps and movhlps.
+/// The floating-point unpacks, movlhps and movhlps.
 ///
 /// # Safety
 ///
@@ -3328,7 +3263,7 @@ pub(super) unsafe fn emit_sse_unpck(
     1
 }
 
-/// Port of C `emit_cmps_pred` (src/jit.c:13254): a scalar comparison by predicate, all ones or zero into `vr`.
+/// A scalar comparison by predicate, all ones or zero into `vr`.
 ///
 /// # Safety
 ///
@@ -3367,7 +3302,7 @@ pub(super) unsafe fn emit_cmps_pred(b: *mut A64Buf, dbl: i32, pred: u32, vr: i32
     }
 }
 
-/// Port of C `emit_sse_cmps` (src/jit.c:13271): cmpss and cmpsd, the mask left in VX2 when the following blendv
+/// cmpss and cmpsd, the mask left in VX2 when the following blendv
 /// consumes it.
 ///
 /// # Safety
@@ -3420,7 +3355,7 @@ pub(super) unsafe fn emit_sse_cmps(
     1
 }
 
-/// Port of C `emit_sse_blendv` (src/jit.c:13293): blendvps, blendvpd and pblendvb, and the scalar form fused with
+/// blendvps, blendvpd and pblendvb, and the scalar form fused with
 /// the cmps before it.
 ///
 /// # Safety
@@ -3514,7 +3449,7 @@ pub(super) unsafe fn emit_sse_blendv(
     1
 }
 
-/// Port of C `emit_simd_shift_imm` (src/jit.c:13358): a vector shift by a constant (kind 0 left, 1 logical right,
+/// A vector shift by a constant (kind 0 left, 1 logical right,
 /// 2 arithmetic right).
 ///
 /// # Safety
@@ -3540,7 +3475,7 @@ pub(super) unsafe fn emit_simd_shift_imm(b: *mut A64Buf, kind: i32, esz: i32, vd
     }
 }
 
-/// Port of C `emit_sse_shift_imm` (src/jit.c:13367): the packed shifts of a pinned register, by a constant or by a
+/// The packed shifts of a pinned register, by a constant or by a
 /// count in a register or memory.
 ///
 /// # Safety
@@ -3591,7 +3526,7 @@ pub(super) unsafe fn emit_sse_shift_imm(b: *mut A64Buf, insn: *const X86Insn) ->
     1
 }
 
-/// Port of C `emit_shufp_lane` (src/jit.c:13401): shufps or shufpd of `va` and `vb` into `vd`.
+/// shufps or shufpd of `va` and `vb` into `vd`.
 ///
 /// # Safety
 ///
@@ -3640,7 +3575,7 @@ pub(super) unsafe fn emit_shufp_lane(b: *mut A64Buf, dbl: i32, imm: u32, vd: i32
     }
 }
 
-/// Port of C `emit_sse_shufp` (src/jit.c:13424): shufps and shufpd into a pinned register.
+/// shufps and shufpd into a pinned register.
 ///
 /// # Safety
 ///
@@ -3721,8 +3656,6 @@ pub(super) unsafe fn emit_sse_shufp(
     1
 }
 
-/// Port of C `emit_sse_movddup` (src/jit.c:13469).
-///
 /// # Safety
 ///
 /// As [`emit_sse_fp_extra`].
@@ -3755,7 +3688,7 @@ pub(super) unsafe fn emit_sse_movddup(
     1
 }
 
-/// Port of C `emit_insertps_to` (src/jit.c:13479): insertps of `va` and the source into VX2.
+/// Insertps of `va` and the source into VX2.
 ///
 /// # Safety
 ///
@@ -3804,8 +3737,6 @@ pub(super) unsafe fn emit_insertps_to(
     1
 }
 
-/// Port of C `emit_sse_insertps` (src/jit.c:13501).
-///
 /// # Safety
 ///
 /// As [`emit_sse_fp_extra`].
@@ -3830,9 +3761,7 @@ pub(super) unsafe fn emit_sse_insertps(
     1
 }
 
-// TODO(port): C function-like macro `MMX_OFF` at src/jit.c:13506
-
-/// Port of C `mmx_ld` (src/jit.c:13512): an MMX register or memory operand into `vt`.
+/// An MMX register or memory operand into `vt`.
 ///
 /// # Safety
 ///
@@ -3865,7 +3794,7 @@ pub(super) unsafe fn mmx_ld(
     1
 }
 
-/// Port of C `mmx_st` (src/jit.c:13528): `vs` into a memory operand.
+/// `vs` into a memory operand.
 ///
 /// # Safety
 ///
@@ -3894,7 +3823,7 @@ pub(super) unsafe fn mmx_st(
     1
 }
 
-/// Port of C `mmx_enter` (src/jit.c:13540): an MMX instruction marks every x87 register in use.
+/// An MMX instruction marks every x87 register in use.
 ///
 /// # Safety
 ///
@@ -3907,7 +3836,7 @@ pub(super) unsafe fn mmx_enter(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `mmx_mov` (src/jit.c:13545): movd and movq with an MMX register.
+/// Movd and movq with an MMX register.
 ///
 /// # Safety
 ///
@@ -3957,7 +3886,7 @@ pub(super) unsafe fn mmx_mov(
     }
 }
 
-/// Port of C `emit_mmx` (src/jit.c:13574): the MMX instructions (OCERZ_NO_JIT_MMX=1 interprets them).
+/// The MMX instructions (OCERZ_NO_JIT_MMX=1 interprets them).
 ///
 /// # Safety
 ///
@@ -4068,7 +3997,7 @@ pub(super) unsafe fn emit_mmx(
     1
 }
 
-/// Port of C `emit_sse` (src/jit.c:13760): an SSE or MMX instruction, inline; 0 when it has no inline form.
+/// An SSE or MMX instruction, inline; 0 when it has no inline form.
 ///
 /// # Safety
 ///
@@ -4176,7 +4105,7 @@ pub(super) unsafe fn emit_sse(
     }
 }
 
-/// Port of C `bitcount_flags_ok` (src/jit.c:13923): tzcnt and lzcnt define CF and ZF and leave the rest
+/// tzcnt and lzcnt define CF and ZF and leave the rest
 /// undefined: with only those two read after, they are a deferred SUB record whose operands give them
 /// (OCERZ_NO_BITCOUNT_FLAGS=1 interprets them).
 ///
@@ -4196,7 +4125,7 @@ pub(super) unsafe fn bitcount_flags_ok(insn: *const X86Insn, need: u64) -> i32 {
     i32::from(need & !(CF | ZF) == 0 && !env_set!(c"OCERZ_NO_BITCOUNT_FLAGS"))
 }
 
-/// Port of C `emit_bitscan` (src/jit.c:13929): bsf, bsr, tzcnt, lzcnt and popcnt.
+/// Bsf, bsr, tzcnt, lzcnt and popcnt.
 ///
 /// # Safety
 ///
@@ -4298,9 +4227,7 @@ pub(super) unsafe fn emit_bitscan(b: *mut A64Buf, insn: *const X86Insn, need: u6
     }
 }
 
-// TODO(port): C macro RFLAGS_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , rflags ) ) (src/jit.c:13936)
-
-/// Port of C `emit_string_single` (src/jit.c:13994): one movs, stos or lods without a rep prefix, the direction
+/// One movs, stos or lods without a rep prefix, the direction
 /// flag going to the interpreter out of line (OCERZ_NO_INLINE_STRING=1 interprets them all).
 ///
 /// # Safety
@@ -4399,7 +4326,7 @@ pub(super) unsafe fn emit_string_single(
     1
 }
 
-/// Port of C `bt_cf_lazy` (src/jit.c:14004): whether a bt's CF can go into a deferred record of its own, no flag
+/// Whether a bt's CF can go into a deferred record of its own, no flag
 /// but CF being read after it (OCERZ_NO_BT_LAZY_CF=1 materializes).
 pub(super) fn bt_cf_lazy(need: u64) -> i32 {
     let off = cached!(bool, getenv(c"OCERZ_NO_BT_LAZY_CF").is_some());
@@ -4407,7 +4334,7 @@ pub(super) fn bt_cf_lazy(need: u64) -> i32 {
     i32::from(!off && need != 0 && live & (JIT_ARITH_FLAGS & !crate::cpu::CF) == 0)
 }
 
-/// Port of C `emit_bts_mem` (src/jit.c:14017): bts, btr and btc on memory, locked or not: the byte that holds the
+/// Bts, btr and btc on memory, locked or not: the byte that holds the
 /// bit set, cleared or flipped by a byte atomic in ordered mode and a load and store in plain mode, CF the bit as
 /// it was (OCERZ_NO_BTS_MEM=1 interprets them).
 ///
@@ -4492,7 +4419,7 @@ pub(super) unsafe fn emit_bts_mem(
     1
 }
 
-/// Port of C `emit_bt` (src/jit.c:14074): bt, bts, btr and btc.
+/// bt, bts, btr and btc.
 ///
 /// # Safety
 ///
@@ -4610,7 +4537,7 @@ pub(super) unsafe fn emit_bt(
     1
 }
 
-/// Port of C `emit_push_pop_mem` (src/jit.c:14178): push and pop of a memory operand.
+/// Push and pop of a memory operand.
 ///
 /// # Safety
 ///
@@ -4676,8 +4603,6 @@ pub(super) unsafe fn emit_push_pop_mem(
     1
 }
 
-/// Port of C `emit_leave` (src/jit.c:14212).
-///
 /// # Safety
 ///
 /// As [`emit_bts_mem`].
@@ -4729,7 +4654,7 @@ pub(super) unsafe fn emit_leave(
     1
 }
 
-/// Port of C `emit_shiftd32` (src/jit.c:14255): shld and shrd of 32-bit code, with a count in cl or a memory
+/// Shld and shrd of 32-bit code, with a count in cl or a memory
 /// destination too.  Only the immediate register-pair path builds a live flag record.
 ///
 /// # Safety
@@ -4844,7 +4769,7 @@ pub(super) unsafe fn emit_shiftd32(b: *mut A64Buf, insn: *const X86Insn, need: u
     1
 }
 
-/// Port of C `emit_shiftd` (src/jit.c:14321): shld and shrd.  The 16-bit forms by an immediate of 1-16 are
+/// Shld and shrd.  The 16-bit forms by an immediate of 1-16 are
 /// translated too (OCERZ_NO_SHIFTD16=1 interprets them).
 ///
 /// # Safety
@@ -4921,7 +4846,7 @@ pub(super) unsafe fn emit_shiftd(b: *mut A64Buf, insn: *const X86Insn, need: u64
     1
 }
 
-/// Port of C `emit_sse_pinsr_pextr` (src/jit.c:14364): pinsr, pextr and extractps with pinned XMM registers.
+/// Pinsr, pextr and extractps with pinned XMM registers.
 ///
 /// # Safety
 ///
@@ -4998,7 +4923,7 @@ pub(super) unsafe fn emit_sse_pinsr_pextr(
     0
 }
 
-/// Port of C `emit_sse_pmovx` (src/jit.c:14412): the sign and zero extensions.
+/// The sign and zero extensions.
 ///
 /// # Safety
 ///
@@ -5066,7 +4991,7 @@ pub(super) unsafe fn emit_sse_pmovx(
     1
 }
 
-/// Port of C `emit_sse_round` (src/jit.c:14455): roundss, roundsd, roundps and roundpd.
+/// Roundss, roundsd, roundps and roundpd.
 ///
 /// # Safety
 ///
@@ -5113,7 +5038,7 @@ pub(super) unsafe fn emit_sse_round(
     1
 }
 
-/// Port of C `emit_mskb_bits` (src/jit.c:14482): the weight of each byte's sign bit, loaded into `vt`.
+/// The weight of each byte's sign bit, loaded into `vt`.
 ///
 /// # Safety
 ///
@@ -5123,8 +5048,6 @@ pub(super) unsafe fn emit_mskb_bits(b: *mut A64Buf, vt: i32) {
     unsafe { push_v_literal(b, vt, 0x8040_2010_0804_0201, 0x8040_2010_0804_0201) };
 }
 
-/// Port of C `emit_pmovmskb` (src/jit.c:14493).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
@@ -5163,15 +5086,13 @@ pub(super) unsafe fn emit_pmovmskb(b: *mut A64Buf, insn: *const X86Insn) -> i32 
     1
 }
 
-/// Port of C `vex_inline_enabled` (src/jit.c:14513).
 pub(super) fn vex_inline_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_INLINE_VEX").is_none()))
 }
 
-/// C `static uint16_t g_ymmh_zero` (src/jit.c:14519).
 pub(super) static G_YMMH_ZERO: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `ymmh_src` (src/jit.c:14520): a register holding ymm `xr`'s high half: its cache lane, or `vtmp`
+/// A register holding ymm `xr`'s high half: its cache lane, or `vtmp`
 /// after loading or zeroing it.
 ///
 /// # Safety
@@ -5193,14 +5114,11 @@ pub(super) unsafe fn ymmh_src(b: *mut A64Buf, xr: u32, vtmp: i32) -> i32 {
     vtmp
 }
 
-/// Port of C `ymmh_dst` (src/jit.c:14527).
 pub(super) fn ymmh_dst(xr: u32, vtmp: i32) -> i32 {
     let lane = yc_reg(xr);
     if lane >= 0 { lane } else { vtmp }
 }
 
-/// Port of C `emit_ymmh_ld` (src/jit.c:14528).
-///
 /// # Safety
 ///
 /// As [`ymmh_src`].
@@ -5214,8 +5132,6 @@ pub(super) unsafe fn emit_ymmh_ld(b: *mut A64Buf, vd: i32, xr: u32) {
     }
 }
 
-/// Port of C `emit_ymmh_st` (src/jit.c:14533).
-///
 /// # Safety
 ///
 /// As [`ymmh_src`].
@@ -5235,7 +5151,7 @@ pub(super) unsafe fn emit_ymmh_st(b: *mut A64Buf, vs: i32, xr: u32) {
     }
 }
 
-/// Port of C `emit_ymmh_clear` (src/jit.c:14543): ymm `xr`'s high half zeroed, once until it is written.
+/// Ymm `xr`'s high half zeroed, once until it is written.
 ///
 /// # Safety
 ///
@@ -5261,11 +5177,10 @@ pub(super) unsafe fn emit_ymmh_clear(b: *mut A64Buf, xr: u32) {
     G_YMMH_ZERO.fetch_or(1 << xr, Relaxed);
 }
 
-/// C `static uint32_t * g_vex_mem_skip` (src/jit.c:14558).
 pub(super) static G_VEX_MEM_SKIP: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `emit_vex_mem_addr` (src/jit.c:14559): the address of a 32-byte operand, both halves reachable.
+/// The address of a 32-byte operand, both halves reachable.
 ///
 /// # Safety
 ///
@@ -5305,7 +5220,7 @@ pub(super) unsafe fn emit_vex_mem_addr(
     1
 }
 
-/// Port of C `emit_vex_mem_acc` (src/jit.c:14577): the 16 bytes at `off` of the operand, loaded or stored.
+/// The 16 bytes at `off` of the operand, loaded or stored.
 ///
 /// # Safety
 ///
@@ -5324,8 +5239,6 @@ pub(super) unsafe fn emit_vex_mem_acc(b: *mut A64Buf, v: i32, off: u32, store: i
     }
 }
 
-/// Port of C `emit_vex_mem_done` (src/jit.c:14583).
-///
 /// # Safety
 ///
 /// As [`emit_vex_mem_acc`].
@@ -5335,7 +5248,7 @@ pub(super) unsafe fn emit_vex_mem_done(b: *mut A64Buf) {
     unsafe { patch_guard_skip(skip, a64_label(b)) };
 }
 
-/// Port of C `emit_vex_ld128` (src/jit.c:14588): a 16-byte (or smaller) memory operand into `vd`.
+/// A 16-byte (or smaller) memory operand into `vd`.
 ///
 /// # Safety
 ///
@@ -5364,7 +5277,7 @@ pub(super) unsafe fn emit_vex_ld128(
     1
 }
 
-/// Port of C `emit_vex_lane128` (src/jit.c:14604): vinsertf128/i128, vextractf128/i128 and vperm2f128/i128.  Every
+/// vinsertf128/i128, vextractf128/i128 and vperm2f128/i128.  Every
 /// lane a result takes is in scratch before any destination is written, memory included (OCERZ_NO_VEX_LANE128=1
 /// interprets them).
 ///
@@ -5498,7 +5411,7 @@ pub(super) unsafe fn emit_vex_lane128(
     1
 }
 
-/// Port of C `vex_src256_to` (src/jit.c:14679): a 32-byte source into `vlo` and `vhi`.
+/// A 32-byte source into `vlo` and `vhi`.
 ///
 /// # Safety
 ///
@@ -5530,12 +5443,12 @@ pub(super) unsafe fn vex_src256_to(
     }
 }
 
-/// Port of C `vperm_bytes` (src/jit.c:14694): the table indices of element `k`, `esz` bytes wide.
+/// The table indices of element `k`, `esz` bytes wide.
 pub(super) fn vperm_bytes(_elem: u32, k: u32, esz: u32) -> u64 {
     (0..esz).fold(0, |v, j| v | u64::from(k * esz + j) << (8 * j))
 }
 
-/// Port of C `emit_permd_idx` (src/jit.c:14702): byte indices from dword indices: (k & 7) * 4 in each byte of a
+/// Byte indices from dword indices: (k & 7) * 4 in each byte of a
 /// dword, then + 0, 1, 2, 3.
 ///
 /// # Safety
@@ -5555,7 +5468,7 @@ pub(super) unsafe fn emit_permd_idx(b: *mut A64Buf, vd: i32, vsrc: i32, vt: i32)
     }
 }
 
-/// Port of C `emit_vex_perm` (src/jit.c:14713): vpermq/vpermpd and vpermilps/vpermilpd with an immediate,
+/// vpermq/vpermpd and vpermilps/vpermilpd with an immediate,
 /// vpermd/vpermps, vpblendd and the 256-bit vcvtps2pd (OCERZ_NO_VEX_PERM=1 interprets them).
 ///
 /// # Safety
@@ -5682,7 +5595,7 @@ pub(super) unsafe fn emit_vex_perm(
     1
 }
 
-/// Port of C `emit_vex_mov` (src/jit.c:14809): the VEX full moves, 16 or 32 bytes.
+/// The VEX full moves, 16 or 32 bytes.
 ///
 /// # Safety
 ///
@@ -5782,7 +5695,7 @@ pub(super) unsafe fn emit_vex_mov(
     1
 }
 
-/// Port of C `emit_vex_int` (src/jit.c:14863): a three-operand integer or bitwise VEX op of kind `kind`.
+/// A three-operand integer or bitwise VEX op of kind `kind`.
 ///
 /// # Safety
 ///
@@ -5852,7 +5765,7 @@ pub(super) unsafe fn emit_vex_int(
     1
 }
 
-/// Port of C `emit_vex_pmovmskb` (src/jit.c:14900): vpmovmskb, 16 or 32 bytes.
+/// vpmovmskb, 16 or 32 bytes.
 ///
 /// # Safety
 ///
@@ -5901,7 +5814,7 @@ pub(super) unsafe fn emit_vex_pmovmskb(b: *mut A64Buf, insn: *const X86Insn, l: 
     1
 }
 
-/// Port of C `emit_vex_broadcast` (src/jit.c:14926): the broadcasts of 1 to 16 bytes.
+/// The broadcasts of 1 to 16 bytes.
 ///
 /// # Safety
 ///
@@ -5964,7 +5877,7 @@ pub(super) unsafe fn emit_vex_broadcast(
     1
 }
 
-/// Port of C `emit_vex_pmovx` (src/jit.c:14956): the VEX sign and zero extensions by one step.
+/// The VEX sign and zero extensions by one step.
 ///
 /// # Safety
 ///
@@ -6013,7 +5926,7 @@ pub(super) unsafe fn emit_vex_pmovx(
     1
 }
 
-/// Port of C `emit_vex_shift_imm` (src/jit.c:14979): the VEX packed shifts by a constant.
+/// The VEX packed shifts by a constant.
 ///
 /// # Safety
 ///
@@ -6050,7 +5963,7 @@ pub(super) unsafe fn emit_vex_shift_imm(b: *mut A64Buf, insn: *const X86Insn, ki
     1
 }
 
-/// Port of C `emit_vex_fp_op` (src/jit.c:15002): a packed op of kind 0 add, 1 sub, 2 mul, 3 div, 4 max, 5 min,
+/// A packed op of kind 0 add, 1 sub, 2 mul, 3 div, 4 max, 5 min,
 /// else sqrt; answers whether its NaN results may need fixing (max and min do not).
 ///
 /// # Safety
@@ -6080,7 +5993,7 @@ pub(super) unsafe fn emit_vex_fp_op(b: *mut A64Buf, kind: i32, dbl: i32, vr: i32
     1
 }
 
-/// Port of C `emit_vex_fp_lane` (src/jit.c:15014): the packed op with x86's NaN results.
+/// The packed op with x86's NaN results.
 ///
 /// # Safety
 ///
@@ -6099,8 +6012,6 @@ pub(super) unsafe fn emit_vex_fp_lane(b: *mut A64Buf, kind: i32, dbl: i32, vr: i
     }
 }
 
-/// Port of C `emit_vex_cvtdq2ps256` (src/jit.c:15021).
-///
 /// # Safety
 ///
 /// As [`emit_vex_lane128`].
@@ -6145,7 +6056,7 @@ pub(super) unsafe fn emit_vex_cvtdq2ps256(
     1
 }
 
-/// Port of C `emit_vex_fp256` (src/jit.c:15043): a 256-bit packed floating-point op, a NaN anywhere sending it to
+/// A 256-bit packed floating-point op, a NaN anywhere sending it to
 /// the interpreter.
 ///
 /// # Safety
@@ -6218,7 +6129,7 @@ pub(super) unsafe fn emit_vex_fp256(
     1
 }
 
-/// Port of C `emit_vex_fp128_alias` (src/jit.c:15100): a VEX op whose second source is the destination, so the
+/// A VEX op whose second source is the destination, so the
 /// first cannot be moved there first.
 ///
 /// # Safety
@@ -6295,7 +6206,7 @@ pub(super) unsafe fn emit_vex_fp128_alias(b: *mut A64Buf, insn: *const X86Insn) 
     1
 }
 
-/// Port of C `emit_vex_cmps_alias` (src/jit.c:15159): a VEX cmpss or cmpsd whose second source is the destination.
+/// A VEX cmpss or cmpsd whose second source is the destination.
 ///
 /// # Safety
 ///
@@ -6319,7 +6230,7 @@ pub(super) unsafe fn emit_vex_cmps_alias(b: *mut A64Buf, insn: *const X86Insn) -
     1
 }
 
-/// Port of C `emit_blend_mask` (src/jit.c:15173): each element of the mask register spread from its sign bit.
+/// Each element of the mask register spread from its sign bit.
 ///
 /// # Safety
 ///
@@ -6338,7 +6249,7 @@ pub(super) unsafe fn emit_blend_mask(b: *mut A64Buf, op: u32, vd: i32, vm: i32, 
     }
 }
 
-/// Port of C `emit_vex_blendv` (src/jit.c:15179): vblendvps, vblendvpd and vpblendvb.
+/// vblendvps, vblendvpd and vpblendvb.
 ///
 /// # Safety
 ///
@@ -6407,7 +6318,7 @@ pub(super) unsafe fn emit_vex_blendv(
     1
 }
 
-/// Port of C `emit_vex_cmps_fused` (src/jit.c:15213): the compare half of a fused cmps and blendv: the mask left in
+/// The compare half of a fused cmps and blendv: the mask left in
 /// VX2.
 ///
 /// # Safety
@@ -6427,7 +6338,7 @@ pub(super) unsafe fn emit_vex_cmps_fused(b: *mut A64Buf, insn: *const X86Insn) -
     1
 }
 
-/// Port of C `emit_vex_blendv_fused` (src/jit.c:15222): the blendv half, taking the mask from VX2.
+/// The blendv half, taking the mask from VX2.
 ///
 /// # Safety
 ///
@@ -6500,7 +6411,7 @@ pub(super) unsafe fn emit_vex_blendv_fused(
     1
 }
 
-/// Port of C `bmi_src` (src/jit.c:15263): a BMI source's host register (`tmp` for memory), -1 when it has no
+/// A BMI source's host register (`tmp` for memory), -1 when it has no
 /// inline form.
 ///
 /// # Safety
@@ -6523,7 +6434,7 @@ pub(super) unsafe fn bmi_src(b: *mut A64Buf, insn: *const X86Insn, o: *const X86
     -1
 }
 
-/// Port of C `emit_bmi` (src/jit.c:15272): the BMI1 and BMI2 integer ops.
+/// The BMI1 and BMI2 integer ops.
 ///
 /// # Safety
 ///
@@ -6667,7 +6578,7 @@ pub(super) unsafe fn emit_bmi(b: *mut A64Buf, insn: *const X86Insn, need: u64) -
     }
 }
 
-/// Port of C `emit_vex_shufp` (src/jit.c:15359): vshufps and vshufpd.
+/// vshufps and vshufpd.
 ///
 /// # Safety
 ///
@@ -6733,8 +6644,6 @@ pub(super) unsafe fn emit_vex_shufp(
     1
 }
 
-/// Port of C `emit_vex_insertps` (src/jit.c:15390).
-///
 /// # Safety
 ///
 /// As [`emit_vex_lane128`].
@@ -6765,8 +6674,6 @@ pub(super) unsafe fn emit_vex_insertps(
     1
 }
 
-/// Port of C `emit_vex_movddup256` (src/jit.c:15400).
-///
 /// # Safety
 ///
 /// As [`emit_vex_lane128`].
@@ -6802,7 +6709,7 @@ pub(super) unsafe fn emit_vex_movddup256(
     1
 }
 
-/// Port of C `emit_vex_fma` (src/jit.c:15423): the FMA3 instructions, scalar and packed, a NaN result going to the
+/// The FMA3 instructions, scalar and packed, a NaN result going to the
 /// interpreter.
 ///
 /// # Safety
@@ -6961,7 +6868,7 @@ pub(super) unsafe fn emit_vex_fma(
     1
 }
 
-/// Port of C `vex_sse128_ok` (src/jit.c:15516): whether a VEX.128 instruction can be translated as its SSE form
+/// Whether a VEX.128 instruction can be translated as its SSE form
 /// with the upper half cleared.
 ///
 /// # Safety
@@ -6991,7 +6898,7 @@ pub(super) unsafe fn vex_sse128_ok(insn: *const X86Insn, l: i32) -> i32 {
     i32::from(ok)
 }
 
-/// Port of C `emit_vex_sse128` (src/jit.c:15554): a VEX.128 instruction as its SSE form, the first source moved to
+/// A VEX.128 instruction as its SSE form, the first source moved to
 /// the destination first where it differs.
 ///
 /// # Safety
@@ -7056,7 +6963,7 @@ pub(super) unsafe fn emit_vex_sse128(
     1
 }
 
-/// Port of C `emit_vex` (src/jit.c:15578): a VEX instruction, inline; 0 when it has no inline form.
+/// A VEX instruction, inline; 0 when it has no inline form.
 ///
 /// # Safety
 ///
@@ -7187,7 +7094,7 @@ pub(super) unsafe fn emit_vex(
     }
 }
 
-/// Port of C `rmw_src_to` (src/jit.c:15675): a read-modify-write's source operand in a register: `*out` is `into`
+/// A read-modify-write's source operand in a register: `*out` is `into`
 /// or the pinned host register itself.
 ///
 /// # Safety
@@ -7223,8 +7130,6 @@ pub(super) unsafe fn rmw_src_to(b: *mut A64Buf, s: *const X86Operand, size: i32,
     1
 }
 
-/// Port of C `rmw_write_reg` (src/jit.c:15691).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer, `d` a pinned register operand; under the JIT lock.
@@ -7242,7 +7147,7 @@ pub(super) unsafe fn rmw_write_reg(b: *mut A64Buf, d: *const X86Operand, size: i
     }
 }
 
-/// Port of C `emit_rmw_mem` (src/jit.c:15698): read-modify-write on memory, atomic when x86 makes it so.
+/// Read-modify-write on memory, atomic when x86 makes it so.
 ///
 /// # Safety
 ///
@@ -7579,7 +7484,7 @@ pub(super) unsafe fn emit_rmw_mem(
     1
 }
 
-/// Port of C `emit_xchg_reg32` (src/jit.c:15887): xchg between registers.
+/// xchg between registers.
 ///
 /// # Safety
 ///
@@ -7624,8 +7529,6 @@ pub(super) unsafe fn emit_xchg_reg32(b: *mut A64Buf, insn: *const X86Insn) -> i3
     1
 }
 
-/// Port of C `emit_cmpxchg8b` (src/jit.c:15914).
-///
 /// # Safety
 ///
 /// As [`emit_rmw_mem`].
@@ -7690,8 +7593,6 @@ pub(super) unsafe fn emit_cmpxchg8b(
     1
 }
 
-/// Port of C `emit_cmpxchg16b` (src/jit.c:15981).
-///
 /// RDX:RAX against the 16 bytes at m, RCX:RBX stored on a match, ZF saying which, RDX:RAX taking the old value on a
 /// mismatch.  Ordered, a caspal of x10:x11 against x14:x15 (CASP wants even-numbered pairs, and x15 is JTA, so the
 /// address moves to JT0 first); plain, a load pair, the compare and a store pair of whichever value stays, which x86
@@ -7781,88 +7682,60 @@ pub(super) unsafe fn emit_cmpxchg16b(
     1
 }
 
-/// C `XS_XOK` (src/jit.c:16065).
 pub(super) const XS_XOK: i32 = 48;
 
-/// C `XS_PC` (src/jit.c:16066).
 pub(super) const XS_PC: u64 = 0x300u64;
 
-/// C `XS_PE` (src/jit.c:16067).
 pub(super) const XS_PE: u64 = 1u64 << 21u64;
 
-/// C `XS_C1` (src/jit.c:16068).
 pub(super) const XS_C1: u64 = 1u64 << 25u64;
 
-/// C `XS_C3` (src/jit.c:16069).
 pub(super) const XS_C3: u64 = 1u64 << 30u64;
 
-/// C `X87S` (src/jit.c).
 pub(super) const X87S: i32 = 10;
 
-/// C `X87P` (src/jit.c).
 pub(super) const X87P: i32 = 11;
 
-/// C `X87Q` (src/jit.c).
 pub(super) const X87Q: i32 = 12;
 
-/// C `X87R_OK` (src/jit.c).
 pub(super) const X87R_OK: i32 = 1;
 
-/// C `X87R_FCW` (src/jit.c).
 pub(super) const X87R_FCW: i32 = 2;
 
-/// C `X87R_MXCSR` (src/jit.c).
 pub(super) const X87R_MXCSR: i32 = 4;
 
-/// C `X87R_END` (src/jit.c).
 pub(super) const X87R_END: i32 = 8;
 
-/// C `X87R_RC` (src/jit.c).
 pub(super) const X87R_RC: i32 = 16;
 
-/// C `XF_PE` (src/jit.c).
 pub(super) const XF_PE: i32 = 0;
 
-/// C `XF_PC24` (src/jit.c).
 pub(super) const XF_PC24: i32 = 1;
 
-/// C `XF_ZERO` (src/jit.c).
 pub(super) const XF_ZERO: i32 = 2;
 
-/// C `XF_ST32` (src/jit.c).
 pub(super) const XF_ST32: i32 = 3;
 
-/// C `XF_SETPE` (src/jit.c).
 pub(super) const XF_SETPE: i32 = 4;
 
-/// C `XF_TOP0` (src/jit.c).
 pub(super) const XF_TOP0: i32 = 5;
 
-/// C `XK_ADD` (src/jit.c).
 pub(super) const XK_ADD: i32 = 0;
 
-/// C `XK_SUB` (src/jit.c).
 pub(super) const XK_SUB: i32 = 1;
 
-/// C `XK_MUL` (src/jit.c).
 pub(super) const XK_MUL: i32 = 2;
 
-/// C `XK_DIV` (src/jit.c).
 pub(super) const XK_DIV: i32 = 3;
 
-/// C `XK_SQRT` (src/jit.c).
 pub(super) const XK_SQRT: i32 = 4;
 
-/// C `X87_RUN_MAX` (src/jit.c:16075).
 pub(super) const X87_RUN_MAX: i32 = 64;
 
-/// C `X87_SITE_MAX` (src/jit.c:16076).
 pub(super) const X87_SITE_MAX: i32 = 2048;
 
-/// C `X87_FRAG_MAX` (src/jit.c:16077).
 pub(super) const X87_FRAG_MAX: i32 = 512;
 
-/// C `X87Run` (jit.c:16078).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct X87Run {
@@ -7901,18 +7774,14 @@ impl Default for X87Run {
     }
 }
 
-/// C `static X87Run[64] g_x87_run` (src/jit.c:16088).
 pub(super) static G_X87_RUN: crate::util::RacyCell<[X87Run; 64]> =
-    // SAFETY: all-zero bytes are a valid `[X87Run; 64]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[X87Run; 64]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_x87_run` (src/jit.c:16089).
 pub(super) static G_N_X87_RUN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_cur` (src/jit.c:16089).
 pub(super) static G_X87_CUR: AtomicI32 = AtomicI32::new(-1);
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:16090:8)` (jit.c:16090).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Gx87SiteT {
@@ -7937,15 +7806,12 @@ impl Default for Gx87SiteT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:16090:8)[2048] g_x87_site` (src/jit.c:16090).
 pub(super) static G_X87_SITE: crate::util::RacyCell<[Gx87SiteT; 2048]> =
-    // SAFETY: all-zero bytes are a valid `[Gx87SiteT; 2048]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[Gx87SiteT; 2048]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_x87_site` (src/jit.c:16091).
 pub(super) static G_N_X87_SITE: AtomicI32 = AtomicI32::new(0);
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:16092:8)` (jit.c:16092).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Gx87FragT {
@@ -7980,63 +7846,44 @@ impl Default for Gx87FragT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:16092:8)[512] g_x87_frag` (src/jit.c:16092).
 pub(super) static G_X87_FRAG: crate::util::RacyCell<[Gx87FragT; 512]> =
-    // SAFETY: all-zero bytes are a valid `[Gx87FragT; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[Gx87FragT; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_x87_fr0` (src/jit.c:16093).
 pub(super) static G_X87_FR0: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_fr1` (src/jit.c:16093).
 pub(super) static G_X87_FR1: AtomicI32 = AtomicI32::new(1);
 
-/// C `static int g_n_x87_frag` (src/jit.c:16094).
 pub(super) static G_N_X87_FRAG: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_frag_open` (src/jit.c:16094).
 pub(super) static G_X87_FRAG_OPEN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_slow_run_last` (src/jit.c:16095).
 pub(super) static G_SLOW_RUN_LAST: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_x87_nzcv` (src/jit.c:16096).
 pub(super) static G_X87_NZCV: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:16096
-/// C `static int g_x87_nzcv_live` (src/jit.c:16096).
 pub(super) static G_X87_NZCV_LIVE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_live` (src/jit.c:16097).
 pub(super) static G_X87_LIVE: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_delta` (src/jit.c:16097).
 pub(super) static G_X87_DELTA: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_rc_near` (src/jit.c:16098).
 pub(super) static G_X87_RC_NEAR: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_xlat_ftop` (src/jit.c:16105).
 pub(super) static G_XLAT_FTOP: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_x87_btop` (src/jit.c:16105).
 pub(super) static G_X87_BTOP: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_x87_spec` (src/jit.c:16105).
 pub(super) static G_X87_SPEC: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int8_t[8] g_x87_lane` (src/jit.c:16116).
 pub(super) static G_X87_LANE: crate::util::RacyCell<[i8; 8]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 8]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 8]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_x87_lanes_on` (src/jit.c:16117).
 pub(super) static G_X87_LANES_ON: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint8_t g_x87_lv` (src/jit.c:16118).
 pub(super) static G_X87_LV: AtomicU8 = AtomicU8::new(0);
 
-/// Port of C `x87_reset` (src/jit.c:16120).
 pub(super) fn x87_reset() {
     G_X87_LIVE.store(0, Relaxed);
     G_X87_DELTA.store(0, Relaxed);
@@ -8048,7 +7895,7 @@ pub(super) fn x87_reset() {
     G_X87_NZCV.store(-1, Relaxed);
 }
 
-/// Port of C `x87_mem_ok` (src/jit.c:16132): a memory operand of one of the sizes `s1`, `s2` or `s3` (0: none).
+/// A memory operand of one of the sizes `s1`, `s2` or `s3` (0: none).
 ///
 /// # Safety
 ///
@@ -8066,7 +7913,7 @@ pub(super) unsafe fn x87_mem_ok(in_: *const X86Insn, o: *const X86Operand, s1: i
     i32::from(size == s1 || size == s2 || size == s3)
 }
 
-/// Port of C `x87_run_flags` (src/jit.c:16140): what a translated instruction needs from its run: 0 when it is not
+/// What a translated instruction needs from its run: 0 when it is not
 /// translated.
 ///
 /// # Safety
@@ -8146,8 +7993,6 @@ pub(super) unsafe fn x87_run_flags(in_: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `x87_inline_ok` (src/jit.c:16207).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -8156,7 +8001,7 @@ pub(super) unsafe fn x87_inline_ok(insn: *const X86Insn) -> i32 {
     unsafe { i32::from(x87_run_flags(insn) != 0) }
 }
 
-/// Port of C `x87_slow_at` (src/jit.c:16213): a branch to the interpreter for the rest of the run, from instruction
+/// A branch to the interpreter for the rest of the run, from instruction
 /// idx on.
 ///
 /// # Safety
@@ -8176,8 +8021,6 @@ pub(super) unsafe fn x87_slow_at(b: *mut A64Buf, cond: i32, run: i32, idx: i32) 
     G_N_X87_SITE.store(n + 1, Relaxed);
 }
 
-/// Port of C `x87_slow_if` (src/jit.c:16221).
-///
 /// # Safety
 ///
 /// As [`x87_slow_at`].
@@ -8186,7 +8029,7 @@ pub(super) unsafe fn x87_slow_if(b: *mut A64Buf, cond: i32) {
     unsafe { x87_slow_at(b, cond, G_X87_CUR.load(Relaxed), G_CUR_INSN_IDX.load(Relaxed)) }
 }
 
-/// Port of C `x87_frag_if` (src/jit.c:16226): a branch to an out-of-line tail that comes back at the next
+/// A branch to an out-of-line tail that comes back at the next
 /// [`x87_frag_land`].
 ///
 /// # Safety
@@ -8211,8 +8054,6 @@ pub(super) unsafe fn x87_frag_if(b: *mut A64Buf, cond: i32, kind: i32, op: i32) 
     }
 }
 
-/// Port of C `x87_frag_land` (src/jit.c:16239).
-///
 /// # Safety
 ///
 /// As [`x87_frag_if`].
@@ -8225,8 +8066,6 @@ pub(super) unsafe fn x87_frag_land(b: *mut A64Buf) {
     G_X87_FRAG_OPEN.store(n, Relaxed);
 }
 
-/// Port of C `x87_ld` (src/jit.c:16253).
-///
 /// Inside a run X87S already holds the control word: [`x87_run_open`] loaded it and every instruction that changes it
 /// stores it back, so there is nothing to load, except after [`x87_reload`]'s callers.  OCERZ_X87_CHECK=1 traps where
 /// the register and memory disagree.
@@ -8256,11 +8095,10 @@ pub(super) unsafe fn x87_ld(b: *mut A64Buf) {
     }
 }
 
-/// C `static const uint32_t * g_x87_st_mark` (src/jit.c:16279).
 pub(super) static G_X87_ST_MARK: core::sync::atomic::AtomicPtr<u32> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `x87_st` (src/jit.c:16280): X87S back to memory, unless no word since memory last matched it (the run's
+/// X87S back to memory, unless no word since memory last matched it (the run's
 /// load, a reload, the last store) may have written it: a run of arithmetic on registers whose tags it already knows
 /// changes nothing there.
 ///
@@ -8287,7 +8125,7 @@ pub(super) unsafe fn x87_st(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `x87_reload` (src/jit.c:16294): after a shared emitter that may use X87S's register as scratch (flag
+/// After a shared emitter that may use X87S's register as scratch (flag
 /// predicates, GPR writes).
 ///
 /// # Safety
@@ -8303,7 +8141,7 @@ pub(super) unsafe fn x87_reload(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `x87_top_at` (src/jit.c:16301): the physical number of ST(k).
+/// The physical number of ST(k).
 ///
 /// Inside a run TOP is the run's first TOP plus pushes and pops counted here (`G_X87_DELTA`), so it comes from a
 /// halfword the run stored once and not from X87S: every tag and image bit an instruction sets lands in X87S, and the
@@ -8333,8 +8171,6 @@ pub(super) unsafe fn x87_top_at(b: *mut A64Buf, rd: i32, mut k: i32) {
     }
 }
 
-/// Port of C `x87_top` (src/jit.c:16318).
-///
 /// # Safety
 ///
 /// As [`x87_ld`].
@@ -8343,8 +8179,6 @@ pub(super) unsafe fn x87_top(b: *mut A64Buf, rd: i32) {
     unsafe { x87_top_at(b, rd, 0) }
 }
 
-/// Port of C `x87_phys` (src/jit.c:16319).
-///
 /// # Safety
 ///
 /// As [`x87_ld`].
@@ -8353,8 +8187,6 @@ pub(super) unsafe fn x87_phys(b: *mut A64Buf, rd: i32, i: i32) {
     unsafe { x87_top_at(b, rd, i) }
 }
 
-/// Port of C `x87_newtop` (src/jit.c:16320).
-///
 /// # Safety
 ///
 /// As [`x87_ld`].
@@ -8363,8 +8195,6 @@ pub(super) unsafe fn x87_newtop(b: *mut A64Buf, rd: i32) {
     unsafe { x87_top_at(b, rd, -1) }
 }
 
-/// Port of C `x87_slot` (src/jit.c:16321).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer.
@@ -8373,7 +8203,6 @@ pub(super) unsafe fn x87_slot(b: *mut A64Buf, rd: i32, rp: i32) {
     unsafe { a64_add_reg(b, 1, rd, 20, rp, 3) }
 }
 
-/// Port of C `x87_lane_of` (src/jit.c:16322).
 pub(super) fn x87_lane_of(rel: i32) -> i32 {
     if G_X87_LANES_ON.load(Relaxed) == 0 || !x87_known() {
         return -1;
@@ -8382,7 +8211,7 @@ pub(super) fn x87_lane_of(rel: i32) -> i32 {
     i32::from(unsafe { (&*G_X87_LANE.get())[(rel & 7) as usize] })
 }
 
-/// Port of C `x87_lane_get` (src/jit.c:16328): ST(rel) as a register: its lane, loaded from fpr[] the first time;
+/// ST(rel) as a register: its lane, loaded from fpr[] the first time;
 /// -1 without lanes.
 ///
 /// # Safety
@@ -8402,7 +8231,7 @@ pub(super) unsafe fn x87_lane_get(b: *mut A64Buf, rel: i32) -> i32 {
     l
 }
 
-/// Port of C `x87_lane_put` (src/jit.c:16340): the value in `v` has just been stored to ST(rel)'s slot: its lane
+/// The value in `v` has just been stored to ST(rel)'s slot: its lane
 /// takes it too.
 ///
 /// # Safety
@@ -8420,7 +8249,7 @@ pub(super) unsafe fn x87_lane_put(b: *mut A64Buf, rel: i32, v: i32) {
     G_X87_LV.fetch_or(1 << (rel & 7), Relaxed);
 }
 
-/// Port of C `x87_lane_read` (src/jit.c:16348): ST(rel) into `vd`: a move from its lane, or a load from the slot at
+/// ST(rel) into `vd`: a move from its lane, or a load from the slot at
 /// `addr`.
 ///
 /// # Safety
@@ -8438,7 +8267,7 @@ pub(super) unsafe fn x87_lane_read(b: *mut A64Buf, vd: i32, rel: i32, addr: i32)
     }
 }
 
-/// Port of C `x87_bit` (src/jit.c:16354): `1 << rp` in `rd`.
+/// `1 << rp` in `rd`.
 ///
 /// # Safety
 ///
@@ -8451,37 +8280,29 @@ pub(super) unsafe fn x87_bit(b: *mut A64Buf, rd: i32, rp: i32) {
     }
 }
 
-/// C `static int8_t[8] g_x87_tagk` (src/jit.c:16363).
 pub(super) static G_X87_TAGK: crate::util::RacyCell<[i8; 8]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 8]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 8]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int8_t[8] g_x87_xokk` (src/jit.c:16363).
 pub(super) static G_X87_XOKK: crate::util::RacyCell<[i8; 8]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 8]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 8]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int8_t g_x87_c1k` (src/jit.c:16363).
 pub(super) static G_X87_C1K: AtomicI8 = AtomicI8::new(0);
 
-/// Port of C `x87_rel` (src/jit.c:16365): ST(i)'s index into what the run knows: its physical number in a run with a
+/// ST(i)'s index into what the run knows: its physical number in a run with a
 /// known TOP, else its offset from the run's first TOP.
 pub(super) fn x87_rel(i: i32) -> i32 {
     let spec = if x87_known() { G_X87_SPEC.load(Relaxed) } else { 0 };
     (spec + G_X87_DELTA.load(Relaxed) + i) & 7
 }
 
-/// C `static int g_x87_kcarry` (src/jit.c:16366).
 pub(super) static G_X87_KCARRY: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_spec_cut` (src/jit.c:16367).
 pub(super) static G_X87_SPEC_CUT: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_x87_fcmov_static` (src/jit.c:16367).
 pub(super) static G_X87_FCMOV_STATIC: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `x87_know_reset` (src/jit.c:16368).
-///
 /// What a run knows of each register's tag and image bit, by its offset from the run's first TOP, and whether C1 is
 /// known clear.  An update that would change nothing is not emitted.  X87S is one serial chain, and its length per
 /// iteration is what an x87 loop runs at, so a register that an earlier instruction of the run already tagged and
@@ -8494,8 +8315,6 @@ pub(super) fn x87_know_reset() {
     G_X87_C1K.store(0, Relaxed);
 }
 
-/// Port of C `x87_clear_c1` (src/jit.c:16374).
-///
 /// # Safety
 ///
 /// As [`x87_ld`].
@@ -8509,7 +8328,7 @@ pub(super) unsafe fn x87_clear_c1(b: *mut A64Buf) {
     G_X87_C1K.store(live as i8, Relaxed);
 }
 
-/// Port of C `x87_tag` (src/jit.c:16381): physical register rp, ST(rel) of the run, written: tagged, its image bit
+/// Physical register rp, ST(rel) of the run, written: tagged, its image bit
 /// set or cleared; rt a scratch.
 ///
 /// # Safety
@@ -8556,8 +8375,6 @@ pub(super) unsafe fn x87_tag(b: *mut A64Buf, rp: i32, rt: i32, rel: i32, image: 
     }
 }
 
-/// Port of C `x87_pop` (src/jit.c:16404).
-///
 /// # Safety
 ///
 /// As [`x87_ld`].
@@ -8584,7 +8401,7 @@ pub(super) unsafe fn x87_pop(b: *mut A64Buf) {
     G_X87_DELTA.fetch_add(1, Relaxed);
 }
 
-/// Port of C `x87_copy` (src/jit.c:16424): value, image and image bit of physical rs into physical rd, rd tagged.
+/// Value, image and image bit of physical rs into physical rd, rd tagged.
 ///
 /// The image's bytes move only while its bit says it is valid; a register whose bit is clear never has its image
 /// read, and arithmetic clears it.
@@ -8636,7 +8453,7 @@ pub(super) unsafe fn x87_copy(b: *mut A64Buf, rd: i32, rs: i32, rdrel: i32, rsre
     }
 }
 
-/// Port of C `x87_push` (src/jit.c:16471): a push whose value is in `vv`; with an image, its significand and
+/// A push whose value is in `vv`; with an image, its significand and
 /// sign/exponent are in `rm` and `rs`.
 ///
 /// # Safety
@@ -8665,7 +8482,7 @@ pub(super) unsafe fn x87_push(b: *mut A64Buf, vv: i32, image: i32, rm: i32, rs: 
     }
 }
 
-/// Port of C `x87_int_image` (src/jit.c:16492): `int_to_f80` of the integer in `rv`: significand to `rm`, sign and
+/// `int_to_f80` of the integer in `rv`: significand to `rm`, sign and
 /// exponent to `rs`.
 ///
 /// # Safety
@@ -8686,8 +8503,6 @@ pub(super) unsafe fn x87_int_image(b: *mut A64Buf, rv: i32, rm: i32, rs: i32, rt
     }
 }
 
-/// Port of C `x87_ld_int` (src/jit.c:16505).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer, `insn` the instruction being translated, `exit_sites`/`n_exits` the block's; under
@@ -8719,8 +8534,6 @@ pub(super) unsafe fn x87_ld_int(
     1
 }
 
-/// Port of C `x87_ld_real` (src/jit.c:16516).
-///
 /// # Safety
 ///
 /// As [`x87_ld_int`].
@@ -8748,8 +8561,6 @@ pub(super) unsafe fn x87_ld_real(
     1
 }
 
-/// Port of C `x87_st_mem` (src/jit.c:16526).
-///
 /// # Safety
 ///
 /// As [`x87_ld_int`].
@@ -8779,8 +8590,6 @@ pub(super) unsafe fn x87_st_mem(
     1
 }
 
-/// Port of C `x87_result` (src/jit.c:16542).
-///
 /// VX2 holds the result of VX0 op VX1 (or the square root of VX0), its bits in JT0 afterwards.  Results the fast path
 /// cannot flag exactly go to the interpreter; precision control 24 and a clear PE leave through tails.
 ///
@@ -8808,7 +8617,7 @@ pub(super) unsafe fn x87_result(b: *mut A64Buf, kind: i32) {
     }
 }
 
-/// C `FPCKPT_OFF` (src/jit.c:10525): where a batch checkpoints the XMM registers it may have to replay from.
+/// Where a batch checkpoints the XMM registers it may have to replay from.
 pub(super) const FPCKPT_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fp_ckpt) as u32;
 
 /// Moves the low 4 or 8 bytes of `vs` into those of `vd`.
@@ -8862,7 +8671,6 @@ fn l0_snapshot() -> ([i8; 16], [u8; 16]) {
     unsafe { (*G_L0.get(), *G_L0_DBL.get()) }
 }
 
-/// C `YMMH_OFF` (src/jit.c:11470).
 pub(super) const YMMH_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, ymmh) as u32;
 
 /// The vector register caching each ymm high half, -1 for none.
@@ -9129,7 +8937,7 @@ unsafe fn push_v_literal(b: *mut A64Buf, vt: i32, lo: u64, hi: u64) {
     }
 }
 
-/// C `FCMP_MEM_OFF` (src/jit.c): where comis keeps a memory operand for the consumer fused with it.
+/// Where comis keeps a memory operand for the consumer fused with it.
 const FCMP_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, jit_fcmp_mem) as u32;
 
 /// cvt(t)sd2si and cvt(t)ss2si into a general register.
@@ -9317,7 +9125,7 @@ fn shuffle_selects(imm: u32) -> [i32; 4] {
     ]
 }
 
-/// C `MMX_OFF(r)` (src/jit.c:13511): where the CPU state keeps MMX register `r`.
+/// Where the CPU state keeps MMX register `r`.
 fn mmx_off(r: u8) -> u32 {
     core::mem::offset_of!(crate::cpu::Cpu, mmx) as u32 + 8 * u32::from(r)
 }
@@ -9514,7 +9322,7 @@ unsafe fn emit_bit_offset(b: *mut A64Buf, size: u8, ro: i32) {
     }
 }
 
-/// bts, btr or btc of JT1 into `rn`, giving `rd`.
+/// Bts, btr or btc of JT1 into `rn`, giving `rd`.
 ///
 /// # Safety
 ///
@@ -9682,7 +9490,7 @@ fn packed_fp_kind(op: u32) -> Option<(i32, i32)> {
     }
 }
 
-/// C `YMMH_ALL_ZERO_OFF` (src/jit.c): the CPU's note that every ymm high half is zero.
+/// The CPU's note that every ymm high half is zero.
 pub(super) const YMMH_ALL_ZERO: u32 = core::mem::offset_of!(crate::cpu::Cpu, ymmh_all_zero) as u32;
 
 /// vzeroupper: every high half zeroed, skipped at run time when they already are and the block writes none
@@ -9725,7 +9533,6 @@ unsafe fn emit_vzeroupper(b: *mut A64Buf) {
     G_YMMH_ZERO.store(0xffff, Relaxed);
 }
 
-/// C `offsetof(OcerzCPU, jit_scratch)`.
 pub(super) const JIT_SCRATCH_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, jit_scratch) as u32;
 
 /// The arm a misaligned atomic goes to: the interpreter's, here unless the block keeps it for later.
@@ -9774,22 +9581,16 @@ unsafe fn emit_store_zf_eq(b: *mut A64Buf) {
     }
 }
 
-/// C `offsetof(OcerzCPU, fcw)`.
 pub(super) const X87_CTL_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fcw) as u32;
 
-/// C `offsetof(OcerzCPU, fpr)`.
 pub(super) const X87_FPR_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fpr) as u32;
 
-/// C `offsetof(OcerzCPU, fpr_xm)`.
 pub(super) const X87_XM_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fpr_xm) as u32;
 
-/// C `offsetof(OcerzCPU, fpr_xe)`.
 pub(super) const X87_XE_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, fpr_xe) as u32;
 
-/// C `offsetof(OcerzCPU, mxcsr)`.
 pub(super) const X87_MXCSR_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, mxcsr) as u32;
 
-/// C `offsetof(OcerzCPU, jit_x87_top0)`.
 pub(super) const X87_TOP0_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, jit_x87_top0) as u32;
 
 /// The offset of `fpr[p]`.
@@ -9843,8 +9644,6 @@ unsafe fn x87_copy_image(b: *mut A64Buf, rd: i32, rs: i32) {
     }
 }
 
-/// Port of C `x87_arith` (src/jit.c:16560).
-///
 /// # Safety
 ///
 /// As [`x87_ld_int`], inside an open run.
@@ -9950,8 +9749,6 @@ pub(super) unsafe fn x87_arith(
     1
 }
 
-/// Port of C `x87_compare` (src/jit.c:16642).
-///
 /// # Safety
 ///
 /// As [`x87_arith`].
@@ -10079,7 +9876,7 @@ unsafe fn x87_cvt_rc(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `x87_fist` (src/jit.c:16731): FIST, FISTP and FISTTP; a courier FISTP stores the integer the preceding
+/// FIST, FISTP and FISTTP; a courier FISTP stores the integer the preceding
 /// FILD qword imaged.
 ///
 /// # Safety
@@ -10175,7 +9972,7 @@ pub(super) unsafe fn x87_fist(
     1
 }
 
-/// Port of C `x87_fcmov_cond` (src/jit.c:16834): an fcmovcc condition after an ordered fcmp: `A64_AL` moves always,
+/// An fcmovcc condition after an ordered fcmp: `A64_AL` moves always,
 /// `A64_NV` never.
 pub(super) fn x87_fcmov_cond(cc: u32) -> i32 {
     use crate::decode::*;
@@ -10370,7 +10167,7 @@ unsafe fn x87_fcmov(b: *mut A64Buf, insn: *const X86Insn) {
     }
 }
 
-/// Port of C `emit_x87_one` (src/jit.c:16848): one x87 instruction inside its run.
+/// One x87 instruction inside its run.
 ///
 /// # Safety
 ///
@@ -10647,7 +10444,7 @@ pub(super) unsafe fn emit_x87_one(
     }
 }
 
-/// Port of C `x87_run_open` (src/jit.c:17180): opens the run that starts at the current instruction: its extent, its
+/// Opens the run that starts at the current instruction: its extent, its
 /// guard.
 ///
 /// # Safety
@@ -10745,7 +10542,7 @@ pub(super) unsafe fn x87_run_open(b: *mut A64Buf, idx: i32) -> i32 {
     1
 }
 
-/// Port of C `emit_x87` (src/jit.c:17280): an x87 instruction, inline, opening and closing the run around it; 0 when
+/// An x87 instruction, inline, opening and closing the run around it; 0 when
 /// it has no inline form.
 ///
 /// # Safety

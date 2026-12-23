@@ -1,4 +1,4 @@
-//! tsearch, tfind, tdelete and twalk for i386 guests (include/ocerz/m32.h).  libc's trees are made of nodes it
+//! tsearch, tfind, tdelete and twalk for i386 guests (m32.rs).  libc's trees are made of nodes it
 //! allocates, whose first word is the key a caller reads straight out of the node tsearch hands back: on arm64 that
 //! word is 8 bytes and the node host memory, and the root the caller passes is a 4-byte guest cell libc would read 8
 //! bytes from (VLC 1.1's tfind faulted in libc).  So the tree is kept in guest memory instead, an AVL tree of 16-byte
@@ -247,7 +247,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_tsearch_specials`.
 pub static M32_TSEARCH_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_tsearch" => sp_tsearch, c"_tfind" => sp_tfind, c"_tdelete" => sp_tdelete, c"_twalk" => sp_twalk,
 };

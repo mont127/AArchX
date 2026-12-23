@@ -1,4 +1,4 @@
-//! C++ exception unwinding for i386 guests (include/ocerz/m32.h).
+//! C++ exception unwinding for i386 guests (m32.rs).
 //!
 //! The guest's libstdc++ (runtime/guest32) imports the _Unwind_* calls from libSystem, so they land here: the Itanium
 //! ABI's two-phase unwinder (search, then cleanup, as LLVM libunwind does it) over the guest images' __TEXT,__eh_frame,
@@ -750,7 +750,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_unwind_specials`.
 pub static M32_UNWIND_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"__Unwind_RaiseException" => sp_raise, c"__Unwind_Resume_or_Rethrow" => sp_raise,
     c"__Unwind_Resume" => sp_resume, c"__Unwind_DeleteException" => sp_delete,

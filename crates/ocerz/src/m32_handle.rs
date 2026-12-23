@@ -1,4 +1,4 @@
-//! m32's pointer rule (include/ocerz/m32.h).
+//! m32's pointer rule (m32.rs).
 //!
 //! The guest never holds a host address.  A host pointer inside the window is the guest address it already is; a
 //! host object with a guest twin (a guest ObjC object, a guest CFConstantString, a guest block) is that twin; any
@@ -39,14 +39,13 @@ fn lock() -> MutexGuard<'static, Handles> {
     G.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Port of C `m32_is_handle` (src/m32_handle.c:100).
 pub fn m32_is_handle(g: u32) -> i32 {
     let g = u64::from(g);
     let end = M32_HANDLE_LO + 8 * u64::from(G_NCELLS.load(Acquire));
     i32::from(g >= M32_HANDLE_LO && g < end && g & 7 == 0)
 }
 
-/// Port of C `m32_host` (src/m32_handle.c:105): 0 is null, a handle its host pointer, an alias the object it stands
+/// 0 is null, a handle its host pointer, an alias the object it stands
 /// for, else the window address.
 ///
 /// # Safety
@@ -72,7 +71,7 @@ pub unsafe fn m32_host(g: u32) -> *mut c_void {
     m32_h(g)
 }
 
-/// Port of C `m32_handle` (src/m32_handle.c:126): the guest value standing for a host pointer: 0 for null, an
+/// The guest value standing for a host pointer: 0 for null, an
 /// in-window pointer's offset, an alias's guest object, else a handle cell.
 ///
 /// # Safety
@@ -112,7 +111,7 @@ pub unsafe fn m32_handle(host: *mut c_void) -> u32 {
     (M32_HANDLE_LO as u32) + 8 * v
 }
 
-/// Port of C `m32_handle_twin_lookup` (src/m32_handle.c:159): the guest object aliased to `host`, or 0 (no handle is
+/// The guest object aliased to `host`, or 0 (no handle is
 /// made).
 ///
 /// # Safety
@@ -125,7 +124,7 @@ pub unsafe fn m32_handle_twin_lookup(host: *mut c_void) -> u32 {
     lock().alias_rev.get(&(host as usize)).copied().unwrap_or(0)
 }
 
-/// Port of C `m32_alias` (src/m32_handle.c:173): the guest-resident object `g` stands for `host`.
+/// The guest-resident object `g` stands for `host`.
 ///
 /// # Safety
 ///
@@ -137,7 +136,7 @@ pub unsafe fn m32_alias(g: u32, host: *mut c_void) {
     G_HAVE_ALIAS.store(true, Release);
 }
 
-/// Port of C `m32_unalias` (src/m32_handle.c:195): `host` is gone (or `g` is): neither stands for the other any more.
+/// `host` is gone (or `g` is): neither stands for the other any more.
 ///
 /// # Safety
 ///
@@ -152,12 +151,11 @@ pub unsafe fn m32_unalias(g: u32, host: *mut c_void) {
     }
 }
 
-/// Port of C `m32_handle_count` (src/m32_handle.c:212).
 pub fn m32_handle_count() -> u32 {
     G_NCELLS.load(Relaxed)
 }
 
-/// Port of C `m32_cstring` (src/m32_handle.c:218): a C string for the guest.  Guest memory stays where it is, host
+/// A C string for the guest.  Guest memory stays where it is, host
 /// memory is copied once per distinct string.
 ///
 /// # Safety

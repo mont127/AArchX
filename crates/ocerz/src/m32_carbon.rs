@@ -1,14 +1,14 @@
-//! Carbon for i386 programs, on the HIToolbox Apple silicon still has (include/ocerz/m32.h).
+//! Carbon for i386 programs, on the HIToolbox Apple silicon still has (m32.rs).
 //!
 //! Much of Carbon's window, menu, control and event API is declared for 32-bit code alone yet still exported, and
 //! working, in arm64 HIToolbox; tools/sdkgen gives those functions an arm64 declaration made from the i386 one, so
 //! they cross like any other.  What differs is wrapped here, at the host function an export calls (m32_carbon_wrap,
-//! beside the HUD's wrap in src/m32_bridge.c):
+//! beside the HUD's wrap in m32_bridge.rs):
 //!
 //! - CreateNewWindow: 64-bit HIToolbox makes only compositing windows.  Without kWindowCompositingAttribute it
 //!   answers errUnsupportedWindowAttributesForClass (-5601) for every class and attribute set, where 32-bit Carbon
 //!   made a classic window that the program drew into with QuickDraw.  A window an i386 program creates gets the
-//!   attribute, and its QuickDraw port is m32's (src/m32_qd.c).
+//!   attribute, and its QuickDraw port is m32's (m32_qd.rs).
 //! - DisposeWindow: the window's QuickDraw port goes first, so no drawing call reaches the window after it.
 //!
 //! A universal procedure pointer was a function pointer on Intel: New...UPP handed its function back and Dispose...UPP
@@ -681,7 +681,6 @@ m32_handlers! {
     }
 }
 
-/// C `const M32SpecialEntry[] m32_carbon_specials`.
 pub static M32_CARBON_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"__LSCopyDefaultSchemeHandlerURL" => sp_copy_default_scheme_handler,
     c"_GetScriptManagerVariable" => sp_get_script_manager_variable,
@@ -696,7 +695,7 @@ pub static M32_CARBON_SPECIALS: &[M32SpecialEntry] = m32_table! {
     c"_GetProcessInformation" => sp_get_process_information,
 };
 
-/// Port of C `m32_carbon_special` (src/m32_carbon.c:553): the UPP calls, New...UPP answering its argument.
+/// The UPP calls, New...UPP answering its argument.
 ///
 /// # Safety
 ///
@@ -716,7 +715,7 @@ pub unsafe fn m32_carbon_special(symbol: *const c_char) -> M32Special {
     None
 }
 
-/// Port of C `m32_carbon_wrap` (src/m32_carbon.c:565): the host function an export of this name calls.
+/// The host function an export of this name calls.
 ///
 /// # Safety
 ///

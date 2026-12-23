@@ -1,4 +1,4 @@
-//! Lines 5568-11287 of the C file `src/jit.c`, part 2 of 6 of [`super`].
+//! Part 2 of 6 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -11,7 +11,7 @@ use crate::a64emit::{A64_RELOC_HI, A64_RELOC_LO};
 use crate::decode::X86Insn;
 use crate::decode::X86Operand;
 
-/// Port of C `insn_const_addr` (src/jit.c:5568): the constant guest address of an instruction's memory operand.
+/// The constant guest address of an instruction's memory operand.
 ///
 /// # Safety
 ///
@@ -41,10 +41,8 @@ pub(super) unsafe fn insn_const_addr(insn: *const X86Insn, ga: *mut u64) -> i32 
     0
 }
 
-/// C `GUARD_ARMS_MAX` (src/jit.c:5587).
 pub(super) const GUARD_ARMS_MAX: u64 = 512u64;
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:5589:8)` (jit.c:5589).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GGarmT {
@@ -69,15 +67,13 @@ impl Default for GGarmT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:5589:8)[512] g_garm` (src/jit.c:5589).
 pub(super) static G_GARM: crate::util::RacyCell<[GGarmT; 512]> =
-    // SAFETY: all-zero bytes are a valid `[GGarmT; 512]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[GGarmT; 512]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_garm` (src/jit.c:5590).
 pub(super) static G_N_GARM: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `low_guard_fast_ok` (src/jit.c:5596): whether low_base can be or'ed in as a logical immediate
+/// Whether low_base can be or'ed in as a logical immediate
 /// (OCERZ_NO_FAST_LOW_GUARD=1 says no).
 pub(super) fn low_guard_fast_ok() -> i32 {
     static OK: AtomicI32 = AtomicI32::new(-1);
@@ -105,7 +101,7 @@ pub(super) fn low_guard_fast_ok() -> i32 {
     i32::from(ok > 0)
 }
 
-/// Port of C `lowstack_delta_ok` (src/jit.c:5628): whether this block may keep the Wine layout's stack delta in x0.
+/// Whether this block may keep the Wine layout's stack delta in x0.
 ///
 /// Every guest address below 12 GB is the host's with low_base or'ed in, and every one between 12 GB and the top
 /// strip is the host's own, and a thread's stack sits wholly on one side: so while rsp is below 12 GB every stack
@@ -130,7 +126,7 @@ pub(super) fn lowstack_delta_ok() -> i32 {
     )
 }
 
-/// Port of C `emit_delta_of` (src/jit.c:5637): rd = the stack delta of the guest address in src (low_base below
+/// rd = the stack delta of the guest address in src (low_base below
 /// 12 GB, 0 otherwise), flag-free.
 ///
 /// # Safety
@@ -146,8 +142,6 @@ pub(super) unsafe fn emit_delta_of(b: *mut A64Buf, rd: i32, src: i32) {
     }
 }
 
-/// Port of C `emit_stack_delta_into` (src/jit.c:5644).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; rsp pinned.
@@ -156,7 +150,7 @@ pub(super) unsafe fn emit_stack_delta_into(b: *mut A64Buf, rd: i32) {
     unsafe { emit_delta_of(b, rd, pin_hreg(pin_slot(crate::cpu::RSP))) };
 }
 
-/// Port of C `emit_lowptr_from_guest` (src/jit.c:5655): rsp's register holds the guest value (filled from the cpu
+/// rsp's register holds the guest value (filled from the cpu
 /// after a call-out): the cpu's copy takes its delta, and it becomes the host pointer.  The delta goes through JTA,
 /// not x0, which still holds what the call-out returned.
 ///
@@ -173,8 +167,6 @@ pub(super) unsafe fn emit_lowptr_from_guest(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_stack_delta` (src/jit.c:5663).
-///
 /// # Safety
 ///
 /// As [`emit_stack_delta_into`].
@@ -183,7 +175,7 @@ pub(super) unsafe fn emit_stack_delta(b: *mut A64Buf) {
     unsafe { emit_stack_delta_into(b, JGB) };
 }
 
-/// Port of C `emit_lowptr_check` (src/jit.c:5673): OCERZ_LOWSTACK_CHECK=1 with rsp's register a host pointer: x0,
+/// OCERZ_LOWSTACK_CHECK=1 with rsp's register a host pointer: x0,
 /// the cpu's copy and the delta the pointer implies must agree before every instruction; a trap otherwise.
 ///
 /// # Safety
@@ -210,8 +202,6 @@ pub(super) unsafe fn emit_lowptr_check(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_stack_delta_check` (src/jit.c:5691).
-///
 /// # Safety
 ///
 /// As [`emit_stack_delta_into`].
@@ -227,7 +217,7 @@ pub(super) unsafe fn emit_stack_delta_check(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `rsp_small_adjust` (src/jit.c:5713): a frame's add or sub rsp, imm (and lea rsp, [rsp + disp]) under
+/// A frame's add or sub rsp, imm (and lea rsp, [rsp + disp]) under
 /// 64 KB cannot carry a valid stack across 12 GB, since no guest mapping straddles it.
 ///
 /// # Safety
@@ -262,7 +252,7 @@ pub(super) unsafe fn rsp_small_adjust(in_: *const X86Insn) -> i32 {
     0
 }
 
-/// Port of C `lowstack_disturbs` (src/jit.c:5725): whether an instruction can move rsp to the other side of 12 GB,
+/// Whether an instruction can move rsp to the other side of 12 GB,
 /// so that the stack delta must be recomputed after it.
 ///
 /// # Safety
@@ -291,7 +281,7 @@ pub(super) unsafe fn lowstack_disturbs(in_: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `insn_stack_implicit` (src/jit.c:5741): whether an instruction reaches the stack without naming it as
+/// Whether an instruction reaches the stack without naming it as
 /// an operand.
 ///
 /// # Safety
@@ -307,7 +297,7 @@ pub(super) unsafe fn insn_stack_implicit(in_: *const X86Insn) -> i32 {
     ))
 }
 
-/// Port of C `insn_stack_only` (src/jit.c:5761): whether every guest access an instruction makes is a stack slot:
+/// Whether every guest access an instruction makes is a stack slot:
 /// the implicit ones, and explicit operands based on rsp with no index and a displacement under a megabyte.  The
 /// string instructions, which reach memory through other registers, are never stack-only.
 ///
@@ -345,7 +335,7 @@ pub(super) unsafe fn insn_stack_only(in_: *const X86Insn) -> i32 {
     i32::from(implicit || mem)
 }
 
-/// Port of C `insn_shift_by_cl` (src/jit.c:5793): shl, shr, sar, rol or ror whose count is not an immediate.
+/// Shl, shr, sar, rol or ror whose count is not an immediate.
 ///
 /// # Safety
 ///
@@ -360,27 +350,22 @@ pub(super) unsafe fn insn_shift_by_cl(in_: *const X86Insn) -> i32 {
     i32::from(!(x.nops >= 2 && u32::from(x.ops[1].kind) == crate::decode::OPK_IMM))
 }
 
-/// C `static const X86Insn * g_wtab_insns` (src/jit.c:5807).
 pub(super) static G_WTAB_INSNS: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_wtab_n` (src/jit.c:5808).
 pub(super) static G_WTAB_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint16_t g_wtab_built` (src/jit.c:5809).
 pub(super) static G_WTAB_BUILT: AtomicU16 = AtomicU16::new(0);
 
-/// C `static int16_t[16][257] g_wtab_wr` (src/jit.c:5810).
 pub(super) static G_WTAB_WR: crate::util::RacyCell<[[i16; 257]; 16]> =
-    // SAFETY: all-zero bytes are a valid `[[i16; 257]; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[[i16; 257]; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int16_t[16][257] g_wtab_md` (src/jit.c:5810).
 pub(super) static G_WTAB_MD: crate::util::RacyCell<[[i16; 257]; 16]> =
-    // SAFETY: all-zero bytes are a valid `[[i16; 257]; 16]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[[i16; 257]; 16]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `wtab_reg` (src/jit.c:5811): the Wine guards' view of a block's writes, a guest register at a time,
+/// The Wine guards' view of a block's writes, a guest register at a time,
 /// built in one backward pass the first time the block asks about the register: from instruction k on, the first
 /// that may write it (g_wtab_wr, n when none does) and wine_base_min_disp's answer (g_wtab_md).
 pub(super) fn wtab_reg(r: u32) -> i32 {
@@ -429,7 +414,7 @@ pub(super) fn wtab_reg(r: u32) -> i32 {
     1
 }
 
-/// Port of C `wtab_unwritten` (src/jit.c:5834): no instruction of the block before the current one may write r.
+/// No instruction of the block before the current one may write r.
 pub(super) fn wtab_unwritten(r: u32) -> i32 {
     if wtab_reg(r) == 0 {
         return 0;
@@ -439,10 +424,9 @@ pub(super) fn wtab_unwritten(r: u32) -> i32 {
     i32::from(i32::from(first) >= G_CUR_INSN_IDX.load(Relaxed))
 }
 
-/// C `WG_HIGH` (src/jit.c:5853).
 pub(super) const WG_HIGH: i32 = 2;
 
-/// Port of C `wine_guard_expects_high` (src/jit.c:5854): whether the address was at or above 12 GB when the block
+/// Whether the address was at or above 12 GB when the block
 /// was translated, its registers not yet written by it.
 ///
 /// # Safety
@@ -491,7 +475,7 @@ pub(super) unsafe fn wine_guard_expects_high(insn: *const X86Insn) -> i32 {
     }
 }
 
-/// Port of C `wine_guard` (src/jit.c:5870): the Wine layout's guard on an address in a register.  Below 12 GB the
+/// The Wine layout's guard on an address in a register.  Below 12 GB the
 /// address takes low_base, at or above it it is the host's own.  With 12 GB kept in x29 (wlim_on), the compare is
 /// one instruction, and the side the address is expected on goes straight through; an address expected above gets
 /// an out-of-line arm that does the orr when that is wrong.  OCERZ_NO_WINE_LIM=1 turns it off.
@@ -539,7 +523,7 @@ pub(super) unsafe fn wine_guard(b: *mut A64Buf, insn: *const X86Insn, addr_reg: 
     }
 }
 
-/// Port of C `emit_commpage_guard` (src/jit.c:5903): turns the guest address in `addr_reg` into the host one where
+/// Turns the guest address in `addr_reg` into the host one where
 /// it is not simply folded (the commpage, the Wine layout's windows).  Always answers null: there is no skip to
 /// patch.
 ///
@@ -670,7 +654,7 @@ pub(super) unsafe fn emit_commpage_guard(
     none
 }
 
-/// Port of C `emit_guard_full` (src/jit.c:6019): the address translated by testing every range.
+/// The address translated by testing every range.
 ///
 /// # Safety
 ///
@@ -729,8 +713,6 @@ pub(super) unsafe fn emit_guard_full(b: *mut A64Buf, addr_reg: i32) {
     }
 }
 
-/// Port of C `patch_guard_skip` (src/jit.c:6063).
-///
 /// # Safety
 ///
 /// `skip` null or a branch in the buffer `target` is in.
@@ -741,7 +723,7 @@ pub(super) unsafe fn patch_guard_skip(skip: *mut u32, target: *mut u32) {
     }
 }
 
-/// Port of C `emit_reload_mem_base` (src/jit.c:6070): the hoisted base registers loaded again after a call-out.
+/// The hoisted base registers loaded again after a call-out.
 ///
 /// # Safety
 ///
@@ -778,7 +760,7 @@ pub(super) unsafe fn emit_reload_mem_base(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_hoisted_mem_access` (src/jit.c:6111): a load or store off a hoisted base register; 0 when the
+/// A load or store off a hoisted base register; 0 when the
 /// operand is not one of those.
 ///
 /// # Safety
@@ -885,12 +867,11 @@ pub(super) unsafe fn emit_hoisted_mem_access(
     1
 }
 
-/// Port of C `align_test_all` (src/jit.c:6174).
 pub(super) fn align_test_all() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_ALIGN_TEST_ALL").is_some()))
 }
 
-/// Port of C `emit_granule_cross_test` (src/jit.c:6180): NE when an access of `size` at `ra` crosses a 16-byte
+/// NE when an access of `size` at `ra` crosses a 16-byte
 /// granule.
 ///
 /// # Safety
@@ -905,7 +886,7 @@ pub(super) unsafe fn emit_granule_cross_test(b: *mut A64Buf, size: i32, ra: i32,
     }
 }
 
-/// Port of C `emit_guest_store_ordered` (src/jit.c:6187): a store with x86's ordering.
+/// A store with x86's ordering.
 ///
 /// # Safety
 ///
@@ -949,7 +930,7 @@ pub(super) unsafe fn emit_guest_store_ordered(b: *mut A64Buf, size: i32, rv: i32
     }
 }
 
-/// Port of C `emit_guest_load_ordered` (src/jit.c:6232): a load with x86's ordering.
+/// A load with x86's ordering.
 ///
 /// # Safety
 ///
@@ -994,7 +975,7 @@ pub(super) unsafe fn emit_guest_load_ordered(b: *mut A64Buf, size: i32, rd: i32,
     }
 }
 
-/// Port of C `emit_gpr_ld_at` (src/jit.c:6282): a load at `ra + disp`, ordered unless `plain`.
+/// A load at `ra + disp`, ordered unless `plain`.
 ///
 /// # Safety
 ///
@@ -1040,7 +1021,7 @@ pub(super) unsafe fn emit_gpr_ld_at(b: *mut A64Buf, size: i32, rd: i32, ra: i32,
     }
 }
 
-/// Port of C `emit_gpr_lds_at` (src/jit.c:6305): an ordered sign-extending load.
+/// An ordered sign-extending load.
 ///
 /// # Safety
 ///
@@ -1074,7 +1055,7 @@ pub(super) unsafe fn emit_gpr_lds_at(b: *mut A64Buf, size: i32, sf: i32, rd: i32
     }
 }
 
-/// Port of C `emit_gpr_st_at` (src/jit.c:6323): a store at `ra + disp`, ordered unless `plain`.
+/// A store at `ra + disp`, ordered unless `plain`.
 ///
 /// # Safety
 ///
@@ -1117,8 +1098,6 @@ pub(super) unsafe fn emit_gpr_st_at(b: *mut A64Buf, size: i32, rv: i32, ra: i32,
     }
 }
 
-/// Port of C `emit_gpr_ld_regoff` (src/jit.c:6345).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; under the JIT lock.
@@ -1134,8 +1113,6 @@ pub(super) unsafe fn emit_gpr_ld_regoff(b: *mut A64Buf, size: i32, rd: i32, ra: 
     }
 }
 
-/// Port of C `emit_gpr_st_regoff` (src/jit.c:6352).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; under the JIT lock.
@@ -1151,7 +1128,7 @@ pub(super) unsafe fn emit_gpr_st_regoff(b: *mut A64Buf, size: i32, rv: i32, ra: 
     }
 }
 
-/// Port of C `emit_v_st_ordered_fast` (src/jit.c:6359): an ordered vector store through general registers.
+/// An ordered vector store through general registers.
 ///
 /// # Safety
 ///
@@ -1174,7 +1151,7 @@ pub(super) unsafe fn emit_v_st_ordered_fast(b: *mut A64Buf, size: i32, vs: i32, 
     }
 }
 
-/// Port of C `emit_v_acc_ordered_checked` (src/jit.c:6374): an ordered vector store with its alignment checked.
+/// An ordered vector store with its alignment checked.
 ///
 /// # Safety
 ///
@@ -1211,44 +1188,29 @@ pub(super) unsafe fn emit_v_acc_ordered_checked(b: *mut A64Buf, size: i32, vr: i
     }
 }
 
-/// C `L0_NLANES` (src/jit.c:6404).
 pub(super) const L0_NLANES: u64 = 12u64;
 
-/// C `FPB_UNDO_MAX` (src/jit.c:6405).
 pub(super) const FPB_UNDO_MAX: u64 = 8u64;
 
-// TODO(port): initializer at src/jit.c:6406
-/// C `static int g_l0_nlanes` (src/jit.c:6406).
 pub(super) static G_L0_NLANES: AtomicI32 = AtomicI32::new(L0_NLANES as i32);
 
-/// C `static int g_zero_vreg` (src/jit.c:6407).
 pub(super) static G_ZERO_VREG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_blk_ymm_write` (src/jit.c:6408).
 pub(super) static G_BLK_YMM_WRITE: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): C macro YMMH_ALL_ZERO_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , ymmh_all_zero ) ) (src/jit.c:6409)
-
-/// C `static int8_t[8] g_undo_vreg` (src/jit.c:6410).
 pub(super) static G_UNDO_VREG: crate::util::RacyCell<[i8; 8]> =
-    // SAFETY: all-zero bytes are a valid `[i8; 8]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i8; 8]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_undo_lanes` (src/jit.c:6411).
 pub(super) static G_N_UNDO_LANES: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_undo_want_slot` (src/jit.c:6412).
 pub(super) static G_UNDO_WANT_SLOT: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:6412
-/// C `static int g_undo_want_size` (src/jit.c:6412).
 pub(super) static G_UNDO_WANT_SIZE: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:6412
-/// C `static int g_undo_saved` (src/jit.c:6412).
 pub(super) static G_UNDO_SAVED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `undo_save_hook` (src/jit.c:6413): the lane about to be written saved first, when a floating-point
+/// The lane about to be written saved first, when a floating-point
 /// batch wants to be able to undo it.
 ///
 /// # Safety
@@ -1265,7 +1227,7 @@ pub(super) unsafe fn undo_save_hook(b: *mut A64Buf, size: i32, vd: i32) {
     G_UNDO_SAVED.store(1, Relaxed);
 }
 
-/// Port of C `emit_v_ld_at` (src/jit.c:6421): a vector load at `ra + disp`, ordered unless `plain`, the lane saved
+/// A vector load at `ra + disp`, ordered unless `plain`, the lane saved
 /// for undo where a batch asks.
 ///
 /// # Safety
@@ -1279,8 +1241,6 @@ pub(super) unsafe fn emit_v_ld_at(b: *mut A64Buf, size: i32, vd: i32, ra: i32, d
     }
 }
 
-/// Port of C `emit_v_ld_at_` (src/jit.c:6426).
-///
 /// # Safety
 ///
 /// As [`emit_v_ld_at`].
@@ -1319,7 +1279,7 @@ pub(super) unsafe fn emit_v_ld_at_(b: *mut A64Buf, size: i32, vd: i32, ra: i32, 
     }
 }
 
-/// Port of C `emit_v_st_at` (src/jit.c:6448): a vector store at `ra + disp`, ordered unless `plain`.
+/// A vector store at `ra + disp`, ordered unless `plain`.
 ///
 /// # Safety
 ///
@@ -1355,8 +1315,6 @@ pub(super) unsafe fn emit_v_st_at(b: *mut A64Buf, size: i32, vs: i32, ra: i32, d
     }
 }
 
-/// Port of C `emit_v_ld_regoff` (src/jit.c:6464).
-///
 /// # Safety
 ///
 /// As [`emit_v_ld_at`].
@@ -1373,8 +1331,6 @@ pub(super) unsafe fn emit_v_ld_regoff(b: *mut A64Buf, size: i32, vd: i32, ra: i3
     }
 }
 
-/// Port of C `emit_v_st_regoff` (src/jit.c:6471).
-///
 /// # Safety
 ///
 /// As [`emit_v_ld_at`].
@@ -1390,7 +1346,7 @@ pub(super) unsafe fn emit_v_st_regoff(b: *mut A64Buf, size: i32, vs: i32, ra: i3
     }
 }
 
-/// Port of C `lowstack_disp_ok` (src/jit.c:6490): an [rsp + disp] operand in the Wine layout, whose host address is
+/// An [rsp + disp] operand in the Wine layout, whose host address is
 /// rsp plus the stack delta in x0 (OCERZ_NO_LOWSTACK_EA=1 turns it off).
 ///
 /// # Safety
@@ -1414,7 +1370,7 @@ pub(super) unsafe fn lowstack_disp_ok(insn: *const X86Insn, m: *const X86Operand
     }
 }
 
-/// Port of C `lowstack_disp_ea` (src/jit.c:6497): the base register for such an operand.  JTA takes rsp + x0 once,
+/// The base register for such an operand.  JTA takes rsp + x0 once,
 /// and the access carries the displacement, so the slots a block touches between two moves of rsp share one add.
 ///
 /// # Safety
@@ -1447,7 +1403,7 @@ pub(super) unsafe fn lowstack_disp_ea(
     1
 }
 
-/// Port of C `llh_regoff_access` (src/jit.c:6522): an indexed operand the Wine layout's hoist covers, made as one
+/// An indexed operand the Wine layout's hoist covers, made as one
 /// access off the hoisted base.  With no displacement and a matching scale that is a register-offset load or store,
 /// so in `i = next[i]` each load waits on the one before and on nothing else.  An operand that checks its own index
 /// branches to its arm when it is out of range (OCERZ_NO_LOW_HOIST_REGOFF=1 turns it off).
@@ -1519,14 +1475,14 @@ pub(super) unsafe fn llh_regoff_access(
     1
 }
 
-/// Port of C `far_disp_ok` (src/jit.c:6585): a displacement the access cannot encode but one or two adds can (up to
+/// A displacement the access cannot encode but one or two adds can (up to
 /// 16 MB); OCERZ_NO_FAR_DISP=1 sends them to the guard.
 pub(super) fn far_disp_ok(d: i64) -> i32 {
     let off = cached!(bool, getenv(c"OCERZ_NO_FAR_DISP").is_some());
     i32::from(!off && d > -(1 << 24) && d < (1 << 24))
 }
 
-/// Port of C `fold_far_disp_from` (src/jit.c:6591): `rd = rn + d` with one or two add or sub immediates.
+/// `rd = rn + d` with one or two add or sub immediates.
 ///
 /// # Safety
 ///
@@ -1551,8 +1507,6 @@ pub(super) unsafe fn fold_far_disp_from(b: *mut A64Buf, rd: i32, rn: i32, d: i64
     }
 }
 
-/// Port of C `fold_far_disp` (src/jit.c:6599).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer.
@@ -1561,7 +1515,7 @@ pub(super) unsafe fn fold_far_disp(b: *mut A64Buf, r: i32, d: i64) {
     unsafe { fold_far_disp_from(b, r, r, d) };
 }
 
-/// Port of C `emit_plain_mem_fast` (src/jit.c:6601): a load or store in the shortest form the operand allows,
+/// A load or store in the shortest form the operand allows,
 /// without the commpage guard (a fault there retires the block); 0 when only the guarded path will do
 /// (OCERZ_NO_PLAINFAST=1 always).
 ///
@@ -1751,11 +1705,7 @@ pub(super) unsafe fn emit_plain_mem_fast(
     1
 }
 
-// TODO(port): C macro ACC_AT = ( ra , d ) do { if ( vec ) { if ( store ) emit_v_st_at ( b , size , reg , ( ra ) , ( int32_t ) ( d ) , plain ) ; else emit_v_ld_at ( b , size , reg , ( ra ) , ( int32_t ) ( d ) , plain ) ; } else { if ( store ) emit_gpr_st_at ( b , size , reg , ( ra ) , ( int32_t ) ( d ) , plain ) ; else emit_gpr_ld_at ( b , size , reg , ( ra ) , ( int32_t ) ( d ) , plain ) ; } } while ( 0 ) (src/jit.c:6638)
-
-// TODO(port): C macro ACC_REGOFF = ( ra , ri , sc ) do { if ( vec ) { if ( store ) emit_v_st_regoff ( b , size , reg , ( ra ) , ( ri ) , ( sc ) , plain ) ; else emit_v_ld_regoff ( b , size , reg , ( ra ) , ( ri ) , ( sc ) , plain ) ; } else { if ( store ) emit_gpr_st_regoff ( b , size , reg , ( ra ) , ( ri ) , ( sc ) , plain ) ; else emit_gpr_ld_regoff ( b , size , reg , ( ra ) , ( ri ) , ( sc ) , plain ) ; } } while ( 0 ) (src/jit.c:6640)
-
-/// Port of C `g_cur_insns_fwd` (src/jit.c:6736): the instructions of the block being translated.
+/// The instructions of the block being translated.
 ///
 /// # Safety
 ///
@@ -1764,7 +1714,6 @@ pub unsafe fn g_cur_insns_fwd() -> *const X86Insn {
     G_CUR_INSNS.load(Relaxed)
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:6738:8)` (jit.c:6738).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GEaCacheT {
@@ -1795,21 +1744,16 @@ impl Default for GEaCacheT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:6738:8) g_ea_cache` (src/jit.c:6742).
 pub(super) static G_EA_CACHE: crate::util::RacyCell<GEaCacheT> =
-    // SAFETY: all-zero bytes are a valid `GEaCacheT`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `GEaCacheT`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_cur_fpb` (src/jit.c:6743).
 pub(super) static G_CUR_FPB: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_fcmp_self_vreg` (src/jit.c:6744).
 pub(super) static G_FCMP_SELF_VREG: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_fcmp_self_idx` (src/jit.c:6745).
 pub(super) static G_FCMP_SELF_IDX: AtomicI32 = AtomicI32::new(-1);
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:6747:8)` (jit.c:6747).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GWbT {
@@ -1846,22 +1790,19 @@ impl Default for GWbT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:6747:8) g_wb` (src/jit.c:6747).
 pub(super) static G_WB: crate::util::RacyCell<GWbT> =
-    // SAFETY: all-zero bytes are a valid `GWbT`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `GWbT`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_wb_x16` (src/jit.c:6758).
 pub(super) static G_WB_X16: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `wb_reg` (src/jit.c:6759): the register wine_base_ea settles a base into: x16 when the block gives it
+/// The register wine_base_ea settles a base into: x16 when the block gives it
 /// to nothing else, so that rip-relative operands, which load their address into JTA, leave the settled base alone
 /// (OCERZ_NO_WB_X16=1 keeps JTA).
 pub(super) fn wb_reg() -> i32 {
     if G_WB_X16.load(Relaxed) != 0 { JMEMBASE2 } else { JTA }
 }
 
-/// Port of C `ea_cache_reset` (src/jit.c:6760).
 pub(super) fn ea_cache_reset() {
     // SAFETY: the translator's caches, under the JIT lock.
     unsafe {
@@ -1870,7 +1811,7 @@ pub(super) fn ea_cache_reset() {
     }
 }
 
-/// Port of C `a64_word_may_write_reg` (src/jit.c:6761): whether the instruction word `w` may write register `r`
+/// Whether the instruction word `w` may write register `r`
 /// (as destination, as a load pair's second, or as an exclusive's).
 pub(super) fn a64_word_may_write_reg(w: u32, r: u32) -> i32 {
     let second = (w >> 10) & 0x1f == r;
@@ -1881,12 +1822,11 @@ pub(super) fn a64_word_may_write_reg(w: u32, r: u32) -> i32 {
     )
 }
 
-/// Port of C `a64_word_may_write_x15` (src/jit.c:6768).
 pub(super) fn a64_word_may_write_x15(w: u32) -> i32 {
     a64_word_may_write_reg(w, 15)
 }
 
-/// Port of C `ea_cache_usable` (src/jit.c:6769): the address in JTA is still there (OCERZ_NO_EACACHE=1 never).
+/// The address in JTA is still there (OCERZ_NO_EACACHE=1 never).
 ///
 /// # Safety
 ///
@@ -1917,7 +1857,7 @@ pub(super) unsafe fn ea_cache_usable(b: *const A64Buf) -> i32 {
     1
 }
 
-/// Port of C `ea_cache_reusable` (src/jit.c:6780): JTA holds the address of this operand's base and index.
+/// JTA holds the address of this operand's base and index.
 ///
 /// # Safety
 ///
@@ -1933,7 +1873,7 @@ pub(super) unsafe fn ea_cache_reusable(b: *const A64Buf, op: *const X86Operand) 
     }
 }
 
-/// Port of C `ea_cache_has_base` (src/jit.c:6786): JTA holds the address of this operand's base alone.
+/// JTA holds the address of this operand's base alone.
 ///
 /// # Safety
 ///
@@ -1950,8 +1890,6 @@ pub(super) unsafe fn ea_cache_has_base(b: *const A64Buf, op: *const X86Operand) 
     }
 }
 
-/// Port of C `ea_cache_set_full` (src/jit.c:6791).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; under the JIT lock.
@@ -1969,8 +1907,6 @@ pub(super) unsafe fn ea_cache_set_full(b: *const A64Buf, base: u32, index: u32, 
     }
 }
 
-/// Port of C `ea_cache_set` (src/jit.c:6796).
-///
 /// # Safety
 ///
 /// As [`ea_cache_set_full`]; `op` valid.
@@ -1982,7 +1918,7 @@ pub(super) unsafe fn ea_cache_set(b: *const A64Buf, op: *const X86Operand) {
     }
 }
 
-/// Port of C `ea_cache_step` (src/jit.c:6797): the cached addresses dropped when the instruction (or the one fused
+/// The cached addresses dropped when the instruction (or the one fused
 /// before it) writes a register they were formed from.
 ///
 /// # Safety
@@ -2007,16 +1943,13 @@ pub(super) unsafe fn ea_cache_step(in_: *const X86Insn, prev: *const X86Insn) {
     }
 }
 
-/// C `WB_HIGH` (src/jit.c:6831).
 pub(super) const WB_HIGH: i32 = 3;
 
-/// C `WB_LOW` (src/jit.c:6832).
 pub(super) const WB_LOW: i32 = 4;
 
-/// C `WA_AH` (src/jit.c:6833).
 pub(super) const WA_AH: i32 = 5;
 
-/// Port of C `insn_is_afp_fp` (src/jit.c:6844): SSE arithmetic whose NaN results need FPCR.AH when emitted bare.
+/// SSE arithmetic whose NaN results need FPCR.AH when emitted bare.
 ///
 /// # Safety
 ///
@@ -2070,8 +2003,6 @@ pub(super) unsafe fn insn_is_afp_fp(in_: *const X86Insn) -> i32 {
     )
 }
 
-/// Port of C `blk_wants_ah` (src/jit.c:6863).
-///
 /// # Safety
 ///
 /// `insns` holds `n` instructions.
@@ -2080,7 +2011,7 @@ pub(super) unsafe fn blk_wants_ah(insns: *const X86Insn, n: i32) -> i32 {
     i32::from((0..n as usize).any(|i| unsafe { insn_is_afp_fp(insns.add(i)) } != 0))
 }
 
-/// Port of C `emit_ah_check` (src/jit.c:6870): a block whose SSE arithmetic is emitted bare reads FPCR at its body
+/// A block whose SSE arithmetic is emitted bare reads FPCR at its body
 /// entry and sets AH in an arm when it finds it clear (the native bridge leaves it clear).
 ///
 /// # Safety
@@ -2111,7 +2042,7 @@ pub(super) unsafe fn emit_ah_check(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `wine_base_min_disp` (src/jit.c:6896): the least negative displacement (down to -256) off greg from
+/// The least negative displacement (down to -256) off greg from
 /// instruction `from` until the block writes greg, or 0.  The side is decided by the base plus that: a
 /// one-past-the-end pointer of an array ending at 12 GB, walked backwards, is above 12 GB while every element it
 /// reaches is below.
@@ -2123,7 +2054,7 @@ pub(super) fn wine_base_min_disp(greg: u32, from: i32) -> i32 {
     i32::from(unsafe { (*G_WTAB_MD.get())[greg as usize][from as usize] })
 }
 
-/// Port of C `wine_base_expects_high` (src/jit.c:6902): 1 or 0 for the side greg was on at translation, -1 when the
+/// 1 or 0 for the side greg was on at translation, -1 when the
 /// block has written it since.
 pub(super) fn wine_base_expects_high(greg: u32) -> i32 {
     let cpu = G_XLAT_CPU.load(Relaxed);
@@ -2137,7 +2068,7 @@ pub(super) fn wine_base_expects_high(greg: u32) -> i32 {
     i32::from(unsafe { (*cpu).gpr[greg as usize] } >= crate::mem::LOW_LIMIT)
 }
 
-/// Port of C `wine_base_ea` (src/jit.c:6908): the Wine layout's guard settled on a base register instead of on each
+/// The Wine layout's guard settled on a base register instead of on each
 /// address.  An operand base+disp, no index, is guarded by the side of 12 GB its base is on: the base's host address
 /// goes to JTA and the access carries the displacement, and a later operand on the same base, while the block has
 /// written neither and called nothing out, is that access alone (OCERZ_NO_WINE_BASE=1 turns it off).  A base the
@@ -2311,8 +2242,6 @@ pub(super) unsafe fn wine_base_ea(
     1
 }
 
-/// Port of C `emit_mem_ea_plain` (src/jit.c:6993).
-///
 /// # Safety
 ///
 /// As [`emit_mem_ea_plain_ex`].
@@ -2328,7 +2257,7 @@ pub(super) unsafe fn emit_mem_ea_plain(
     unsafe { emit_mem_ea_plain_ex(b, insn, op, size, ra_out, disp_out, 0) }
 }
 
-/// Port of C `emit_mem_ea_plain_ex` (src/jit.c:6998): an operand's address as a base register and an offset one
+/// An operand's address as a base register and an offset one
 /// load or store encodes, without the commpage guard; 0 when only the guarded path will do.
 ///
 /// # Safety
@@ -2490,7 +2419,7 @@ pub(super) unsafe fn emit_mem_ea_plain_ex(
     }
 }
 
-/// Port of C `emit_mem_load_plain` (src/jit.c:7120): a load of `size` bytes of `op` into `rd` without the commpage
+/// A load of `size` bytes of `op` into `rd` without the commpage
 /// guard; 0 when only the guarded path will do.
 ///
 /// # Safety
@@ -2573,7 +2502,7 @@ pub(super) unsafe fn emit_mem_load_plain(
     1
 }
 
-/// Port of C `emit_mov_mem` (src/jit.c:7164): mov to or from memory.
+/// Mov to or from memory.
 ///
 /// # Safety
 ///
@@ -2722,7 +2651,7 @@ pub(super) unsafe fn emit_mov_mem(
     0
 }
 
-/// Port of C `emit_movx` (src/jit.c:7278): movzx and movsx of a byte or word (OCERZ_NO_INLINE_SUBWORD=1
+/// movzx and movsx of a byte or word (OCERZ_NO_INLINE_SUBWORD=1
 /// interprets them).
 ///
 /// # Safety
@@ -2820,17 +2749,15 @@ pub(super) unsafe fn emit_movx(
     0
 }
 
-/// Port of C `stack_inline_enabled` (src/jit.c:7355).
 pub(super) fn stack_inline_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_INLINE_STACK").is_none()))
 }
 
-/// Port of C `m32_stack_low` (src/jit.c:7363).
 pub(super) fn m32_stack_low() -> i32 {
     i32::from(crate::mem::LOW_BASE.load(Relaxed) != 0 && low_guard_fast_ok() != 0)
 }
 
-/// Port of C `m32_lowreg_ok` (src/jit.c:7375): in the Wine layout x0 carries nothing a 32-bit block needs, so it
+/// In the Wine layout x0 carries nothing a 32-bit block needs, so it
 /// keeps low_base there and a 32-bit stack slot is one register-offset access (OCERZ_NO_M32_LOWREG=1 goes back to
 /// the orr).
 pub(super) fn m32_lowreg_ok() -> i32 {
@@ -2844,7 +2771,6 @@ pub(super) fn m32_lowreg_ok() -> i32 {
     )
 }
 
-/// Port of C `m32_stack_base_ok` (src/jit.c:7381).
 pub(super) fn m32_stack_base_ok() -> i32 {
     if stack_inline_enabled() == 0
         || G_PIN_CLASS.load(Relaxed) == 2
@@ -2859,7 +2785,7 @@ pub(super) fn m32_stack_base_ok() -> i32 {
     i32::from(jgb_usable() != 0 && mem_guard_needed() == 0 && stack_guard_needed() == 0)
 }
 
-/// Port of C `m32_stack_st` (src/jit.c:7390): a store to the 32-bit stack slot at `wa`.
+/// A store to the 32-bit stack slot at `wa`.
 ///
 /// # Safety
 ///
@@ -2877,7 +2803,7 @@ pub(super) unsafe fn m32_stack_st(b: *mut A64Buf, rv: i32, wa: i32) {
     }
 }
 
-/// Port of C `m32_stack_ld` (src/jit.c:7401): a load from the 32-bit stack slot at `wa`.
+/// A load from the 32-bit stack slot at `wa`.
 ///
 /// # Safety
 ///
@@ -2895,8 +2821,6 @@ pub(super) unsafe fn m32_stack_ld(b: *mut A64Buf, rd: i32, wa: i32) {
     }
 }
 
-/// Port of C `m32_stack_ok` (src/jit.c:7412).
-///
 /// # Safety
 ///
 /// `insn` valid.
@@ -2906,7 +2830,7 @@ pub(super) unsafe fn m32_stack_ok(insn: *const X86Insn) -> i32 {
     i32::from(seg == crate::cpu::SEG_NONE && m32_stack_base_ok() != 0)
 }
 
-/// Port of C `emit_push_pop32` (src/jit.c:7417): push and pop of 32-bit code.
+/// Push and pop of 32-bit code.
 ///
 /// # Safety
 ///
@@ -2971,7 +2895,7 @@ pub(super) unsafe fn emit_push_pop32(b: *mut A64Buf, insn: *const X86Insn) -> i3
     0
 }
 
-/// Port of C `emit_push_pop_mem32` (src/jit.c:7468): push and pop of a memory operand in 32-bit code.
+/// Push and pop of a memory operand in 32-bit code.
 ///
 /// # Safety
 ///
@@ -3016,8 +2940,6 @@ pub(super) unsafe fn emit_push_pop_mem32(
     1
 }
 
-/// Port of C `emit_leave32` (src/jit.c:7495).
-///
 /// # Safety
 ///
 /// As [`emit_push_pop32`].
@@ -3040,7 +2962,7 @@ pub(super) unsafe fn emit_leave32(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
     1
 }
 
-/// Port of C `emit_push_pop` (src/jit.c:7508): push and pop of registers and immediates.
+/// Push and pop of registers and immediates.
 ///
 /// # Safety
 ///
@@ -3071,7 +2993,7 @@ pub(super) unsafe fn emit_push_pop(
     }
 }
 
-/// Port of C `emit_movsxd` (src/jit.c:7712): movsxd of a 32-bit register or memory operand.
+/// movsxd of a 32-bit register or memory operand.
 ///
 /// # Safety
 ///
@@ -3143,7 +3065,7 @@ pub(super) unsafe fn emit_movsxd(
     0
 }
 
-/// Port of C `emit_arith_mem_eager` (src/jit.c:7767): an ALU op of a register with a memory source, flags into
+/// An ALU op of a register with a memory source, flags into
 /// rflags.
 ///
 /// # Safety
@@ -3211,7 +3133,7 @@ pub(super) unsafe fn emit_arith_mem_eager(
     1
 }
 
-/// Port of C `emit_arith_mem` (src/jit.c:7838): an ALU op of a register with a memory source.  The source goes to
+/// An ALU op of a register with a memory source.  The source goes to
 /// JT1 through the guard where it needs one, and the operation is done on the pinned register
 /// (OCERZ_NO_ARITH_MEM_ANY=1 keeps the fast path to identity forms).
 ///
@@ -3371,7 +3293,7 @@ pub(super) unsafe fn emit_arith_mem(
     1
 }
 
-/// Port of C `emit_lea` (src/jit.c:7958): lea, in the fewest instructions its operand allows.
+/// Lea, in the fewest instructions its operand allows.
 ///
 /// # Safety
 ///
@@ -3506,7 +3428,7 @@ pub(super) unsafe fn emit_lea(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
     1
 }
 
-/// Port of C `emit_cc_predicate_rflags` (src/jit.c:8070): JTF = whether condition `cc` holds in the rflags the CPU
+/// JTF = whether condition `cc` holds in the rflags the CPU
 /// state holds.
 ///
 /// # Safety
@@ -3540,7 +3462,7 @@ pub(super) unsafe fn emit_cc_predicate_rflags(b: *mut A64Buf, cc: u32) {
     }
 }
 
-/// Port of C `cc_after_subs` (src/jit.c:8096): the host condition that means x86 condition `cc` after a host SUBS of
+/// The host condition that means x86 condition `cc` after a host SUBS of
 /// the same operands, -1 when there is none.
 pub(super) fn cc_after_subs(cc: u32) -> i32 {
     const T: [i32; 16] = [
@@ -3564,7 +3486,7 @@ pub(super) fn cc_after_subs(cc: u32) -> i32 {
     T.get(cc as usize).copied().unwrap_or(-1)
 }
 
-/// Port of C `cc_after_ands` (src/jit.c:8102): the host condition that means x86 condition `cc` after a host ANDS.
+/// The host condition that means x86 condition `cc` after a host ANDS.
 pub(super) fn cc_after_ands(cc: u32) -> i32 {
     use crate::decode::*;
     let c = match cc {
@@ -3581,7 +3503,7 @@ pub(super) fn cc_after_ands(cc: u32) -> i32 {
     c as i32
 }
 
-/// Port of C `producer_record_kind` (src/jit.c:8116): the flag record a producer leaves, its size in `size`; 0 for
+/// The flag record a producer leaves, its size in `size`; 0 for
 /// none.
 ///
 /// # Safety
@@ -3614,10 +3536,9 @@ pub(super) unsafe fn producer_record_kind(p: *const X86Insn, size: *mut i32) -> 
     }
 }
 
-/// C `static uint64_t g_cur_need` (src/jit.c:8137).
 pub(super) static G_CUR_NEED: AtomicU64 = AtomicU64::new(0);
 
-/// Port of C `cc_consumer_inline_ok` (src/jit.c:8140): whether a jcc, setcc, cmovcc, adc or sbb has an inline form.
+/// Whether a jcc, setcc, cmovcc, adc or sbb has an inline form.
 ///
 /// # Safety
 ///
@@ -3672,7 +3593,7 @@ pub(super) unsafe fn cc_consumer_inline_ok(c: *const X86Insn) -> i32 {
     i32::from(ok)
 }
 
-/// Port of C `comis_fuse_producer` (src/jit.c:8175): the comis a jcc, setcc or cmovcc can test the result of
+/// The comis a jcc, setcc or cmovcc can test the result of
 /// directly, -1 for none.
 ///
 /// # Safety
@@ -3716,7 +3637,7 @@ pub(super) unsafe fn comis_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 
     }
 }
 
-/// Port of C `ptest_fuse_producer` (src/jit.c:8214): a jcc, setcc or cmovcc on ZF or CF after a ptest of two pinned
+/// A jcc, setcc or cmovcc on ZF or CF after a ptest of two pinned
 /// registers, neither written in between, tests the registers itself (OCERZ_NO_PTEST_FUSE=1 keeps them apart).
 ///
 /// # Safety
@@ -3759,7 +3680,7 @@ pub(super) unsafe fn ptest_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 
     }
 }
 
-/// Port of C `value_cond_fuse_producer` (src/jit.c:8247): the producer whose result register a zero or sign
+/// The producer whose result register a zero or sign
 /// condition can test directly, -1 for none (OCERZ_NO_VALCC=1; OCERZ_VALCC_ONLY restricts it to one op).
 ///
 /// # Safety
@@ -3819,7 +3740,7 @@ pub(super) unsafe fn value_cond_fuse_producer(insns: *const X86Insn, ci: i32) ->
     }
 }
 
-/// Port of C `mem_plain_ok` (src/jit.c:8292): whether an operand has an identity form.
+/// Whether an operand has an identity form.
 ///
 /// # Safety
 ///
@@ -3830,7 +3751,7 @@ pub(super) unsafe fn mem_plain_ok(insn: *const X86Insn, op: *const X86Operand) -
     i32::from(mem_fast_forms_ok() != 0 && mem_shape_inline(x, o) && (o.riprel != 0 || mem_regs_pinned(o)))
 }
 
-/// Port of C `mem_inline_ok` (src/jit.c:8310): a flag producer's memory operand whose emitter reaches it inline and
+/// A flag producer's memory operand whose emitter reaches it inline and
 /// sets NZCV after: identity forms, or in the Wine layout any operand without a segment (OCERZ_NO_LOW_NZCV_MEM=1).
 ///
 /// # Safety
@@ -3849,7 +3770,7 @@ pub(super) unsafe fn mem_inline_ok(insn: *const X86Insn, op: *const X86Operand) 
     i32::from(mem_shape_inline(x, o) && (o.riprel != 0 || mem_regs_pinned(o)))
 }
 
-/// Port of C `rmw_nzcv_ok` (src/jit.c:8322): a cmp or test whose first operand is memory, as emit_rmw_mem emits it
+/// A cmp or test whose first operand is memory, as emit_rmw_mem emits it
 /// inline with NZCV set.
 ///
 /// # Safety
@@ -3867,10 +3788,9 @@ pub(super) unsafe fn rmw_nzcv_ok(p: *const X86Insn, m: *const X86Operand) -> i32
     i32::from(!(rsp_is_ptr() != 0 && u32::from(m.index) == crate::cpu::RSP))
 }
 
-/// C `NZCV_GAP_MAX` (src/jit.c:8331).
 pub(super) const NZCV_GAP_MAX: i32 = 8;
 
-/// Port of C `nzcv_gap_max` (src/jit.c:8333): how many instructions may sit between a producer and its consumer
+/// How many instructions may sit between a producer and its consumer
 /// (OCERZ_NZCV_GAP).
 pub(super) fn nzcv_gap_max() -> i32 {
     cached!(
@@ -3879,8 +3799,6 @@ pub(super) fn nzcv_gap_max() -> i32 {
     )
 }
 
-/// Port of C `nzcv_producer_candidate` (src/jit.c:8339).
-///
 /// # Safety
 ///
 /// `p` valid.
@@ -3898,7 +3816,7 @@ pub(super) unsafe fn nzcv_producer_candidate(p: *const X86Insn) -> i32 {
     })
 }
 
-/// Port of C `nzcv_gap_load` (src/jit.c:8363): a load into a pinned register, flag-free in x86 terms, which may sit
+/// A load into a pinned register, flag-free in x86 terms, which may sit
 /// in the window too; its translation may clobber NZCV, which is then built again after it
 /// (OCERZ_NO_NZCV_GAP_LOAD=1 ends the window at a load).
 ///
@@ -3934,13 +3852,13 @@ pub(super) unsafe fn nzcv_gap_load(in_: *const X86Insn) -> i32 {
     })
 }
 
-/// Port of C `nzcv_jcc_gap_on` (src/jit.c:8388): a side exit reading the producer's flags may sit in the window too
+/// A side exit reading the producer's flags may sit in the window too
 /// (OCERZ_NO_NZCV_JCC_GAP=1 ends it there).
 pub(super) fn nzcv_jcc_gap_on() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_NZCV_JCC_GAP").is_none()))
 }
 
-/// Port of C `nzcv_gap_shape` (src/jit.c:8395): whether an instruction may sit between a producer and a consumer,
+/// Whether an instruction may sit between a producer and a consumer,
 /// by its form.
 ///
 /// # Safety
@@ -3979,7 +3897,7 @@ pub(super) unsafe fn nzcv_gap_shape(in_: *const X86Insn) -> i32 {
     unsafe { i32::from(nzcv_gap_load(in_) != 0 || flag_neutral_ok(in_) != 0) }
 }
 
-/// Port of C `nzcv_gap_ok` (src/jit.c:8414): whether instruction `m` may sit in the window of producer `k`.
+/// Whether instruction `m` may sit in the window of producer `k`.
 ///
 /// # Safety
 ///
@@ -4021,7 +3939,7 @@ pub(super) unsafe fn nzcv_gap_ok(insns: *const X86Insn, m: i32, k: i32) -> i32 {
     }
 }
 
-/// Port of C `nzcv_regen_producer` (src/jit.c:8441): a producer whose NZCV can be built again after a load.
+/// A producer whose NZCV can be built again after a load.
 ///
 /// # Safety
 ///
@@ -4046,8 +3964,6 @@ pub(super) unsafe fn nzcv_regen_producer(p: *const X86Insn) -> i32 {
     i32::from(u32::from(r.kind) == OPK_IMM)
 }
 
-/// Port of C `nzcv_window_has_load` (src/jit.c:8450).
-///
 /// # Safety
 ///
 /// As [`nzcv_gap_ok`].
@@ -4056,7 +3972,7 @@ pub(super) unsafe fn nzcv_window_has_load(insns: *const X86Insn, k: i32, ci: i32
     i32::from((k + 1..ci).any(|m| unsafe { nzcv_gap_load(insns.add(m as usize)) } != 0))
 }
 
-/// Port of C `nzcv_fuse_producer` (src/jit.c:8456): the producer whose NZCV the consumer at `ci` takes, -1 for
+/// The producer whose NZCV the consumer at `ci` takes, -1 for
 /// none.
 ///
 /// # Safety
@@ -4083,16 +3999,14 @@ pub(super) unsafe fn nzcv_fuse_producer(insns: *const X86Insn, ci: i32) -> i32 {
     }
 }
 
-/// C `static int16_t[256] g_nzcv_prod` (src/jit.c:8485).
 pub(super) static G_NZCV_PROD: crate::util::RacyCell<[i16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static const X86Insn * g_nzcv_prod_of` (src/jit.c:8486).
 pub(super) static G_NZCV_PROD_OF: core::sync::atomic::AtomicPtr<X86Insn> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `nzcv_prod_fill` (src/jit.c:8487): [`nzcv_fuse_producer`] of every instruction of the block, worked
+/// [`nzcv_fuse_producer`] of every instruction of the block, worked
 /// out once before its liveness pass.
 ///
 /// # Safety
@@ -4107,7 +4021,7 @@ pub(super) unsafe fn nzcv_prod_fill(insns: *const X86Insn, n: i32) {
     G_NZCV_PROD_OF.store(insns.cast_mut(), Relaxed);
 }
 
-/// Port of C `nzcv_producer_of` (src/jit.c:8494): the table's answer for the block being translated, else asked
+/// The table's answer for the block being translated, else asked
 /// (OCERZ_NZCV_PROD_CHECK=1 asks again at every read and stops on a difference).
 ///
 /// # Safety
@@ -4134,17 +4048,15 @@ pub(super) unsafe fn nzcv_producer_of(insns: *const X86Insn, ci: i32) -> i32 {
     }
 }
 
-/// C `static int16_t[256] g_nzcv_regen` (src/jit.c:8508).
 pub(super) static G_NZCV_REGEN: crate::util::RacyCell<[i16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_nzcv_regs_ok` (src/jit.c:8515).
 pub(super) static G_NZCV_REGS_OK: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `nzcv_regs_fill` (src/jit.c:8516): whether each producer's registers still hold its operands at every
+/// Whether each producer's registers still hold its operands at every
 /// consumer it hands NZCV to.
 ///
 /// # Safety
@@ -4183,7 +4095,7 @@ pub(super) unsafe fn nzcv_regs_fill(insns: *const X86Insn, n: i32) {
     }
 }
 
-/// Port of C `nzcv_regen_scan` (src/jit.c:8540): which loads sit in a window a consumer takes NZCV through, and
+/// Which loads sit in a window a consumer takes NZCV through, and
 /// from which producer.
 ///
 /// # Safety
@@ -4215,7 +4127,7 @@ pub(super) unsafe fn nzcv_regen_scan(insns: *const X86Insn, n: i32) {
     }
 }
 
-/// Port of C `a64_word_keeps_nzcv` (src/jit.c:8563): an allow-list of the instruction words that leave NZCV alone:
+/// An allow-list of the instruction words that leave NZCV alone:
 /// loads and stores, moves, bitfield and address arithmetic, register arithmetic, conditional selects and
 /// multiplies that set no flags.  Anything else counts as a clobber.
 pub(super) fn a64_word_keeps_nzcv(w: u32) -> i32 {
@@ -4247,7 +4159,7 @@ pub(super) fn a64_word_keeps_nzcv(w: u32) -> i32 {
     i32::from(keeps)
 }
 
-/// Port of C `a64_words_keep_nzcv` (src/jit.c:8590): whether the words from `lo` to `hi` leave NZCV alone
+/// Whether the words from `lo` to `hi` leave NZCV alone
 /// (OCERZ_NO_NZCV_KEEP_SCAN=1 always says no).
 ///
 /// # Safety
@@ -4271,7 +4183,7 @@ pub(super) unsafe fn a64_words_keep_nzcv(lo: *const u32, hi: *const u32) -> i32 
     1
 }
 
-/// Port of C `nzcv_regen_from_regs` (src/jit.c:8617): whether NZCV is built again from the producer's registers
+/// Whether NZCV is built again from the producer's registers
 /// rather than its record (OCERZ_NO_NZCV_REGS_REGEN=1 goes back to the record).  rsp's register may be a host
 /// pointer, or lag behind (lazy rsp): its record stays.
 ///
@@ -4289,7 +4201,7 @@ pub(super) unsafe fn nzcv_regen_from_regs(p: *const X86Insn) -> i32 {
     )
 }
 
-/// Port of C `nzcv_regen_emit` (src/jit.c:8624): NZCV built again after a gap load that clobbered it: from the
+/// NZCV built again after a gap load that clobbered it: from the
 /// producer's registers when nothing in the window writes them (a sub's or add's first operand comes back from its
 /// result), else from its record.
 ///
@@ -4328,7 +4240,7 @@ pub(super) unsafe fn nzcv_regen_emit(b: *mut A64Buf, p: *const X86Insn, k: i32) 
     }
 }
 
-/// Port of C `nzcv_regen_recipes` (src/jit.c:8652): whether the consumer at `ci` may take producer `k`'s NZCV
+/// Whether the consumer at `ci` may take producer `k`'s NZCV
 /// across the loads in between with no record behind it: the registers rebuild it, and a fault at each of those
 /// loads gets the recipe that rebuilds the record from them, which this assigns.
 ///
@@ -4379,7 +4291,7 @@ pub(super) unsafe fn nzcv_regen_recipes(
     1
 }
 
-/// Port of C `nzcv_fuse_producer_core` (src/jit.c:8672): the producer whose host flags the consumer at `ci` can
+/// The producer whose host flags the consumer at `ci` can
 /// take, by the forms of both and of what sits between them; -1 for none (OCERZ_NO_NZCVFWD=1 always).
 ///
 /// # Safety
@@ -4445,7 +4357,7 @@ pub(super) unsafe fn nzcv_fuse_producer_core(insns: *const X86Insn, ci: i32) -> 
     }
 }
 
-/// Port of C `cc_after_adds` (src/jit.c:8808): the host condition that means `cc` after a host ADDS, -1 for none.
+/// The host condition that means `cc` after a host ADDS, -1 for none.
 pub(super) fn cc_after_adds(cc: u32) -> i32 {
     const T: [i32; 16] = [
         A64_VS as i32,
@@ -4468,24 +4380,17 @@ pub(super) fn cc_after_adds(cc: u32) -> i32 {
     T.get(cc as usize).copied().unwrap_or(-1)
 }
 
-/// C `static int g_cc_direct` (src/jit.c:8815).
 pub(super) static G_CC_DIRECT: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_cc_want_cbz` (src/jit.c:8816).
 pub(super) static G_CC_WANT_CBZ: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_cc_cbz_reg` (src/jit.c:8817).
 pub(super) static G_CC_CBZ_REG: AtomicI32 = AtomicI32::new(-1);
 
-// TODO(port): initializer at src/jit.c:8817
-/// C `static int g_cc_cbz_sf` (src/jit.c:8817).
 pub(super) static G_CC_CBZ_SF: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): initializer at src/jit.c:8817
-/// C `static int g_cc_cbz_nz` (src/jit.c:8817).
 pub(super) static G_CC_CBZ_NZ: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `emit_cc_predicate` (src/jit.c:8819): NZCV set to NE when condition `cc` holds.
+/// NZCV set to NE when condition `cc` holds.
 ///
 /// # Safety
 ///
@@ -4495,7 +4400,7 @@ pub(super) unsafe fn emit_cc_predicate(b: *mut A64Buf, cc: u32) {
     unsafe { emit_cc_predicate_ex(b, cc, 0) };
 }
 
-/// Port of C `nzcv_dc_for` (src/jit.c:8823): the host condition that means `cc` on NZCV of the given kind, -1 for
+/// The host condition that means `cc` on NZCV of the given kind, -1 for
 /// none.
 pub(super) fn nzcv_dc_for(kind: u32, cc: u32) -> i32 {
     use crate::decode::{CC_AE, CC_B};
@@ -4514,7 +4419,7 @@ pub(super) fn nzcv_dc_for(kind: u32, cc: u32) -> i32 {
     }
 }
 
-/// Port of C `emit_cc_predicate_ex` (src/jit.c:8830): NZCV set to NE when condition `cc` holds, or with
+/// NZCV set to NE when condition `cc` holds, or with
 /// `want_direct` the host condition left in g_cc_direct where the flags can answer it: from the forwarded NZCV, a
 /// fused producer's result, a fused comis or ptest, the pending record read inline, or rflags.
 ///
@@ -4784,7 +4689,7 @@ pub(super) unsafe fn emit_cc_predicate_ex(b: *mut A64Buf, cc: u32, want_direct: 
     }
 }
 
-/// Port of C `emit_adc_sbb_narrow` (src/jit.c:9146): adc and sbb on an 8- or 16-bit register, from a register or an
+/// Adc and sbb on an 8- or 16-bit register, from a register or an
 /// immediate (OCERZ_NO_ADC_NARROW=1 interprets them).
 ///
 /// # Safety
@@ -4858,7 +4763,7 @@ pub(super) unsafe fn emit_adc_sbb_narrow(b: *mut A64Buf, insn: *const X86Insn, n
     1
 }
 
-/// Port of C `emit_adc_sbb` (src/jit.c:9184): adc and sbb of a register from a register, immediate or memory.
+/// Adc and sbb of a register from a register, immediate or memory.
 ///
 /// # Safety
 ///
@@ -4994,7 +4899,7 @@ pub(super) unsafe fn emit_adc_sbb(b: *mut A64Buf, insn: *const X86Insn, need: u6
     1
 }
 
-/// Port of C `narrow_logic_nzcv` (src/jit.c:9268): NZCV for the consumer that asked for it from an and, or or xor
+/// NZCV for the consumer that asked for it from an and, or or xor
 /// into a byte or word register, whose result's low bits are in `res`: an adds of the result shifted to the top of
 /// a 32-bit register sets N and Z and clears C and V, as ands does for a wide one.
 ///
@@ -5012,7 +4917,7 @@ pub(super) unsafe fn narrow_logic_nzcv(b: *mut A64Buf, op: u32, res: i32, bits: 
     G_NZCV_FROM.store(G_CUR_INSN_IDX.load(Relaxed), Relaxed);
 }
 
-/// Port of C `emit_arith_narrow` (src/jit.c:9276): add, sub, and, or and xor into a byte or word register, ah, ch,
+/// Add, sub, and, or and xor into a byte or word register, ah, ch,
 /// dh and bh included (OCERZ_NO_HIGH8_ARITH=1 interprets those).
 ///
 /// # Safety
@@ -5149,7 +5054,7 @@ pub(super) unsafe fn emit_arith_narrow(b: *mut A64Buf, insn: *const X86Insn, nee
     1
 }
 
-/// Port of C `emit_cbw_cwd` (src/jit.c:9406): cbw/cwde/cdqe and cwd/cdq/cqo.
+/// cbw/cwde/cdqe and cwd/cdq/cqo.
 ///
 /// # Safety
 ///
@@ -5202,13 +5107,11 @@ pub(super) unsafe fn emit_cbw_cwd(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
     1
 }
 
-/// C `static int g_div_prev_skipped` (src/jit.c:9441).
 pub(super) static G_DIV_PREV_SKIPPED: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint32_t g_oolslow_pre` (src/jit.c:9442).
 pub(super) static G_OOLSLOW_PRE: AtomicU32 = AtomicU32::new(0);
 
-/// Port of C `rdx_prep_skippable` (src/jit.c:9443): whether the edx setup at `i` may be skipped for the div or idiv
+/// Whether the edx setup at `i` may be skipped for the div or idiv
 /// after it, which then divides by its low half alone (OCERZ_NO_RDXSKIP=1 keeps it).
 ///
 /// # Safety
@@ -5247,7 +5150,7 @@ pub(super) unsafe fn rdx_prep_skippable(insns: *const X86Insn, i: i32, n: i32, n
     }
 }
 
-/// Port of C `emit_div` (src/jit.c:9468): div and idiv of 32 or 64 bits, inline, going to the interpreter for what
+/// Div and idiv of 32 or 64 bits, inline, going to the interpreter for what
 /// would fault.  A 32-bit div whose edx is not known to be zero divides edx:eax as one 64-bit number
 /// (OCERZ_NO_DIV_WIDE=1 goes back to the test of edx).
 ///
@@ -5433,8 +5336,6 @@ pub(super) unsafe fn emit_div(
     1
 }
 
-/// Port of C `emit_not_neg` (src/jit.c:9595).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer, `insn` the instruction being translated; under the JIT lock.
@@ -5495,7 +5396,7 @@ pub(super) unsafe fn emit_not_neg(b: *mut A64Buf, insn: *const X86Insn, need: u6
     1
 }
 
-/// Port of C `emit_shift_count` (src/jit.c:9641): a shift count from an immediate (into `const_cnt`) or from cl
+/// A shift count from an immediate (into `const_cnt`) or from cl
 /// (masked into `dst`, `const_cnt` all ones); 0 for other sources.
 ///
 /// # Safety
@@ -5532,7 +5433,7 @@ pub(super) unsafe fn emit_shift_count(
     0
 }
 
-/// Port of C `emit_rot` (src/jit.c:9664): rol and ror.
+/// Rol and ror.
 ///
 /// # Safety
 ///
@@ -5632,7 +5533,7 @@ pub(super) unsafe fn emit_rot(b: *mut A64Buf, insn: *const X86Insn, need: u64) -
     1
 }
 
-/// Port of C `emit_shift_cl` (src/jit.c:9750): shl, shr and sar by cl.  With its flags read, a masked count of 0
+/// Shl, shr and sar by cl.  With its flags read, a masked count of 0
 /// leaves them as they were (OCERZ_NO_SHIFT_CL_FLAGS=1 interprets those).
 ///
 /// # Safety
@@ -5713,8 +5614,6 @@ pub(super) unsafe fn emit_shift_cl(b: *mut A64Buf, insn: *const X86Insn, need: u
     1
 }
 
-/// Port of C `emit_cmov` (src/jit.c:9820).
-///
 /// # Safety
 ///
 /// As [`emit_rot`], `exit_sites` and `n_exits` the block's exit list.
@@ -5786,7 +5685,7 @@ pub(super) unsafe fn emit_cmov(
     1
 }
 
-/// Port of C `setcc_zx_partner` (src/jit.c:9870): the movzx a few instructions on that widens a setcc's register,
+/// The movzx a few instructions on that widens a setcc's register,
 /// with nothing between that reads or writes it, touches memory or can leave the block, so the setcc writes the
 /// whole register and the movzx is skipped; -1 for none (OCERZ_NO_SETCC_ZX=1).
 ///
@@ -5830,8 +5729,6 @@ pub(super) unsafe fn setcc_zx_partner(insn: *const X86Insn) -> i32 {
     -1
 }
 
-/// Port of C `emit_setcc` (src/jit.c:9886).
-///
 /// # Safety
 ///
 /// As [`emit_rot`].
@@ -5909,8 +5806,6 @@ pub(super) unsafe fn emit_setcc(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
     1
 }
 
-/// Port of C `emit_bswap` (src/jit.c:9937).
-///
 /// # Safety
 ///
 /// As [`emit_rot`].
@@ -5938,29 +5833,21 @@ pub(super) unsafe fn emit_bswap(b: *mut A64Buf, insn: *const X86Insn) -> i32 {
     1
 }
 
-// TODO(port): C macro XMM_BASE_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , xmm ) ) (src/jit.c:9956)
-
-/// C `enum { VX0, VX1, VX2, VX3 }` (src/jit.c:9954): the scratch vector registers.
+/// The scratch vector registers.
 pub(super) const VX0: i32 = 0;
 
-/// C `VX1`.
 pub(super) const VX1: i32 = 1;
 
-/// C `VX2`.
 pub(super) const VX2: i32 = 2;
 
-/// C `VX3`.
 pub(super) const VX3: i32 = 3;
 
-/// C `static uint16_t g_xmm_pinned` (src/jit.c:9959).
 pub(super) static G_XMM_PINNED: AtomicU16 = AtomicU16::new(0);
 
-/// Port of C `xmm_pinning_enabled` (src/jit.c:9960).
 pub(super) fn xmm_pinning_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_XMM_PIN").is_none()))
 }
 
-/// Port of C `xmm_global_enabled` (src/jit.c:9966).
 pub(super) fn xmm_global_enabled() -> i32 {
     cached!(
         i32,
@@ -5968,18 +5855,15 @@ pub(super) fn xmm_global_enabled() -> i32 {
     )
 }
 
-/// Port of C `xmm_vreg` (src/jit.c:9972): the host vector register of a pinned XMM register.
+/// The host vector register of a pinned XMM register.
 pub(super) fn xmm_vreg(xr: u32) -> i32 {
     16 + xr as i32
 }
 
-/// Port of C `xmm_is_pinned` (src/jit.c:9973).
 pub(super) fn xmm_is_pinned(xr: u32) -> i32 {
     i32::from((G_XMM_PINNED.load(Relaxed) >> xr) & 1)
 }
 
-/// Port of C `emit_xmm_pin_load_all` (src/jit.c:9975).
-///
 /// # Safety
 ///
 /// `b` a valid emission buffer; under the JIT lock.
@@ -5995,8 +5879,6 @@ pub(super) unsafe fn emit_xmm_pin_load_all(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_xmm_pin_spill_all` (src/jit.c:9982).
-///
 /// # Safety
 ///
 /// As [`emit_xmm_pin_load_all`].
@@ -6009,7 +5891,7 @@ pub(super) unsafe fn emit_xmm_pin_spill_all(b: *mut A64Buf) {
     }
 }
 
-/// Port of C `emit_xmm_ld` (src/jit.c:9990): XMM register `xr` into `vd`.
+/// XMM register `xr` into `vd`.
 ///
 /// # Safety
 ///
@@ -6028,7 +5910,7 @@ pub(super) unsafe fn emit_xmm_ld(b: *mut A64Buf, vd: i32, xr: u32) {
     }
 }
 
-/// Port of C `emit_xmm_st` (src/jit.c:9996): `vs` into XMM register `xr`.
+/// `vs` into XMM register `xr`.
 ///
 /// # Safety
 ///
@@ -6046,7 +5928,7 @@ pub(super) unsafe fn emit_xmm_st(b: *mut A64Buf, vs: i32, xr: u32) {
     }
 }
 
-/// Port of C `emit_xmm_ld_lo` (src/jit.c:10001): the low 4 or 8 bytes of XMM register `xr` into `vd`.
+/// The low 4 or 8 bytes of XMM register `xr` into `vd`.
 ///
 /// # Safety
 ///
@@ -6067,7 +5949,7 @@ pub(super) unsafe fn emit_xmm_ld_lo(b: *mut A64Buf, size: i32, vd: i32, xr: u32)
     }
 }
 
-/// Port of C `emit_xmm_st_lo` (src/jit.c:10010): `vs` into the low 4 or 8 bytes of XMM register `xr`.
+/// `vs` into the low 4 or 8 bytes of XMM register `xr`.
 ///
 /// # Safety
 ///
@@ -6090,20 +5972,15 @@ pub(super) unsafe fn emit_xmm_st_lo(b: *mut A64Buf, size: i32, vs: i32, xr: u32)
     }
 }
 
-// TODO(port): initializer at src/jit.c:10021
-/// C `static int g_sse_mem_ra` (src/jit.c:10021).
 pub(super) static G_SSE_MEM_RA: AtomicI32 = AtomicI32::new(JTA);
 
-/// C `static uint32_t g_sse_mem_disp` (src/jit.c:10022).
 pub(super) static G_SSE_MEM_DISP: AtomicU32 = AtomicU32::new(0);
 
-/// C `static int g_sse_mem_plain` (src/jit.c:10023).
 pub(super) static G_SSE_MEM_PLAIN: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_sse_mem_plainacc` (src/jit.c:10024).
 pub(super) static G_SSE_MEM_PLAINACC: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `emit_sse_mem_addr` (src/jit.c:10025): the address of an SSE memory operand, noted in the g_sse_mem
+/// The address of an SSE memory operand, noted in the g_sse_mem
 /// globals for the access that follows; `skip_out` gets the branch to patch after it.
 ///
 /// # Safety
@@ -6141,8 +6018,6 @@ pub(super) unsafe fn emit_sse_mem_addr(
     1
 }
 
-/// Port of C `emit_sse_mem_ld_gpr` (src/jit.c:10042).
-///
 /// # Safety
 ///
 /// After [`emit_sse_mem_addr`].
@@ -6158,8 +6033,6 @@ pub(super) unsafe fn emit_sse_mem_ld_gpr(b: *mut A64Buf, size: i32, rd: i32) {
     }
 }
 
-/// Port of C `emit_sse_mem_ld` (src/jit.c:10047).
-///
 /// # Safety
 ///
 /// As [`emit_sse_mem_ld_gpr`].
@@ -6169,8 +6042,6 @@ pub(super) unsafe fn emit_sse_mem_ld(b: *mut A64Buf, size: i32, vd: i32) {
     unsafe { emit_v_ld_at(b, size, vd, ra, disp, plain) };
 }
 
-/// Port of C `emit_sse_mem_st` (src/jit.c:10051).
-///
 /// # Safety
 ///
 /// As [`emit_sse_mem_ld_gpr`].
@@ -6180,8 +6051,6 @@ pub(super) unsafe fn emit_sse_mem_st(b: *mut A64Buf, size: i32, vs: i32) {
     unsafe { emit_v_st_at(b, size, vs, ra, disp, plain) };
 }
 
-/// Port of C `emit_sse_mem_st_gpr` (src/jit.c:10055).
-///
 /// # Safety
 ///
 /// As [`emit_sse_mem_ld_gpr`].
@@ -6197,7 +6066,7 @@ pub(super) unsafe fn emit_sse_mem_st_gpr(b: *mut A64Buf, size: i32, rv: i32) {
     }
 }
 
-/// Port of C `emit_mem_load_any` (src/jit.c:10060): a load of `size` bytes of `op` into `rd`, plain where it can be.
+/// A load of `size` bytes of `op` into `rd`, plain where it can be.
 ///
 /// # Safety
 ///
@@ -6233,7 +6102,7 @@ pub(super) unsafe fn emit_mem_load_any(
     1
 }
 
-/// Port of C `emit_sse_src` (src/jit.c:10070): an XMM register or memory source into `vd`.
+/// An XMM register or memory source into `vd`.
 ///
 /// # Safety
 ///
@@ -6267,7 +6136,7 @@ pub(super) unsafe fn emit_sse_src(
     0
 }
 
-/// Port of C `emit_sse_src_reg` (src/jit.c:10088): the host vector register holding a source: the pinned one, or
+/// The host vector register holding a source: the pinned one, or
 /// `vtmp` after loading it; -1 when it cannot be.
 ///
 /// # Safety
@@ -6296,17 +6165,15 @@ pub(super) unsafe fn emit_sse_src_reg(
     vtmp
 }
 
-/// Port of C `xmm_dst_reg` (src/jit.c:10099).
 pub(super) fn xmm_dst_reg(xr: u32, vtmp: i32) -> i32 {
     if xmm_is_pinned(xr) != 0 { xmm_vreg(xr) } else { vtmp }
 }
 
-/// Port of C `sse_enabled` (src/jit.c:10104).
 pub(super) fn sse_enabled() -> i32 {
     cached!(i32, i32::from(getenv(c"OCERZ_NO_INLINE_SSE").is_none()))
 }
 
-/// Port of C `emit_sse_mov128` (src/jit.c:10111): a 16-byte XMM move.
+/// A 16-byte XMM move.
 ///
 /// # Safety
 ///
@@ -6376,7 +6243,7 @@ pub(super) unsafe fn emit_sse_mov128(
     0
 }
 
-/// Port of C `emit_sse_movlh` (src/jit.c:10150): movlps and movhps to and from memory.
+/// movlps and movhps to and from memory.
 ///
 /// # Safety
 ///
@@ -6436,7 +6303,7 @@ pub(super) unsafe fn emit_sse_movlh(
     0
 }
 
-/// Port of C `emit_sse_movs` (src/jit.c:10181): movss and movsd.
+/// movss and movsd.
 ///
 /// # Safety
 ///
@@ -6502,7 +6369,7 @@ pub(super) unsafe fn emit_sse_movs(
     0
 }
 
-/// Port of C `emit_nan_cold_scalar` (src/jit.c:10219): x86's NaN result of a scalar op into `vr`: the first NaN
+/// x86's NaN result of a scalar op into `vr`: the first NaN
 /// operand quieted, else the default NaN.
 ///
 /// # Safety
@@ -6540,7 +6407,6 @@ pub(super) unsafe fn emit_nan_cold_scalar(b: *mut A64Buf, dbl: i32, vr: i32, va:
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/jit.c:10243:8)` (jit.c:10243).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GScpendT {
@@ -6571,15 +6437,13 @@ impl Default for GScpendT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/jit.c:10243:8) g_scpend` (src/jit.c:10243).
 pub(super) static G_SCPEND: crate::util::RacyCell<GScpendT> =
-    // SAFETY: all-zero bytes are a valid `GScpendT`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `GScpendT`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_scalar_merge_next` (src/jit.c:10244).
 pub(super) static G_SCALAR_MERGE_NEXT: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `scalar_cvt_follows` (src/jit.c:10245): whether the next instruction truncates `xreg` to an integer,
+/// Whether the next instruction truncates `xreg` to an integer,
 /// so that its NaN fix can be done with the conversion's.
 pub(super) fn scalar_cvt_follows(xreg: u32, dbl: i32) -> i32 {
     use crate::decode::{OP_CVTTSD2SI, OPK_REG, OPK_XMM};
@@ -6609,7 +6473,7 @@ pub(super) fn scalar_cvt_follows(xreg: u32, dbl: i32) -> i32 {
     i32::from(!(rsp_is_ptr() != 0 && u32::from(d.reg) == crate::cpu::RSP))
 }
 
-/// Port of C `emit_nan_fix_scalar2` (src/jit.c:10258): after a scalar op `va op vb` into `vr`, a NaN result made
+/// After a scalar op `va op vb` into `vr`, a NaN result made
 /// x86's, out of line where there is room; leaves the flags of `fcmp vr, vr` for a following comparison.
 ///
 /// # Safety
@@ -6644,7 +6508,7 @@ pub(super) unsafe fn emit_nan_fix_scalar2(b: *mut A64Buf, dbl: i32, vr: i32, va:
     }
 }
 
-/// Port of C `scalar_pend_flush` (src/jit.c:10282): the scalar NaN fix held back for a merge, emitted now.
+/// The scalar NaN fix held back for a merge, emitted now.
 ///
 /// # Safety
 ///
@@ -6663,10 +6527,9 @@ pub(super) unsafe fn scalar_pend_flush(b: *mut A64Buf) {
     }
 }
 
-/// C `static int g_pk_consts_needed` (src/jit.c:10289).
 pub(super) static G_PK_CONSTS_NEEDED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `emit_pk_consts_load` (src/jit.c:10290).  The C function returns at once: the NaN constants are no
+/// The C function returns at once: the NaN constants are no
 /// longer kept in v4-v7, so this emits nothing.
 ///
 /// # Safety
@@ -6674,7 +6537,7 @@ pub(super) static G_PK_CONSTS_NEEDED: AtomicI32 = AtomicI32::new(0);
 /// `b` a valid emission buffer.
 pub(super) unsafe fn emit_pk_consts_load(_b: *mut A64Buf) {}
 
-/// Port of C `emit_nan_cold_packed` (src/jit.c:10299): x86's NaN results of a packed op, a lane at a time through
+/// x86's NaN results of a packed op, a lane at a time through
 /// the host stack.
 ///
 /// # Safety
@@ -6728,7 +6591,7 @@ pub(super) unsafe fn emit_nan_cold_packed(b: *mut A64Buf, dbl: i32, vr: i32, va:
     }
 }
 
-/// Port of C `emit_nan_fix_packed2` (src/jit.c:10336): after a packed op, any NaN lane sends it to the cold arm.
+/// After a packed op, any NaN lane sends it to the cold arm.
 ///
 /// # Safety
 ///
@@ -6750,7 +6613,7 @@ pub(super) unsafe fn emit_nan_fix_packed2(b: *mut A64Buf, dbl: i32, vr: i32, va:
     }
 }
 
-/// Port of C `emit_nan_ool_arms` (src/jit.c:10356): the block's out-of-line NaN arms, after its body.
+/// The block's out-of-line NaN arms, after its body.
 ///
 /// # Safety
 ///
@@ -6800,10 +6663,8 @@ pub(super) unsafe fn emit_nan_ool_arms(b: *mut A64Buf, _blk: *mut JitBlock, _ent
     G_N_NANOOL.store(0, Relaxed);
 }
 
-/// C `FPB_MAX` (src/jit.c:10389).
 pub(super) const FPB_MAX: u64 = 32u64;
 
-/// C `FpBatch` (jit.c:10390).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FpBatch {
@@ -6856,18 +6717,14 @@ impl Default for FpBatch {
     }
 }
 
-/// C `static FpBatch[32] g_fpb` (src/jit.c:10402).
 pub(super) static G_FPB: crate::util::RacyCell<[FpBatch; 32]> =
-    // SAFETY: all-zero bytes are a valid `[FpBatch; 32]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[FpBatch; 32]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_fpb` (src/jit.c:10403).
 pub(super) static G_N_FPB: AtomicI32 = AtomicI32::new(0);
 
-/// C `FPB_SITES_MAX` (src/jit.c:10405).
 pub(super) const FPB_SITES_MAX: u64 = 128u64;
 
-/// C `FpbSite` (jit.c:10406).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FpbSite {
@@ -6906,40 +6763,33 @@ impl Default for FpbSite {
     }
 }
 
-/// C `static FpbSite[128] g_fpb_sites` (src/jit.c:10412).
 pub(super) static G_FPB_SITES: crate::util::RacyCell<[FpbSite; 128]> =
-    // SAFETY: all-zero bytes are a valid `[FpbSite; 128]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[FpbSite; 128]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_fpb_sites` (src/jit.c:10413).
 pub(super) static G_N_FPB_SITES: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint8_t[256] g_fpb_member` (src/jit.c:10414).
 pub(super) static G_FPB_MEMBER: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_det` (src/jit.c:10415).
 pub(super) static G_FPB_DET: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t[256] g_fpb_sidechk` (src/jit.c:10416).
 pub(super) static G_FPB_SIDECHK: crate::util::RacyCell<[u16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t[256] g_fpb_mrd` (src/jit.c:10417).
 pub(super) static G_FPB_MRD: crate::util::RacyCell<[u16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t[256] g_fpb_mwr` (src/jit.c:10417).
 pub(super) static G_FPB_MWR: crate::util::RacyCell<[u16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `mov_sink_gap_ok` (src/jit.c:10419): whether an instruction may sit between a `mov dreg, sreg` and the
+/// Whether an instruction may sit between a `mov dreg, sreg` and the
 /// shift of dreg that takes sreg instead.
 ///
 /// # Safety
@@ -7034,7 +6884,7 @@ pub(super) unsafe fn mov_sink_gap_ok(in_: *const X86Insn, dreg: u32, sreg: u32) 
     i32::from(!(matches!(op, OP_SHL | OP_SHR | OP_SAR) && u32::from(x.ops[1].kind) != OPK_IMM))
 }
 
-/// Port of C `mov_sink_scan` (src/jit.c:10456): the movs a later shift can absorb, into g_mov_sink_at and
+/// The movs a later shift can absorb, into g_mov_sink_at and
 /// g_mov_skip (OCERZ_NO_MOVFUSE=1 or OCERZ_NO_MOVSINK=1 none).
 ///
 /// # Safety
@@ -7108,24 +6958,20 @@ pub(super) unsafe fn mov_sink_scan(insns: *const X86Insn, n: i32, fl_need: *cons
     }
 }
 
-/// C `static uint8_t[256] g_fpb_mmem` (src/jit.c:10484).
 pub(super) static G_FPB_MMEM: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_marith` (src/jit.c:10484).
 pub(super) static G_FPB_MARITH: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_fpb_open` (src/jit.c:10485).
 pub(super) static G_FPB_OPEN: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static const int8_t * g_fpb_of` (src/jit.c:10486).
 pub(super) static G_FPB_OF: core::sync::atomic::AtomicPtr<i8> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Port of C `mem_may_alias` (src/jit.c:10488): whether two 16-byte accesses may overlap.
+/// Whether two 16-byte accesses may overlap.
 ///
 /// # Safety
 ///
@@ -7152,31 +6998,23 @@ pub(super) unsafe fn mem_may_alias(
     i32::from(near(a.disp, b.disp))
 }
 
-/// C `RK_END` (src/jit.c).
 pub(super) const RK_END: i32 = 0;
 
-/// C `RK_DET` (src/jit.c).
 pub(super) const RK_DET: i32 = 1;
 
-/// C `RK_STORE` (src/jit.c).
 pub(super) const RK_STORE: i32 = 2;
 
-/// C `RK_LOAD` (src/jit.c).
 pub(super) const RK_LOAD: i32 = 3;
 
-/// C `RK_MOVE` (src/jit.c).
 pub(super) const RK_MOVE: i32 = 4;
 
-/// C `RK_LMOVE` (src/jit.c).
 pub(super) const RK_LMOVE: i32 = 5;
 
-/// C `RK_UNPCKH` (src/jit.c).
 pub(super) const RK_UNPCKH: i32 = 6;
 
-/// C `RK_UNPCKL` (src/jit.c).
 pub(super) const RK_UNPCKL: i32 = 7;
 
-/// Port of C `fpb_region_class` (src/jit.c:10500): how an instruction after a floating-point batch may extend its
+/// How an instruction after a floating-point batch may extend its
 /// deferred region (RK_END when it may not).
 ///
 /// # Safety
@@ -7219,26 +7057,19 @@ pub(super) unsafe fn fpb_region_class(in_: *const X86Insn) -> i32 {
     }
 }
 
-/// C `static int g_fpb_fast` (src/jit.c:10528).
 pub(super) static G_FPB_FAST: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_fpb_disabled` (src/jit.c:10529).
 pub(super) static G_FPB_DISABLED: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static struct JitOslowMap[256] g_fpbmap` (src/jit.c:10530).
 pub(super) static G_FPBMAP: crate::util::RacyCell<[JitOslowMap; 256]> =
-    // SAFETY: all-zero bytes are a valid `[JitOslowMap; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[JitOslowMap; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_n_fpbmap` (src/jit.c:10531).
 pub(super) static G_N_FPBMAP: AtomicI32 = AtomicI32::new(0);
 
-// TODO(port): C macro FPCKPT_OFF = ( ( uint32_t ) offsetof ( OcerzCPU , fp_ckpt ) ) (src/jit.c:10532)
-
-/// C `static int g_fpb_v1_active` (src/jit.c:10536).
 pub(super) static G_FPB_V1_ACTIVE: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `fpb_class` (src/jit.c:10537): whether an instruction can be part of a floating-point batch: 1
+/// Whether an instruction can be part of a floating-point batch: 1
 /// arithmetic, 2 a full move, 3 a scalar move, 0 not.
 ///
 /// # Safety
@@ -7262,7 +7093,7 @@ pub(super) unsafe fn fpb_class(
     }
 }
 
-/// Port of C `fpb_scan_v1` (src/jit.c:10579): the first floating-point batching scheme: runs of SSE arithmetic
+/// The first floating-point batching scheme: runs of SSE arithmetic
 /// whose NaN checks are done once at the end, with the registers checkpointed first, and then extended over moves,
 /// stores and comparisons while the unchecked values do not escape.  `bat` gets each instruction's batch, -1 for
 /// none.
@@ -7623,40 +7454,29 @@ pub(super) unsafe fn fpb_scan_v1(insns: *const X86Insn, n: i32, bat: *mut i8) {
     }
 }
 
-/// C `K2_END` (src/jit.c).
 pub(super) const K2_END: i32 = 0;
 
-/// C `K2_ARITH` (src/jit.c).
 pub(super) const K2_ARITH: i32 = 1;
 
-/// C `K2_MOVE` (src/jit.c).
 pub(super) const K2_MOVE: i32 = 2;
 
-/// C `K2_LMOVE` (src/jit.c).
 pub(super) const K2_LMOVE: i32 = 3;
 
-/// C `K2_STORE` (src/jit.c).
 pub(super) const K2_STORE: i32 = 4;
 
-/// C `K2_ZERO` (src/jit.c).
 pub(super) const K2_ZERO: i32 = 5;
 
-/// C `K2_UNPCKH` (src/jit.c).
 pub(super) const K2_UNPCKH: i32 = 6;
 
-/// C `K2_UNPCKL` (src/jit.c).
 pub(super) const K2_UNPCKL: i32 = 7;
 
-/// C `K2_DUP` (src/jit.c).
 pub(super) const K2_DUP: i32 = 8;
 
-/// C `K2_DET` (src/jit.c).
 pub(super) const K2_DET: i32 = 9;
 
-/// C `K2_SHUF` (src/jit.c).
 pub(super) const K2_SHUF: i32 = 10;
 
-/// Port of C `fpb2_gpr_after_ok` (src/jit.c:10874): whether an instruction after a batch in a self loop leaves the
+/// Whether an instruction after a batch in a self loop leaves the
 /// batch's address registers alone.
 ///
 /// # Safety
@@ -7678,67 +7498,54 @@ pub(super) unsafe fn fpb2_gpr_after_ok(in_: *const X86Insn, gprs: u16) -> i32 {
     }
 }
 
-/// C `static uint16_t[256] g_fpb_live` (src/jit.c:10887).
 pub(super) static G_FPB_LIVE: crate::util::RacyCell<[u16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint16_t[256] g_fpb_stchk` (src/jit.c:10888).
 pub(super) static G_FPB_STCHK: crate::util::RacyCell<[u16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_stlane` (src/jit.c:10889).
 pub(super) static G_FPB_STLANE: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_stdbl` (src/jit.c:10889).
 pub(super) static G_FPB_STDBL: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_undo` (src/jit.c:10890).
 pub(super) static G_FPB_UNDO: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_undo_size` (src/jit.c:10890).
 pub(super) static G_FPB_UNDO_SIZE: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_undo_done` (src/jit.c:10890).
 pub(super) static G_FPB_UNDO_DONE: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_mstore` (src/jit.c:10891).
 pub(super) static G_FPB_MSTORE: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_undo_ld` (src/jit.c:10892).
 pub(super) static G_FPB_UNDO_LD: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint8_t[256] g_fpb_undo_ldsz` (src/jit.c:10892).
 pub(super) static G_FPB_UNDO_LDSZ: crate::util::RacyCell<[u8; 256]> =
-    // SAFETY: all-zero bytes are a valid `[u8; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u8; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int16_t[256] g_fpb_undo_ldst` (src/jit.c:10893).
 pub(super) static G_FPB_UNDO_LDST: crate::util::RacyCell<[i16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int16_t[256] g_fpb_undo_from` (src/jit.c:10893).
 pub(super) static G_FPB_UNDO_FROM: crate::util::RacyCell<[i16; 256]> =
-    // SAFETY: all-zero bytes are a valid `[i16; 256]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[i16; 256]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `fpb_undo_clear` (src/jit.c:10894).
 pub(super) fn fpb_undo_clear(i: i32) {
     let i = i as usize;
     // SAFETY: the translator's tables, under the JIT lock.
@@ -7753,7 +7560,7 @@ pub(super) fn fpb_undo_clear(i: i32) {
     }
 }
 
-/// Port of C `mem_same` (src/jit.c:10899): whether two operands name the same address.
+/// Whether two operands name the same address.
 ///
 /// # Safety
 ///
@@ -7771,16 +7578,13 @@ pub(super) unsafe fn mem_same(a: *const X86Operand, b: *const X86Operand) -> i32
     )
 }
 
-/// C `static uint16_t g_fpb_exit_mask` (src/jit.c:10904).
 pub(super) static G_FPB_EXIT_MASK: AtomicU16 = AtomicU16::new(0);
 
-/// C `static int g_fpb_exit_batch` (src/jit.c:10905).
 pub(super) static G_FPB_EXIT_BATCH: AtomicI32 = AtomicI32::new(-1);
 
-/// C `static int g_fpb_exit_end` (src/jit.c:10905).
 pub(super) static G_FPB_EXIT_END: AtomicI32 = AtomicI32::new(-1);
 
-/// Port of C `fpb2_membits` (src/jit.c:10906): the general registers an address uses.
+/// The general registers an address uses.
 ///
 /// # Safety
 ///
@@ -7797,10 +7601,9 @@ pub(super) unsafe fn fpb2_membits(m: *const X86Operand) -> u16 {
     g
 }
 
-/// C `static int g_l0_fixed` (src/jit.c:10913).
 pub(super) static G_L0_FIXED: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `lane_reserve` (src/jit.c:10914): a low-lane vector register set aside for the block, -1 for none.
+/// A low-lane vector register set aside for the block, -1 for none.
 pub(super) fn lane_reserve() -> i32 {
     let used = G_LANE_USED.load(Relaxed);
     let Some(lane) = (0..L0_NLANES as i32).rev().find(|&k| used & (1 << k) == 0) else {
@@ -7817,7 +7620,7 @@ pub(super) fn lane_reserve() -> i32 {
     4 + lane
 }
 
-/// Port of C `fpb_undo_lane` (src/jit.c:10926): the vector register that saves the `slot`th undone store.
+/// The vector register that saves the `slot`th undone store.
 pub(super) fn fpb_undo_lane(slot: i32) -> i32 {
     // SAFETY: the translator's table, under the JIT lock.
     let vregs = unsafe { &mut *G_UNDO_VREG.get() };
@@ -7838,7 +7641,7 @@ pub(super) fn fpb_undo_lane(slot: i32) -> i32 {
     }
 }
 
-/// Port of C `fpb2_undo_ok` (src/jit.c:10936): whether a store inside a batch can be undone (OCERZ_FPB_NOUNDO=1
+/// Whether a store inside a batch can be undone (OCERZ_FPB_NOUNDO=1
 /// never).
 ///
 /// # Safety
@@ -7868,7 +7671,7 @@ pub(super) unsafe fn fpb2_undo_ok(in_: *const X86Insn, m: *const X86Operand, siz
     i32::from(disp64_scaled(m.disp, size) || disp64_near(m.disp))
 }
 
-/// Port of C `fpb_scan_v2` (src/jit.c:10948): the second floating-point batching scheme: batches that may hold
+/// The second floating-point batching scheme: batches that may hold
 /// stores (checked or undone) and fused comparisons, checking only the registers that are still live and unchecked
 /// at their end.
 ///
@@ -9572,7 +9375,6 @@ fn direct_cond() -> i32 {
     if direct >= 0 { direct } else { A64_NE as i32 }
 }
 
-/// C `XMM_BASE_OFF` (src/jit.c:9953).
 pub(super) const XMM_BASE_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, xmm) as u32;
 
 /// The base register, offset and ordering of the access [`emit_sse_mem_addr`] formed.
@@ -9796,7 +9598,7 @@ impl FpFlow {
     }
 }
 
-/// [`fpb2_kind`] on references: the class (K2_*) and its facts.
+/// How an instruction takes part in the second batching scheme: the class (K2_*) and its facts.
 #[derive(Clone, Copy, Default)]
 struct FpKind2 {
     c: i32,
@@ -9900,7 +9702,7 @@ fn fp_kind2(x: &X86Insn) -> FpKind2 {
     r
 }
 
-/// [`fpb2_usedef`] on references: (use, kill).
+/// The XMM registers an instruction reads and those it wholly overwrites: (use, kill).
 pub(super) fn fp_usedef(x: &X86Insn) -> (u16, u16) {
     use crate::decode::*;
     let mut u = 0u16;

@@ -1,4 +1,4 @@
-//! Recovery points: what the C tree did with `sigsetjmp(buf, 0)` and `siglongjmp`.
+//! Recovery points: what C does with `sigsetjmp(buf, 0)` and `siglongjmp`.
 //!
 //! The JIT, the VM and the bridges protect a region of work (decoding guest bytes that may be unmapped, running a
 //! callback, translating a block) so that a fault inside it lands back at a known point instead of killing the
@@ -76,8 +76,8 @@ pub unsafe extern "C" fn call_with_recovery(
 /// # Safety
 ///
 /// `buf` must belong to a [`call_with_recovery`] still running on this thread's stack; the discarded frames must
-/// not need dropping. Called from a signal handler it leaves the handler as `siglongjmp` did, so the caller is
-/// responsible for the signal mask and the alternate stack, as the C tree was.
+/// not need dropping. Called from a signal handler it leaves the handler as `siglongjmp` would, so the caller is
+/// responsible for the signal mask and the alternate stack.
 #[unsafe(naked)]
 pub unsafe extern "C" fn jump(buf: *const RecoverBuf, code: i64) -> ! {
     core::arch::naked_asm!(

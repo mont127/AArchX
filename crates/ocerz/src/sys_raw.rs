@@ -1,12 +1,10 @@
 //! Where Ocerz enters the arm64 kernel directly, bypassing libSystem.
 
-/// Port of C `ocerz_host_syscall` (include/ocerz/sys_raw.h).
-///
 /// Enters the arm64 kernel with `svc #0x80`; the carry flag is stored to `*err` and x1 to `*ret2` when non-null.
 ///
 /// # Safety
 ///
-/// Pointer arguments follow the C function's contract: `ret2` and `err` are null or valid for writes, and the
+/// `ret2` and `err` are null or valid for writes, and the
 /// system call `num` with arguments `a` must be sound to make.
 #[inline(always)]
 pub unsafe fn host_syscall(num: i64, a: &[u64; 8], ret2: *mut u64, err: *mut i32) -> u64 {
@@ -40,7 +38,6 @@ pub unsafe fn host_syscall(num: i64, a: &[u64; 8], ret2: *mut u64, err: *mut i32
     r0
 }
 
-/// Port of C `ocerz_host_mach_trap` (include/ocerz/sys_raw.h).
 #[inline(always)]
 pub fn host_mach_trap(trap: i64, a: &[u64; 8]) -> u64 {
     // SAFETY: null out-pointers are allowed; Mach traps are made by the callers that know their arguments.

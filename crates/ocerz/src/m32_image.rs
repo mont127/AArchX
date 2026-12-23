@@ -1,23 +1,17 @@
-//! m32's i386 images (src/m32_dyld.c), shared by the m32 files only.
+//! m32's i386 images (m32_dyld.rs), shared by the m32 files only.
 
 use core::ffi::c_char;
 
-/// C `M32_MAX_IMAGES`.
 pub const M32_MAX_IMAGES: u64 = 256u64;
 
-/// C `M32_MAX_SEGS`.
 pub const M32_MAX_SEGS: u64 = 16u64;
 
-/// C `M32_MAX_SECTS`.
 pub const M32_MAX_SECTS: u64 = 96u64;
 
-/// C `M32_MAX_DEPS`.
 pub const M32_MAX_DEPS: u64 = 64u64;
 
-/// C `M32_MAX_RPATHS`.
 pub const M32_MAX_RPATHS: u64 = 8u64;
 
-/// C `M32Seg` (m32_image.h:16).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Seg {
@@ -48,7 +42,6 @@ impl Default for M32Seg {
     }
 }
 
-/// C `M32Sect` (m32_image.h:21).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Sect {
@@ -83,7 +76,6 @@ impl Default for M32Sect {
     }
 }
 
-/// C `M32Image` (m32_image.h:27).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct M32Image {

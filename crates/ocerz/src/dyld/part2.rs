@@ -1,4 +1,4 @@
-//! Lines 4329-8658 of the C file `src/dyld.c`, part 2 of 2 of [`super`].
+//! Part 2 of 2 of [`super`].
 //!
 //! Items here are visible to the other parts through `super::*`.
 
@@ -12,7 +12,7 @@ use crate::macho::{MH_EXECUTE, MachHeader64};
 use crate::types::{ENOMEM, OK};
 use crate::vm::Vm;
 
-/// Port of C `run_load_phase` (src/dyld.c:4328): runs the +load methods of `mh`'s closure, dependencies first.
+/// Runs the +load methods of `mh`'s closure, dependencies first.
 ///
 /// # Safety
 ///
@@ -79,10 +79,8 @@ pub(super) unsafe fn run_load_phase(vm: *mut Vm, cache: *mut Cache, mh: u64, sta
     }
 }
 
-/// C `RPATH_MAX` (src/dyld.c:4375).
 pub(super) const RPATH_MAX: u64 = 64u64;
 
-/// C `RpathList` (dyld.c:4377).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RpathList {
@@ -105,7 +103,7 @@ impl Default for RpathList {
     }
 }
 
-/// Port of C `expand_at_prefix` (src/dyld.c:4393): expands @executable_path and @loader_path.
+/// Expands @executable_path and @loader_path.
 ///
 /// # Safety
 ///
@@ -133,8 +131,6 @@ pub(super) unsafe fn expand_at_prefix(loader: *mut DynImage, name: *const c_char
     1
 }
 
-/// Port of C `expand_rpath_entry` (src/dyld.c:4410).
-///
 /// # Safety
 ///
 /// As [`expand_at_prefix`].
@@ -153,7 +149,7 @@ pub(super) unsafe fn expand_rpath_entry(
     1
 }
 
-/// Port of C `collect_rpaths` (src/dyld.c:4418): the inherited rpaths, then the image's own.
+/// The inherited rpaths, then the image's own.
 ///
 /// # Safety
 ///
@@ -183,7 +179,7 @@ pub(super) unsafe fn collect_rpaths(img: *mut DynImage, inherited: *const RpathL
     }
 }
 
-/// Port of C `rpath_supplied` (src/dyld.c:4440): whether an @rpath candidate is a library that can be loaded.
+/// Whether an @rpath candidate is a library that can be loaded.
 ///
 /// # Safety
 ///
@@ -204,7 +200,7 @@ pub(super) unsafe fn rpath_supplied(cache: *mut Cache, path: *const c_char) -> i
     }
 }
 
-/// Port of C `expand_install_name` (src/dyld.c:4450): the path a load command's name stands for.
+/// The path a load command's name stands for.
 ///
 /// # Safety
 ///
@@ -247,8 +243,6 @@ pub(super) unsafe fn expand_install_name(
     0
 }
 
-/// Port of C `dimg_note_rpath_name` (src/dyld.c:4480).
-///
 /// An image already loaded and found again through an @rpath name no image is known by (Wine's win32u.so links
 /// @rpath/ntdll.so, which ntdll.so dlopened by its path and named "ntdll.so") is known by that name too, so the binder
 /// finds it for the ordinal, as dyld does, instead of each of its imports walking every image.
@@ -272,21 +266,18 @@ pub(super) unsafe fn dimg_note_rpath_name(d: *mut DynImage, name: *const c_char)
     }
 }
 
-/// C `static DynImage *[2048] g_launch_objc` (src/dyld.c:4511).
 pub(super) static G_LAUNCH_OBJC: crate::util::RacyCell<[*mut DynImage; 2048]> =
-    // SAFETY: all-zero bytes are a valid `[*mut DynImage; 2048]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[*mut DynImage; 2048]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static int g_launch_objc_n` (src/dyld.c:4512).
 pub(super) static G_LAUNCH_OBJC_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_launch_objc_defer` (src/dyld.c:4512).
 pub(super) static G_LAUNCH_OBJC_DEFER: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `canonicalize_objc_selrefs` (src/dyld.c:4492): makes the image's selector references the runtime's own.
+/// Makes the image's selector references the runtime's own.
 ///
 /// While a native launch binds the program and the libraries it loads at launch, their classes wait, and are defined
-/// together with the main image's once all of them are bound (ocerz_objcbridge_define_images), as dyld hands the
+/// together with the main image's once all of them are bound (objcbridge_define_images), as dyld hands the
 /// runtime the whole launch at once.  One library at a time, Photoshop's dvaappsupport, which links a library that
 /// links it back, read that library's classes before its fixups were applied, and the junk pointer it found ended the
 /// launch with SIGSEGV.
@@ -342,7 +333,6 @@ pub(super) unsafe fn canonicalize_objc_selrefs(img: *mut DynImage) {
     }
 }
 
-/// C `NativeDlLoad` (dyld.c:4555).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NativeDlLoad {
@@ -371,26 +361,21 @@ impl Default for NativeDlLoad {
     }
 }
 
-/// C `static NativeDlLoad g_ndl` (src/dyld.c:4563).
 pub(super) static G_NDL: crate::util::RacyCell<NativeDlLoad> =
-    // SAFETY: all-zero bytes are a valid `NativeDlLoad`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `NativeDlLoad`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint32_t g_dimg_seq` (src/dyld.c:4564).
 pub(super) static G_DIMG_SEQ: AtomicU32 = AtomicU32::new(0);
 
-/// C `static const char *(*)(const char *) g_host_cache_real_path` (src/dyld.c:4566).
 pub(super) static G_HOST_CACHE_REAL_PATH: crate::util::RacyCell<
     Option<unsafe extern "C" fn(*const c_char) -> *const c_char>,
 > =
-    // SAFETY: all-zero bytes are a valid `Option<unsafe extern "C" fn(*const c_char) -> *const c_char>`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `Option<unsafe extern "C" fn(*const c_char) -> *const c_char>`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_once_t g_host_cache_real_path_once` (src/dyld.c:4567).
 pub(super) static G_HOST_CACHE_REAL_PATH_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
-/// Port of C `host_cache_real_path_init` (src/dyld.c:4549).
 pub(super) fn host_cache_real_path_init() {
     // SAFETY: dlsym of a C string; the symbol has this type, and pthread_once runs this once.
     unsafe {
@@ -402,7 +387,7 @@ pub(super) fn host_cache_real_path_init() {
     }
 }
 
-/// Port of C `host_cache_real_path` (src/dyld.c:4555): the path the host's shared cache knows `path` by, or null.
+/// The path the host's shared cache knows `path` by, or null.
 ///
 /// # Safety
 ///
@@ -418,7 +403,7 @@ pub(super) unsafe fn host_cache_real_path(path: *const c_char) -> *const c_char 
     }
 }
 
-/// Port of C `native_dl_reason` (src/dyld.c:4561): records why the dlopen in progress fails; `what` may hold one `%s`
+/// Records why the dlopen in progress fails; `what` may hold one `%s`
 /// for `path`.
 ///
 /// # Safety
@@ -442,7 +427,7 @@ pub(super) unsafe fn native_dl_reason(what: *const c_char, path: *const c_char) 
     }
 }
 
-/// Port of C `native_guest_root` (src/dyld.c:4571): a guest root: the directory `env` names, or `leaf` beside ocerz's
+/// A guest root: the directory `env` names, or `leaf` beside ocerz's
 /// own executable when it is unset, and none when it is set empty.
 ///
 /// # Safety
@@ -483,7 +468,7 @@ pub(super) unsafe fn native_guest_root(
     buf
 }
 
-/// Port of C `native_guest_path` (src/dyld.c:4597): where the guest roots hold `name`.
+/// Where the guest roots hold `name`.
 ///
 /// The guest roots, in order: runtime/guest, the LLVM C++ runtime and Swift ocerz builds and ships (OCERZ_GUEST_ROOT),
 /// then runtime/guest-gnu, GCC's libstdc++ and what it links, which tools/fetch_guest_gnu_cxx.sh fetches and no release
@@ -527,7 +512,7 @@ pub(super) unsafe fn native_guest_path(name: *const c_char, out: *mut c_char, n:
     0
 }
 
-/// Port of C `virt_slot_of` (src/dyld.c:4626): where a virtual library's image exports `export_name`.
+/// Where a virtual library's image exports `export_name`.
 ///
 /// # Safety
 ///
@@ -539,8 +524,6 @@ pub(super) unsafe extern "C" fn virt_slot_of(ctx: *mut c_void, export_name: *con
     if found != 0 { at } else { 0 }
 }
 
-/// Port of C `load_cache_image` (src/dyld.c:4660).
-///
 /// A library of the x86_64 shared cache taken as guest code (cacheguest.rs, OCERZ_NATIVE_CACHE_SWIFT=1).  It is mapped
 /// where the cache puts it, moved by the one slide that puts the cache's window at the top of the guest arena, so its
 /// slide is that slide, its load commands keep the cache's addresses, and every pointer the cache bound into another
@@ -630,8 +613,6 @@ pub(super) unsafe fn load_cache_image(
     }
 }
 
-/// Port of C `load_cache_guest` (src/dyld.c:4722).
-///
 /// # Safety
 ///
 /// As [`load_cache_image`].
@@ -648,7 +629,6 @@ pub(super) unsafe fn load_cache_guest(
     }
 }
 
-/// C `HalfClassMap` (dyld.c:4743).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct HalfClassMap {
@@ -675,8 +655,6 @@ impl Default for HalfClassMap {
     }
 }
 
-/// Port of C `half_map_put` (src/dyld.c:4755).
-///
 /// # Safety
 ///
 /// `m` a map whose tables hold `cap` (a power of two) entries.
@@ -702,8 +680,6 @@ pub(super) unsafe fn half_map_put(m: *mut HalfClassMap, k: u64, v: u64) {
     }
 }
 
-/// Port of C `half_map_get` (src/dyld.c:4769).
-///
 /// # Safety
 ///
 /// As [`half_map_put`].
@@ -723,7 +699,7 @@ pub(super) unsafe fn half_map_get(m: *const HalfClassMap, k: u64) -> u64 {
     0
 }
 
-/// Port of C `half_redirect_slot` (src/dyld.c:4777): points a slot holding one of the half's classes at the host's.
+/// Points a slot holding one of the half's classes at the host's.
 ///
 /// # Safety
 ///
@@ -743,8 +719,6 @@ pub(super) unsafe extern "C" fn half_redirect_slot(ctx: *mut c_void, location: u
     }
 }
 
-/// Port of C `cacheguest_prepare_half` (src/dyld.c:4785).
-///
 /// The Swift half of a library native mode synthesizes.  Foundation's Swift interface, Data, its protocols and the
 /// rest, is inside the Foundation binary next to its Objective-C half, which native mode answers with the host's own
 /// Foundation; on macOS 27 /usr/lib/swift/libswiftFoundation.dylib only re-exports it.  So the cache's x86_64
@@ -753,7 +727,7 @@ pub(super) unsafe extern "C" fn half_redirect_slot(ctx: *mut c_void, location: u
 /// keeps the lower index and so answers every lookup by name.  The half's Objective-C classes that are not Swift
 /// classes are the host's own classes in x86 form: each pointer the half holds to one, a Swift subclass's superclass, a
 /// class reference, an instance isa, is pointed at the host class of the same name, and the bridge defines only its
-/// Swift classes, adds none of its categories and runs none of its +load methods (ocerz_objcbridge_swift_only); its
+/// Swift classes, adds none of its categories and runs none of its +load methods (objcbridge_swift_only); its
 /// initializers do not run, since the host's Foundation has initialized itself, and Swift code initializes its globals
 /// as it first touches them.
 ///
@@ -836,7 +810,7 @@ pub(super) unsafe fn cacheguest_prepare_half(d: *mut DynImage) {
     }
 }
 
-/// Port of C `cacheguest_half` (src/dyld.c:4842): the Swift half of the synthesized library `vd`, loaded on first need;
+/// The Swift half of the synthesized library `vd`, loaded on first need;
 /// null when vd has no image in the cache that exports Swift names, or cache guests are off.
 ///
 /// # Safety
@@ -871,8 +845,6 @@ pub(super) unsafe fn cacheguest_half(cache: *mut Cache, vd: *mut DynImage) -> *m
     }
 }
 
-/// Port of C `is_swift_name` (src/dyld.c:4857).
-///
 /// # Safety
 ///
 /// `name` null or a C string.
@@ -882,7 +854,7 @@ pub(super) unsafe fn is_swift_name(name: *const c_char) -> i32 {
     i32::from(n.starts_with(b"_$s") || n.starts_with(b"_$S"))
 }
 
-/// Port of C `cacheguest_answerer` (src/dyld.c:4865): the loaded image that answers the exports of cache image `ci`
+/// The loaded image that answers the exports of cache image `ci`
 /// when ci itself is not mapped as a guest: the library of that install name native mode loaded (a database's or a guest
 /// root's), libSystem for one of its members, or the umbrella framework a sub-framework lives in.
 ///
@@ -921,7 +893,6 @@ pub(super) unsafe fn cacheguest_answerer(ci: i32) -> *mut DynImage {
     none
 }
 
-/// C `CacheBindCtx` (dyld.c:4892).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CacheBindCtx {
@@ -952,7 +923,7 @@ impl Default for CacheBindCtx {
     }
 }
 
-/// Port of C `cacheguest_native_stub` (src/dyld.c:4901): whether a library native mode synthesizes answers a name with
+/// Whether a library native mode synthesizes answers a name with
 /// nothing but a stub.
 ///
 /// # Safety
@@ -974,7 +945,7 @@ pub(super) unsafe fn cacheguest_native_stub(answerer: *const DynImage, name: *co
     }
 }
 
-/// Port of C `cacheguest_resolve` (src/dyld.c:4909): the native answer for a name a cache image uses.
+/// The native answer for a name a cache image uses.
 ///
 /// # Safety
 ///
@@ -1008,7 +979,7 @@ pub(super) unsafe fn cacheguest_resolve(c: *mut CacheBindCtx, name: *const c_cha
     }
 }
 
-/// Port of C `cacheguest_bind_use` (src/dyld.c:4930): points one use of a native library at the native answer.
+/// Points one use of a native library at the native answer.
 ///
 /// # Safety
 ///
@@ -1065,7 +1036,6 @@ pub(super) unsafe extern "C" fn cacheguest_bind_use(
     0
 }
 
-/// C `CacheLeftCtx` (dyld.c:4960).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CacheLeftCtx {
@@ -1088,7 +1058,7 @@ impl Default for CacheLeftCtx {
     }
 }
 
-/// Port of C `cacheguest_report_left` (src/dyld.c:4967): a data slot still pointing into a cache image not mapped.
+/// A data slot still pointing into a cache image not mapped.
 ///
 /// # Safety
 ///
@@ -1117,12 +1087,10 @@ pub(super) unsafe extern "C" fn cacheguest_report_left(vctx: *mut c_void, locati
     }
 }
 
-/// Port of C `cacheguest_bind_all` (src/dyld.c:4994).
-///
 /// Points every use, in the cache images mapped as guests and in their subcaches' coalesced GOTs, of a library native
 /// mode answers at the native answer, by name, through the cache's patch table.  A use whose name the answering library
 /// does not export stays pointing at the cache's copy, which is not mapped, so calling it faults
-/// (ocerz_cacheguest_describe names such an address); the coalesced GOT is shared by every image of a subcache, so most
+/// (cacheguest_describe names such an address); the coalesced GOT is shared by every image of a subcache, so most
 /// of its slots belong to images that are not loaded and their misses are only counted.  libcorecrypto is loaded first
 /// if any cache image is (cacheguest.rs says why).  Run once the launch's libraries are loaded and again after a dlopen.
 ///
@@ -1196,7 +1164,7 @@ pub(super) unsafe fn cacheguest_bind_all(cache: *mut Cache, loader: *mut DynImag
     }
 }
 
-/// Port of C `load_disk_dylib` (src/dyld.c:5051): the image a dylib load command names, loading it and its
+/// The image a dylib load command names, loading it and its
 /// dependencies when it is not in the shared cache; null when the cache has it or it cannot be loaded.
 ///
 /// # Safety
@@ -1228,7 +1196,7 @@ pub(super) unsafe fn load_disk_dylib(
         if cache_want == 0 && !loader.is_null() && (*loader).cache_image != 0 && name.starts_with(b"/usr/lib/system/") {
             return load_disk_dylib(cache, c"/usr/lib/libSystem.B.dylib".as_ptr(), loader, rpaths);
         }
-        // A Swift half brings only the libraries it links whose API is Swift alone (ocerz_cacheguest_swift_only).  Its
+        // A Swift half brings only the libraries it links whose API is Swift alone (cacheguest_swift_only).  Its
         // other dependencies are the Objective-C and C half's, which the host's own copy of the library already has
         // loaded natively; taken from the cache they dragged in whole subsystems, CoreGraphics' half 270 images with
         // SkyLight among them.  A use of one stays pointing at the cache's copy, which is not mapped, so it faults
@@ -1321,7 +1289,7 @@ pub(super) unsafe fn load_disk_dylib(
     }
 }
 
-/// Port of C `load_disk_deps` (src/dyld.c:5226): loads every library `loader` links.
+/// Loads every library `loader` links.
 ///
 /// # Safety
 ///
@@ -1373,7 +1341,7 @@ pub(super) unsafe fn load_disk_deps(cache: *mut Cache, loader: *mut DynImage, rp
     }
 }
 
-/// Port of C `dlerror_set` (src/dyld.c:5274): the message the next dlerror answers; `fmt` may hold one `%s` for `arg`.
+/// The message the next dlerror answers; `fmt` may hold one `%s` for `arg`.
 ///
 /// # Safety
 ///
@@ -1411,7 +1379,6 @@ pub(super) unsafe fn dlerror_set(fmt: *const c_char, arg: *const c_char) {
 ///
 /// `install_path` a C string; on the loading thread with the load lock.
 ///
-/// Port of C `dlopen_load_image` (src/dyld.c:5294).
 pub(super) unsafe fn dlopen_load_image(cache: *mut Cache, install_path: *const c_char, caller: u64) -> *mut DynImage {
     let none = core::ptr::null_mut();
     // SAFETY: per the contract.
@@ -1497,7 +1464,7 @@ pub(super) unsafe fn dlopen_load_image(cache: *mut Cache, install_path: *const c
     }
 }
 
-/// Port of C `canon_framework_textual` (src/dyld.c:5398): the database install name a missing framework path stands for.
+/// The database install name a missing framework path stands for.
 ///
 /// # Safety
 ///
@@ -1546,7 +1513,7 @@ pub(super) unsafe fn canon_framework_textual(path: *const c_char, out: *mut c_ch
     }
 }
 
-/// Port of C `ocerz_canon_dylib_path` (src/dyld.c:5434): follows symlinks, then names the library the way the API
+/// Follows symlinks, then names the library the way the API
 /// databases do, else by its directory's real path.
 ///
 /// # Safety
@@ -1606,14 +1573,13 @@ pub unsafe fn canon_dylib_path(path: *const c_char, out: *mut c_char, outsz: usi
     }
 }
 
-/// C `static pthread_mutex_t g_load_lock` (src/dyld.c:5472).
 pub(super) static G_LOAD_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     // SAFETY: PTHREAD_RECURSIVE_MUTEX_INITIALIZER: the signature word _PTHREAD_RECURSIVE_MUTEX_SIG_init, the rest zero.
     crate::util::RacyCell::new(unsafe {
         core::mem::transmute::<(u64, [u8; 56]), libc::pthread_mutex_t>((0x32aa_aba2, [0; 56]))
     });
 
-/// Port of C `cache_dlopen_hit` (src/dyld.c:5474): a dlopen of an image of the shared cache.
+/// A dlopen of an image of the shared cache.
 ///
 /// # Safety
 ///
@@ -1648,7 +1614,7 @@ pub(super) unsafe fn cache_dlopen_hit(vm: *mut Vm, cmh: u64) -> u64 {
     cmh
 }
 
-/// Port of C `try_soname_in_pathlist` (src/dyld.c:5509): `name` in one of a colon-separated list of directories.
+/// `name` in one of a colon-separated list of directories.
 ///
 /// # Safety
 ///
@@ -1677,7 +1643,7 @@ pub(super) unsafe fn try_soname_in_pathlist(
     0
 }
 
-/// Port of C `resolve_bare_soname` (src/dyld.c:5530): a leaf name in dyld's search paths.
+/// A leaf name in dyld's search paths.
 ///
 /// # Safety
 ///
@@ -1708,10 +1674,9 @@ pub(super) unsafe fn resolve_bare_soname(name: *const c_char, out: *mut c_char, 
     }
 }
 
-/// C `ROSETTA_CRYPTEX` (src/dyld.c:5544).
 pub(super) const ROSETTA_CRYPTEX: &core::ffi::CStr = c"/System/Volumes/Preboot/Cryptexes/Rosetta";
 
-/// Port of C `bare_in_caller_rpaths` (src/dyld.c:5555): a leaf name in the LC_RPATHs of the image that called dlopen
+/// A leaf name in the LC_RPATHs of the image that called dlopen
 /// and then the main executable, which dyld tries after DYLD_LIBRARY_PATH and before the working directory.
 ///
 /// # Safety
@@ -1740,7 +1705,7 @@ pub(super) unsafe fn bare_in_caller_rpaths(name: *const c_char, caller: u64, out
     }
 }
 
-/// Port of C `dlopen_expand_at` (src/dyld.c:5568): expands the @ prefix of a dlopen path as the caller sees it.
+/// Expands the @ prefix of a dlopen path as the caller sees it.
 ///
 /// # Safety
 ///
@@ -1774,8 +1739,6 @@ pub(super) unsafe fn dlopen_expand_at(p: *const c_char, caller: u64, out: *mut c
     }
 }
 
-/// Port of C `ocerz_dlopen_inner` (src/dyld.c:5586).
-///
 /// # Safety
 ///
 /// `vm` valid, `hostpath` null or a C string; on a guest thread with the load lock.
@@ -1944,7 +1907,7 @@ pub(super) unsafe fn dlopen_inner(vm: *mut Vm, mut hostpath: *const c_char, mode
     }
 }
 
-/// Port of C `dlopen_piggyback` (src/dyld.c:5752): OCERZ_DLOPEN_PIGGYBACK=key:lib dlopens lib after the first dlopen
+/// OCERZ_DLOPEN_PIGGYBACK=key:lib dlopens lib after the first dlopen
 /// whose path holds key.
 ///
 /// # Safety
@@ -1984,8 +1947,6 @@ pub(super) unsafe fn dlopen_piggyback(vm: *mut Vm, path: *const c_char) {
     }
 }
 
-/// Port of C `ocerz_dlopen` (src/dyld.c:5774).
-///
 /// # Safety
 ///
 /// `vm` valid, `hostpath` null or a C string; on a guest thread.
@@ -1994,8 +1955,6 @@ pub unsafe fn dlopen(vm: *mut Vm, hostpath: *const c_char, mode: i32) -> u64 {
     unsafe { dlopen_from(vm, hostpath, mode, 0) }
 }
 
-/// Port of C `ocerz_dlopen_from` (src/dyld.c:5779).
-///
 /// # Safety
 ///
 /// As [`dlopen`].
@@ -2033,7 +1992,7 @@ pub unsafe fn dlopen_from(vm: *mut Vm, hostpath: *const c_char, mode: i32, calle
     }
 }
 
-/// Port of C `symtab_all_build` (src/dyld.c:5796): every defined external symbol in the whole table, inserted in table
+/// Every defined external symbol in the whole table, inserted in table
 /// order so that linear probing finds a duplicated name's first entry first, value kept unslid.  An image without a
 /// symbol table gets an empty index, so a miss on it is remembered too.
 ///
@@ -2091,11 +2050,10 @@ pub(super) unsafe fn symtab_all_build(mh: *const u8) -> *mut SymIndex {
     }
 }
 
-/// C `static pthread_mutex_t g_symtab_ix_lock` (src/dyld.c:5826).
 pub(super) static G_SYMTAB_IX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `image_symtab_resolve` (src/dyld.c:5828): `sym` in the image's whole symbol table.
+/// `sym` in the image's whole symbol table.
 ///
 /// # Safety
 ///
@@ -2136,8 +2094,6 @@ pub(super) unsafe fn image_symtab_resolve(img: *mut DynImage, sym: *const c_char
     }
 }
 
-/// Port of C `main_image_resolve` (src/dyld.c:5852).
-///
 /// # Safety
 ///
 /// `sym` a C string.
@@ -2156,8 +2112,6 @@ pub(super) unsafe fn main_image_resolve(sym: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `main_image_resolve_ex` (src/dyld.c:5860).
-///
 /// # Safety
 ///
 /// `sym` a C string, `found` writable.
@@ -2178,7 +2132,7 @@ pub(super) unsafe fn main_image_resolve_ex(sym: *const c_char, found: *mut i32) 
     }
 }
 
-/// Port of C `dlsym_dependents` (src/dyld.c:5874): `sym` in the images `root` links, breadth first.
+/// `sym` in the images `root` links, breadth first.
 ///
 /// # Safety
 ///
@@ -2226,8 +2180,6 @@ pub(super) unsafe fn dlsym_dependents(root: u64, sym: *const c_char) -> u64 {
     0
 }
 
-/// Port of C `ocerz_dlsym` (src/dyld.c:5916).
-///
 /// # Safety
 ///
 /// `sym` null or a C string.
@@ -2294,13 +2246,12 @@ pub unsafe fn dlsym(handle: u64, sym: *const c_char) -> u64 {
     }
 }
 
-/// Port of C `ocerz_dlclose` (src/dyld.c:5973): images stay loaded.
+/// Images stay loaded.
 pub fn dlclose(handle: u64) -> i32 {
     let _ = handle;
     0
 }
 
-/// Port of C `ocerz_dlerror` (src/dyld.c:5979).
 pub fn dlerror() -> u64 {
     let buf = G_DLERROR_G.load(Relaxed);
     if buf == 0 {
@@ -2314,52 +2265,40 @@ pub fn dlerror() -> u64 {
     }
 }
 
-/// C `NDL_RTLD_LOCAL` (src/dyld.c:6001).
 pub(super) const NDL_RTLD_LOCAL: u64 = 0x4u64;
 
-/// C `NDL_RTLD_NOLOAD` (src/dyld.c:6002).
 pub(super) const NDL_RTLD_NOLOAD: u64 = 0x10u64;
 
-/// C `NDL_RTLD_FIRST` (src/dyld.c:6003).
 pub(super) const NDL_RTLD_FIRST: u64 = 0x100u64;
 
-/// C `NDL_NEXT` (src/dyld.c:6004).
 pub(super) const NDL_NEXT: i64 = -1i64;
 
-/// C `NDL_DEFAULT` (src/dyld.c:6005).
 pub(super) const NDL_DEFAULT: i64 = -2i64;
 
-/// C `NDL_SELF` (src/dyld.c:6006).
 pub(super) const NDL_SELF: i64 = -3i64;
 
-/// C `NDL_MAIN_ONLY` (src/dyld.c:6007).
 pub(super) const NDL_MAIN_ONLY: i64 = -5i64;
 
-/// C `NDL_ERR_BYTES` (src/dyld.c:6008).
 pub(super) const NDL_ERR_BYTES: u64 = 2048u64;
 
-/// C `static _Atomic(int) g_dimgs_pub` (src/dyld.c:6013).
 pub(super) static G_DIMGS_PUB: crate::util::RacyCell<AtomicI32> =
-    // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `AtomicI32`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static uint64_t[5] g_native_init_args` (src/dyld.c:6014).
 pub(super) static G_NATIVE_INIT_ARGS: crate::util::RacyCell<[u64; 5]> =
-    // SAFETY: all-zero bytes are a valid `[u64; 5]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[u64; 5]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// Port of C `native_publish` (src/dyld.c:6011): the images loaded so far become visible to the guest's queries.
+/// The images loaded so far become visible to the guest's queries.
 pub(super) fn native_publish() {
     dimgs_pub().store(G_DIMGS_N.load(Relaxed), Release);
     dimg_changed();
 }
 
-/// Port of C `ndl_pub` (src/dyld.c:6017).
 pub(super) fn ndl_pub() -> i32 {
     dimgs_pub().load(Acquire)
 }
 
-/// C `NdlErr` (dyld.c:6027).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlErr {
@@ -2382,14 +2321,12 @@ impl Default for NdlErr {
     }
 }
 
-/// C `static pthread_key_t g_ndl_err_key` (src/dyld.c:6032).
 pub(super) static G_NDL_ERR_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// C `static pthread_once_t g_ndl_err_once` (src/dyld.c:6033).
 pub(super) static G_NDL_ERR_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
-/// Port of C `ndl_err_release` (src/dyld.c:6030): a thread's dlerror record at its exit.
+/// A thread's dlerror record at its exit.
 ///
 /// # Safety
 ///
@@ -2408,7 +2345,6 @@ pub(super) unsafe extern "C" fn ndl_err_release(p: *mut c_void) {
     }
 }
 
-/// Port of C `ndl_err_init` (src/dyld.c:6040).
 pub(super) fn ndl_err_init() {
     let mut key: libc::pthread_key_t = 0;
     // SAFETY: the destructor takes the record the key holds.
@@ -2416,7 +2352,7 @@ pub(super) fn ndl_err_init() {
     G_NDL_ERR_KEY.store(key as u64, Release);
 }
 
-/// Port of C `ndl_err_self` (src/dyld.c:6045): the calling thread's dlerror record, made when `make` is set.
+/// The calling thread's dlerror record, made when `make` is set.
 ///
 /// # Safety
 ///
@@ -2447,7 +2383,6 @@ pub(super) unsafe fn ndl_err_self(make: i32) -> *mut NdlErr {
     }
 }
 
-/// Port of C `ndl_err_clear` (src/dyld.c:6062).
 pub(super) fn ndl_err_clear() {
     // SAFETY: the calling thread's record.
     unsafe {
@@ -2458,7 +2393,6 @@ pub(super) fn ndl_err_clear() {
     }
 }
 
-/// Port of C `ocerz_dyld_native_dlerror` (src/dyld.c:6086).
 pub fn dyld_native_dlerror() -> u64 {
     // SAFETY: the calling thread's record.
     unsafe {
@@ -2471,7 +2405,6 @@ pub fn dyld_native_dlerror() -> u64 {
     }
 }
 
-/// C `NdlImage` (dyld.c:6102).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlImage {
@@ -2498,7 +2431,6 @@ impl Default for NdlImage {
     }
 }
 
-/// Port of C `ocerz_dyld_image_count` (src/dyld.c:6102).
 pub fn dyld_image_count() -> u32 {
     if MAIN_MH.load(Relaxed) != 0 {
         1 + ndl_pub() as u32
@@ -2507,7 +2439,7 @@ pub fn dyld_image_count() -> u32 {
     }
 }
 
-/// Port of C `ndl_image` (src/dyld.c:6107): the image at `index` in dyld's order, the program first.
+/// The image at `index` in dyld's order, the program first.
 ///
 /// # Safety
 ///
@@ -2548,7 +2480,7 @@ pub(super) unsafe fn ndl_image(index: u32, out: *mut NdlImage) -> i32 {
     1
 }
 
-/// Port of C `ndl_covers` (src/dyld.c:6129): whether a segment of the image at `mh` holds `addr`; `readonly` says
+/// Whether a segment of the image at `mh` holds `addr`; `readonly` says
 /// whether `len` bytes there are never written.
 ///
 /// # Safety
@@ -2580,7 +2512,6 @@ pub(super) unsafe fn ndl_covers(mh: u64, addr: u64, len: u64, readonly: *mut i32
     0
 }
 
-/// C `NdlSeg` (dyld.c:6163).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlSeg {
@@ -2607,7 +2538,6 @@ impl Default for NdlSeg {
     }
 }
 
-/// C `struct (unnamed at /Users/maitr/AArchX/src/dyld.c:6170:8)` (dyld.c:6170).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GNdlSegsT {
@@ -2636,17 +2566,13 @@ impl Default for GNdlSegsT {
     }
 }
 
-/// C `static struct (unnamed struct at /Users/maitr/AArchX/src/dyld.c:6170:8) g_ndl_segs` (src/dyld.c:6176).
 pub(super) static G_NDL_SEGS: crate::util::RacyCell<GNdlSegsT> =
-    // SAFETY: all-zero bytes are a valid `GNdlSegsT`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `GNdlSegsT`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_ndl_segs_lock` (src/dyld.c:6177).
 pub(super) static G_NDL_SEGS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_seg_cmp` (src/dyld.c:6168).
-///
 /// # Safety
 ///
 /// Both point to an `NdlSeg`.
@@ -2656,11 +2582,9 @@ pub(super) unsafe fn ndl_seg_cmp(a: *const c_void, b: *const c_void) -> i32 {
     x.cmp(&y) as i32
 }
 
-/// Port of C `ndl_segs_add` (src/dyld.c:6174).
-///
 /// # Safety
 ///
-/// `G_NDL_SEGS_LOCK` held (the C function is static and only called so).
+/// `G_NDL_SEGS_LOCK` held.
 pub(super) fn ndl_segs_add(index: u32, mh: u64) -> i32 {
     // SAFETY: the callers hold the lock; `mh` is a published image.
     unsafe {
@@ -2699,7 +2623,7 @@ pub(super) fn ndl_segs_add(index: u32, mh: u64) -> i32 {
     1
 }
 
-/// Port of C `ndl_segs_sync` (src/dyld.c:6205): images are only ever appended once published, so the index grows with
+/// Images are only ever appended once published, so the index grows with
 /// the image count.
 pub(super) fn ndl_segs_sync(n: u32) -> i32 {
     // SAFETY: the callers hold the lock.
@@ -2738,7 +2662,7 @@ pub(super) fn ndl_segs_sync(n: u32) -> i32 {
     1
 }
 
-/// Port of C `ndl_segs_find` (src/dyld.c:6234): the lowest image index with a segment holding `addr`, or `u32::MAX`.
+/// The lowest image index with a segment holding `addr`, or `u32::MAX`.
 pub(super) fn ndl_segs_find(addr: u64) -> u32 {
     // SAFETY: the callers hold the lock.
     let segs = unsafe { ndl_segs() };
@@ -2761,7 +2685,7 @@ pub(super) fn ndl_segs_find(addr: u64) -> u32 {
     best
 }
 
-/// Port of C `ndl_containing` (src/dyld.c:6251): the image holding `addr`.
+/// The image holding `addr`.
 ///
 /// # Safety
 ///
@@ -2793,8 +2717,6 @@ pub(super) unsafe fn ndl_containing(addr: u64, out: *mut NdlImage, index_out: *m
     0
 }
 
-/// Port of C `ocerz_dyld_image_at` (src/dyld.c:6270).
-///
 /// # Safety
 ///
 /// The out pointers null or writable.
@@ -2816,7 +2738,7 @@ pub unsafe fn dyld_image_at(index: u32, mh: *mut u64, slide: *mut u64, name: *mu
     }
 }
 
-/// Port of C `ocerz_dyld_unwind_sections` (src/dyld.c:6283): the guest's `_dyld_find_unwind_sections`.
+/// The guest's `_dyld_find_unwind_sections`.
 pub fn dyld_unwind_sections(addr: u64, sections: u64) -> i32 {
     if sections == 0 {
         return 0;
@@ -2863,8 +2785,6 @@ pub fn dyld_unwind_sections(addr: u64, sections: u64) -> i32 {
     1
 }
 
-/// Port of C `ocerz_dyld_image_containing` (src/dyld.c:6328).
-///
 /// # Safety
 ///
 /// The out pointers null or writable.
@@ -2883,8 +2803,6 @@ pub unsafe fn dyld_image_containing(addr: u64, mh: *mut u64, name: *mut u64) -> 
     }
 }
 
-/// Port of C `ocerz_dyld_image_slide` (src/dyld.c:6339).
-///
 /// # Safety
 ///
 /// `slide` writable.
@@ -2903,8 +2821,6 @@ pub unsafe fn dyld_image_slide(mh: u64, slide: *mut u64) -> i32 {
     0
 }
 
-/// Port of C `ndl_dimg_for_mh` (src/dyld.c:6353).
-///
 /// # Safety
 ///
 /// None; published images are live.
@@ -2924,8 +2840,6 @@ pub(super) unsafe fn ndl_dimg_for_mh(mh: u64) -> *mut DynImage {
     published().find(|&d| unsafe { (*d).load_base } == mh).unwrap_or(none)
 }
 
-/// Port of C `ndl_stub_only` (src/dyld.c:6373).
-///
 /// A name a synthesized library can only stub is not there as far as dlsym is concerned: a program that looks up an
 /// optional function by name takes its own fallback when dlsym answers NULL, where calling the stub ends the process.
 /// msync in Wine looks up mach_msg2_trap that way, and MacNdCheese's winemac.so IOAVServiceCreateWithService.  Binding
@@ -2939,7 +2853,7 @@ pub(super) unsafe fn ndl_stub_only(d: *const DynImage, usym: *const c_char) -> i
     unsafe { cacheguest_native_stub(d, usym) }
 }
 
-/// Port of C `ndl_lookup_in` (src/dyld.c:6382): `usym` in one image, its exports then its symbol table.
+/// `usym` in one image, its exports then its symbol table.
 ///
 /// # Safety
 ///
@@ -2961,7 +2875,7 @@ pub(super) unsafe fn ndl_lookup_in(d: *mut DynImage, usym: *const c_char, found:
     }
 }
 
-/// Port of C `ndl_dep_of` (src/dyld.c:6396): the published image a load command of `img` names.
+/// The published image a load command of `img` names.
 ///
 /// # Safety
 ///
@@ -2984,7 +2898,7 @@ pub(super) unsafe fn ndl_dep_of(img: *mut DynImage, name: *const c_char, pub_: i
     core::ptr::null_mut()
 }
 
-/// Port of C `ndl_closure` (src/dyld.c:6413): `root` and what it links, breadth first.
+/// `root` and what it links, breadth first.
 ///
 /// # Safety
 ///
@@ -3016,7 +2930,6 @@ pub(super) unsafe fn ndl_closure(root: *mut DynImage, queue: *mut *mut DynImage)
     }
 }
 
-/// C `NdlDeps` (dyld.c:6454).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlDeps {
@@ -3041,17 +2954,13 @@ impl Default for NdlDeps {
     }
 }
 
-/// C `static NdlDeps[2048] g_ndl_deps` (src/dyld.c:6460).
 pub(super) static G_NDL_DEPS: crate::util::RacyCell<[NdlDeps; 2048]> =
-    // SAFETY: all-zero bytes are a valid `[NdlDeps; 2048]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[NdlDeps; 2048]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_ndl_deps_lock` (src/dyld.c:6461).
 pub(super) static G_NDL_DEPS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_search_deps` (src/dyld.c:6452).
-///
 /// A handle's dependency closure, in the order dlsym searches it, is kept for the image list's state it was walked in:
 /// naming each dependency compares it with every loaded image, which a dlsym that misses its root would otherwise do
 /// again for every name.
@@ -3102,10 +3011,8 @@ pub(super) unsafe fn ndl_search_deps(root: *mut DynImage, usym: *const c_char, f
     0
 }
 
-/// C `NDL_MEMO_SLOTS` (src/dyld.c:6506).
 pub(super) const NDL_MEMO_SLOTS: u64 = 1u64 << 14u64;
 
-/// C `NdlMemo` (dyld.c:6507).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlMemo {
@@ -3134,17 +3041,13 @@ impl Default for NdlMemo {
     }
 }
 
-/// C `static NdlMemo[16384] g_ndl_memo` (src/dyld.c:6515).
 pub(super) static G_NDL_MEMO: crate::util::RacyCell<[NdlMemo; 16384]> =
-    // SAFETY: all-zero bytes are a valid `[NdlMemo; 16384]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[NdlMemo; 16384]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_ndl_memo_lock` (src/dyld.c:6516).
 pub(super) static G_NDL_MEMO_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_memo_hash` (src/dyld.c:6501).
-///
 /// # Safety
 ///
 /// `s` a C string.
@@ -3157,8 +3060,6 @@ pub(super) unsafe fn ndl_memo_hash(handle: u64, s: *const c_char) -> u32 {
     h & (NDL_MEMO_SLOTS as u32 - 1)
 }
 
-/// Port of C `ndl_memo_get` (src/dyld.c:6509).
-///
 /// dlsym's answer for a handle and name is kept for the image list's state it was found in (dimg_gen), not found
 /// included: each lookup through a disk image's handle or RTLD_DEFAULT otherwise searches image after image again, and
 /// Wine looks its OpenGL entry points up by name.  RTLD_NEXT and RTLD_SELF depend on the caller and are not kept.
@@ -3191,8 +3092,6 @@ pub(super) unsafe fn ndl_memo_get(handle: u64, usym: *const c_char, gen_: u64, v
     0
 }
 
-/// Port of C `ndl_memo_put` (src/dyld.c:6529).
-///
 /// # Safety
 ///
 /// `usym` a C string.
@@ -3229,7 +3128,7 @@ pub(super) unsafe fn ndl_memo_put(handle: u64, usym: *const c_char, gen_: u64, v
     }
 }
 
-/// Port of C `ndl_search_from` (src/dyld.c:6556): `usym` in the images from `start` on, skipping others' local ones.
+/// `usym` in the images from `start` on, skipping others' local ones.
 ///
 /// # Safety
 ///
@@ -3252,8 +3151,6 @@ pub(super) unsafe fn ndl_search_from(start: u32, own: u32, usym: *const c_char, 
     0
 }
 
-/// Port of C `ocerz_dyld_native_image_export` (src/dyld.c:6571).
-///
 /// # Safety
 ///
 /// Both C strings.
@@ -3271,7 +3168,7 @@ pub unsafe fn dyld_native_image_export(install_name: *const c_char, usym: *const
     }
 }
 
-/// Port of C `ocerz_dyld_native_dlsym` (src/dyld.c:6597): OCERZ_DLOPENLOG also names each dlsym and its answer: what a
+/// OCERZ_DLOPENLOG also names each dlsym and its answer: what a
 /// game looks up at run time.
 ///
 /// # Safety
@@ -3292,8 +3189,6 @@ pub unsafe fn dyld_native_dlsym(handle: u64, name: *const c_char, caller: u64) -
     v
 }
 
-/// Port of C `native_dlsym_inner` (src/dyld.c:6607).
-///
 /// # Safety
 ///
 /// As [`dyld_native_dlsym`].
@@ -3384,7 +3279,6 @@ pub(super) unsafe fn native_dlsym_inner(handle: u64, name: *const c_char, caller
     }
 }
 
-/// Port of C `ocerz_dyld_native_dlclose` (src/dyld.c:6686).
 pub fn dyld_native_dlclose(handle: u64) -> i32 {
     ndl_err_clear();
     let sh = handle as i64;
@@ -3396,7 +3290,6 @@ pub fn dyld_native_dlclose(handle: u64) -> i32 {
     -1
 }
 
-/// C `NdlSym` (dyld.c:6705).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlSym {
@@ -3419,7 +3312,6 @@ impl Default for NdlSym {
     }
 }
 
-/// C `NdlSyms` (dyld.c:6710).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlSyms {
@@ -3448,16 +3340,14 @@ impl Default for NdlSyms {
     }
 }
 
-/// C `static _Atomic(NdlSyms *)[2048] g_ndl_syms` (src/dyld.c:6718).
 pub(super) static G_NDL_SYMS: crate::util::RacyCell<[/* _Atomic NdlSyms * */ AtomicU64; 2048]> =
-    // SAFETY: all-zero bytes are a valid `[/* _Atomic NdlSyms * */ AtomicU64; 2048]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[/* _Atomic NdlSyms * */ AtomicU64; 2048]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_ndl_syms_lock` (src/dyld.c:6719).
 pub(super) static G_NDL_SYMS_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_syms_add` (src/dyld.c:6708): collects the exports inside the image for [`ndl_trie_nearest`].
+/// Collects the exports inside the image for [`ndl_trie_nearest`].
 ///
 /// # Safety
 ///
@@ -3491,8 +3381,6 @@ pub(super) unsafe extern "C" fn ndl_syms_add(ctx: *mut c_void, name: *const c_ch
     0
 }
 
-/// Port of C `ndl_sym_cmp` (src/dyld.c:6731).
-///
 /// # Safety
 ///
 /// Both point to an `NdlSym`.
@@ -3502,7 +3390,7 @@ pub(super) unsafe fn ndl_sym_cmp(a: *const c_void, b: *const c_void) -> i32 {
     x.cmp(&y) as i32
 }
 
-/// Port of C `ndl_syms_of` (src/dyld.c:6737): the image's exports sorted by address, built once.
+/// The image's exports sorted by address, built once.
 ///
 /// # Safety
 ///
@@ -3538,7 +3426,7 @@ pub(super) unsafe fn ndl_syms_of(d: *mut DynImage) -> *mut NdlSyms {
     }
 }
 
-/// Port of C `ndl_trie_nearest` (src/dyld.c:6764): the export nearest below `addr`.
+/// The export nearest below `addr`.
 ///
 /// # Safety
 ///
@@ -3561,7 +3449,6 @@ pub(super) unsafe fn ndl_trie_nearest(d: *mut DynImage, addr: u64, sname: *mut u
     1
 }
 
-/// C `NdlNearSym` (dyld.c:6793).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlNearSym {
@@ -3586,7 +3473,6 @@ impl Default for NdlNearSym {
     }
 }
 
-/// C `NdlNear` (dyld.c:6801).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlNear {
@@ -3611,16 +3497,14 @@ impl Default for NdlNear {
     }
 }
 
-/// C `static _Atomic(NdlNear *)[2049] g_ndl_near` (src/dyld.c:6807).
 pub(super) static G_NDL_NEAR: crate::util::RacyCell<[/* _Atomic NdlNear * */ AtomicU64; 2049]> =
-    // SAFETY: all-zero bytes are a valid `[/* _Atomic NdlNear * */ AtomicU64; 2049]`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `[/* _Atomic NdlNear * */ AtomicU64; 2049]`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_mutex_t g_ndl_near_lock` (src/dyld.c:6808).
 pub(super) static G_NDL_NEAR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_near_build` (src/dyld.c:6814): an image's defined N_SECT nlist entries sorted by address, one per
+/// An image's defined N_SECT nlist entries sorted by address, one per
 /// address (the first in symtab order, as the linear scan picked); n == 0 when the image has no usable LC_SYMTAB.
 ///
 /// # Safety
@@ -3693,7 +3577,7 @@ pub(super) unsafe fn ndl_near_build(mh: u64, slide: i64) -> *mut NdlNear {
     }
 }
 
-/// Port of C `ndl_symtab_nearest` (src/dyld.c:6866): the symbol nearest below `addr` in the image at `index`.
+/// The symbol nearest below `addr` in the image at `index`.
 ///
 /// # Safety
 ///
@@ -3737,7 +3621,7 @@ pub(super) unsafe fn ndl_symtab_nearest(
     1
 }
 
-/// Port of C `ndl_host_dladdr` (src/dyld.c:6893): dladdr of an address in the host's own images.
+/// dladdr of an address in the host's own images.
 pub(super) fn ndl_host_dladdr(addr: u64, info: u64) -> i32 {
     let h = crate::mem::g2h(addr);
     // SAFETY: dladdr only looks the address up; `di` is a local.
@@ -3760,7 +3644,6 @@ pub(super) fn ndl_host_dladdr(addr: u64, info: u64) -> i32 {
     1
 }
 
-/// Port of C `ocerz_dyld_native_dladdr` (src/dyld.c:6905).
 pub fn dyld_native_dladdr(addr: u64, info: u64) -> i32 {
     if info == 0 {
         return 0;
@@ -3784,25 +3667,18 @@ pub fn dyld_native_dladdr(addr: u64, info: u64) -> i32 {
     1
 }
 
-/// C `NDL_MAIN` (src/dyld.c).
 pub(super) const NDL_MAIN: i64 = 1;
 
-/// C `NDL_LOADED` (src/dyld.c).
 pub(super) const NDL_LOADED: i64 = 2;
 
-/// C `NDL_VIRTUAL` (src/dyld.c).
 pub(super) const NDL_VIRTUAL: i64 = 3;
 
-/// C `NDL_FILE` (src/dyld.c).
 pub(super) const NDL_FILE: i64 = 4;
 
-/// C `NDL_NATIVE_ONLY` (src/dyld.c).
 pub(super) const NDL_NATIVE_ONLY: i64 = 5;
 
-/// C `NDL_BAD_FILE` (src/dyld.c).
 pub(super) const NDL_BAD_FILE: i64 = 6;
 
-/// C `NdlTarget` (dyld.c:6947).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlTarget {
@@ -3843,7 +3719,6 @@ impl Default for NdlTarget {
 ///
 /// `t` valid, `cand` a C string.
 ///
-/// Port of C `ndl_tried` (src/dyld.c:6952).
 pub(super) unsafe fn ndl_tried(t: *mut NdlTarget, cand: *const c_char) {
     // SAFETY: per the contract.
     unsafe {
@@ -3856,8 +3731,6 @@ pub(super) unsafe fn ndl_tried(t: *mut NdlTarget, cand: *const c_char) {
     }
 }
 
-/// Port of C `ndl_is_main_path` (src/dyld.c:6960).
-///
 /// # Safety
 ///
 /// `p` a C string.
@@ -3871,7 +3744,7 @@ pub(super) unsafe fn ndl_is_main_path(p: *const c_char) -> i32 {
     unsafe { i32::from(cstr_bytes(p) == main || (!libc::realpath(p, rp.as_mut_ptr()).is_null() && cbuf(&rp) == main)) }
 }
 
-/// Port of C `ndl_known` (src/dyld.c:6968): whether `p` names something already loaded, or a virtual library.
+/// Whether `p` names something already loaded, or a virtual library.
 ///
 /// # Safety
 ///
@@ -3901,7 +3774,7 @@ pub(super) unsafe fn ndl_known(p: *const c_char, t: *mut NdlTarget) -> i32 {
     0
 }
 
-/// Port of C `ndl_try` (src/dyld.c:6990): tries one candidate path of a dlopen; 1 when the search ends there.
+/// Tries one candidate path of a dlopen; 1 when the search ends there.
 ///
 /// # Safety
 ///
@@ -3989,7 +3862,7 @@ pub(super) unsafe fn ndl_try(cand: *const c_char, t: *mut NdlTarget) -> i32 {
     0
 }
 
-/// Port of C `ndl_try_dirs` (src/dyld.c:7078): `leaf` in each directory of a colon-separated list.
+/// `leaf` in each directory of a colon-separated list.
 ///
 /// # Safety
 ///
@@ -4009,7 +3882,7 @@ pub(super) unsafe fn ndl_try_dirs(list: *const c_char, leaf: *const c_char, t: *
     0
 }
 
-/// Port of C `ndl_rpaths` (src/dyld.c:7095): the rpaths a dlopen from `caller` searches, malloc'd.
+/// The rpaths a dlopen from `caller` searches, malloc'd.
 ///
 /// # Safety
 ///
@@ -4037,7 +3910,7 @@ pub(super) unsafe fn ndl_rpaths(caller: *mut DynImage) -> *mut RpathList {
     }
 }
 
-/// Port of C `ndl_resolve` (src/dyld.c:7111): finds what dlopen's path names, as dyld searches for it.
+/// Finds what dlopen's path names, as dyld searches for it.
 ///
 /// # Safety
 ///
@@ -4083,8 +3956,6 @@ pub(super) unsafe fn ndl_resolve(p: *const c_char, caller: *mut DynImage, t: *mu
     }
 }
 
-/// Port of C `rpaths_append` (src/dyld.c:7156).
-///
 /// # Safety
 ///
 /// `dst` writable, `src` null or valid.
@@ -4100,7 +3971,7 @@ pub(super) unsafe fn rpaths_append(dst: *mut RpathList, src: *const RpathList) {
     }
 }
 
-/// Port of C `ndl_load_file` (src/dyld.c:7162): loads the file a native dlopen found.
+/// Loads the file a native dlopen found.
 ///
 /// # Safety
 ///
@@ -4159,7 +4030,7 @@ pub(super) unsafe fn ndl_load_file(t: *mut NdlTarget, chain: *const RpathList) -
     }
 }
 
-/// Port of C `ndl_rollback` (src/dyld.c:7212): unloads the images of a failed dlopen.
+/// Unloads the images of a failed dlopen.
 pub(super) fn ndl_rollback(before: i32) {
     // SAFETY: the images past `before` were added by this thread under the load lock and are not published.
     unsafe {
@@ -4177,37 +4048,28 @@ pub(super) fn ndl_rollback(before: i32) {
     dimg_changed();
 }
 
-/// C `static uint64_t * g_ndl_add_funcs` (src/dyld.c:7207).
 pub(super) static G_NDL_ADD_FUNCS: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_ndl_add_n` (src/dyld.c:7208).
 pub(super) static G_NDL_ADD_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ndl_add_cap` (src/dyld.c:7208).
 pub(super) static G_NDL_ADD_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t * g_ndl_remove_funcs` (src/dyld.c:7209).
 pub(super) static G_NDL_REMOVE_FUNCS: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_ndl_remove_n` (src/dyld.c:7210).
 pub(super) static G_NDL_REMOVE_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ndl_remove_cap` (src/dyld.c:7210).
 pub(super) static G_NDL_REMOVE_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// C `static uint64_t * g_ndl_objc_funcs` (src/dyld.c:7211).
 pub(super) static G_NDL_OBJC_FUNCS: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_ndl_objc_n` (src/dyld.c:7212).
 pub(super) static G_NDL_OBJC_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ndl_objc_cap` (src/dyld.c:7212).
 pub(super) static G_NDL_OBJC_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ndl_append_func` (src/dyld.c:7233): appends a guest callback to one of the lists.
+/// Appends a guest callback to one of the lists.
 ///
 /// # Safety
 ///
@@ -4230,8 +4092,6 @@ pub(super) unsafe fn ndl_append_func(arr: *mut *mut u64, n: *mut i32, cap: *mut 
     1
 }
 
-/// Port of C `ndl_call_add` (src/dyld.c:7248).
-///
 /// # Safety
 ///
 /// `vm` valid; on a guest thread.
@@ -4241,8 +4101,6 @@ pub(super) unsafe fn ndl_call_add(vm: *mut Vm, fn_: u64, mh: u64, slide: i64, st
     unsafe { crate::vm::vm_call(vm, fn_, args.as_ptr(), 2, stack_top) };
 }
 
-/// Port of C `ocerz_dyld_native_add_image_func` (src/dyld.c:7255).
-///
 /// # Safety
 ///
 /// As `ndl_call_add`.
@@ -4255,8 +4113,6 @@ pub unsafe fn dyld_native_add_image_func(vm: *mut Vm, func: u64, stack_top: u64)
     }
 }
 
-/// Port of C `ocerz_dyld_native_objc_load_func` (src/dyld.c:7270).
-///
 /// # Safety
 ///
 /// As `ndl_call_add`.
@@ -4269,8 +4125,6 @@ pub unsafe fn dyld_native_objc_load_func(vm: *mut Vm, func: u64, stack_top: u64)
     }
 }
 
-/// Port of C `ocerz_dyld_section_by_kind` (src/dyld.c:7307).
-///
 /// Apple's Swift runtime, the one of the x86_64 cache, finds an image's Swift and Objective-C sections through
 /// objc_addLoadImageFunc2 and _dyld_lookup_section_info rather than objc_addLoadImageFunc and getsectiondata.  Its
 /// function gets the header and a handle dyld made for the image, and hands both back with a kind number to ask for one
@@ -4315,18 +4169,13 @@ pub unsafe fn dyld_section_by_kind(mh: u64, kind: u64, size: *mut u64) -> u64 {
     0
 }
 
-/// C `static uint64_t * g_ndl_objc2_funcs` (src/dyld.c:7320).
 pub(super) static G_NDL_OBJC2_FUNCS: core::sync::atomic::AtomicPtr<u64> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// C `static int g_ndl_objc2_n` (src/dyld.c:7321).
 pub(super) static G_NDL_OBJC2_N: AtomicI32 = AtomicI32::new(0);
 
-/// C `static int g_ndl_objc2_cap` (src/dyld.c:7321).
 pub(super) static G_NDL_OBJC2_CAP: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `ocerz_dyld_native_objc_load_func2` (src/dyld.c:7342).
-///
 /// # Safety
 ///
 /// As `ndl_call_add`.
@@ -4339,7 +4188,6 @@ pub unsafe fn dyld_native_objc_load_func2(vm: *mut Vm, func: u64, stack_top: u64
     }
 }
 
-/// Port of C `ocerz_dyld_native_remove_image_func` (src/dyld.c:7363).
 pub fn dyld_native_remove_image_func(func: u64) -> i32 {
     if func == 0 {
         return 0;
@@ -4358,7 +4206,7 @@ pub fn dyld_native_remove_image_func(func: u64) -> i32 {
     }
 }
 
-/// Port of C `ndl_fail_load` (src/dyld.c:7380): the dlerror of a dlopen that loaded nothing.
+/// The dlerror of a dlopen that loaded nothing.
 ///
 /// # Safety
 ///
@@ -4399,7 +4247,7 @@ pub(super) unsafe fn ndl_fail_load(path: *const c_char, mode: i32, top: *mut Dyn
     }
 }
 
-/// Port of C `ndl_dlopen_locked` (src/dyld.c:7400): a native-mode dlopen.
+/// A native-mode dlopen.
 ///
 /// # Safety
 ///
@@ -4512,8 +4360,6 @@ pub(super) unsafe fn ndl_dlopen_locked(
     }
 }
 
-/// Port of C `ocerz_dyld_native_dlopen` (src/dyld.c:7513).
-///
 /// # Safety
 ///
 /// As `ndl_dlopen_locked`, without the lock.
@@ -4543,7 +4389,7 @@ pub unsafe fn dyld_native_dlopen(vm: *mut Vm, path: *const c_char, mode: i32, ca
     h
 }
 
-/// Port of C `lazy_load_record` (src/dyld.c:7533): the record of the library an image links lazily whose flag is at
+/// The record of the library an image links lazily whose flag is at
 /// `flag`: an LC_LAZY_LOAD_DYLIB_INFO's data in the image's file, which starts with the offset of the library's path,
 /// the flag's and the pointer table's offsets from the header, the count of symbols and the offset of their name
 /// offsets.
@@ -4591,8 +4437,6 @@ pub(super) unsafe fn lazy_load_record(d: *const DynImage, flag: u64, size: *mut 
     none
 }
 
-/// Port of C `ocerz_dyld_native_lazy_load` (src/dyld.c:7574).
-///
 /// _dyld_lazy_load(flag, mh), the call a linker for macOS 27 emits ahead of the first use of a library an image links
 /// lazily.  The library is loaded as dlopen loads it, each pointer of the record's table is set to the answer for its
 /// symbol, the table holding them in the symbols' order, and the flag becomes 1, which is what the emitted code tests
@@ -4698,8 +4542,6 @@ pub unsafe fn dyld_native_lazy_load(vm: *mut Vm, flag: u64, mh: u64, caller: u64
     1
 }
 
-/// Port of C `ocerz_dyld_native_dlopen_preflight` (src/dyld.c:7632).
-///
 /// # Safety
 ///
 /// `path` null or a C string.
@@ -4744,7 +4586,7 @@ pub unsafe fn dyld_native_dlopen_preflight(path: *const c_char, caller: u64) -> 
     ok
 }
 
-/// Port of C `ocerz_dyld_native_names_library` (src/dyld.c:7662): whether `path` names a library native mode answers.
+/// Whether `path` names a library native mode answers.
 ///
 /// # Safety
 ///
@@ -4771,7 +4613,6 @@ pub unsafe fn dyld_native_names_library(path: *const c_char) -> i32 {
     }
 }
 
-/// C `NdlBuildVersion` (dyld.c:7654).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlBuildVersion {
@@ -4794,7 +4635,6 @@ impl Default for NdlBuildVersion {
     }
 }
 
-/// C `NdlHostDyld` (dyld.c:7659).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NdlHostDyld {
@@ -4819,16 +4659,13 @@ impl Default for NdlHostDyld {
     }
 }
 
-/// C `static NdlHostDyld g_ndl_host` (src/dyld.c:7665).
 pub(super) static G_NDL_HOST: crate::util::RacyCell<NdlHostDyld> =
-    // SAFETY: all-zero bytes are a valid `NdlHostDyld`, as for the C static.
+    // SAFETY: all-zero bytes are a valid `NdlHostDyld`.
     crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
 
-/// C `static pthread_once_t g_ndl_host_once` (src/dyld.c:7666).
 pub(super) static G_NDL_HOST_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
     crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
-/// Port of C `ndl_host_init` (src/dyld.c:7694).
 pub(super) fn ndl_host_init() {
     // SAFETY: dlsym of C strings; the symbols have these types, and pthread_once runs this once.
     unsafe {
@@ -4841,7 +4678,7 @@ pub(super) fn ndl_host_init() {
     }
 }
 
-/// Port of C `ndl_host` (src/dyld.c:7702): the host dyld's queries.
+/// The host dyld's queries.
 ///
 /// # Safety
 ///
@@ -4852,7 +4689,6 @@ pub(super) unsafe fn ndl_host() -> *const NdlHostDyld {
     G_NDL_HOST.get()
 }
 
-/// Port of C `ocerz_dyld_is_memory_immutable` (src/dyld.c:7708).
 pub fn dyld_is_memory_immutable(addr: u64, len: u64) -> i32 {
     // SAFETY: published images are mapped; the host query only reads its tables.
     unsafe {
@@ -4871,15 +4707,12 @@ pub fn dyld_is_memory_immutable(addr: u64, len: u64) -> i32 {
     }
 }
 
-/// Port of C `ndl_is_image` (src/dyld.c:7723).
 pub(super) fn ndl_is_image(mh: u64) -> i32 {
     let mut slide = 0;
     // SAFETY: `slide` is a local.
     i32::from(mh != 0 && unsafe { dyld_image_slide(mh, &raw mut slide) } != 0)
 }
 
-/// Port of C `ocerz_dyld_build_version` (src/dyld.c:7729).
-///
 /// # Safety
 ///
 /// The out pointers writable.
@@ -4910,7 +4743,7 @@ pub unsafe fn dyld_build_version(mh: u64, platform: *mut u32, minos: *mut u32, s
     0
 }
 
-/// Port of C `ocerz_dyld_version_at_least` (src/dyld.c:7756): `dyld_sdk_at_least` or `dyld_minos_at_least` for a guest
+/// `dyld_sdk_at_least` or `dyld_minos_at_least` for a guest
 /// image; `version` packs (platform, version).
 pub fn dyld_version_at_least(mh: u64, version: u64, sdk: i32) -> i32 {
     let v = NdlBuildVersion {
@@ -4938,7 +4771,7 @@ pub fn dyld_version_at_least(mh: u64, version: u64, sdk: i32) -> i32 {
     i32::from(v.platform == platform && (if sdk != 0 { have } else { minos }) >= v.version)
 }
 
-/// Port of C `native_image_minos` (src/dyld.c:7771): the macOS version an executable declares.
+/// The macOS version an executable declares.
 ///
 /// # Safety
 ///
@@ -4975,7 +4808,7 @@ pub(super) unsafe fn native_image_minos(mh: *const u8) -> u32 {
     0
 }
 
-/// Port of C `progvars_point_at` (src/dyld.c:7794): points the program variables at libc's own where they exist.
+/// Points the program variables at libc's own where they exist.
 ///
 /// # Safety
 ///
@@ -4995,7 +4828,7 @@ pub(super) unsafe fn progvars_point_at(
     }
 }
 
-/// Port of C `native_exit_through_libsystem` (src/dyld.c:7803): makes main's return go through libSystem's exit.
+/// Makes main's return go through libSystem's exit.
 ///
 /// # Safety
 ///
@@ -5022,7 +4855,7 @@ pub(super) unsafe fn native_exit_through_libsystem(fr: *const DynFrame) {
     }
 }
 
-/// Port of C `load_inserted_libraries` (src/dyld.c:7825): DYLD_INSERT_LIBRARIES.
+/// DYLD_INSERT_LIBRARIES.
 ///
 /// # Safety
 ///
@@ -5050,8 +4883,6 @@ pub(super) unsafe fn load_inserted_libraries(vm: *mut Vm) {
     }
 }
 
-/// Port of C `wine_preload_skip_pinned` (src/dyld.c:7845).
-///
 /// Wine's loader tells ntdll.so what it reserved through the exported pointer wine_main_preload_info, and on macOS that
 /// list is a constant: its low range is all of [4 KB, 8 GB) whether the reservation took or not.  In native mode host
 /// memory pinned below 12 GB lies inside it, where ntdll's allocator maps with MAP_FIXED and asserts when refused, so
@@ -5120,7 +4951,6 @@ static G_AOT_N: AtomicI32 = AtomicI32::new(0);
 
 static G_AOT_DEPS: AtomicI32 = AtomicI32::new(0);
 
-/// C `AotVec` (dyld.c:7855).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AotVec {
@@ -5145,8 +4975,6 @@ impl Default for AotVec {
     }
 }
 
-/// Port of C `aot_push` (src/dyld.c:7894).
-///
 /// # Safety
 ///
 /// `a` a valid vector.
@@ -5168,7 +4996,7 @@ pub(super) unsafe fn aot_push(a: *mut AotVec, x: u64) {
     }
 }
 
-/// Port of C `aot_export` (src/dyld.c:7905): pushes each exported function's address.
+/// Pushes each exported function's address.
 ///
 /// # Safety
 ///
@@ -5183,7 +5011,7 @@ pub(super) unsafe extern "C" fn aot_export(ctx: *mut c_void, name: *const c_char
     0
 }
 
-/// Port of C `aot_fileoff_addr` (src/dyld.c:7913): the guest address of file offset `off`.
+/// The guest address of file offset `off`.
 ///
 /// # Safety
 ///
@@ -5202,7 +5030,7 @@ pub(super) unsafe fn aot_fileoff_addr(d: *const DynImage, off: u64) -> u64 {
     0
 }
 
-/// Port of C `aot_image` (src/dyld.c:7929): an image's code sections, as ranges, and where its code is entered: every
+/// An image's code sections, as ranges, and where its code is entered: every
 /// LC_FUNCTION_STARTS entry, every exported function, the entry point, and every case of a jump table LC_DATA_IN_CODE
 /// names (an int32 offset from the table each, as clang lays them out).
 ///
@@ -5295,7 +5123,7 @@ pub(super) unsafe fn aot_image(d: *const DynImage, seed: *mut AotVec, rng: *mut 
     }
 }
 
-/// Port of C `aot_cache_code` (src/dyld.c:8006): the code sections of one cache image.
+/// The code sections of one cache image.
 ///
 /// # Safety
 ///
@@ -5311,7 +5139,7 @@ pub(super) unsafe fn aot_cache_code(mhaddr: u64, rng: *mut AotVec) {
     }
 }
 
-/// Port of C `aot_profile` (src/dyld.c:8049): the shared-cache rips the program's earlier runs kept (its profile), one
+/// The shared-cache rips the program's earlier runs kept (its profile), one
 /// entry a rip with the memory models it was kept under, those outside the code sections of the cache image they fall
 /// in dropped.
 ///
@@ -5379,7 +5207,7 @@ pub(super) unsafe fn aot_profile(cache: *mut Cache, pseed: *mut AotVec, dropped:
     }
 }
 
-/// Port of C `aot_run` (src/dyld.c:8095): -aot: the images are mapped and bound as for a launch; their code is
+/// -aot: the images are mapped and bound as for a launch; their code is
 /// translated into the store instead of run.
 ///
 /// # Safety
@@ -5515,7 +5343,7 @@ pub(super) unsafe fn aot_run(vm: *mut Vm, cache: *mut Cache, first: i32) -> i32 
     }
 }
 
-/// Port of C `ocerz_dyld_filetype` (src/dyld.c:8180): the Mach-O file type of the x86_64 slice at `path`, or -1.
+/// The Mach-O file type of the x86_64 slice at `path`, or -1.
 ///
 /// # Safety
 ///
@@ -5540,8 +5368,6 @@ pub unsafe fn dyld_filetype(path: *const c_char) -> i32 {
     }
 }
 
-/// Port of C `ocerz_dyld_aot` (src/dyld.c:8190).
-///
 /// # Safety
 ///
 /// `vm` a fresh VM, `paths` `n` C strings, `envp` the environment; on the main thread.
@@ -5582,7 +5408,7 @@ pub unsafe fn dyld_aot(vm: *mut Vm, n: i32, paths: *mut *mut c_char, deps: i32, 
     }
 }
 
-/// Port of C `ocerz_dyld_run` (src/dyld.c:8210): loads, binds, initializes and runs the program at `path`.
+/// Loads, binds, initializes and runs the program at `path`.
 ///
 /// # Safety
 ///
@@ -5876,8 +5702,6 @@ pub unsafe fn dyld_run(
     }
 }
 
-/// Port of C `ocerz_dyld_lazy_bind` (src/dyld.c:8615).
-///
 /// dyld_stub_binder, native mode (bridge.rs's special).  A binary linked with classic lazy binding jumps there from its
 /// __stub_helper the first time it calls a lazy import whose pointer the loader left unbound, which in native mode is a
 /// lazy flat-namespace import nothing loaded at launch defined (flat_flush).  The helper has pushed the import's offset
@@ -5968,7 +5792,7 @@ fn dirname(path: &[u8]) -> &[u8] {
     }
 }
 
-/// Writes the parts of a path into the C buffer `out` of `n` bytes, cut short if need be.
+/// Writes the parts of a path into the buffer `out` of `n` bytes, cut short if need be.
 ///
 /// # Safety
 ///
@@ -6309,7 +6133,7 @@ extern "C" fn ndl_err_once() {
     ndl_err_init();
 }
 
-/// [`ndl_err`] of a message already formatted.
+/// Keeps a dlopen error's message for dlerror, and prints it where asked.
 pub(super) fn ndl_err_bytes(msg: &[u8]) {
     let msg = &msg[..msg.len().min(NDL_ERR_BYTES as usize - 1)];
     if getenv(c"OCERZ_DLPATH").is_some() {
@@ -7013,8 +6837,8 @@ fn zone_probe() {
 /// The program's profile opens once the program is mapped, before its disk dependencies load and its fixups are applied:
 /// the warm thread (tcache.rs) then has that time, 0.3 ms for uname and 1.4 ms for perl's libperl, to decode the records
 /// the initializers will ask for, which the guest's thread decoded itself when they came too late.  The shared cache's
-/// slid pages the profile lists are filled in from here too (ocerz_jit_prefault_lazy); the rest of the prefault waits for
-/// the JIT, which ocerz_vm_install_handlers creates.
+/// slid pages the profile lists are filled in from here too (jit_prefault_lazy); the rest of the prefault waits for
+/// the JIT, which vm_install_handlers creates.
 ///
 /// # Safety
 ///

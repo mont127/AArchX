@@ -1,4 +1,4 @@
-//! m32's hand-written libSystem entry points (include/ocerz/m32.h): the ones whose 32-bit and 64-bit
+//! m32's hand-written libSystem entry points (m32.rs): the ones whose 32-bit and 64-bit
 //! forms differ in layout, that allocate for the caller, that take variadic arguments, or that exist only on i386.
 
 use crate::cpu::{CF, Cpu, FLAG_FIXED1, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
@@ -329,7 +329,7 @@ unsafe fn statfs_common(cpu: *mut Cpu, fd: bool, inode64: bool) -> i32 {
 
 // ---- directories ----
 
-/// readdir hands back a buffer that lives until the next readdir on the same DIR: one guest buffer per DIR.
+/// Readdir hands back a buffer that lives until the next readdir on the same DIR: one guest buffer per DIR.
 /// (DIR, buffer); a closed one's buffer is reused.
 static G_DIRBUFS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
 
@@ -648,7 +648,7 @@ fn map_part(page: u32, a: u32, b: u32) -> bool {
     true
 }
 
-/// Port of C `m32_mmap` (src/m32_libsystem.c:1014): mmap from i386 code, the bridged call's and a raw system call's: the
+/// mmap from i386 code, the bridged call's and a raw system call's: the
 /// guest address, or 0xffffffff with errno set.
 pub fn m32_mmap(want: u32, len: u32, prot: i32, mut flags: i32, fd: i32, off: u64) -> u32 {
     let failed = |e| {
@@ -826,7 +826,7 @@ fn set_handler(sig: u32, h: u32, flags: u32) {
     unsafe { libc::sigaction(sig as c_int, &sa, core::ptr::null_mut()) };
 }
 
-/// Port of C `m32_signals_deliver` (src/m32_libsystem.c:1100): the guest's handlers for the signals caught since, each
+/// The guest's handlers for the signals caught since, each
 /// once, on the calling thread (m32_trap).
 ///
 /// # Safety
@@ -912,7 +912,7 @@ thread_local! {
 
 const THREAD_STATE_REGS: [u32; 8] = [RAX, RBX, RCX, RDX, RDI, RSI, RBP, RSP];
 
-/// Port of C `m32_signal_fault` (src/m32_libsystem.c:1180): a fault's handler, or 0.
+/// A fault's handler, or 0.
 ///
 /// # Safety
 ///
@@ -1011,7 +1011,7 @@ pub unsafe fn m32_signal_fault(cpu: *mut Cpu, sig: i32, addr: u64, code: i32, er
     1
 }
 
-/// Port of C `m32_sigreturn` (src/m32_libsystem.c:1265): the handler returned: its ret popped the trap's address, so uc
+/// The handler returned: its ret popped the trap's address, so uc
 /// is the third word at esp.
 ///
 /// # Safety
@@ -1070,7 +1070,7 @@ fn rune_locale() -> u32 {
     g
 }
 
-/// Port of C `m32_page_size` (src/m32_libsystem.c:1309).  The page size an i386 program is told: 4 KB, as on the Intel
+/// The page size an i386 program is told: 4 KB, as on the Intel
 /// Macs it was built for, where the host's are 16 KB.  m32's mmap already maps at 4 KB (a fixed range clears just the
 /// part of a host page it covers), its mprotect leaves the window as it is and a partial munmap keeps the host page, so
 /// a 4 KB answer costs nothing; and a program that lays out memory by it expects 4 KB.  Wine does: told 16 KB,
@@ -1102,7 +1102,7 @@ unsafe extern "C" {
     fn arc4random() -> u32;
 }
 
-/// Port of C `m32_special_data` (src/m32_libsystem.c:1325): a guest variable for a special data import, or 0.
+/// A guest variable for a special data import, or 0.
 ///
 /// # Safety
 ///
@@ -1814,7 +1814,7 @@ unsafe fn msg_call(cpu: *mut Cpu, receive: bool) -> i32 {
     }
 }
 
-/// readv and writev, and the positioned preadv and pwritev: an array of i386 iovecs, as in a msghdr above (Wine's
+/// Readv and writev, and the positioned preadv and pwritev: an array of i386 iovecs, as in a msghdr above (Wine's
 /// client sends each request to its server with writev).
 ///
 /// # Safety
@@ -3170,7 +3170,7 @@ fn find_special(name: &[u8]) -> M32Special {
     SPECIAL_INDEX.get(name).copied().flatten()
 }
 
-/// Port of C `m32_special` (src/m32_libsystem.c:2226): the exact import name first ($INODE64 variants can differ), then
+/// The exact import name first ($INODE64 variants can differ), then
 /// without its variant suffix.
 ///
 /// # Safety
