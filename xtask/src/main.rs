@@ -4,6 +4,9 @@
 //! binaries there. Like the Makefile, everything runs with `OCERZ_TCACHE=off` and `OCERZ_NO_CACHE_HOLDER=1`
 //! unless the environment says otherwise, so no gate loads a translation another run stored.
 
+mod compare;
+mod parity;
+
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -35,8 +38,14 @@ fn bash(script: &str, args: &[&str]) -> bool {
     run(Command::new("bash").arg(script).args(args))
 }
 
+/// The two binaries, with FEXCore when `FEX_DIR` names a tree tools/fex-build.sh made.
 fn build() -> bool {
-    if !run(cargo().args(["build", "--release", "-p", "ocerz", "--bins"])) {
+    let mut cargo = cargo();
+    cargo.args(["build", "--release", "--locked", "-p", "ocerz", "--bins"]);
+    if env::var_os("FEX_DIR").is_some() {
+        cargo.args(["--features", "fex"]);
+    }
+    if !run(&mut cargo) {
         return false;
     }
     for bin in ["ocerz", "ocerz-umbrella"] {
@@ -271,6 +280,24 @@ fn app() -> bool {
         && run(Command::new("codesign").args(["--force", "-s", "-"]).arg(&bundle))
 }
 
+const USAGE: &str = "usage: cargo xtask <task>
+  build                      ocerz and ocerz-umbrella, with -fex when FEX_DIR is set
+  app                        AArchX.app
+  unit, guest                the unit tests; the guest test programs
+  check                      every gate but the 32-bit one, in order
+  check-m32                  the 32-bit gate
+  native-cxx, native-frameworks, native-formats, native-swift,
+  native-swift-overlays, native-cache-swift, app-tests, diff32
+                             one gate of check
+  i386diff [options]         32-bit decoding against capstone: a coverage figure, not a gate
+  apis, apis32               the API databases, from this Mac's SDK
+  steam32                    the Steamworks database (downloads Valve's headers)
+  guest-cxx, guest-swift, guest-swift-overlays
+                             x86_64 runtimes for native mode (they download)
+  parity <C tree>            what the C AArchX has that this one lost
+  compare <C tree> [runs]    speed and memory beside the C build and Rosetta
+";
+
 fn main() -> ExitCode {
     // SAFETY: single-threaded, before any child process is spawned.
     unsafe {
@@ -281,18 +308,36 @@ fn main() -> ExitCode {
             env::set_var("OCERZ_NO_CACHE_HOLDER", "1");
         }
     }
-    let task = env::args().nth(1).unwrap_or_default();
-    let ok = match task.as_str() {
-        "build" => build(),
-        "unit" => unit(),
-        "guest" => guest(),
-        "check" => check(),
-        "check-m32" => check_m32(),
-        "apis" => apis(),
-        "apis32" => apis32(),
-        "app" => app(),
+    let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let gate = |script: &str| build() && bash(&format!("tests/run_{script}_tests.sh"), &[]);
+    let ok = match args[..] {
+        ["build"] => build(),
+        ["unit"] => unit(),
+        ["guest"] => guest(),
+        ["guest-cxx"] => bash("tools/build_guest_cxx.sh", &[]),
+        ["guest-swift"] => bash("tools/install_guest_swift.sh", &[]),
+        ["guest-swift-overlays"] => bash("tools/install_guest_swift_overlays.sh", &[]),
+        ["check"] => check(),
+        ["check-m32"] => check_m32(),
+        ["native-cxx"] => gate("native_cxx"),
+        ["native-frameworks"] => gate("native_framework"),
+        ["native-formats"] => gate("native_format"),
+        ["native-swift"] => gate("native_swift"),
+        ["native-swift-overlays"] => apis() && gate("native_swift_overlay"),
+        ["native-cache-swift"] => apis() && gate("native_cache_swift"),
+        ["app-tests"] => bash("tests/run_app_tests.sh", &[]),
+        ["diff32"] => bash("tests/run_diff32.sh", &["."]),
+        ["i386diff", ref rest @ ..] => bash("tools/i386diff.sh", &[&["."], rest].concat()),
+        ["apis"] => apis(),
+        ["apis32"] => apis32(),
+        ["steam32"] => bash("tools/steamgen.sh", &[]),
+        ["app"] => app(),
+        ["parity", c] => parity::parity(&root(), Path::new(c)),
+        ["compare", c] => compare::compare(&root(), Path::new(c), 3),
+        ["compare", c, runs] => runs.parse().is_ok_and(|n| compare::compare(&root(), Path::new(c), n)),
         _ => {
-            eprintln!("usage: cargo xtask <build|unit|guest|check|check-m32|apis|apis32|app>");
+            eprint!("{USAGE}");
             false
         }
     };

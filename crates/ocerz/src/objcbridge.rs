@@ -275,7 +275,7 @@
 //! then calls the handler it displaced, CoreFoundation's, which prints the usual
 //! termination message and the NSSetUncaughtExceptionHandler handler, and returns
 //! to the runtime, which aborts as it would natively.  A guest's own
-//! objc_set_uncaught_exception_handler interns its handler as a v(p) callback and
+//! objc_setUncaughtExceptionHandler interns its handler as a v(p) callback and
 //! installs that natively in ocerz's place, and a null one puts ocerz's back; the
 //! guest is answered with the handler it set before, or null, never with a native
 //! function it could not call.
@@ -4154,7 +4154,7 @@ pub fn objcbridge_install_uncaught() {
     G_OB_UNCAUGHT_ONCE.call_once(|| {
         let set = ob_sym(&OB_SET_UNCAUGHT);
         if set.is_null() {
-            crate::ocerz_log!("objc: the host libobjc has no objc_set_uncaught_exception_handler\n");
+            crate::ocerz_log!("objc: the host libobjc has no objc_setUncaughtExceptionHandler\n");
             return;
         }
         let ours = ob_uncaught as *mut c_void;
