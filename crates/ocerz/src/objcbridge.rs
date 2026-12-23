@@ -372,7 +372,7 @@ use crate::bridge::{BridgeFrame, bridge_lower, bridge_raise};
 use crate::cpu::{Cpu, R8, R9, R10, RAX, RCX, RDI, RDX, RSI, RSP};
 use crate::interp::STEP_OK;
 use crate::mem::{GUEST_PAGE_SIZE, g2h, h2g, ld, ocerz_st};
-use crate::types::{OK, diag_write};
+use crate::types::OK;
 use crate::util::{cs, cstr_bytes, getenv};
 use crate::vdylib::VdylibHostSym;
 use crate::vm::Vm;
@@ -1935,7 +1935,6 @@ struct ObSend {
     sel: *mut c_void,
     shape: &'static ObShape,
     variadic: Option<&'static ObjcVariadic>,
-    blocks: u32,
     fnptrs: u32,
     objects: u32,
     generation: u64,
@@ -2104,7 +2103,6 @@ unsafe fn ob_describe(cls: *mut c_void, sel: *mut c_void, enc: Option<&[u8]>, so
             sel,
             shape,
             variadic,
-            blocks: n.blocks,
             fnptrs: n.fnptrs,
             objects: n.objects,
             generation: 0,
@@ -4050,10 +4048,9 @@ macro_rules! formats {
         ///
         /// `vm`, `cpu` at the call.
         pub unsafe fn $name(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
-            let sym = $vn.sym;
-            $(let sym = $sym;)?
+            let sym = [$vn.sym $(, $sym)?];
             // SAFETY: per the contract.
-            unsafe { $how(vm, cpu, &$vn, $va, sym) }
+            unsafe { $how(vm, cpu, &$vn, $va, sym[sym.len() - 1]) }
         }
     )+};
 }

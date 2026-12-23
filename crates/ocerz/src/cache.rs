@@ -90,15 +90,9 @@
 //! missing from the image list is looked up there, which is how 6,677 of the
 //! 10,595 paths in the macOS 27 Intel cache are reached.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU64, AtomicUsize};
 
 /// C `OcerzCache` (cache.h:20).
 #[repr(C)]

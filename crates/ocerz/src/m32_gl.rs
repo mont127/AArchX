@@ -26,7 +26,6 @@ use crate::m32::{
 };
 use crate::m32_handle::{m32_handle, m32_host};
 use crate::m32_mem::{m32_free, m32_malloc};
-use crate::types::diag_write;
 use crate::util::{atoi, cstr_bytes, getenv};
 use crate::{cached, m32_handlers, m32_table};
 use core::cell::Cell;

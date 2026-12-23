@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::ffi::c_char;
+use core::sync::atomic::{AtomicI32, AtomicU16, AtomicU32, AtomicU64};
 
 use crate::a64emit::*;
 use crate::a64emit::{A64_RELOC_HI, A64_RELOC_LO};
@@ -7663,46 +7655,6 @@ pub(super) const K2_DET: i32 = 9;
 
 /// C `K2_SHUF` (src/jit.c).
 pub(super) const K2_SHUF: i32 = 10;
-
-/// Port of C `fpb2_kind` (src/jit.c:10787): how an instruction takes part in the second batching scheme.
-///
-/// # Safety
-///
-/// All pointers valid.
-pub(super) unsafe fn fpb2_kind(
-    in_: *const X86Insn,
-    packed: *mut i32,
-    dbl: *mut i32,
-    from_mem: *mut i32,
-    sq: *mut i32,
-    lane_only: *mut i32,
-) -> i32 {
-    // SAFETY: per the contract.
-    unsafe {
-        let k = fp_kind2(&*in_);
-        *packed = k.packed;
-        *dbl = k.dbl;
-        *from_mem = k.from_mem;
-        *sq = k.sq;
-        *lane_only = k.lane_only;
-        k.c
-    }
-}
-
-/// Port of C `fpb2_usedef` (src/jit.c:10837): the XMM registers an instruction reads and those it wholly
-/// overwrites.
-///
-/// # Safety
-///
-/// All pointers valid.
-pub(super) unsafe fn fpb2_usedef(in_: *const X86Insn, use_: *mut u16, kill: *mut u16) {
-    // SAFETY: per the contract.
-    unsafe {
-        let (u, k) = fp_usedef(&*in_);
-        *use_ = u;
-        *kill = k;
-    }
-}
 
 /// Port of C `fpb2_gpr_after_ok` (src/jit.c:10874): whether an instruction after a batch in a self loop leaves the
 /// batch's address registers alone.

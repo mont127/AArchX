@@ -11,7 +11,6 @@
 
 use crate::diag;
 use crate::m32::{M32_HANDLE_HI, M32_HANDLE_LO, m32_g, m32_h, m32_in_window, m32_wr};
-use crate::types::diag_write;
 use crate::util::cstr_bytes;
 use core::ffi::{c_char, c_void};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};

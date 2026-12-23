@@ -96,15 +96,9 @@
 //! The table is rebuilt when the closure changes, and a segment with no
 //! protection at all, __PAGEZERO, is left out of it.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize};
 
 use crate::cache::Cache;
 use crate::cpu::{Cpu, RAX, RBP, RCX, RDI, RDX, RSI, RSP};
@@ -622,17 +616,6 @@ static G_PCIDX: core::sync::atomic::AtomicPtr<PcIndex> = core::sync::atomic::Ato
 /// C `static pthread_mutex_t g_pcidx_lock` (src/dyldapi.c:472).
 static G_PCIDX_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
-
-/// Port of C `pcrange_cmp` (src/dyldapi.c:474).
-///
-/// # Safety
-///
-/// Both point to a `PcRange`.
-unsafe fn pcrange_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { ((*a.cast::<PcRange>()).lo, (*b.cast::<PcRange>()).lo) };
-    x.cmp(&y) as i32
-}
 
 /// Port of C `pcidx_add_image` (src/dyldapi.c:480): the image's mapped segments, onto the malloc'd array `r`.
 ///

@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU32, AtomicU64};
 
 use crate::cpu::Cpu;
 use crate::cpu::CpuSysring;
@@ -787,9 +779,6 @@ pub(super) unsafe fn sys_pwritev_nc(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) ->
     unsafe { sys_preadv_pwritev(vm, cpu, a, 543) }
 }
 
-/// C `GUEST_WAITERS` (src/syscall.c:5192).
-pub(super) const GUEST_WAITERS: u64 = 64u64;
-
 /// C `struct (unnamed at /Users/maitr/AArchX/src/syscall.c:5193:8)` (syscall.c:5193).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1101,9 +1090,6 @@ pub(super) unsafe fn sys_semctl(_vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> i3
     unsafe { forward_with_scratch(cpu, 254, fa.as_mut_ptr(), 0) };
     crate::interp::STEP_OK as i32
 }
-
-/// C `OCERZ_SHM_ATTACH_MAX` (src/syscall.c:5411).
-pub(super) const SHM_ATTACH_MAX: u64 = 64u64;
 
 /// C `struct (unnamed at /Users/maitr/AArchX/src/syscall.c:5413:8)` (syscall.c:5413).
 #[repr(C)]

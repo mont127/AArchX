@@ -72,19 +72,13 @@
 //! common opcode is one indirect branch away rather than at the end of a run of
 //! range tests.  None of it may change a decode, and decodiff is the gate.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::sync::atomic::Ordering;
 
 use crate::flags::sext;
 use crate::types::{ETOOLONG, ETRUNC, EUNDEF, OK};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::AtomicI32;
 
 /// C `OCERZ_OPK_NONE`.
 pub const OPK_NONE: u32 = 0;

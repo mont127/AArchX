@@ -28,10 +28,9 @@ use crate::m32_bridge::m32_log_once;
 use crate::m32_handle::{m32_handle, m32_host, m32_is_handle};
 use crate::m32_mem::{m32_calloc, m32_free, m32_malloc, m32_static_alloc};
 use crate::m32_objcrt::{class, sel};
-use crate::types::diag_write;
 use crate::util::fn_ptr;
 use crate::{diag, host_api, m32_handlers, m32_msg, m32_table};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering::*};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 

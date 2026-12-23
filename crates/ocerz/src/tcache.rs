@@ -138,15 +138,9 @@
 //! find to the translator's thread; under verify there is no profile and so no
 //! warm thread.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, AtomicUsize};
 
 /// C `OCERZ_TC_OFF`.
 pub const TC_OFF: u32 = 0;
@@ -600,16 +594,6 @@ unsafe fn env_ignored(kv: *const c_char) -> i32 {
     // SAFETY: per the contract.
     let b = unsafe { core::ffi::CStr::from_ptr(kv) }.to_bytes();
     i32::from(ENV_SKIP.iter().any(|s| b.starts_with(s)))
-}
-
-/// Port of C `cmp_str` (src/tcache.c:317).
-///
-/// # Safety
-///
-/// Both point at C string pointers.
-unsafe fn cmp_str(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    unsafe { libc::strcmp(*a.cast::<*const c_char>(), *b.cast::<*const c_char>()) }
 }
 
 /// Port of C `fingerprint` (src/tcache.c:322): this binary's LC_UUID, the memory mode and host bases, the
@@ -2250,29 +2234,6 @@ fn profile_off() -> i32 {
     )
 }
 
-/// Port of C `profile_path` (src/tcache.c:1395).
-///
-/// # Safety
-///
-/// `out` writable for `n` bytes; `leaf` null or a C string.
-unsafe fn profile_path(out: *mut c_char, n: usize, leaf: *const c_char) -> i32 {
-    // SAFETY: per the contract.
-    let leaf = if leaf.is_null() {
-        None
-    } else {
-        // SAFETY: a NUL-terminated string, not null.
-        Some(unsafe { crate::util::cs(leaf) })
-    };
-    match profile_path_string(leaf.as_deref()) {
-        Some(s) => {
-            // SAFETY: per the contract.
-            unsafe { crate::util::cbuf_set_raw(out, n, s.as_bytes()) };
-            1
-        }
-        None => 0,
-    }
-}
-
 /// Port of C `profile_rips_name` (src/tcache.c:1408).
 ///
 /// # Safety
@@ -2471,17 +2432,6 @@ static G_PLAZY: core::sync::atomic::AtomicPtr<u64> = core::sync::atomic::AtomicP
 
 /// C `static size_t g_nplazy` (src/tcache.c:1515).
 static G_NPLAZY: AtomicUsize = AtomicUsize::new(0);
-
-/// Port of C `cmp_u64` (src/tcache.c:1516).
-///
-/// # Safety
-///
-/// Both point at u64s.
-unsafe fn cmp_u64(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { (*a.cast::<u64>(), *b.cast::<u64>()) };
-    x.cmp(&y) as i32
-}
 
 /// C `static int g_pord_done` (src/tcache.c:1521).
 static G_PORD_DONE: AtomicI32 = AtomicI32::new(0);
@@ -3050,17 +3000,6 @@ impl Default for ProfProg {
         // or array/record of those, for which all-zero bytes are a valid value.
         unsafe { core::mem::zeroed() }
     }
-}
-
-/// Port of C `prof_prog_cmp` (src/tcache.c:1857): newest first.
-///
-/// # Safety
-///
-/// Both point at ProfProg records.
-unsafe fn prof_prog_cmp(pa: *const c_void, pb: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (a, b) = unsafe { (&*pa.cast::<ProfProg>(), &*pb.cast::<ProfProg>()) };
-    b.mtime.cmp(&a.mtime) as i32
 }
 
 /// Port of C `ocerz_tcache_profile_programs` (src/tcache.c:1863): every program with a profile (its .path),

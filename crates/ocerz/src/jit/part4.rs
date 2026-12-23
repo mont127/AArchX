@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64};
 
 use crate::a64emit::*;
 use crate::cpu::Cpu;
@@ -2466,12 +2458,9 @@ pub unsafe extern "C" fn ras_push(vm: *mut Vm, cpu: *mut Cpu, retaddr: u64) {
 /// C `uint64_t g_fps_frames`.
 pub static G_FPS_FRAMES: AtomicU64 = AtomicU64::new(0);
 
-/// C `static uint64_t g_fps_start` (src/jit.c:19421).
-pub(super) static G_FPS_START: AtomicU64 = AtomicU64::new(0);
-
 /// Port of C `fps_report` (src/jit.c:19423): prints the frame rate once a second (OCERZ_FPS).
 ///
-pub(super) extern "C" fn fps_report(arg: *mut c_void) -> *mut c_void {
+pub(super) extern "C" fn fps_report(_arg: *mut c_void) -> *mut c_void {
     use crate::util::clock_gettime_nsec_np;
     let mut last = G_FPS_FRAMES.load(Relaxed);
     let mut t0 = clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW);
@@ -4018,7 +4007,7 @@ pub(super) unsafe fn emit_leaf_low_args(b: *mut A64Buf, s: *const LeafLow, fail:
     // SAFETY: per the contract.
     unsafe {
         let s = &*s;
-        let mut fails = |b: *mut A64Buf, cond: u32| {
+        let fails = |b: *mut A64Buf, cond: u32| {
             *fail.add(*n_fail as usize) = a64_label(b);
             *n_fail += 1;
             a64_bcond(b, cond as i32, 0);
@@ -5016,21 +5005,6 @@ pub(super) fn js_note_fail(rip: u64, reason: u32, nins: i32) {
         }
     }
     JS_FTAB_FULL.fetch_add(1, Relaxed);
-}
-
-/// Port of C `js_cmp` (src/jit.c:21850): orders failures by count, most first.
-///
-/// # Safety
-///
-/// `a` and `b` are `JsFail`s.
-pub(super) unsafe fn js_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { ((*a.cast::<JsFail>()).n, (*b.cast::<JsFail>()).n) };
-    match x.cmp(&y) {
-        core::cmp::Ordering::Less => 1,
-        core::cmp::Ordering::Greater => -1,
-        core::cmp::Ordering::Equal => 0,
-    }
 }
 
 /// Port of C `js_report` (src/jit.c:21857): the OCERZ_JITSTAT report.

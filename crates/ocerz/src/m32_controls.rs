@@ -30,7 +30,6 @@ use crate::m32::{M32SpecialEntry, m32_arg, m32_h, m32_ok, m32_wr};
 use crate::m32_callback::m32_callback;
 use crate::m32_handle::{m32_handle, m32_host, m32_is_handle};
 use crate::m32_qd::{CgPoint, CgRect, QdPoint, QdRect};
-use crate::types::diag_write;
 use crate::util::fn_ptr;
 use crate::{diag, host_api, m32_handlers, m32_table};
 use core::ffi::{CStr, c_char, c_void};

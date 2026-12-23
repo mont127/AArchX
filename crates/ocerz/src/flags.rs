@@ -10,16 +10,6 @@
 //! and Rosetta leaves all four clear regardless of the result or the flags going
 //! in (probed 2026-09-03), so that is what is produced here.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
 use crate::cpu::Cpu;
 
 /// C `OCERZ_CC_NONE`.

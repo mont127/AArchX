@@ -7,10 +7,10 @@
 
 use crate::cpu::{Cpu, RSP};
 use crate::diag;
-use crate::interp::{STEP_EXIT, STEP_OK};
+use crate::interp::STEP_EXIT;
 use crate::m32::{M32_EX_BAD, M32_EX_UNRESOLVED, m32_arg, m32_h, m32_ok, m32_rd, m32_str, m32_wr};
 use crate::m32_image::{M32_MAX_DEPS, M32_MAX_IMAGES, M32_MAX_RPATHS, M32_MAX_SECTS, M32_MAX_SEGS, M32Image, M32Sect};
-use crate::types::{OK, diag_write};
+use crate::types::OK;
 use crate::util::{cbuf_set, cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{env_set, m32_handlers, m32_table};
@@ -22,7 +22,6 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 const MH_MAGIC: u32 = 0xfeed_face;
-const MH_MAGIC_64: u32 = 0xfeed_facf;
 const FAT_MAGIC: u32 = 0xcafe_babe;
 const FAT_MAGIC_64: u32 = 0xcafe_babf;
 const CPU_TYPE_I386: u32 = 7;

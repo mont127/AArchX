@@ -840,15 +840,7 @@
 //! deliberately produce wrong state and must never be enabled outside a
 //! benchmark.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
 
 /// C `OcerzJitFaultInfo` (jit.h:28).
 #[repr(C)]
@@ -929,15 +921,9 @@ mod part3;
 mod part4;
 mod part5;
 mod part6;
-#[allow(unused_imports)]
 pub use self::part1::*;
-#[allow(unused_imports)]
 pub use self::part2::*;
-#[allow(unused_imports)]
 pub use self::part3::*;
-#[allow(unused_imports)]
 pub use self::part4::*;
-#[allow(unused_imports)]
 pub use self::part5::*;
-#[allow(unused_imports)]
 pub use self::part6::*;

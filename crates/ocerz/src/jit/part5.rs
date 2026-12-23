@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize};
 
 use crate::a64emit::*;
 use crate::cpu::Cpu;
@@ -4368,9 +4360,6 @@ pub(super) const TCI_ELIDE: usize = 5;
 /// C `TCI_CODE` (src/jit.c).
 pub(super) const TCI_CODE: usize = 6;
 
-/// C `TCI_N` (src/jit.c).
-pub(super) const TCI_N: usize = 7;
-
 /// C `static _Atomic(unsigned long long) g_tc_n_ifind` (src/jit.c:24772).
 pub(super) static G_TC_N_IFIND: AtomicU64 = AtomicU64::new(0);
 
@@ -5330,20 +5319,6 @@ pub(super) unsafe fn tc_hash_range(h: u64, lo: u64, p: *const u8, n: u64) -> u64
         let t = (0..left).fold(0u64, |t, i| t | u64::from(*p.add(i as usize)) << (8 * i));
         tc_mix(h, t ^ (left << 56))
     }
-}
-
-/// Port of C `cmp_dlog` (src/jit.c:25240): orders the decode log by address, then length.
-///
-/// # Safety
-///
-/// `a` and `b` are log entries.
-pub(super) unsafe fn cmp_dlog(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { (&*a.cast::<GTcDlogT>(), &*b.cast::<GTcDlogT>()) };
-    if x.pc != y.pc {
-        return if x.pc < y.pc { -1 } else { 1 };
-    }
-    x.len as i32 - y.len as i32
 }
 
 /// Port of C `tc_deps_build` (src/jit.c:25248): the decode log merged into the block's dependencies and their hash; 0
@@ -9041,6 +9016,8 @@ unsafe fn xlat_flag_plan(
     unsafe {
         let mut live_seam = xlat_seam_seed(jit, insns, mode32);
         let mut live_all = all;
+        nzcv_prod_fill(p, n);
+        nzcv_regs_fill(p, n);
         for i in (0..n).rev() {
             let at = i as usize;
             let x = &insns[at];

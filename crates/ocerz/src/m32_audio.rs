@@ -15,7 +15,6 @@ use crate::diag;
 use crate::m32::{M32SpecialEntry, m32_arg, m32_h, m32_ok, m32_rd, m32_wr};
 use crate::m32_handle::{m32_handle, m32_host};
 use crate::m32_mem::{m32_free, m32_malloc};
-use crate::types::diag_write;
 use crate::util::getenv;
 use crate::vm::Vm;
 use crate::{cached, env_set, m32_handlers, m32_table};

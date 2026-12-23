@@ -25,15 +25,7 @@
 //! translated block, so a fault in a routine or a thread stopped in one is
 //! reported as the stub's instruction with the guest's registers intact.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize, Ordering,
-};
+use core::sync::atomic::Ordering;
 
 /// Port of C `ocerz_leaf_site` (include/ocerz/leaf.h).
 pub fn leaf_site(pc: u64, lr: u64) -> u64 {

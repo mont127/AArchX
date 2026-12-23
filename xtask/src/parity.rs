@@ -33,6 +33,8 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Method cannot cross:", "objcbridge.rs puts the function's name in"),
     ("setImplementation cannot cross:", "the same"),
     ("OBJCLOG[%d] define", "the objclog macro puts the front in"),
+    ("|fopen|fdopen|", "m32_bridge.rs has a list of names"),
+    ("HIViewConvertPoint", "C loads it and never calls it"),
     ("  desc[", "syscall/part2.rs puts the indent in"),
 ];
 
@@ -132,9 +134,13 @@ fn read(src: &str, rust: bool) -> Text {
                 Some(last) if joins => last.push_str(&s),
                 _ => t.strings.push(s),
             }
-            // what a C compiler checks or assembles is no message
+            // what a C compiler includes, checks or assembles is no message
+            let line = String::from_utf8_lossy(&code[code.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1)..]);
+            let directive = ["#include", "#import", "#pragma"]
+                .iter()
+                .any(|d| line.trim_start().starts_with(d));
             let after = String::from_utf8_lossy(&code[code.iter().rposition(|b| b";{}".contains(b)).unwrap_or(0)..]);
-            if !rust && ["_Static_assert", "__asm", "asm "].iter().any(|w| after.contains(w)) {
+            if !rust && (directive || ["_Static_assert", "__asm", "asm "].iter().any(|w| after.contains(w))) {
                 t.strings.pop();
             }
             code.push(b' ');
@@ -287,7 +293,7 @@ fn rust_text(s: &str) -> String {
 
 /// A piece without what a helper of the Rust tree puts before it: `ocerz: `, the part speaking, a bracket closed.
 fn body(piece: &str) -> &str {
-    let mut s = piece.trim_start_matches(|c: char| "]):\", ".contains(c));
+    let mut s = piece.trim_start_matches(|c: char| "]):/\", ".contains(c));
     for _ in 0..3 {
         match s.split_once(": ") {
             Some((who, rest)) if !who.contains(' ') => s = rest,
@@ -326,7 +332,10 @@ pub fn parity(root: &Path, c_tree: &Path) -> bool {
         functions.extend(t.code.split(|c| !word(c)).filter(|w| !w.is_empty()).map(String::from));
         for s in &t.strings {
             names.extend(words(s, "OCERZ_").map(String::from));
+            // as a format, and as it stands: a signature's braces are no placeholders
             messages.push_str(&rust_text(s));
+            messages.push('\u{2}');
+            messages.push_str(s);
             messages.push('\u{2}');
         }
         names.extend(words(&t.code, "OCERZ_").map(String::from));
@@ -360,9 +369,9 @@ pub fn parity(root: &Path, c_tree: &Path) -> bool {
             }
             for piece in c_pieces(s) {
                 let piece = piece.trim();
-                if piece.contains(' ') && piece.chars().filter(char::is_ascii_alphabetic).count() >= 4 {
+                if piece.chars().filter(char::is_ascii_alphabetic).count() >= 4 {
                     n_pieces += 1;
-                    if !messages.contains(piece) && !(body(piece).contains(' ') && messages.contains(body(piece))) {
+                    if !messages.contains(piece) && !messages.contains(body(piece)) {
                         lost.push(("message".into(), file.clone(), piece.to_string()));
                     }
                 }

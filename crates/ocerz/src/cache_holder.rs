@@ -15,8 +15,6 @@
 //! a holder waits for a launch (600), `OCERZ_CACHE_HOLDER_DIR=<dir>` puts its lock there and not in the user's
 //! temporary directory.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
 use core::ffi::{CStr, c_char, c_void};
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 

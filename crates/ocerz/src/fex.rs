@@ -982,8 +982,6 @@ mod engine {
 
     /// The registers x0 to x28, fp, lr, sp and pc, which lie in that order in a thread state.
     type HostRegs = [u64; 33];
-    const FP: usize = 29;
-    const SP: usize = 31;
     const PC: usize = 32;
 
     /// Puts the guest registers FEXCore held in host registers when translated code was stopped in its state.

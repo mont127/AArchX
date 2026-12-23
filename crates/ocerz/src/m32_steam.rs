@@ -31,7 +31,6 @@ use crate::m32_db::m32_db_dir;
 use crate::m32_dyld::m32_is_i386;
 use crate::m32_handle::{m32_alias, m32_host};
 use crate::m32_mem::m32_static_alloc;
-use crate::types::diag_write;
 use crate::util::{cstr_bytes, fn_ptr, getenv};
 use crate::vm::Vm;
 use crate::{diag, env_set, m32_handlers};

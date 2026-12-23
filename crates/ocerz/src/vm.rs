@@ -335,15 +335,9 @@
 //! the unmapped 0xdeadca11, a few times in a hundred runs of dispatch_apply_f
 //! under the interpreter.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64};
 
 use crate::cpu::Cpu;
 use crate::cpu::{R8, R9, R14, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
@@ -1677,10 +1671,6 @@ static G_MALLOC_LO: AtomicU64 = AtomicU64::new(0);
 
 /// C `static uint64_t g_malloc_hi` (src/vm.c:1211).
 static G_MALLOC_HI: AtomicU64 = AtomicU64::new(0);
-
-/// C `static pthread_once_t g_malloc_range_once` (src/vm.c:1212).
-static G_MALLOC_RANGE_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `susp_malloc_range` (src/vm.c:1211): the text of the library malloc lives in.
 fn susp_malloc_range() {
@@ -3740,10 +3730,6 @@ pub fn peek_dump(tag: &str) {
 /// C `static uint64_t g_call_sentinel` (src/vm.c:4042).
 static G_CALL_SENTINEL: AtomicU64 = AtomicU64::new(0);
 
-/// C `static pthread_once_t g_call_sentinel_once` (src/vm.c:4043).
-static G_CALL_SENTINEL_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
-    crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
-
 /// Port of C `call_sentinel_init` (src/vm.c:4045): a page of int3 at 0x500000000 a guest call returns into.
 fn call_sentinel_init() -> u64 {
     let want = 0x5_0000_0000usize as *mut c_void;
@@ -4195,9 +4181,6 @@ static G_ATTACH_KEY: AtomicU64 = AtomicU64::new(0);
 
 /// C `static _Atomic int g_attach_key_ok` (src/vm.c:4435).
 static G_ATTACH_KEY_OK: AtomicI32 = AtomicI32::new(0);
-
-/// C `static pthread_once_t g_attach_once` (src/vm.c:4436).
-static G_ATTACH_ONCE: crate::util::RacyCell<libc::pthread_once_t> = crate::util::RacyCell::new(libc::PTHREAD_ONCE_INIT);
 
 /// Port of C `attach_release` (src/vm.c:4438): a host thread's guest personality torn down.
 ///

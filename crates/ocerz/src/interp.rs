@@ -65,7 +65,7 @@
 
 use crate::prelude::*;
 use core::ffi::{c_char, c_void};
-use core::sync::atomic::{AtomicI32, AtomicI64, AtomicPtr, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::borrow::Cow;
 
 use crate::cpu::{
@@ -153,7 +153,7 @@ unsafe fn dump_raw_bytes(rip: u64, mut len: u32) {
 /// # Safety
 ///
 /// `insn` must be valid, and `why` null or a NUL-terminated string.
-pub unsafe fn unimpl(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn, why: *const c_char) -> i32 {
+pub unsafe fn unimpl(_vm: *mut Vm, _cpu: *mut Cpu, insn: *const X86Insn, why: *const c_char) -> i32 {
     // SAFETY: the caller guarantees `insn` and `why`.
     unsafe {
         let ins = &*insn;
@@ -2093,8 +2093,6 @@ static NTRAPS: AtomicI32 = AtomicI32::new(-1);
 static EXCLOG: AtomicI32 = AtomicI32::new(-1);
 static STEPLOG: AtomicI32 = AtomicI32::new(-1);
 static TRAPLOG: AtomicI32 = AtomicI32::new(-1);
-static UNUSED_PTR: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-
 /// The OCERZ_EXCLOG hooks: trap `__cxa_throw` and `_objc_exception_throw` and print what is thrown.
 ///
 /// # Safety

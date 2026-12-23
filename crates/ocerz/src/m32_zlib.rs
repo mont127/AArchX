@@ -11,7 +11,6 @@
 use crate::cpu::Cpu;
 use crate::diag;
 use crate::m32::{M32SpecialEntry, m32_arg, m32_g, m32_h, m32_ok, m32_rd, m32_wr};
-use crate::types::diag_write;
 use crate::{m32_handlers, m32_table};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::{Mutex, MutexGuard, PoisonError};

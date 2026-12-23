@@ -2,14 +2,6 @@
 //! XML or a binary property list.  main.c runs the executable of a bundle it is given; ocerz -report (report.c)
 //! names the bundle's identifier and versions.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 

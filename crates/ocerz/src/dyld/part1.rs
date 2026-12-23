@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize};
 
 use crate::apidb::ApiEntry;
 use crate::cache::Cache;
@@ -508,9 +500,6 @@ pub(super) const DIMG_KEY_INSTALL: i64 = 1;
 
 /// C `DIMG_KEY_ID` (src/dyld.c).
 pub(super) const DIMG_KEY_ID: i64 = 2;
-
-/// C `DIMG_KEY_RPATH` (src/dyld.c).
-pub(super) const DIMG_KEY_RPATH: i64 = 3;
 
 /// C `DIMG_KEYS` (src/dyld.c).
 pub(super) const DIMG_KEYS: i64 = 4;
@@ -4302,9 +4291,6 @@ impl Default for SegEnt {
     }
 }
 
-/// C `SEG_MAX` (src/dyld.c:3329).
-pub(super) const SEG_MAX: u64 = 32768u64;
-
 /// C `static struct seg_ent[32768] g_segs` (src/dyld.c:3330).
 pub(super) static G_SEGS: crate::util::RacyCell<[SegEnt; 32768]> =
     // SAFETY: all-zero bytes are a valid `[SegEnt; 32768]`, as for the C static.
@@ -4319,17 +4305,6 @@ pub(super) static G_SEGS_CACHE: core::sync::atomic::AtomicPtr<Cache> =
 
 /// C `static int g_segs_built` (src/dyld.c:3333).
 pub(super) static G_SEGS_BUILT: AtomicI32 = AtomicI32::new(0);
-
-/// Port of C `seg_cmp` (src/dyld.c:3369).
-///
-/// # Safety
-///
-/// Both point to a `SegEnt`.
-pub(super) unsafe fn seg_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { ((*a.cast::<SegEnt>()).lo, (*b.cast::<SegEnt>()).lo) };
-    x.cmp(&y) as i32
-}
 
 /// Port of C `build_segs` (src/dyld.c:3374): every segment of every cache image, sorted.
 ///
@@ -4399,9 +4374,6 @@ pub(super) static G_EAGER: crate::util::RacyCell<[u64; 4096]> =
 
 /// C `static int g_eager_n` (src/dyld.c:3384).
 pub(super) static G_EAGER_N: AtomicI32 = AtomicI32::new(0);
-
-/// C `EAGER_SET` (src/dyld.c:3385).
-pub(super) const EAGER_SET: u64 = EAGER_MAX * 2u64;
 
 /// C `static uint64_t[8192] g_eager_set` (src/dyld.c:3386).
 pub(super) static G_EAGER_SET: crate::util::RacyCell<[u64; 8192]> =
@@ -4556,9 +4528,6 @@ pub(super) fn scan_uses(mh: u64) {
         }
     }
 }
-
-/// C `UNRES_MAX` (src/dyld.c:3533).
-pub(super) const UNRES_MAX: u64 = 256u64;
 
 /// C `static uint64_t[256] g_unres` (src/dyld.c:3534).
 pub(super) static G_UNRES: crate::util::RacyCell<[u64; 256]> =
@@ -5224,9 +5193,6 @@ pub(super) unsafe fn run_image_inits(vm: *mut Vm, mh: u64, ia: *const u64, stack
         }
     }
 }
-
-/// C `INIT_VISITED_MAX` (src/dyld.c:4006).
-pub(super) const INIT_VISITED_MAX: u64 = 8192u64;
 
 /// C `static uint64_t[8192] g_init_visited` (src/dyld.c:4007).
 pub(super) static G_INIT_VISITED: crate::util::RacyCell<[u64; 8192]> =

@@ -15,7 +15,6 @@ use crate::m32::{
     m32_trap_addr, m32_wr,
 };
 use crate::m32_image::{M32_MAX_IMAGES, M32Image};
-use crate::types::diag_write;
 use crate::util::getenv;
 use crate::vm::Vm;
 use crate::{cached, m32_handlers, m32_table};

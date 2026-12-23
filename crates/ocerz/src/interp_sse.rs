@@ -24,16 +24,6 @@
 //! it.  The JIT does not translate VEX at all, so everything here is also the
 //! only implementation those instructions have.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
 use crate::cpu::Cpu;
 use crate::cpu::{AF, CF, OF, PF, SF, ZF};
 use crate::decode::X86Insn;
@@ -2820,7 +2810,7 @@ pub unsafe fn interp_sse(vm: *mut Vm, cpu: *mut Cpu, insn: *const X86Insn) -> i3
         let mut regs: [usize; 5] = [0; 5];
         let mut nregs = 0;
         let shift = vex_is_shift(op as i32) != 0;
-        let mut add = |r: usize, regs: &mut [usize; 5], nregs: &mut usize| {
+        let add = |r: usize, regs: &mut [usize; 5], nregs: &mut usize| {
             if !regs[..*nregs].contains(&r) {
                 regs[*nregs] = r;
                 *nregs += 1;

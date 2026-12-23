@@ -20,7 +20,6 @@ use crate::diag;
 use crate::interp::{STEP_EXIT, STEP_OK};
 use crate::m32::{M32_ID_DYLD, m32_h, m32_rd, m32_trap_addr};
 use crate::ocerz_log;
-use crate::types::diag_write;
 use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
 use core::ffi::{c_char, c_int};

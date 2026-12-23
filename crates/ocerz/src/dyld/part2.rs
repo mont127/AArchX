@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64};
 
 use crate::cache::Cache;
 use crate::macho::SegmentCommand64;
@@ -110,19 +102,6 @@ impl Default for RpathList {
         // SAFETY: every field is an integer, raw pointer, `Option` of a function pointer, atomic
         // or array/record of those, for which all-zero bytes are a valid value.
         unsafe { core::mem::zeroed() }
-    }
-}
-
-/// Port of C `path_dirname` (src/dyld.c:4373).
-///
-/// # Safety
-///
-/// `in_` null or a C string; `out` writable for `n` bytes.
-pub(super) unsafe fn path_dirname(in_: *const c_char, out: *mut c_char, n: usize) {
-    // SAFETY: per the contract.
-    unsafe {
-        let p = cstr_bytes(in_);
-        put_path(out, n, &[if p.is_empty() { b"." } else { dirname(p) }]);
     }
 }
 
@@ -1518,24 +1497,6 @@ pub(super) unsafe fn dlopen_load_image(cache: *mut Cache, install_path: *const c
     }
 }
 
-/// Port of C `strip_framework_versions` (src/dyld.c:5380).
-///
-/// A system framework path with no file behind it, such as OpenGL.framework/Libraries/libGL.dylib (SDL's GL load) or
-/// CoreFoundation.framework/CoreFoundation (Cuphead's Rewired), is matched against the API databases' install names
-/// with any "`.framework/Versions/<x>/`" segment taken out of both, so it does not depend on the symlinks that make those
-/// names the Versions/A library being there to follow.
-///
-/// # Safety
-///
-/// `in_` a C string; `out` writable for `n` bytes.
-pub(super) unsafe fn strip_framework_versions(in_: *const c_char, out: *mut c_char, n: usize) {
-    // SAFETY: per the contract.
-    unsafe {
-        let stripped = framework_unversioned(cstr_bytes(in_));
-        put_path(out, n, &[&stripped]);
-    }
-}
-
 /// Port of C `canon_framework_textual` (src/dyld.c:5398): the database install name a missing framework path stands for.
 ///
 /// # Safety
@@ -1941,8 +1902,8 @@ pub(super) unsafe fn dlopen_inner(vm: *mut Vm, mut hostpath: *const c_char, mode
         let skip = |d: *const DynImage| {
             noagx
                 && cbuf(&(*d).path)
-                    .windows(34)
-                    .any(|w| w == b"/System/Library/Extensions/AGXMeta")
+                    .windows(35)
+                    .any(|w| w == b"/System/Library/Extensions/AGXMetal")
         };
         if G_RUN_INIT_READY.load(Relaxed) == 0 && !run_vm.is_null() && (*vm).exited == 0 {
             for i in (before..G_DIMGS_N.load(Relaxed)).rev() {
@@ -2377,9 +2338,6 @@ pub(super) const NDL_MAIN_ONLY: i64 = -5i64;
 /// C `NDL_ERR_BYTES` (src/dyld.c:6008).
 pub(super) const NDL_ERR_BYTES: u64 = 2048u64;
 
-/// C `NDL_TRIED_BYTES` (src/dyld.c:6009).
-pub(super) const NDL_TRIED_BYTES: u64 = 1536u64;
-
 /// C `static _Atomic(int) g_dimgs_pub` (src/dyld.c:6013).
 pub(super) static G_DIMGS_PUB: crate::util::RacyCell<AtomicI32> =
     // SAFETY: all-zero bytes are a valid `AtomicI32`, as for the C static.
@@ -2498,17 +2456,6 @@ pub(super) fn ndl_err_clear() {
             (*e).pending = 0;
         }
     }
-}
-
-/// Port of C `ndl_err` (src/dyld.c:6070): records the next dlerror's message.
-///
-/// # Safety
-///
-/// `fmt` the formatted message, a C string.
-pub(super) unsafe fn ndl_err(fmt: *const c_char) {
-    // SAFETY: per the contract.
-    let msg = unsafe { cstr_bytes(fmt) };
-    ndl_err_bytes(msg);
 }
 
 /// Port of C `ocerz_dyld_native_dlerror` (src/dyld.c:6086).
@@ -3324,16 +3271,6 @@ pub unsafe fn dyld_native_image_export(install_name: *const c_char, usym: *const
     }
 }
 
-/// Port of C `ndl_handle_text` (src/dyld.c:6579).
-///
-/// # Safety
-///
-/// `out` writable for `n` bytes.
-pub(super) unsafe fn ndl_handle_text(handle: u64, out: *mut c_char, n: usize) {
-    // SAFETY: per the contract.
-    unsafe { put_path(out, n, &[handle_text(handle).as_bytes()]) };
-}
-
 /// Port of C `ocerz_dyld_native_dlsym` (src/dyld.c:6597): OCERZ_DLOPENLOG also names each dlsym and its answer: what a
 /// game looks up at run time.
 ///
@@ -3683,17 +3620,6 @@ pub(super) static G_NDL_NEAR: crate::util::RacyCell<[/* _Atomic NdlNear * */ Ato
 pub(super) static G_NDL_NEAR_LOCK: crate::util::RacyCell<libc::pthread_mutex_t> =
     crate::util::RacyCell::new(libc::PTHREAD_MUTEX_INITIALIZER);
 
-/// Port of C `ndl_near_cmp` (src/dyld.c:6806).
-///
-/// # Safety
-///
-/// Both point to an `NdlNearSym`.
-pub(super) unsafe fn ndl_near_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { (&*a.cast::<NdlNearSym>(), &*b.cast::<NdlNearSym>()) };
-    (x.addr, x.order).cmp(&(y.addr, y.order)) as i32
-}
-
 /// Port of C `ndl_near_build` (src/dyld.c:6814): an image's defined N_SECT nlist entries sorted by address, one per
 /// address (the first in symtab order, as the linear scan picked); n == 0 when the image has no usable LC_SYMTAB.
 ///
@@ -3857,9 +3783,6 @@ pub fn dyld_native_dladdr(addr: u64, info: u64) -> i32 {
     }
     1
 }
-
-/// C `NDL_NONE` (src/dyld.c).
-pub(super) const NDL_NONE: i64 = 0;
 
 /// C `NDL_MAIN` (src/dyld.c).
 pub(super) const NDL_MAIN: i64 = 1;
@@ -4346,12 +4269,6 @@ pub unsafe fn dyld_native_objc_load_func(vm: *mut Vm, func: u64, stack_top: u64)
     }
 }
 
-// TODO(port): initializer at src/dyld.c:7281
-/// C `static const char *const[21] g_section_kinds` (src/dyld.c:7281).
-pub(super) static G_SECTION_KINDS: crate::util::RacyCell<[*const c_char; 21]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 21]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
-
 /// Port of C `ocerz_dyld_section_by_kind` (src/dyld.c:7307).
 ///
 /// Apple's Swift runtime, the one of the x86_64 cache, finds an image's Swift and Objective-C sections through
@@ -4439,17 +4356,6 @@ pub fn dyld_native_remove_image_func(func: u64) -> i32 {
         libc::pthread_mutex_unlock(G_LOAD_LOCK.get());
         ok
     }
-}
-
-/// Port of C `ndl_seq_cmp` (src/dyld.c:7374): images in the order they finished loading.
-///
-/// # Safety
-///
-/// Both point to a `*mut DynImage`.
-pub(super) unsafe fn ndl_seq_cmp(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { ((**a.cast::<*const DynImage>()).seq, (**b.cast::<*const DynImage>()).seq) };
-    x.cmp(&y) as i32
 }
 
 /// Port of C `ndl_fail_load` (src/dyld.c:7380): the dlerror of a dlopen that loaded nothing.
@@ -5405,48 +5311,6 @@ pub(super) unsafe fn aot_cache_code(mhaddr: u64, rng: *mut AotVec) {
     }
 }
 
-/// Port of C `cmp_u64` (src/dyld.c:8022).
-///
-/// # Safety
-///
-/// Both point to a `u64`.
-pub(super) unsafe fn cmp_u64(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { (*a.cast::<u64>(), *b.cast::<u64>()) };
-    x.cmp(&y) as i32
-}
-
-/// Port of C `cmp_prof` (src/dyld.c:8028): profile entries by their rip.
-///
-/// # Safety
-///
-/// Both point to a `u64`.
-pub(super) unsafe fn cmp_prof(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { (*a.cast::<u64>(), *b.cast::<u64>()) };
-    (x & crate::tcache::TC_PROF_RIP).cmp(&(y & crate::tcache::TC_PROF_RIP)) as i32
-}
-
-/// Port of C `aot_below` (src/dyld.c:8034): how many of the `n` records of `stride` words, sorted by their first, are
-/// at or below `a`.
-///
-/// # Safety
-///
-/// `v` holds `n * stride` words.
-pub(super) unsafe fn aot_below(v: *const u64, n: usize, stride: usize, a: u64) -> usize {
-    let (mut lo, mut hi) = (0, n);
-    while lo < hi {
-        let m = (lo + hi) / 2;
-        // SAFETY: per the contract.
-        if unsafe { *v.add(m * stride) } <= a {
-            lo = m + 1;
-        } else {
-            hi = m;
-        }
-    }
-    lo
-}
-
 /// Port of C `aot_profile` (src/dyld.c:8049): the shared-cache rips the program's earlier runs kept (its profile), one
 /// entry a rip with the memory models it was kept under, those outside the code sections of the cache image they fall
 /// in dropped.
@@ -5513,25 +5377,6 @@ pub(super) unsafe fn aot_profile(cache: *mut Cache, pseed: *mut AotVec, dropped:
         libc::free((*rp).v.cast());
         n
     }
-}
-
-/// Port of C `aot_seen` (src/dyld.c:8085): whether `d` was taken already, noting it.
-///
-/// # Safety
-///
-/// `seen` holds 2048 entries with `n` used.
-pub(super) unsafe fn aot_seen(seen: *mut *const DynImage, n: *mut i32, d: *const DynImage) -> i32 {
-    // SAFETY: per the contract.
-    unsafe {
-        if (0..*n as usize).any(|i| *seen.add(i) == d) {
-            return 1;
-        }
-        if (*n as usize) < (*G_DIMGS.get()).len() {
-            *seen.add(*n as usize) = d;
-            *n += 1;
-        }
-    }
-    0
 }
 
 /// Port of C `aot_run` (src/dyld.c:8095): -aot: the images are mapped and bound as for a launch; their code is

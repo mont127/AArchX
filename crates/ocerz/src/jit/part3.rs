@@ -2,17 +2,8 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI8, AtomicI32, AtomicU8, AtomicU16, AtomicU32};
 
 use crate::a64emit::*;
 use crate::decode::X86Insn;
@@ -6057,11 +6048,6 @@ pub(super) unsafe fn emit_vex_shift_imm(b: *mut A64Buf, insn: *const X86Insn, ki
         }
     }
     1
-}
-
-/// Port of C `inexact_nan_env` (src/jit.c:14996).
-pub(super) fn inexact_nan_env() -> i32 {
-    i32::from(inexact_env())
 }
 
 /// Port of C `emit_vex_fp_op` (src/jit.c:15002): a packed op of kind 0 add, 1 sub, 2 mul, 3 div, 4 max, 5 min,

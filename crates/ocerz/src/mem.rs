@@ -110,7 +110,7 @@
 //! for CLOCK_MONOTONIC on every arc4random_buf: four sysctl traps and a
 //! gettimeofday each, 48% of a sqlite run that calls randomblob() per row.
 
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::sync::atomic::{
     AtomicI32, AtomicI64, AtomicPtr, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence,
 };
@@ -1596,7 +1596,7 @@ fn claim_slots_locked(
     }
     let mut p = lo;
     while p < hi {
-        r.slot_store(r.slot_index(p), slot_data_state(id, libc::PROT_READ | libc::PROT_WRITE));
+        r.slot_store(r.slot_index(p), slot_data_state(id, prot));
         p += GUEST_PAGE;
     }
     let mut p = hi;

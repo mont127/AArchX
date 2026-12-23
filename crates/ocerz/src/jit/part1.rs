@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU16, AtomicU32, AtomicU64, AtomicUsize};
 
 use crate::a64emit::*;
 use crate::cpu::Cpu;
@@ -847,9 +839,6 @@ impl Default for JitCodeIndex {
 /// C `EDGE_XBLOCK` (src/jit.c).
 pub(super) const EDGE_XBLOCK: u8 = 0;
 
-/// C `EDGE_SELFLOOP` (src/jit.c).
-pub(super) const EDGE_SELFLOOP: i64 = 1;
-
 /// C `EDGE_BODY` (src/jit.c).
 pub(super) const EDGE_BODY: u8 = 2;
 
@@ -1324,9 +1313,6 @@ pub(super) const TCS_RETIRE_COUNT: u64 = 5;
 
 /// C `TCS_EXEC_RUN_AT` (src/jit.c).
 pub(super) const TCS_EXEC_RUN_AT: u64 = 6;
-
-/// C `TCS_N` (src/jit.c).
-pub(super) const TCS_N: u64 = 7;
 
 /// C `TcReloc` (jit.c:1292).
 #[repr(C)]
@@ -2344,9 +2330,6 @@ pub(super) unsafe fn emit_add_simm(b: *mut A64Buf, rd: i32, rn: i32, v: i32) {
     }
 }
 
-/// C `CP_MARK_SIZE` (src/jit.c:1725).
-pub(super) const CP_MARK_SIZE: u64 = 1u64 << 18u64;
-
 /// C `static uint64_t[262144] g_cp_marks` (src/jit.c:1726).
 pub(super) static G_CP_MARKS: crate::util::RacyCell<[u64; 262144]> =
     // SAFETY: all-zero bytes are a valid `[u64; 262144]`, as for the C static.
@@ -2548,9 +2531,6 @@ pub(super) fn lowptr_on() -> i32 {
 pub(super) fn stack_plain_ok() -> i32 {
     i32::from(!env_set!(c"OCERZ_TSO_STRICT"))
 }
-
-/// C `AL_MARK_SIZE` (src/jit.c:1870).
-pub(super) const AL_MARK_SIZE: u64 = 1u64 << 18u64;
 
 /// C `static uint64_t[262144] g_al_marks` (src/jit.c:1871).
 pub(super) static G_AL_MARKS: crate::util::RacyCell<[u64; 262144]> =
@@ -2791,9 +2771,6 @@ pub(super) fn jl_release() {
     }
     jl_give();
 }
-
-/// C `static int g_xlp_log` (src/jit.c:2029).
-pub(super) static G_XLP_LOG: AtomicI32 = AtomicI32::new(-1);
 
 /// C `XLP_SIZE` (src/jit.c:2030).
 pub(super) const XLP_SIZE: u64 = 1u64 << 17u64;
@@ -3661,11 +3638,10 @@ pub(super) static PS_MISSES: AtomicU64 = AtomicU64::new(0);
 /// C `static _Atomic(unsigned long long)[9][2] ps_shape` (src/jit.c:2431).
 pub(super) static PS_SHAPE: [[AtomicU64; 2]; 9] = [const { [const { AtomicU64::new(0) }; 2] }; 9];
 
-// TODO(port): initializer at src/jit.c:2432
-/// C `static const char *[9] ps_shape_name` (src/jit.c:2432).
-pub(super) static PS_SHAPE_NAME: crate::util::RacyCell<[*const c_char; 9]> =
-    // SAFETY: all-zero bytes are a valid `[*const c_char; 9]`, as for the C static.
-    crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
+/// What [`PS_SHAPE`] counts, by name.
+pub(super) const PS_SHAPE_NAME: [&str; 9] = [
+    "push", "pop", "test", "movsxd", "call", "ret", "jmp", "jmpind", "jmpmem",
+];
 
 /// C `static _Atomic(unsigned long long) ps_chain_ok` (src/jit.c:2435).
 pub(super) static PS_CHAIN_OK: AtomicU64 = AtomicU64::new(0);
@@ -6818,7 +6794,7 @@ pub(super) unsafe fn emit_cmp_test_narrow(
     n_exits: *mut i32,
 ) -> i32 {
     use crate::decode::{OPK_IMM, OPK_MEM, OPK_REG};
-    use crate::flags::{CC_LOGIC, CC_SUB, cc_pack};
+    use crate::flags::{CC_LOGIC, cc_pack};
     if cached!(bool, getenv(c"OCERZ_NO_INLINE_NARROW").is_some()) {
         return 0;
     }
@@ -7720,9 +7696,6 @@ pub(super) unsafe fn emit_shift(b: *mut A64Buf, insn: *const X86Insn, need: u64)
     }
     1
 }
-
-/// C `static int g_no_inline_imul` (src/jit.c:5079).
-pub(super) static G_NO_INLINE_IMUL: AtomicI32 = AtomicI32::new(-1);
 
 /// Port of C `imul_inline_enabled` (src/jit.c:5081).
 pub(super) fn imul_inline_enabled() -> i32 {

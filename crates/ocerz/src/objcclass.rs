@@ -285,7 +285,7 @@
 
 use crate::abi::AbiSig;
 use crate::bridge::BridgeFrame;
-use crate::cpu::{Cpu, RSP};
+use crate::cpu::RSP;
 use crate::diag;
 use crate::env_set;
 use crate::mem::{g2h, h2g, ld, ocerz_st};
@@ -293,13 +293,12 @@ use crate::objcbridge::{
     OBJC_BAD_LIST, OBJC_CYCLE, OBJC_ENGINE, OBJC_LIBOBJC, OBJC_NOT_METHOD, OBJC_NULL, OBJC_OK, ObjcAttribute,
     ObjcCategory, ObjcClass, ObjcIvar, ObjcList, ObjcMethod, ObjcProperty, ObjcProtocol, ObjcRo,
 };
-use crate::types::{OK, diag_write};
+use crate::types::OK;
 use crate::util::{cs, cstr_bytes};
 use crate::vm::Vm;
 use core::ffi::{CStr, c_char, c_void};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering::*};
 use std::collections::{HashMap, HashSet};
-use std::ffi::CString;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 const OC_RO_META: u32 = 0x1;

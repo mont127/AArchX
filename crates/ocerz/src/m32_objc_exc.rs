@@ -11,7 +11,6 @@ use crate::diag;
 use crate::interp::STEP_OK;
 use crate::m32::{M32SpecialEntry, m32_arg, m32_ok, m32_rd, m32_wr};
 use crate::m32_objcrt::{sel, utf8};
-use crate::types::diag_write;
 use crate::util::cs;
 use crate::{m32_handlers, m32_table};
 use core::cell::RefCell;

@@ -95,15 +95,8 @@
 //! named images in a child as above and then each of those programs in a child
 //! of its own; the children get OCERZ_AOT_NO_EXECS=1, so nothing is done twice.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::ffi::c_char;
 
 use crate::vm::Vm;
 

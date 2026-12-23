@@ -12,7 +12,6 @@ use crate::m32::{
     M32_ID_LIMIT, M32_ID_SIGRETURN, M32_ID_TLV, M32Export, M32Special, m32_h, m32_rd, m32_ret, m32_trap_addr, m32_wr,
 };
 use crate::m32_db::{M32_DB_DATA, M32_DB_FN, M32DbRec};
-use crate::types::diag_write;
 use crate::util::{cs, cstr_bytes, getenv};
 use crate::vm::Vm;
 use core::ffi::{CStr, c_char, c_int, c_void};

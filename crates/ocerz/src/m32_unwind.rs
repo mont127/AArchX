@@ -17,7 +17,6 @@ use crate::m32::{M32_HANDLE_LO, M32SpecialEntry, m32_arg, m32_h, m32_ok, m32_rd,
 use crate::m32_dyld::m32_images;
 use crate::m32_image::M32Image;
 use crate::m32_mem::{m32_free, m32_malloc};
-use crate::types::diag_write;
 use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{cached, m32_handlers, m32_table};

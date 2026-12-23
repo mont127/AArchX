@@ -25,7 +25,6 @@ use crate::interp::STEP_OK;
 use crate::m32::{m32_arg, m32_h, m32_ok, m32_rd, m32_wr};
 use crate::m32_image::M32Image;
 use crate::m32_mem::m32_static_alloc;
-use crate::types::diag_write;
 use crate::util::{RecursiveMutex, cstr_bytes, getenv};
 use crate::vm::Vm;
 use core::ffi::c_char;

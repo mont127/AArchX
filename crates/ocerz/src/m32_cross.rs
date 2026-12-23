@@ -24,7 +24,6 @@ use crate::m32::{
 };
 use crate::m32_bridge::m32_log_once;
 use crate::m32_sig::{M32_MAX_MEMBERS, M32Sig, M32Type};
-use crate::types::diag_write;
 use crate::util::{cs, cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{cached, env_set};

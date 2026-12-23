@@ -25,7 +25,6 @@ use crate::m32_mem::{m32_calloc, m32_free, m32_malloc, m32_static_alloc};
 use crate::m32_objc_types::{encoding_notation, guest_encoding, last_variadic, notation_pointers};
 use crate::m32_objcrt::api::*;
 use crate::m32_objcrt::{Obj, ObjcSuper, class, msgsend, msgsend_super, sel, utf8};
-use crate::types::diag_write;
 use crate::util::{RecursiveGuard, RecursiveMutex, cs, cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{cached, env_set, m32_handlers, m32_msg, m32_msg_super, m32_table};
@@ -1674,7 +1673,6 @@ unsafe fn send_variadic(cpu: *mut Cpu, this: Obj, super_cls: Obj, hs: Obj, e: *m
         let mut last = 0;
         // the message's own arguments, as many as x2 to x7 take
         let named = 2..(gs.nargs as usize).clamp(2, 8);
-        let nx = named.end;
         for i in named {
             let (raw, next) = guest_word(ap, gs.arg[i].size);
             ap = next;

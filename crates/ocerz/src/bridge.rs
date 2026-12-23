@@ -3069,27 +3069,6 @@ unsafe fn br_io_create_plugin_interface(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
 
 // ---- exception ports and threads ----
 
-#[derive(Clone, Copy)]
-struct ExcPort {
-    task: u32,
-    mask: u32,
-    port: u32,
-    behavior: i32,
-    flavor: i32,
-    valid: bool,
-}
-
-static G_BR_EXC_PORTS: Mutex<[ExcPort; 8]> = Mutex::new(
-    [ExcPort {
-        task: 0,
-        mask: 0,
-        port: 0,
-        behavior: 0,
-        flavor: 0,
-        valid: false,
-    }; 8],
-);
-
 /// # Safety
 ///
 /// The handlers' contract.
@@ -3106,21 +3085,6 @@ unsafe fn br_task_set_exception_ports(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
             behavior,
             flavor
         );
-        let mut ports = lock(&G_BR_EXC_PORTS);
-        let slot = ports
-            .iter()
-            .rposition(|p| p.valid && p.task == task)
-            .or_else(|| ports.iter().position(|p| !p.valid))
-            .unwrap_or(0);
-        ports[slot] = ExcPort {
-            task,
-            mask,
-            port,
-            behavior,
-            flavor,
-            valid: true,
-        };
-        drop(ports);
         br_answer(vm, cpu, 0)
     }
 }
@@ -3630,8 +3594,6 @@ macro_rules! op_handlers {
         }
     )+};
 }
-
-const NOT_KNOWN: &str = "";
 
 op_handlers! {
     br_sqlite3_config: BR_SQLITE, c"sqlite3_config", c"i(i)", 0, br_sqlite_config_args, "installs a table of functions";

@@ -256,7 +256,7 @@
 //! refused at run time is a wrong answer handed to native code that carries on
 //! regardless.
 
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, AtomicU64};
@@ -267,7 +267,7 @@ use crate::cpu::{Cpu, R8, R9, RAX, RCX, RDI, RDX, RSI, RSP};
 use crate::interp::{STEP_FATAL, STEP_OK};
 use crate::mem::{g2h, h2g, ld, ocerz_st};
 use crate::types::{EFORMAT, ETOOLONG, EUNDEF, EUNSUP, Hx, OK};
-use crate::util::{cbuf, cstr_bytes, getenv};
+use crate::util::cstr_bytes;
 use crate::vm::{GuestCall, Vm};
 use crate::{diag, env_set, ocerz_fatal, ocerz_log};
 

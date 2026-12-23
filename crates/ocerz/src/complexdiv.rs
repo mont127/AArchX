@@ -6,16 +6,6 @@
 //! algorithm is C99 Annex G's (G.5.1): scaled division, then recovery of the
 //! infinities and zeros that the plain quotient turns into NaN.
 
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
-use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
-
 /// C `OcerzCDouble` (complexdiv.c:12).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

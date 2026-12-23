@@ -1,7 +1,7 @@
-//! `cargo xtask <task>`: the build and test gates the C tree's Makefile ran.
+//! `cargo xtask <task>`: AArchX's build and test gates.
 //!
 //! Every gate script under `tests/` runs `./ocerz` from the repository root, so `build` copies the release
-//! binaries there. Like the Makefile, everything runs with `OCERZ_TCACHE=off` and `OCERZ_NO_CACHE_HOLDER=1`
+//! binaries there. Everything runs with `OCERZ_TCACHE=off` and `OCERZ_NO_CACHE_HOLDER=1`
 //! unless the environment says otherwise, so no gate loads a translation another run stored.
 
 mod compare;
@@ -70,7 +70,7 @@ fn guest() -> bool {
     run(Command::new("make").args(["-C", "tests/guest"]))
 }
 
-/// The phases of the C tree's `make check`, in its order.
+/// Every gate but the 32-bit one, cheapest first.
 fn check() -> bool {
     let gates: &[(&str, &[&str])] = &[
         ("tests/run_guest_tests.sh", &["--no-jit"]),
@@ -91,7 +91,7 @@ fn check() -> bool {
     build() && apis() && unit() && guest() && gates.iter().all(|(s, a)| bash(s, a))
 }
 
-/// The i386 databases m32 needs, in the Makefile's order.
+/// The i386 databases m32 needs.
 const APIS32_LIBS: [&str; 32] = [
     "libSystem",
     "CoreFoundation",
@@ -222,7 +222,7 @@ fn apis32() -> bool {
     apis() && generate("runtime/apis32", &["--guest", "i386"], &APIS32_LIBS.map(String::from))
 }
 
-/// The phases of the C tree's `make check-m32`; `unit` runs the harness's other half.
+/// The 32-bit gate; `unit` runs the harness's other half.
 fn check_m32() -> bool {
     build()
         && apis32()

@@ -12,7 +12,7 @@ use crate::m32_dyld::{M32_ARGC_VAR, M32_ARGV_VAR, M32_ENVIRON_VAR, M32_PROGNAME_
 use crate::m32_image::{M32_MAX_IMAGES, M32Image};
 use crate::m32_sig::M32Sig;
 use crate::mem::GUEST_BASE;
-use crate::types::{OK, diag_write};
+use crate::types::OK;
 use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{diag, ocerz_log};
@@ -278,6 +278,7 @@ macro_rules! m32_handlers {
     ($($(#[$m:meta])* fn $name:ident($vm:ident, $cpu:ident) $body:block)*) => {$(
         $(#[$m])*
         unsafe extern "C" fn $name($vm: *mut $crate::vm::Vm, $cpu: *mut $crate::cpu::Cpu) -> i32 {
+            let _ = $vm; // not every handler asks for it
             #[allow(unused_unsafe, clippy::macro_metavars_in_unsafe)] // a body is written as the unsafe code it is
             // SAFETY: the trap's contract: `cpu` is at an i386 call's entry.
             unsafe { $body }

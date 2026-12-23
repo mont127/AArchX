@@ -12,7 +12,7 @@ use crate::m32::{
 use crate::m32_mem::{m32_calloc, m32_free, m32_malloc, m32_static_alloc};
 use crate::m32_stdio::{m32_save_errno, ret};
 use crate::mem::{GUEST_BASE, h2g};
-use crate::types::{OK, diag_write};
+use crate::types::OK;
 use crate::util::{cstr_bytes, getenv};
 use crate::vm::Vm;
 use crate::{cached, env_set, m32_handlers, m32_table};
@@ -1154,7 +1154,6 @@ const VM_REGION_BASIC_INFO: c_int = 10;
 
 unsafe extern "C" {
     static mach_task_self_: u32;
-    static bootstrap_port: u32;
     fn mach_vm_region_recurse(
         task: u32,
         address: *mut u64,

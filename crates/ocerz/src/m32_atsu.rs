@@ -27,7 +27,6 @@ use crate::m32_bridge::m32_log_once;
 use crate::m32_handle::{m32_handle, m32_host};
 use crate::m32_mem::{m32_free, m32_malloc, m32_static_alloc};
 use crate::m32_qd::{CgPoint, CgRect, CgSize};
-use crate::types::diag_write;
 use crate::util::fn_ptr;
 use crate::{diag, host_api, m32_handlers, m32_table};
 use core::ffi::{CStr, c_char, c_void};

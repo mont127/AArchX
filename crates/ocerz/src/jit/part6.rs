@@ -2,17 +2,9 @@
 //!
 //! Items here are visible to the other parts through `super::*`.
 
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
-use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64};
 
 use crate::a64emit::*;
 use crate::cpu::Cpu;
@@ -3324,17 +3316,6 @@ impl Default for PsOpRow {
     }
 }
 
-/// Port of C `ps_cmp` (src/jit.c:31612): PERFSTAT's slow operations, the most executed first.
-///
-/// # Safety
-///
-/// Both point to a `PsOpRow`.
-pub(super) unsafe fn ps_cmp(a: *const c_void, bb: *const c_void) -> i32 {
-    // SAFETY: per the contract.
-    let (x, y) = unsafe { ((*a.cast::<PsOpRow>()).n, (*bb.cast::<PsOpRow>()).n) };
-    y.cmp(&x) as i32
-}
-
 /// Port of C `ps_report` (src/jit.c:31618): OCERZ_PERFSTAT's report.
 ///
 /// # Safety
@@ -3506,14 +3487,10 @@ pub(super) unsafe fn ps_report(jit: *mut Jit) {
             PS_CONT_REPLACE.load(Relaxed)
         );
     }
-    // SAFETY: the names are static strings set at translation.
-    let names = unsafe { &*PS_SHAPE_NAME.get() };
-    for (i, shape) in PS_SHAPE.iter().enumerate() {
+    for (name, shape) in PS_SHAPE_NAME.iter().zip(&PS_SHAPE) {
         let (easy, hard) = (shape[0].load(Relaxed), shape[1].load(Relaxed));
         let s = easy + hard;
-        if s != 0 && !names[i].is_null() {
-            // SAFETY: as above.
-            let name = unsafe { core::ffi::CStr::from_ptr(names[i]).to_string_lossy() };
+        if s != 0 {
             diag!(
                 "ocerz: PERFSTAT[{pid}]   SHAPE {name:<7} easy={easy} ({:.1}%) other={hard} ({:.1}%)\n",
                 percent(easy, s),
@@ -5898,12 +5875,6 @@ fn churn_slot(page: u64) -> usize {
 unsafe extern "C" fn code_range_order(pa: *const c_void, pb: *const c_void) -> i32 {
     // SAFETY: qsort passes elements of the array.
     unsafe { code_range_cmp(pa, pb) }
-}
-
-/// The form of [`ras_entry_in_hits`] the vm's purge takes.
-unsafe extern "C" fn ras_entry_stale(entry: *const c_void, arg: *mut c_void) -> i32 {
-    // SAFETY: the purge passes the ranges it was given.
-    unsafe { ras_entry_in_hits(entry, arg) }
 }
 
 /// A stop site of `b` rewritten so that a thread inside it leaves.

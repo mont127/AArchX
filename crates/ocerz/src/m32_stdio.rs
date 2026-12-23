@@ -13,7 +13,6 @@ use crate::diag;
 use crate::interp::STEP_OK;
 use crate::m32::{m32_arg, m32_h, m32_rd, m32_ret, m32_str, m32_wr};
 use crate::m32_mem::{m32_calloc, m32_free, m32_malloc, m32_memalign, m32_msize, m32_realloc, m32_static_alloc};
-use crate::types::diag_write;
 use crate::util::cstr_bytes;
 use crate::{cached, m32_handlers, m32_table};
 use core::cell::Cell;

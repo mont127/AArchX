@@ -15,8 +15,6 @@ use crate::m32_handle::{m32_alias, m32_handle, m32_host};
 use crate::m32_image::M32Image;
 use crate::m32_mem::{m32_calloc, m32_free, m32_malloc, m32_realloc};
 use crate::m32_objcrt::{Obj, class, sel};
-use crate::types::diag_write;
-use crate::util::cs;
 use crate::{cached, m32_handlers, m32_msg, m32_table};
 use core::ffi::{CStr, c_char, c_void};
 use core::sync::atomic::{AtomicI16, Ordering::Release};

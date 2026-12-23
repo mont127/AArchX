@@ -9,7 +9,6 @@
 //!
 //! ponytail: heap copies and host wrappers are never freed; a program that makes blocks per frame leaks them.
 
-use crate::cpu::Cpu;
 use crate::m32::{M32SpecialEntry, m32_arg, m32_h, m32_ok, m32_rd, m32_wr};
 use crate::m32_mem::{m32_malloc, m32_static_alloc};
 use crate::m32_objc_types::encoding_notation;

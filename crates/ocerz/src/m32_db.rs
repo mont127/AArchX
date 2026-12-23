@@ -12,7 +12,6 @@
 //! $NOCANCEL): lookups strip everything from the first '$'.
 
 use crate::diag;
-use crate::types::diag_write;
 use crate::util::{cstr_bytes, getenv};
 use core::ffi::{c_char, c_int};
 use std::ffi::{CString, OsStr};

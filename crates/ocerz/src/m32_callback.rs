@@ -12,7 +12,6 @@ use crate::cpu::{Cpu, RSP};
 use crate::diag;
 use crate::m32::{M32_CS, M32_EX_FN, M32_ID_SENTINEL, m32_h, m32_rd, m32_trap_addr, m32_wr};
 use crate::m32_sig::{M32Sig, M32Type};
-use crate::types::diag_write;
 use crate::util::{cstr_bytes, getenv};
 use crate::vm::{GuestCall, Vm};
 use core::ffi::{c_char, c_void};

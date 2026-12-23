@@ -9,8 +9,6 @@
 //!
 //! This crate is a port of the C tree, module for module: `src/<name>.c` became `src/<name>.rs` (`main.c` became
 //! [`cli`]), and `port-map.tsv` lists where each C symbol went.
-// Skeleton phase of the port: stubs keep their parameters and items until their bodies land.
-#![allow(dead_code, unused_variables, unused_imports, unused_mut)]
 #![allow(clippy::missing_safety_doc, clippy::not_unsafe_ptr_arg_deref)]
 
 pub mod a64emit;

@@ -573,15 +573,8 @@
 //! would, before the program's entry point.  src/main.c keeps the host's dyld
 //! from acting on the same variable.
 
-#[allow(unused_imports)]
 use crate::prelude::*;
-#[allow(unused_imports)]
 use core::ffi::{c_char, c_void};
-#[allow(unused_imports)]
-use core::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
-    AtomicUsize,
-};
 
 /// C `OCERZ_TLV_TABLE_SLOT`.
 pub const TLV_TABLE_SLOT: u64 = 0x1808u64;
@@ -594,7 +587,5 @@ pub type TrieVisit = Option<unsafe extern "C" fn(*mut c_void, *const c_char, u64
 
 mod part1;
 mod part2;
-#[allow(unused_imports)]
 pub use self::part1::*;
-#[allow(unused_imports)]
 pub use self::part2::*;
