@@ -61,6 +61,7 @@ mod fex {
     //! Compiles `fex/shim.cpp`, the C++ glue FEXCore's API requires, and links FEXCore's static libraries.
     use std::env;
     use std::path::PathBuf;
+    use std::process::Command;
 
     pub fn build() {
         let dir =
@@ -68,8 +69,11 @@ mod fex {
         let src = dir.join("FEX");
         let bld = dir.join("build");
         println!("cargo::rerun-if-changed=fex/shim.cpp");
-        cc::Build::new()
-            .cpp(true)
+        let mut shim = cc::Build::new();
+        if env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none() {
+            shim.flag("-mmacosx-version-min=12.0"); // what the app and a FEXCore of tools/fex-build.sh ask for
+        }
+        shim.cpp(true)
             .std("c++20")
             .file("fex/shim.cpp")
             .include(src.join("FEXCore/include"))
@@ -98,5 +102,16 @@ mod fex {
             println!("cargo::rustc-link-lib=static={lib}");
         }
         println!("cargo::rustc-link-lib=dylib=c++");
+        // FEXCore asks clang's runtime which macOS this is, and rustc links without that library.
+        let out = Command::new("clang")
+            .arg("-print-resource-dir")
+            .output()
+            .expect("clang -print-resource-dir (install the Xcode Command Line Tools)");
+        let resources = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        println!(
+            "cargo::rustc-link-search=native={}",
+            resources.join("lib/darwin").display()
+        );
+        println!("cargo::rustc-link-lib=static:-bundle=clang_rt.osx");
     }
 }
