@@ -702,6 +702,13 @@ const PTHREAD_CANCEL_DISABLE: i32 = 0;
 ///
 /// `argc` and `argv` must be the process's arguments as the C runtime passes them.
 pub unsafe fn main(argc: i32, argv: *mut *mut c_char) -> i32 {
+    // A panic ends the process wherever it happens, as a failed assert did in C.  The release profile unwinds only so
+    // that a native exception can pass through Rust frames to the handler that catches it.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::abort();
+    }));
     // SAFETY: per the contract.
     unsafe { main_inner(argc, argv) }
 }

@@ -1165,7 +1165,9 @@ m32_handlers! {
         type F = unsafe extern "C" fn(P, u64, *mut u64, P, u32, P, P, P, P) -> i16;
         let (max, gact, gchg, info) = (m32_arg(cpu, 1), m32_arg(cpu, 2), m32_arg(cpu, 3), m32_arg(cpu, 5));
         let (refs, specs, names) = (m32_arg(cpu, 6), m32_arg(cpu, 7), m32_arg(cpu, 8));
-        let mut h = (info != 0 && max != 0 && max < 1 << 20).then(|| vec![NO_CAT; max as usize]);
+        // the records stand CAT_SIZE64 apart, which a CatInfo's alignment would round up
+        let mut h = (info != 0 && max != 0 && max < 1 << 20)
+            .then(|| vec![0u64; (max as usize * CAT_SIZE64).div_ceil(8)]);
         let mut n = 0u64;
         let f = host!(cs_sym(c"FSGetCatalogInfoBulk"), F).filter(|_| h.is_some() || info == 0);
         let r = match f {
@@ -1178,8 +1180,10 @@ m32_handlers! {
             None => PARAM_ERR,
         };
         if let Some(h) = &h {
-            for (i, rec) in h.iter().take(n as usize).enumerate() {
-                cat_to_guest(&rec.0, info + (i * CAT_SIZE32) as u32);
+            // SAFETY: `max` records of bytes.
+            let bytes = core::slice::from_raw_parts(h.as_ptr().cast::<u8>(), max as usize * CAT_SIZE64);
+            for (i, rec) in bytes.as_chunks::<CAT_SIZE64>().0.iter().take(n as usize).enumerate() {
+                cat_to_guest(rec, info + (i * CAT_SIZE32) as u32);
             }
         }
         if gact != 0 {

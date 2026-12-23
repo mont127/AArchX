@@ -47,13 +47,13 @@ too_many_lines = "allow"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# not "abort": a native exception must unwind through Rust frames (cli.rs makes a panic abort)
+panic = "unwind"
 debug = "line-tables-only"
 
 # Keeps target/ small enough for several worktrees on one disk.
 [profile.dev]
 debug = "line-tables-only"
-panic = "abort"
 
 [profile.test]
 debug = "line-tables-only"
