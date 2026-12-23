@@ -46,3 +46,7 @@ workspace = true
 [[test]]
 name = "jit_exit"
 harness = false
+
+[[test]]
+name = "attach"
+harness = false

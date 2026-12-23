@@ -108,3 +108,35 @@ pub fn put_rel32(at: u64, opcode: u8, target: u64) {
 pub fn is_ordered(w: u32) -> bool {
     (w & 0x3f20_0c00) == 0x1900_0000 || (w & 0x3fbf_fc00) == 0x089f_fc00 || (w & 0x3fff_fc00) == 0x38bf_c000
 }
+
+static FAILS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static CHECKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Records a check, from any thread, and goes on, as the C harnesses' CHECK.
+#[macro_export]
+macro_rules! check {
+    ($c:expr) => {
+        $crate::common::record($c, || format!("{}:{}: {}", file!(), line!(), stringify!($c)))
+    };
+    ($c:expr, $($msg:tt)+) => {
+        $crate::common::record($c, || format!("{}:{}: {}", file!(), line!(), format!($($msg)+)))
+    };
+}
+
+pub fn record(ok: bool, msg: impl FnOnce() -> String) -> bool {
+    CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if !ok {
+        let m = msg();
+        eprintln!("FAIL {m}");
+        FAILS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(m);
+    }
+    ok
+}
+
+/// Fails if any check did.
+pub fn report(name: &str) {
+    let fails = FAILS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let checks = CHECKS.load(std::sync::atomic::Ordering::Relaxed);
+    println!("{name}: {checks} checks, {} failed", fails.len());
+    assert!(fails.is_empty(), "{name}: {} checks failed", fails.len());
+}
