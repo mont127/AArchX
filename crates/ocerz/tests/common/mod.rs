@@ -140,3 +140,8 @@ pub fn report(name: &str) {
     println!("{name}: {checks} checks, {} failed", fails.len());
     assert!(fails.is_empty(), "{name}: {} checks failed", fails.len());
 }
+
+/// The number of failed checks so far.
+pub fn failed() -> usize {
+    FAILS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+}

@@ -54,3 +54,7 @@ harness = false
 [[test]]
 name = "blocks"
 harness = false
+
+[[test]]
+name = "apidb"
+harness = false

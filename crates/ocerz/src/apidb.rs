@@ -853,11 +853,8 @@ fn parse(path: &[u8], text: &[u8]) -> Result<&'static ApiLibrary, Refusal> {
         let ll = ll.unwrap_or(len - pos);
         let step = ll + usize::from(newline);
         let (head, tail) = core::mem::take(&mut rest).split_at_mut((ll + 1).min(len + 1 - pos));
-        rest = if head.len() == step {
-            tail
-        } else {
-            &mut tail[step - head.len()..]
-        };
+        // the NUL's byte is the newline's, or the one past a last line without one
+        rest = tail;
         pos += step;
         let refuse = |msg: &str| Err(Refusal(line, msg.to_string()));
         if head[..ll].contains(&0) {
