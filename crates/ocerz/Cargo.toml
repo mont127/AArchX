@@ -41,3 +41,8 @@ cc = { workspace = true, optional = true }
 
 [lints]
 workspace = true
+
+# These run on the main thread, as the C harnesses did.
+[[test]]
+name = "jit_exit"
+harness = false

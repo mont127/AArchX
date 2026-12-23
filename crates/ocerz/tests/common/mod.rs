@@ -41,3 +41,70 @@ pub fn map_guest(base: u64, len: u64) {
     let rw = libc::PROT_READ | libc::PROT_WRITE;
     assert_eq!(ocerz::mem::map_fixed(base, len, rw), ocerz::types::OK, "map_fixed");
 }
+
+/// A reset CPU, as `ocerz_cpu_reset` of a local.
+pub fn new_cpu() -> Box<ocerz::cpu::Cpu> {
+    // SAFETY: a zeroed CPU is valid input to cpu_reset.
+    let mut cpu: Box<ocerz::cpu::Cpu> = unsafe { Box::new_zeroed().assume_init() };
+    // SAFETY: a fresh CPU.
+    unsafe { ocerz::cpu::cpu_reset(&mut *cpu) };
+    cpu
+}
+
+/// Runs the JIT for one step of `cpu` in `vm`.
+pub fn step(vm: &mut Vm) -> i32 {
+    let cpu = &raw mut vm.cpu;
+    // SAFETY: an initialized VM with a JIT, and its cpu.
+    unsafe { ocerz::jit::jit_step(vm, cpu) }
+}
+
+/// The VM with its handlers installed, the JIT made.
+pub fn jit_vm(plain: bool) -> Box<Vm> {
+    let mut vm = new_vm();
+    if plain {
+        vm.jit_plain_mem.store(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    // SAFETY: an initialized VM.
+    unsafe { ocerz::vm::vm_install_handlers(&mut *vm) };
+    assert!(!vm.jit.is_null(), "jit unavailable");
+    vm
+}
+
+/// The first and last+1 words of the JIT's arena.
+pub fn code_range(vm: &mut Vm) -> (*const u32, *const u32) {
+    let (mut lo, mut hi) = (core::ptr::null(), core::ptr::null());
+    // SAFETY: a VM with a JIT.
+    assert_ne!(unsafe { ocerz::jit::jit_code_range(vm, &mut lo, &mut hi) }, 0, "no code range");
+    (lo, hi)
+}
+
+/// The fault record of each arena word from `from` on that belongs to the block at `rip`, with the word.
+pub fn block_words(vm: &mut Vm, from: *const u32, rip: u64) -> Vec<(*const u32, u32, ocerz::jit::JitFaultInfo)> {
+    let (_, hi) = code_range(vm);
+    let mut out = Vec::new();
+    let mut pc = from;
+    while pc < hi {
+        // SAFETY: a record of integers, valid zeroed; a pc in the arena, readable.
+        unsafe {
+            let mut fi: ocerz::jit::JitFaultInfo = core::mem::zeroed();
+            if ocerz::jit::jit_fault_info(vm, pc.cast(), &mut fi) != 0 && fi.block_rip == rip {
+                out.push((pc, *pc, fi));
+            }
+            pc = pc.add(1);
+        }
+    }
+    out
+}
+
+/// A jmp/call rel32 at `at` to `target`.
+pub fn put_rel32(at: u64, opcode: u8, target: u64) {
+    let rel = (target as i64 - (at as i64 + 5)) as i32;
+    let mut b = vec![opcode];
+    b.extend_from_slice(&rel.to_le_bytes());
+    put_guest(at, &b);
+}
+
+/// Acquire/release accesses: LDAPUR/STLUR and their sign-extending forms, LDAR/STLR, LDAPR.
+pub fn is_ordered(w: u32) -> bool {
+    (w & 0x3f20_0c00) == 0x1900_0000 || (w & 0x3fbf_fc00) == 0x089f_fc00 || (w & 0x3fff_fc00) == 0x38bf_c000
+}
