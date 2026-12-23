@@ -81,8 +81,129 @@ fn check() -> bool {
     build() && apis() && unit() && guest() && gates.iter().all(|(s, a)| bash(s, a))
 }
 
+/// The i386 databases m32 needs, in the Makefile's order.
+const APIS32_LIBS: [&str; 32] = [
+    "libSystem",
+    "CoreFoundation",
+    "libobjc",
+    "Foundation",
+    "CoreGraphics",
+    "AppKit",
+    "libz",
+    "SystemConfiguration",
+    "Security",
+    "CFNetwork",
+    "WebKit",
+    "CoreServices",
+    "CoreMedia",
+    "CoreVideo",
+    "libiconv",
+    "IOKit",
+    "Carbon",
+    "AudioToolbox",
+    "libbz2",
+    "CoreAudio",
+    "ForceFeedback",
+    "QuartzCore",
+    "OpenGL",
+    "libGL",
+    "Accelerate",
+    "ApplicationServices",
+    "CoreText",
+    "OpenAL",
+    "AudioUnit",
+    "libcurl",
+    "ImageIO",
+    "GLUT",
+];
+
+/// The macOS SDK's version, which names the generated databases' directory.
+fn sdk_version() -> Option<String> {
+    let out = Command::new("xcrun").arg("--show-sdk-version").output().ok()?;
+    let v = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && !v.is_empty()).then_some(v)
+}
+
+/// What the databases are generated from.
+fn api_inputs() -> Vec<PathBuf> {
+    let tool = root().join("tools/sdkgen");
+    let mut inputs = vec![root().join("tools/sdkgen.sh")];
+    for dir in [tool.clone(), tool.join("headers"), tool.join("own")] {
+        let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        inputs.extend(entries.map(|e| e.path()).filter(|p| p.is_file()));
+    }
+    inputs
+}
+
+/// Whether `stamp` is there and no older than the generator and its inputs.
+fn up_to_date(stamp: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    time(stamp).is_some_and(|made| api_inputs().iter().all(|p| time(p).is_some_and(|t| t <= made)))
+}
+
+/// Generates `libs` into `dir` unless its stamp says they are current. The generator's output shows only on failure.
+fn generate(dir: &str, before: &[&str], libs: &[String]) -> bool {
+    let Some(version) = sdk_version() else {
+        eprintln!("xtask: xcrun --show-sdk-version failed (DEVELOPER_DIR=/Library/Developer/CommandLineTools?)");
+        return false;
+    };
+    let stamp = root().join(dir).join(format!(".generated-{version}"));
+    if up_to_date(&stamp) {
+        return true;
+    }
+    eprintln!("xtask: generating {dir} from the macOS {version} SDK");
+    for lib in libs {
+        let mut cmd = Command::new("bash");
+        cmd.args(["tools/sdkgen.sh", "--no-baseline"])
+            .args(before)
+            .args([lib, dir]);
+        match cmd.current_dir(root()).output() {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                eprint!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                eprintln!("xtask: sdkgen failed for {lib}");
+                return false;
+            }
+            Err(e) => {
+                eprintln!("xtask: cannot run sdkgen for {lib}: {e}");
+                return false;
+            }
+        }
+    }
+    std::fs::write(&stamp, b"").is_ok()
+}
+
 fn apis() -> bool {
-    bash("tools/sdkgen.sh", &["--all"])
+    let list = std::fs::read_to_string(root().join("tools/sdkgen/libraries")).unwrap_or_default();
+    let libs: Vec<String> = list
+        .lines()
+        .filter_map(|l| l.strip_prefix("library")?.split_whitespace().next())
+        .map(String::from)
+        .collect();
+    !libs.is_empty() && generate("runtime/apis", &[], &libs)
+}
+
+fn apis32() -> bool {
+    apis() && generate("runtime/apis32", &["--guest", "i386"], &APIS32_LIBS.map(String::from))
+}
+
+/// The phases of the C tree's `make check-m32`; `unit` runs the harness's other half.
+fn check_m32() -> bool {
+    build()
+        && apis32()
+        && bash("tests/m32/dbcheck.sh", &[])
+        && run(cargo()
+            .args(["test", "-p", "ocerz", "--test", "m32", "--", "carbon"])
+            .env("OCERZ_NO_ARM_EXEC", "1"))
+        && bash("tests/run_m32_tests.sh", &[])
+        && run(Command::new("bash")
+            .args(["tests/run_m32_tests.sh", "high8", "shiftmem"])
+            .env("OCERZ_NO_HIGH8_ARITH", "1")
+            .env("OCERZ_NO_SHIFT_MEM_IMM", "1"))
 }
 
 fn main() -> ExitCode {
@@ -101,9 +222,11 @@ fn main() -> ExitCode {
         "unit" => unit(),
         "guest" => guest(),
         "check" => check(),
+        "check-m32" => check_m32(),
         "apis" => apis(),
+        "apis32" => apis32(),
         _ => {
-            eprintln!("usage: cargo xtask <build|unit|guest|check|apis>");
+            eprintln!("usage: cargo xtask <build|unit|guest|check|check-m32|apis|apis32>");
             false
         }
     };
