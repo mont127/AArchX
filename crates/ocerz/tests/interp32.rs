@@ -6,9 +6,9 @@ mod common;
 mod stmt;
 
 use common::put_guest as common_emit;
-use stmt::*;
-use ocerz::cpu::{CF, AF, ZF, OF};
+use ocerz::cpu::{AF, CF, OF, ZF};
 use ocerz::mem::{ld, ocerz_st as st};
+use stmt::*;
 
 const STEP_FATAL: u64 = ocerz::interp::STEP_FATAL as u64;
 const STEP_OK: u64 = ocerz::interp::STEP_OK as u64;
@@ -126,15 +126,14 @@ fn instructions() {
     adopt(vm);
     let mut rc;
 
-
-    ocerz::syscall::ldt_install(CS32 as u32,  0, 0xfffff, 0xfb, 1, 0, 1);
+    ocerz::syscall::ldt_install(CS32 as u32, 0, 0xfffff, 0xfb, 1, 0, 1);
     ocerz::syscall::ldt_install(CS64L as u32, 0, 0xfffff, 0xfb, 0, 1, 1);
 
     reset64();
     st(M32_DATA, 4, M32_CODE);
     st(M32_DATA + 4, 2, CS32);
     cpu().gpr[RAX] = M32_DATA;
-    common_emit(M64_CODE, &[ 0xff, 0x28]);
+    common_emit(M64_CODE, &[0xff, 0x28]);
     rc = step_at(M64_CODE);
     eu!("entry.rc", STEP_OK, rc);
     eu!("entry.mode32", 1, cpu().mode32);
@@ -160,8 +159,10 @@ fn instructions() {
     eu!("exit.cs", CS64, cpu().cs_sel);
     eu!("exit.esp", M32_STACK + 8, cpu().gpr[RSP]);
 
-    common_emit(M64_CODE + 0x10, &[
-            0x48, 0xb8, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12]);
+    common_emit(
+        M64_CODE + 0x10,
+        &[0x48, 0xb8, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12],
+    );
     rc = interp();
     eu!("exit.movabs_rc", STEP_OK, rc);
     eu!("exit.movabs_rax", 0x123456789abcdef0, cpu().gpr[RAX]);
@@ -217,7 +218,7 @@ fn instructions() {
     eu!("call32.rip", M32_CODE + 5, cpu().rip);
     eu!("call32.esp", M32_STACK - 4, cpu().gpr[RSP]);
     eu!("call32.ret", M32_CODE + 5, ld(M32_STACK - 4, 4));
-    common_emit(M32_CODE + 5, &[ 0xc3]);
+    common_emit(M32_CODE + 5, &[0xc3]);
     rc = interp();
     eu!("ret32.rip", M32_CODE + 5, cpu().rip);
     eu!("ret32.esp", M32_STACK, cpu().gpr[RSP]);
@@ -228,7 +229,7 @@ fn instructions() {
     rc = step_at(M32_CODE);
     eu!("pushfd.esp", M32_STACK - 4, cpu().gpr[RSP]);
     ef!("pushfd.cf_in_slot", 1, ld(M32_STACK - 4, 4) & CF);
-    cpu().rflags &= !(((CF | ZF)) as u64);
+    cpu().rflags &= !((CF | ZF) as u64);
     common_emit(M32_CODE, &[0x9d]);
     rc = step_at(M32_CODE);
     eu!("popfd.esp", M32_STACK, cpu().gpr[RSP]);
@@ -289,7 +290,7 @@ fn instructions() {
     reset32();
     cpu().gpr[RAX] = 0x0044;
     common_emit(M32_CODE, &[0xd4, 0x00]);
-    
+
     rc = step_at(M32_CODE);
     eu!("aam0.fatal", STEP_FATAL, rc);
 
@@ -304,14 +305,14 @@ fn instructions() {
     eu!("bound.in_range_rip", M32_CODE + 3, cpu().rip);
 
     cpu().gpr[RAX] = 0x20;
-    
+
     rc = step_at(M32_CODE);
     eu!("bound.above_fatal", STEP_FATAL, rc);
 
     reset32();
     cpu().gpr[RBP] = M32_DATA;
     cpu().gpr[RAX] = 0xffffffe0;
-    
+
     rc = step_at(M32_CODE);
     eu!("bound.below_fatal", STEP_FATAL, rc);
 
@@ -323,7 +324,7 @@ fn instructions() {
 
     reset32();
     cpu().rflags |= OF;
-    
+
     rc = step_at(M32_CODE);
     eu!("into.of1_fatal", STEP_FATAL, rc);
 
@@ -416,7 +417,7 @@ fn instructions() {
     eu!("espwrap.pop_esp", 0, cpu().gpr[RSP]);
 
     reset32();
-    common_emit(0xffffffff, &[ 0x90]);
+    common_emit(0xffffffff, &[0x90]);
     rc = step_at(0xffffffff);
     eu!("eipwrap.rc", STEP_OK, rc);
     eu!("eipwrap.rip", 0, cpu().rip);
@@ -439,7 +440,7 @@ fn instructions() {
     eu!("lcall.saved_cs", CS32, ld(M32_STACK - 4, 4));
     eu!("lcall.retaddr", M32_CODE + 7, ld(M32_STACK - 8, 4));
 
-    common_emit(M32_CODE + 0x20, &[ 0xca, 0x08, 0x00]);
+    common_emit(M32_CODE + 0x20, &[0xca, 0x08, 0x00]);
     rc = interp();
     eu!("lretf.rc", STEP_OK, rc);
     eu!("lretf.mode32", 1, cpu().mode32);
@@ -447,7 +448,7 @@ fn instructions() {
     eu!("lretf.esp", M32_STACK + 8, cpu().gpr[RSP]);
 
     reset64();
-    common_emit(M64_CODE, &[ 0x40, 0x90]);
+    common_emit(M64_CODE, &[0x40, 0x90]);
     rc = step_at(M64_CODE);
     eu!("long.rex_nop_rc", STEP_OK, rc);
     eu!("long.rex_nop_len", M64_CODE + 2, cpu().rip);
@@ -455,15 +456,14 @@ fn instructions() {
     reset64();
     cpu().gpr[RSP] = M32_STACK;
     cpu().gpr[RAX] = 0x1122334455667788;
-    common_emit(M64_CODE, &[ 0x50]);
+    common_emit(M64_CODE, &[0x50]);
     rc = step_at(M64_CODE);
     eu!("long.push_rsp", M32_STACK - 8, cpu().gpr[RSP]);
     eu!("long.push_slot", 0x1122334455667788, ld(M32_STACK - 8, 8));
 
     reset64();
-    common_emit(M64_CODE, &[ 0x60]);
-    
+    common_emit(M64_CODE, &[0x60]);
+
     rc = step_at(M64_CODE);
     eu!("long.pusha_undefined", STEP_FATAL, rc);
-
-    }
+}

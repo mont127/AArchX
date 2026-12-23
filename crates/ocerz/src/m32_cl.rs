@@ -35,8 +35,8 @@
 use crate::cpu::Cpu;
 use crate::m32::{M32SpecialEntry, m32_arg, m32_arg64, m32_g, m32_h, m32_in_window, m32_ok, m32_rd, m32_wr};
 use crate::m32_bridge::{m32_export_by_id, m32_log_once};
-use crate::m32_callback::m32_callback;
 use crate::m32_callback::m32_call;
+use crate::m32_callback::m32_callback;
 use crate::m32_handle::{m32_handle, m32_host, m32_is_handle};
 use crate::m32_mem::{m32_free, m32_malloc};
 use crate::util::{cstr_bytes, fn_ptr};
@@ -220,7 +220,10 @@ fn log_once(what: &CStr, name: &CStr) {
 fn cl() -> Option<&'static Cl> {
     static CL: LazyLock<Option<Cl>> = LazyLock::new(|| {
         if env_set!(c"OCERZ_NO_M32_OPENCL") {
-            log_once(c"OCERZ_NO_M32_OPENCL: every OpenCL call answers no platform or device", c"");
+            log_once(
+                c"OCERZ_NO_M32_OPENCL: every OpenCL call answers no platform or device",
+                c"",
+            );
             return None;
         }
         // SAFETY: a C string; the framework stays loaded.
@@ -305,11 +308,19 @@ struct Objs(Vec<P>);
 
 impl Objs {
     fn new(g: u32, n: u32) -> Self {
-        Self(if g == 0 { Vec::new() } else { (0..n).map(|i| host(m32_rd(g + 4 * i))).collect() })
+        Self(if g == 0 {
+            Vec::new()
+        } else {
+            (0..n).map(|i| host(m32_rd(g + 4 * i))).collect()
+        })
     }
 
     fn ptr(&self) -> *const P {
-        if self.0.is_empty() { core::ptr::null() } else { self.0.as_ptr() }
+        if self.0.is_empty() {
+            core::ptr::null()
+        } else {
+            self.0.as_ptr()
+        }
     }
 }
 
@@ -318,7 +329,15 @@ struct Sizes(Option<[usize; 3]>);
 
 impl Sizes {
     fn new(g: u32, n: u32) -> Self {
-        Self((g != 0).then(|| core::array::from_fn(|i| if (i as u32) < n { m32_rd(g + 4 * i as u32) as usize } else { 1 })))
+        Self((g != 0).then(|| {
+            core::array::from_fn(|i| {
+                if (i as u32) < n {
+                    m32_rd(g + 4 * i as u32) as usize
+                } else {
+                    1
+                }
+            })
+        }))
     }
 
     fn ptr(&self) -> *const usize {
@@ -346,7 +365,11 @@ impl Props {
         while m32_rd(at) != 0 {
             let (key, v) = (m32_rd(at), m32_rd(at + 4));
             out.push(key as isize);
-            out.push(if prop_is_object(key) { host(v) as isize } else { v as isize });
+            out.push(if prop_is_object(key) {
+                host(v) as isize
+            } else {
+                v as isize
+            });
             at += 8;
         }
         out.push(0);
@@ -354,7 +377,11 @@ impl Props {
     }
 
     fn ptr(&self) -> *const isize {
-        if self.0.is_empty() { core::ptr::null() } else { self.0.as_ptr() }
+        if self.0.is_empty() {
+            core::ptr::null()
+        } else {
+            self.0.as_ptr()
+        }
     }
 }
 
@@ -377,8 +404,28 @@ enum Kind {
 
 fn param_kind(p: u32) -> Kind {
     match p {
-        0x1004 | 0x1005 | 0x1011 | 0x1012 | 0x1013 | 0x1014 | 0x1015 | 0x1040 | 0x1041 | 0x1017 | 0x1025 | 0x1049
-        | 0x1044 | 0x1046 | 0x1102 | 0x1108 | 0x1111..=0x1117 | 0x1165 | 0x1167 | 0x11b0 | 0x11b1 | 0x11b3
+        0x1004
+        | 0x1005
+        | 0x1011
+        | 0x1012
+        | 0x1013
+        | 0x1014
+        | 0x1015
+        | 0x1040
+        | 0x1041
+        | 0x1017
+        | 0x1025
+        | 0x1049
+        | 0x1044
+        | 0x1046
+        | 0x1102
+        | 0x1108
+        | 0x1111..=0x1117
+        | 0x1165
+        | 0x1167
+        | 0x11b0
+        | 0x11b1
+        | 0x11b3
         | 0x11b5 => Kind::Size,
         0x1031 | 0x1042 | 0x1081 | 0x1090 | 0x1091 | 0x1103 | 0x1106 | 0x1107 | 0x1118 | 0x1151 | 0x1161 | 0x1163
         | 0x1193 | 0x1194 | 0x11d0 | 0x11d4 => Kind::Object,
@@ -396,12 +443,23 @@ fn param_kind(p: u32) -> Kind {
 /// `cpu` at the call, `query` a host query of these arguments.
 unsafe fn info(cpu: *mut Cpu, first: i32, query: impl Fn(u32, usize, *mut c_void, *mut usize) -> i32) -> i32 {
     // SAFETY: per the contract.
-    let (p, gsize, gval, gret) =
-        unsafe { (m32_arg(cpu, first), m32_arg(cpu, first + 1), m32_arg(cpu, first + 2), m32_arg(cpu, first + 3)) };
+    let (p, gsize, gval, gret) = unsafe {
+        (
+            m32_arg(cpu, first),
+            m32_arg(cpu, first + 1),
+            m32_arg(cpu, first + 2),
+            m32_arg(cpu, first + 3),
+        )
+    };
     let kind = param_kind(p);
     let mut hret = 0usize;
     let e = if kind == Kind::Raw {
-        let e = query(p, gsize as usize, gp(gval), if gret != 0 { &mut hret } else { core::ptr::null_mut() });
+        let e = query(
+            p,
+            gsize as usize,
+            gp(gval),
+            if gret != 0 { &mut hret } else { core::ptr::null_mut() },
+        );
         if e == SUCCESS {
             put(gret, narrow(hret));
         }
@@ -996,12 +1054,21 @@ impl Wait {
     unsafe fn new(cpu: *mut Cpu, first: i32) -> Self {
         // SAFETY: per the contract.
         let (n, g, gev) = unsafe { (m32_arg(cpu, first), m32_arg(cpu, first + 1), m32_arg(cpu, first + 2)) };
-        Wait { list: Objs::new(g, n), n, ev: core::ptr::null_mut(), gev }
+        Wait {
+            list: Objs::new(g, n),
+            n,
+            ev: core::ptr::null_mut(),
+            gev,
+        }
     }
 
     /// The event argument: null when the guest asked for none.
     fn ev(&mut self) -> *mut P {
-        if self.gev != 0 { &mut self.ev } else { core::ptr::null_mut() }
+        if self.gev != 0 {
+            &mut self.ev
+        } else {
+            core::ptr::null_mut()
+        }
     }
 
     /// Writes the event out and returns from the call with `e`.
@@ -1034,28 +1101,98 @@ macro_rules! enqueue {
 
 // clEnqueueReadBuffer / clEnqueueWriteBuffer(queue, buffer, blocking, offset, size, ptr, wait...)
 enqueue!(sp_clEnqueueReadBuffer, clEnqueueReadBuffer, 6, |cpu, a, s, w, f| {
-    f(a(0), a(1), m32_arg(cpu, 2), s(3), s(4), gp(m32_arg(cpu, 5)), w.n, w.list.ptr(), w.ev())
+    f(
+        a(0),
+        a(1),
+        m32_arg(cpu, 2),
+        s(3),
+        s(4),
+        gp(m32_arg(cpu, 5)),
+        w.n,
+        w.list.ptr(),
+        w.ev(),
+    )
 });
 enqueue!(sp_clEnqueueWriteBuffer, clEnqueueWriteBuffer, 6, |cpu, a, s, w, f| {
-    f(a(0), a(1), m32_arg(cpu, 2), s(3), s(4), gp(m32_arg(cpu, 5)), w.n, w.list.ptr(), w.ev())
+    f(
+        a(0),
+        a(1),
+        m32_arg(cpu, 2),
+        s(3),
+        s(4),
+        gp(m32_arg(cpu, 5)),
+        w.n,
+        w.list.ptr(),
+        w.ev(),
+    )
 });
 
 // clEnqueue{Read,Write}BufferRect(queue, buffer, blocking, buffer_origin, host_origin, region, buffer_row_pitch,
 // buffer_slice_pitch, host_row_pitch, host_slice_pitch, ptr, wait...)
-enqueue!(sp_clEnqueueReadBufferRect, clEnqueueReadBufferRect, 11, |cpu, a, s, w, f| {
-    let [bo, ho, r] = [3, 4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    let ptr = gp(m32_arg(cpu, 10));
-    f(a(0), a(1), m32_arg(cpu, 2), bo.ptr(), ho.ptr(), r.ptr(), s(6), s(7), s(8), s(9), ptr, w.n, w.list.ptr(), w.ev())
-});
-enqueue!(sp_clEnqueueWriteBufferRect, clEnqueueWriteBufferRect, 11, |cpu, a, s, w, f| {
-    let [bo, ho, r] = [3, 4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    let ptr = gp(m32_arg(cpu, 10));
-    f(a(0), a(1), m32_arg(cpu, 2), bo.ptr(), ho.ptr(), r.ptr(), s(6), s(7), s(8), s(9), ptr, w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueReadBufferRect,
+    clEnqueueReadBufferRect,
+    11,
+    |cpu, a, s, w, f| {
+        let [bo, ho, r] = [3, 4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
+        let ptr = gp(m32_arg(cpu, 10));
+        f(
+            a(0),
+            a(1),
+            m32_arg(cpu, 2),
+            bo.ptr(),
+            ho.ptr(),
+            r.ptr(),
+            s(6),
+            s(7),
+            s(8),
+            s(9),
+            ptr,
+            w.n,
+            w.list.ptr(),
+            w.ev(),
+        )
+    }
+);
+enqueue!(
+    sp_clEnqueueWriteBufferRect,
+    clEnqueueWriteBufferRect,
+    11,
+    |cpu, a, s, w, f| {
+        let [bo, ho, r] = [3, 4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
+        let ptr = gp(m32_arg(cpu, 10));
+        f(
+            a(0),
+            a(1),
+            m32_arg(cpu, 2),
+            bo.ptr(),
+            ho.ptr(),
+            r.ptr(),
+            s(6),
+            s(7),
+            s(8),
+            s(9),
+            ptr,
+            w.n,
+            w.list.ptr(),
+            w.ev(),
+        )
+    }
+);
 
 // clEnqueueFillBuffer(queue, buffer, pattern, pattern_size, offset, size, wait...)
 enqueue!(sp_clEnqueueFillBuffer, clEnqueueFillBuffer, 6, |cpu, a, s, w, f| {
-    f(a(0), a(1), gp(m32_arg(cpu, 2)), s(3), s(4), s(5), w.n, w.list.ptr(), w.ev())
+    f(
+        a(0),
+        a(1),
+        gp(m32_arg(cpu, 2)),
+        s(3),
+        s(4),
+        s(5),
+        w.n,
+        w.list.ptr(),
+        w.ev(),
+    )
 });
 
 // clEnqueueCopyBuffer(queue, src, dst, src_offset, dst_offset, size, wait...)
@@ -1065,25 +1202,77 @@ enqueue!(sp_clEnqueueCopyBuffer, clEnqueueCopyBuffer, 6, |cpu, a, s, w, f| {
 
 // clEnqueueCopyBufferRect(queue, src, dst, src_origin, dst_origin, region, src_row_pitch, src_slice_pitch,
 // dst_row_pitch, dst_slice_pitch, wait...)
-enqueue!(sp_clEnqueueCopyBufferRect, clEnqueueCopyBufferRect, 10, |cpu, a, s, w, f| {
-    let [so, d, r] = [3, 4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    f(a(0), a(1), a(2), so.ptr(), d.ptr(), r.ptr(), s(6), s(7), s(8), s(9), w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueCopyBufferRect,
+    clEnqueueCopyBufferRect,
+    10,
+    |cpu, a, s, w, f| {
+        let [so, d, r] = [3, 4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
+        f(
+            a(0),
+            a(1),
+            a(2),
+            so.ptr(),
+            d.ptr(),
+            r.ptr(),
+            s(6),
+            s(7),
+            s(8),
+            s(9),
+            w.n,
+            w.list.ptr(),
+            w.ev(),
+        )
+    }
+);
 
 // clEnqueue{Read,Write}Image(queue, image, blocking, origin, region, row_pitch, slice_pitch, ptr, wait...)
 enqueue!(sp_clEnqueueReadImage, clEnqueueReadImage, 8, |cpu, a, s, w, f| {
     let [o, r] = [3, 4].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    f(a(0), a(1), m32_arg(cpu, 2), o.ptr(), r.ptr(), s(5), s(6), gp(m32_arg(cpu, 7)), w.n, w.list.ptr(), w.ev())
+    f(
+        a(0),
+        a(1),
+        m32_arg(cpu, 2),
+        o.ptr(),
+        r.ptr(),
+        s(5),
+        s(6),
+        gp(m32_arg(cpu, 7)),
+        w.n,
+        w.list.ptr(),
+        w.ev(),
+    )
 });
 enqueue!(sp_clEnqueueWriteImage, clEnqueueWriteImage, 8, |cpu, a, s, w, f| {
     let [o, r] = [3, 4].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    f(a(0), a(1), m32_arg(cpu, 2), o.ptr(), r.ptr(), s(5), s(6), gp(m32_arg(cpu, 7)), w.n, w.list.ptr(), w.ev())
+    f(
+        a(0),
+        a(1),
+        m32_arg(cpu, 2),
+        o.ptr(),
+        r.ptr(),
+        s(5),
+        s(6),
+        gp(m32_arg(cpu, 7)),
+        w.n,
+        w.list.ptr(),
+        w.ev(),
+    )
 });
 
 // clEnqueueFillImage(queue, image, fill_color, origin, region, wait...)
 enqueue!(sp_clEnqueueFillImage, clEnqueueFillImage, 5, |cpu, a, _s, w, f| {
     let [o, r] = [3, 4].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    f(a(0), a(1), gp(m32_arg(cpu, 2)), o.ptr(), r.ptr(), w.n, w.list.ptr(), w.ev())
+    f(
+        a(0),
+        a(1),
+        gp(m32_arg(cpu, 2)),
+        o.ptr(),
+        r.ptr(),
+        w.n,
+        w.list.ptr(),
+        w.ev(),
+    )
 });
 
 // clEnqueueCopyImage(queue, src, dst, src_origin, dst_origin, region, wait...)
@@ -1093,43 +1282,88 @@ enqueue!(sp_clEnqueueCopyImage, clEnqueueCopyImage, 6, |cpu, a, _s, w, f| {
 });
 
 // clEnqueueCopyImageToBuffer(queue, src_image, dst_buffer, src_origin, region, dst_offset, wait...)
-enqueue!(sp_clEnqueueCopyImageToBuffer, clEnqueueCopyImageToBuffer, 6, |cpu, a, s, w, f| {
-    let [o, r] = [3, 4].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    f(a(0), a(1), a(2), o.ptr(), r.ptr(), s(5), w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueCopyImageToBuffer,
+    clEnqueueCopyImageToBuffer,
+    6,
+    |cpu, a, s, w, f| {
+        let [o, r] = [3, 4].map(|n| Sizes::new(m32_arg(cpu, n), 3));
+        f(a(0), a(1), a(2), o.ptr(), r.ptr(), s(5), w.n, w.list.ptr(), w.ev())
+    }
+);
 
 // clEnqueueCopyBufferToImage(queue, src_buffer, dst_image, src_offset, dst_origin, region, wait...)
-enqueue!(sp_clEnqueueCopyBufferToImage, clEnqueueCopyBufferToImage, 6, |cpu, a, s, w, f| {
-    let [o, r] = [4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
-    f(a(0), a(1), a(2), s(3), o.ptr(), r.ptr(), w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueCopyBufferToImage,
+    clEnqueueCopyBufferToImage,
+    6,
+    |cpu, a, s, w, f| {
+        let [o, r] = [4, 5].map(|n| Sizes::new(m32_arg(cpu, n), 3));
+        f(a(0), a(1), a(2), s(3), o.ptr(), r.ptr(), w.n, w.list.ptr(), w.ev())
+    }
+);
 
 // clEnqueueTask(queue, kernel, wait...)
-enqueue!(sp_clEnqueueTask, clEnqueueTask, 2, |cpu, a, _s, w, f| f(a(0), a(1), w.n, w.list.ptr(), w.ev()));
+enqueue!(sp_clEnqueueTask, clEnqueueTask, 2, |cpu, a, _s, w, f| f(
+    a(0),
+    a(1),
+    w.n,
+    w.list.ptr(),
+    w.ev()
+));
 
 // clEnqueue{Marker,Barrier}WithWaitList(queue, wait...)
-enqueue!(sp_clEnqueueMarkerWithWaitList, clEnqueueMarkerWithWaitList, 1, |cpu, a, _s, w, f| {
-    f(a(0), w.n, w.list.ptr(), w.ev())
-});
-enqueue!(sp_clEnqueueBarrierWithWaitList, clEnqueueBarrierWithWaitList, 1, |cpu, a, _s, w, f| {
-    f(a(0), w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueMarkerWithWaitList,
+    clEnqueueMarkerWithWaitList,
+    1,
+    |cpu, a, _s, w, f| { f(a(0), w.n, w.list.ptr(), w.ev()) }
+);
+enqueue!(
+    sp_clEnqueueBarrierWithWaitList,
+    clEnqueueBarrierWithWaitList,
+    1,
+    |cpu, a, _s, w, f| { f(a(0), w.n, w.list.ptr(), w.ev()) }
+);
 
 // clEnqueueMigrateMemObjects(queue, num_objects, objects, cl_mem_migration_flags (two words), wait...)
-enqueue!(sp_clEnqueueMigrateMemObjects, clEnqueueMigrateMemObjects, 5, |cpu, a, _s, w, f| {
-    let objects = Objs::new(m32_arg(cpu, 2), m32_arg(cpu, 1));
-    f(a(0), m32_arg(cpu, 1), objects.ptr(), m32_arg64(cpu, 3), w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueMigrateMemObjects,
+    clEnqueueMigrateMemObjects,
+    5,
+    |cpu, a, _s, w, f| {
+        let objects = Objs::new(m32_arg(cpu, 2), m32_arg(cpu, 1));
+        f(
+            a(0),
+            m32_arg(cpu, 1),
+            objects.ptr(),
+            m32_arg64(cpu, 3),
+            w.n,
+            w.list.ptr(),
+            w.ev(),
+        )
+    }
+);
 
 // clEnqueue{Acquire,Release}GLObjects(queue, num_objects, objects, wait...)
-enqueue!(sp_clEnqueueAcquireGLObjects, clEnqueueAcquireGLObjects, 3, |cpu, a, _s, w, f| {
-    let objects = Objs::new(m32_arg(cpu, 2), m32_arg(cpu, 1));
-    f(a(0), m32_arg(cpu, 1), objects.ptr(), w.n, w.list.ptr(), w.ev())
-});
-enqueue!(sp_clEnqueueReleaseGLObjects, clEnqueueReleaseGLObjects, 3, |cpu, a, _s, w, f| {
-    let objects = Objs::new(m32_arg(cpu, 2), m32_arg(cpu, 1));
-    f(a(0), m32_arg(cpu, 1), objects.ptr(), w.n, w.list.ptr(), w.ev())
-});
+enqueue!(
+    sp_clEnqueueAcquireGLObjects,
+    clEnqueueAcquireGLObjects,
+    3,
+    |cpu, a, _s, w, f| {
+        let objects = Objs::new(m32_arg(cpu, 2), m32_arg(cpu, 1));
+        f(a(0), m32_arg(cpu, 1), objects.ptr(), w.n, w.list.ptr(), w.ev())
+    }
+);
+enqueue!(
+    sp_clEnqueueReleaseGLObjects,
+    clEnqueueReleaseGLObjects,
+    3,
+    |cpu, a, _s, w, f| {
+        let objects = Objs::new(m32_arg(cpu, 2), m32_arg(cpu, 1));
+        f(a(0), m32_arg(cpu, 1), objects.ptr(), w.n, w.list.ptr(), w.ev())
+    }
+);
 
 m32_handlers! {
     /// clEnqueueNDRangeKernel(queue, kernel, work_dim, global_offset, global_size, local_size, wait...).
@@ -1202,7 +1436,12 @@ unsafe fn map_out(mapped: P, size: usize, flags: u64) -> u32 {
         // SAFETY: per the contract, and a shadow of that size.
         unsafe { core::ptr::copy_nonoverlapping(mapped.cast::<u8>(), m32_h(g).cast(), size) };
     }
-    lock(&SHADOWS).push(Shadow { guest: g, host: mapped as usize, size, flags });
+    lock(&SHADOWS).push(Shadow {
+        guest: g,
+        host: mapped as usize,
+        size,
+        flags,
+    });
     g
 }
 

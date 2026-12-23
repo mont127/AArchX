@@ -240,21 +240,26 @@ static FONTS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 fn font_id(h: &Host, ps: P) -> u32 {
     let Some(ps) = Cfo::some(ps) else { return 0 };
     let mut fonts = lock(&FONTS);
-    let i = fonts.iter().position(|&f| equal(h, f as P, ps.0, 0)).unwrap_or_else(|| {
-        if fonts.len() < 512 {
-            fonts.push(ps.into_raw() as usize);
-            fonts.len() - 1
-        } else {
-            512
-        }
-    });
+    let i = fonts
+        .iter()
+        .position(|&f| equal(h, f as P, ps.0, 0))
+        .unwrap_or_else(|| {
+            if fonts.len() < 512 {
+                fonts.push(ps.into_raw() as usize);
+                fonts.len() - 1
+            } else {
+                512
+            }
+        });
     if i < 512 { FONT_BASE + i as u32 } else { 0 }
 }
 
 /// The PostScript name of an ATSFontRef, or null.
 fn font_name(id: u32) -> P {
     let fonts = lock(&FONTS);
-    id.checked_sub(FONT_BASE).and_then(|i| fonts.get(i as usize)).map_or(core::ptr::null_mut(), |&f| f as P)
+    id.checked_sub(FONT_BASE)
+        .and_then(|i| fonts.get(i as usize))
+        .map_or(core::ptr::null_mut(), |&f| f as P)
 }
 
 fn named_font(h: &Host, name: P, size: f64) -> Option<Cfo> {
@@ -277,12 +282,18 @@ fn copy_of(f: &Cfo, get: unsafe extern "C" fn(P) -> P) -> Option<Cfo> {
 
 /// CoreText falls back to another font for a name it does not know: the font it made must carry the name.
 fn find(name: P, postscript_only: bool) -> u32 {
-    let Some(h) = host().filter(|_| !name.is_null()) else { return 0 };
+    let Some(h) = host().filter(|_| !name.is_null()) else {
+        return 0;
+    };
     let Some(f) = named_font(h, name, 12.0) else { return 0 };
     let same = |get| copy_of(&f, get).is_some_and(|n| equal(h, n.0, name, CASE_INSENSITIVE));
     let hit = same(h.ct.postscript_name) || (!postscript_only && (same(h.ct.full_name) || same(h.ct.family_name)));
     // SAFETY: a font.
-    if hit { font_id(h, unsafe { (h.ct.postscript_name)(f.0) }) } else { 0 }
+    if hit {
+        font_id(h, unsafe { (h.ct.postscript_name)(f.0) })
+    } else {
+        0
+    }
 }
 
 // ---- font families: QuickDraw's and the Font Manager's IDs ----
@@ -320,7 +331,8 @@ fn system_family() -> P {
         }
         // SAFETY: the system UI font.
         let ui = Cfo::some(unsafe { (h.ct.ui_font)(2, 13.0, core::ptr::null_mut()) });
-        ui.and_then(|f| copy_of(&f, h.ct.family_name)).map_or(0, |n| n.into_raw() as usize)
+        ui.and_then(|f| copy_of(&f, h.ct.family_name))
+            .map_or(0, |n| n.into_raw() as usize)
     });
     *NAME as P
 }
@@ -328,7 +340,9 @@ fn system_family() -> P {
 /// The family's name, not retained, or null.
 fn family_name(id: i32) -> P {
     static NAMES: LazyLock<Vec<usize>> = LazyLock::new(|| {
-        host().map_or_else(Vec::new, |h| CLASSIC.iter().map(|c| cf_string(h, c.1) as usize).collect())
+        host().map_or_else(Vec::new, |h| {
+            CLASSIC.iter().map(|c| cf_string(h, c.1) as usize).collect()
+        })
     });
     if id == 0 || id == 1 {
         return system_family();
@@ -338,12 +352,15 @@ fn family_name(id: i32) -> P {
     }
     let families = lock(&FAMILIES);
     let at = id.checked_sub(FAMILY_BASE).and_then(|i| usize::try_from(i).ok());
-    at.and_then(|i| families.get(i)).map_or(core::ptr::null_mut(), |&f| f as P)
+    at.and_then(|i| families.get(i))
+        .map_or(core::ptr::null_mut(), |&f| f as P)
 }
 
 /// The ID of a family the system has, given out once, or [`INVALID_FAMILY`].
 fn family_id(name: P) -> i32 {
-    let Some(h) = host().filter(|_| !name.is_null()) else { return INVALID_FAMILY };
+    let Some(h) = host().filter(|_| !name.is_null()) else {
+        return INVALID_FAMILY;
+    };
     let is = |other: P| !other.is_null() && equal(h, name, other, CASE_INSENSITIVE);
     if is(system_family()) {
         return 0;
@@ -355,7 +372,9 @@ fn family_id(name: P) -> i32 {
         return FAMILY_BASE + i as i32;
     }
     let real = named_font(h, name, 12.0).and_then(|f| copy_of(&f, h.ct.family_name));
-    let Some(real) = real.filter(|r| equal(h, r.0, name, CASE_INSENSITIVE)) else { return INVALID_FAMILY };
+    let Some(real) = real.filter(|r| equal(h, r.0, name, CASE_INSENSITIVE)) else {
+        return INVALID_FAMILY;
+    };
     let mut families = lock(&FAMILIES);
     if families.len() >= 256 {
         return INVALID_FAMILY;
@@ -584,7 +603,10 @@ fn ct_font(cg: u32, size: f64) -> Option<(&'static Host, Cfo)> {
         return None;
     }
     // SAFETY: a CGFont.
-    Some((h, Cfo::some(unsafe { (h.ct.graphics_font)(f, size, core::ptr::null(), core::ptr::null_mut()) })?))
+    Some((
+        h,
+        Cfo::some(unsafe { (h.ct.graphics_font)(f, size, core::ptr::null(), core::ptr::null_mut()) })?,
+    ))
 }
 
 m32_handlers! {
@@ -668,7 +690,11 @@ fn activate(data: &[u8], out: u32) -> u32 {
     unsafe {
         let bytes = Cfo::some((h.cf.data)(core::ptr::null_mut(), data.as_ptr(), data.len() as i64));
         let provider = bytes.as_ref().map_or(core::ptr::null_mut(), |b| (h.cg.provider)(b.0));
-        let font = if provider.is_null() { provider } else { (h.cg.font)(provider) };
+        let font = if provider.is_null() {
+            provider
+        } else {
+            (h.cg.font)(provider)
+        };
         drop(bytes);
         if !provider.is_null() {
             (h.cg.provider_release)(provider);
@@ -733,7 +759,9 @@ unsafe fn font_metrics(cpu: *mut Cpu) -> i32 {
     unsafe {
         let out = m32_arg(cpu, 2);
         let found = host().and_then(|h| Some((h, font_at(h, m32_arg(cpu, 0), 1.0)?)));
-        let Some((h, f)) = found else { return m32_ok(cpu, INVALID_FONT) };
+        let Some((h, f)) = found else {
+            return m32_ok(cpu, INVALID_FONT);
+        };
         let bbox = (h.ct.bounding_box)(f.0);
         let x = u16::from(b'x');
         let mut g = 0;
@@ -851,7 +879,11 @@ fn range_start(o: u32) -> u32 {
 /// The line range a call asks for: `WHOLE` stands for the layout's start and its end.
 fn line_range(l: &Layout, from: u32, count: u32) -> (u32, u32) {
     let from = if from == WHOLE { l.offset } else { from };
-    let count = if count == WHOLE { l.offset.wrapping_add(l.length).wrapping_sub(from) } else { count };
+    let count = if count == WHOLE {
+        l.offset.wrapping_add(l.length).wrapping_sub(from)
+    } else {
+        count
+    };
     (from, count)
 }
 
@@ -882,7 +914,9 @@ fn make_line(h: &Host, l: &Layout, from: u32, count: u32) -> Option<Cfo> {
         for (at, len, style) in run_spans(l) {
             let lo = at.max(from);
             let hi = at.saturating_add(len).min(from.saturating_add(count));
-            let Some(style) = style.filter(|_| lo < hi) else { continue };
+            let Some(style) = style.filter(|_| lo < hi) else {
+                continue;
+            };
             let s = lock(style).clone();
             let r = range((lo - from).into(), (hi - lo).into());
             if let Some(f) = style_font(h, &s) {
@@ -933,8 +967,11 @@ fn glyph_runs(h: &Host, line: Option<&Cfo>) -> Vec<Run> {
             .map(|r| {
                 let run = (h.cf.array_at)(runs, r);
                 let n = (h.ct.run_count)(run).max(0) as usize;
-                let mut out =
-                    Run { glyphs: vec![0; n], positions: vec![CgPoint::default(); n], indices: vec![0; n] };
+                let mut out = Run {
+                    glyphs: vec![0; n],
+                    positions: vec![CgPoint::default(); n],
+                    indices: vec![0; n],
+                };
                 let all = range(0, n as i64);
                 (h.ct.run_glyphs)(run, all, out.glyphs.as_mut_ptr());
                 (h.ct.run_positions)(run, all, out.positions.as_mut_ptr());
@@ -948,7 +985,9 @@ fn glyph_runs(h: &Host, line: Option<&Cfo>) -> Vec<Run> {
 /// The guest's ATSUStyle for the character at `at` (absolute), from the layout's runs.
 fn style_at(l: &Layout, at: u32) -> u32 {
     let found = run_spans(l).find(|&(start, len, _)| at >= start && at - start < len);
-    found.and_then(|(.., s)| s).map_or(0, |s| handle_of(Arc::as_ptr(s).cast_mut().cast()))
+    found
+        .and_then(|(.., s)| s)
+        .map_or(0, |s| handle_of(Arc::as_ptr(s).cast_mut().cast()))
 }
 
 fn fixed(v: f64) -> u32 {
@@ -1294,7 +1333,11 @@ unsafe fn glyph_boxes(cpu: *mut Cpu, n: u32) -> Option<(Vec<CgSize>, Vec<CgRect>
     let glyphs: Vec<u16> = (0..n)
         .map(|i| {
             // SAFETY: the guest's glyph IDs at its stride.
-            let g = unsafe { m32_h(ids + i * if stride != 0 { stride } else { 2 }).cast::<u16>().read_unaligned() };
+            let g = unsafe {
+                m32_h(ids + i * if stride != 0 { stride } else { 2 })
+                    .cast::<u16>()
+                    .read_unaligned()
+            };
             if g == 0xffff { 0 } else { g }
         })
         .collect();

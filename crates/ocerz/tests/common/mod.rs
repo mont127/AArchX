@@ -37,7 +37,11 @@ pub fn put_guest(at: u64, code: &[u8]) {
 
 /// Reserves the guest arena and maps [base, base + len) read/write.
 pub fn map_guest(base: u64, len: u64) {
-    assert_eq!(ocerz::mem::mem_init(0x1_0000_0000, 0x9_0000_0000), ocerz::types::OK, "mem_init");
+    assert_eq!(
+        ocerz::mem::mem_init(0x1_0000_0000, 0x9_0000_0000),
+        ocerz::types::OK,
+        "mem_init"
+    );
     let rw = libc::PROT_READ | libc::PROT_WRITE;
     assert_eq!(ocerz::mem::map_fixed(base, len, rw), ocerz::types::OK, "map_fixed");
 }
@@ -74,7 +78,11 @@ pub fn jit_vm(plain: bool) -> Box<Vm> {
 pub fn code_range(vm: &mut Vm) -> (*const u32, *const u32) {
     let (mut lo, mut hi) = (core::ptr::null(), core::ptr::null());
     // SAFETY: a VM with a JIT.
-    assert_ne!(unsafe { ocerz::jit::jit_code_range(vm, &mut lo, &mut hi) }, 0, "no code range");
+    assert_ne!(
+        unsafe { ocerz::jit::jit_code_range(vm, &mut lo, &mut hi) },
+        0,
+        "no code range"
+    );
     (lo, hi)
 }
 

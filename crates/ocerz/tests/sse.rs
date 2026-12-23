@@ -5,16 +5,24 @@ mod common;
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering::Relaxed};
 use ocerz::cpu::Cpu;
 use ocerz::decode::{X86Insn, X86Operand};
-use ocerz::vm::Vm;
 use ocerz::interp_sse::interp_sse;
-use ocerz::types::Vec128;
 use ocerz::mem::{ld, ocerz_st as st};
+use ocerz::types::Vec128;
+use ocerz::vm::Vm;
 use std::sync::Mutex;
 const RAX: usize = ocerz::cpu::RAX as usize;
 const RCX: usize = ocerz::cpu::RCX as usize;
 const RDX: usize = ocerz::cpu::RDX as usize;
-use ocerz::cpu::{CF, PF, AF, ZF, SF, OF, IF_, FLAG_FIXED1};
-use ocerz::decode::{OPK_IMM, OPK_MEM, OPK_REG, OPK_XMM, OP_ADDPS, OP_ADDSS, OP_ANDNPS, OP_BLENDPS, OP_CMPPS, OP_COMISS, OP_CVTDQ2PS, OP_CVTSI2SD, OP_CVTSS2SI, OP_CVTTPS2DQ, OP_CVTTSD2SI, OP_CVTTSS2SI, OP_EXTRACTPS, OP_FWAIT, OP_INSERTPS, OP_MAXPS, OP_MINPS, OP_MOVAPS, OP_MOVD, OP_MOVDDUP, OP_MOVHLPS, OP_MOVLHPS, OP_MOVMSKPS, OP_MOVQX, OP_MOVSDX, OP_MOVSHDUP, OP_MOVSLDUP, OP_MOVSS, OP_PABSD, OP_PACKSSWB, OP_PADDD, OP_PADDSW, OP_PALIGNR, OP_PAVGB, OP_PBLENDW, OP_PCMPEQD, OP_PCMPGTB, OP_PEXTRB, OP_PEXTRD, OP_PINSRW, OP_PMOVMSKB, OP_PMOVSXBW, OP_PMOVZXBW, OP_PMULHW, OP_PSADBW, OP_PSHUFB, OP_PSHUFD, OP_PSLLD, OP_PSLLDQ, OP_PSRAD, OP_PSRLDQ, OP_PSUBUSB, OP_PTEST, OP_PUNPCKLBW, OP_PXOR, OP_RCPPS, OP_ROUNDPS, OP_ROUNDSD, OP_SHUFPS, OP_SQRTSD, OP_UCOMISD, OP_UCOMISS};
+use ocerz::cpu::{AF, CF, FLAG_FIXED1, IF_, OF, PF, SF, ZF};
+use ocerz::decode::{
+    OP_ADDPS, OP_ADDSS, OP_ANDNPS, OP_BLENDPS, OP_CMPPS, OP_COMISS, OP_CVTDQ2PS, OP_CVTSI2SD, OP_CVTSS2SI,
+    OP_CVTTPS2DQ, OP_CVTTSD2SI, OP_CVTTSS2SI, OP_EXTRACTPS, OP_FWAIT, OP_INSERTPS, OP_MAXPS, OP_MINPS, OP_MOVAPS,
+    OP_MOVD, OP_MOVDDUP, OP_MOVHLPS, OP_MOVLHPS, OP_MOVMSKPS, OP_MOVQX, OP_MOVSDX, OP_MOVSHDUP, OP_MOVSLDUP, OP_MOVSS,
+    OP_PABSD, OP_PACKSSWB, OP_PADDD, OP_PADDSW, OP_PALIGNR, OP_PAVGB, OP_PBLENDW, OP_PCMPEQD, OP_PCMPGTB, OP_PEXTRB,
+    OP_PEXTRD, OP_PINSRW, OP_PMOVMSKB, OP_PMOVSXBW, OP_PMOVZXBW, OP_PMULHW, OP_PSADBW, OP_PSHUFB, OP_PSHUFD, OP_PSLLD,
+    OP_PSLLDQ, OP_PSRAD, OP_PSRLDQ, OP_PSUBUSB, OP_PTEST, OP_PUNPCKLBW, OP_PXOR, OP_RCPPS, OP_ROUNDPS, OP_ROUNDSD,
+    OP_SHUFPS, OP_SQRTSD, OP_UCOMISD, OP_UCOMISS, OPK_IMM, OPK_MEM, OPK_REG, OPK_XMM,
+};
 use ocerz::types::{EUNSUP, OK};
 const STEP_OK: i32 = ocerz::interp::STEP_OK as i32;
 
@@ -31,14 +39,22 @@ macro_rules! check {
     ($c:expr) => {{
         CHECKS.fetch_add(1, Relaxed);
         if !($c) {
-            FAILS.lock().unwrap().push(format!("{}:{}: {}", file!(), line!(), stringify!($c)));
+            FAILS
+                .lock()
+                .unwrap()
+                .push(format!("{}:{}: {}", file!(), line!(), stringify!($c)));
         }
     }};
 }
 
 fn report() {
     let fails = FAILS.lock().unwrap();
-    assert!(fails.is_empty(), "{} checks, failures:\n{}", CHECKS.load(Relaxed), fails.join("\n"));
+    assert!(
+        fails.is_empty(),
+        "{} checks, failures:\n{}",
+        CHECKS.load(Relaxed),
+        fails.join("\n")
+    );
 }
 
 /// The VM and CPU the harness runs on.
@@ -114,11 +130,17 @@ fn xi(op: u32, nops: i32, a: X86Operand, b: X86Operand, c: X86Operand) -> X86Ins
 
 fn q4f(a: f32, b: f32, c: f32, d: f32) -> Vec128 {
     let w = |x: f32, y: f32| u64::from(x.to_bits()) | u64::from(y.to_bits()) << 32;
-    Vec128 { lo: w(a, b), hi: w(c, d) }
+    Vec128 {
+        lo: w(a, b),
+        hi: w(c, d),
+    }
 }
 
 fn q2d(a: f64, b: f64) -> Vec128 {
-    Vec128 { lo: a.to_bits(), hi: b.to_bits() }
+    Vec128 {
+        lo: a.to_bits(),
+        hi: b.to_bits(),
+    }
 }
 
 fn bytes(q: Vec128) -> [u8; 16] {
@@ -150,7 +172,10 @@ fn lane_d(q: Vec128, i: usize) -> f64 {
 
 fn q16b(b: &[u8; 16]) -> Vec128 {
     let w = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
-    Vec128 { lo: w(&b[..8]), hi: w(&b[8..]) }
+    Vec128 {
+        lo: w(&b[..8]),
+        hi: w(&b[8..]),
+    }
 }
 
 fn sse(i: &X86Insn) -> i32 {
@@ -163,14 +188,11 @@ fn run(i: &X86Insn) {
 }
 
 fn test_below_sse_first() {
-
     let mut ins = xi(OP_FWAIT, 0, greg(0, 8), greg(1, 8), imm(0));
     let mut r: i32 = sse(&ins);
     check!(r == EUNSUP);
-
 }
 fn test_moves() {
-
     reset_cpu();
     cpu().xmm.0[1] = q4f(1.0, 2.0, 3.0, 4.0);
     let mut ins = xi(OP_MOVAPS, 2, xreg(0, 16), xreg(1, 16), imm(0));
@@ -199,8 +221,10 @@ fn test_moves() {
     check!(cpu().xmm.0[0].hi == 0);
 
     reset_cpu();
-    cpu().xmm.0[0].lo = 1; cpu().xmm.0[0].hi = 0x99;
-    cpu().xmm.0[1].lo = 0xdeadbeefcafebabe; cpu().xmm.0[1].hi = 0x7;
+    cpu().xmm.0[0].lo = 1;
+    cpu().xmm.0[0].hi = 0x99;
+    cpu().xmm.0[1].lo = 0xdeadbeefcafebabe;
+    cpu().xmm.0[1].hi = 0x7;
     ins = xi(OP_MOVSDX, 2, xreg(0, 8), xreg(1, 8), imm(0));
     run(&ins);
     check!(cpu().xmm.0[0].lo == 0xdeadbeefcafebabe);
@@ -208,14 +232,16 @@ fn test_moves() {
 
     reset_cpu();
     cpu().xmm.0[0].hi = !0;
-    cpu().xmm.0[1].lo = 0x123456789a; cpu().xmm.0[1].hi = !0;
+    cpu().xmm.0[1].lo = 0x123456789a;
+    cpu().xmm.0[1].hi = !0;
     ins = xi(OP_MOVQX, 2, xreg(0, 8), xreg(1, 8), imm(0));
     run(&ins);
     check!(cpu().xmm.0[0].lo == 0x123456789a);
     check!(cpu().xmm.0[0].hi == 0);
 
     reset_cpu();
-    cpu().xmm.0[0].lo = !0; cpu().xmm.0[0].hi = !0;
+    cpu().xmm.0[0].lo = !0;
+    cpu().xmm.0[0].hi = !0;
     cpu().gpr[RAX] = 0xfeedface12345678;
     ins = xi(OP_MOVD, 2, xreg(0, 4), greg(RAX, 4), imm(0));
     run(&ins);
@@ -230,8 +256,10 @@ fn test_moves() {
     check!(cpu().gpr[RAX] == 0xd);
 
     reset_cpu();
-    cpu().xmm.0[0].lo = 0xA; cpu().xmm.0[0].hi = 0xB;
-    cpu().xmm.0[1].lo = 0xC; cpu().xmm.0[1].hi = 0xD;
+    cpu().xmm.0[0].lo = 0xA;
+    cpu().xmm.0[0].hi = 0xB;
+    cpu().xmm.0[1].lo = 0xC;
+    cpu().xmm.0[1].hi = 0xD;
     ins = xi(OP_MOVLHPS, 2, xreg(0, 16), xreg(1, 16), imm(0));
     run(&ins);
     check!(cpu().xmm.0[0].lo == 0xA && cpu().xmm.0[0].hi == 0xC);
@@ -256,10 +284,8 @@ fn test_moves() {
     run(&ins);
     check!(lane_f(cpu().xmm.0[0], 0) == 1.0 && lane_f(cpu().xmm.0[0], 1) == 1.0);
     check!(lane_f(cpu().xmm.0[0], 2) == 3.0 && lane_f(cpu().xmm.0[0], 3) == 3.0);
-
 }
 fn test_fp_arith() {
-
     reset_cpu();
     cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
     cpu().xmm.0[1] = q4f(10.0, 20.0, 30.0, 40.0);
@@ -288,11 +314,8 @@ fn test_fp_arith() {
     ins = xi(OP_RCPPS, 2, xreg(0, 16), xreg(1, 16), imm(0));
     run(&ins);
     check!(lane_f(cpu().xmm.0[0], 0) == 0.5 && lane_f(cpu().xmm.0[0], 3) == 2.0);
-
 }
 fn test_minmax_nan() {
-
-
     let mut nan: f32 = f32::NAN;
     reset_cpu();
     cpu().xmm.0[0] = q4f(nan, 1.0, 5.0, 2.0);
@@ -313,10 +336,8 @@ fn test_minmax_nan() {
     check!(lane_f(cpu().xmm.0[0], 1) == 5.0);
     check!(lane_f(cpu().xmm.0[0], 2) == 5.0);
     check!(lane_u32(cpu().xmm.0[0], 3) == 0x80000000);
-
 }
 fn test_cmpps() {
-
     let mut nan: f32 = f32::NAN;
 
     reset_cpu();
@@ -364,10 +385,8 @@ fn test_cmpps() {
     check!(lane_u32(cpu().xmm.0[0], 0) == 0);
     check!(lane_u32(cpu().xmm.0[0], 1) == 0xffffffff);
     check!(lane_u32(cpu().xmm.0[0], 2) == 0xffffffff);
-
 }
 fn test_comiss() {
-
     let mut nan: f32 = f32::NAN;
 
     reset_cpu();
@@ -412,598 +431,870 @@ fn test_comiss() {
     run(&ins);
     check!((cpu().rflags & ZF) != 0);
     check!((cpu().rflags & CF) == 0);
-
 }
 fn test_converts() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        cpu().xmm.0[1] = q4f(3.9, 0.0, 0.0, 0.0);
+        let mut ins = xi(OP_CVTTSS2SI, 2, greg(RAX, 4), xreg(1, 4), imm(0));
+        run(&ins);
+        check!(((cpu().gpr[RAX]) as i32) == 3);
+        reset_cpu();
+        cpu().xmm.0[1] = q4f(-3.9, 0.0, 0.0, 0.0);
+        ins = xi(OP_CVTTSS2SI, 2, greg(RAX, 4), xreg(1, 4), imm(0));
+        run(&ins);
+        check!(((cpu().gpr[RAX]) as i32) == -3);
 
+        reset_cpu();
+        cpu().xmm.0[1] = q4f(2.5, 0.0, 0.0, 0.0);
+        ins = xi(OP_CVTSS2SI, 2, greg(RAX, 4), xreg(1, 4), imm(0));
+        run(&ins);
+        check!(((cpu().gpr[RAX]) as i32) == 2);
 
-    reset_cpu();
-    cpu().xmm.0[1] = q4f(3.9, 0.0, 0.0, 0.0);
-    let mut ins = xi(OP_CVTTSS2SI, 2, greg(RAX, 4), xreg(1, 4), imm(0));
-    run(&ins);
-    check!(((cpu().gpr[RAX]) as i32) == 3);
-    reset_cpu();
-    cpu().xmm.0[1] = q4f(-3.9, 0.0, 0.0, 0.0);
-    ins = xi(OP_CVTTSS2SI, 2, greg(RAX, 4), xreg(1, 4), imm(0));
-    run(&ins);
-    check!(((cpu().gpr[RAX]) as i32) == -3);
+        reset_cpu();
+        cpu().xmm.0[1] = q2d(1e300, 0.0);
+        ins = xi(OP_CVTTSD2SI, 2, greg(RAX, 4), xreg(1, 8), imm(0));
+        run(&ins);
+        check!(((cpu().gpr[RAX]) as u32) == 0x80000000);
 
-    reset_cpu();
-    cpu().xmm.0[1] = q4f(2.5, 0.0, 0.0, 0.0);
-    ins = xi(OP_CVTSS2SI, 2, greg(RAX, 4), xreg(1, 4), imm(0));
-    run(&ins);
-    check!(((cpu().gpr[RAX]) as i32) == 2);
+        reset_cpu();
+        cpu().xmm.0[1] = q2d(f64::NAN, 0.0);
+        ins = xi(OP_CVTTSD2SI, 2, greg(RAX, 8), xreg(1, 8), imm(0));
+        run(&ins);
+        check!(cpu().gpr[RAX] == 0x8000000000000000);
 
-    reset_cpu();
-    cpu().xmm.0[1] = q2d(1e300, 0.0);
-    ins = xi(OP_CVTTSD2SI, 2, greg(RAX, 4), xreg(1, 8), imm(0));
-    run(&ins);
-    check!(((cpu().gpr[RAX]) as u32) == 0x80000000);
+        reset_cpu();
+        cpu().gpr[RCX] = (((-5i64) as i64) as u64);
+        ins = xi(OP_CVTSI2SD, 2, xreg(0, 8), greg(RCX, 8), imm(0));
+        run(&ins);
+        check!(lane_d(cpu().xmm.0[0], 0) == -5.0);
 
-    reset_cpu();
-    cpu().xmm.0[1] = q2d(f64::NAN, 0.0);
-    ins = xi(OP_CVTTSD2SI, 2, greg(RAX, 8), xreg(1, 8), imm(0));
-    run(&ins);
-    check!(cpu().gpr[RAX] == 0x8000000000000000);
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union Lu {
+                q: Vec128,
+                i: [i32; 4],
+            }
+            let mut u = Lu {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-    reset_cpu();
-    cpu().gpr[RCX] = ((((-5i64) as i64)) as u64);
-    ins = xi(OP_CVTSI2SD, 2, xreg(0, 8), greg(RCX, 8), imm(0));
-    run(&ins);
-    check!(lane_d(cpu().xmm.0[0], 0) == -5.0);
+            u.i[0] = 1;
+            u.i[1] = -2;
+            u.i[2] = 100;
+            u.i[3] = -7;
+            cpu().xmm.0[1] = u.q;
+        }
+        ins = xi(OP_CVTDQ2PS, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_f(cpu().xmm.0[0], 1) == -2.0 && lane_f(cpu().xmm.0[0], 2) == 100.0);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union Lu { q: Vec128, i: [i32; 4] }
-let mut u = Lu { q: Vec128 { lo: 0, hi: 0 } };
-
-        u.i[0] = 1; u.i[1] = -2; u.i[2] = 100; u.i[3] = -7;
-        cpu().xmm.0[1] = u.q;
+        reset_cpu();
+        cpu().xmm.0[1] = q4f(1.9, -1.9, 1e30, 0.0);
+        ins = xi(OP_CVTTPS2DQ, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(((lane_u32(cpu().xmm.0[0], 0)) as i32) == 1);
+        check!(((lane_u32(cpu().xmm.0[0], 1)) as i32) == -1);
+        check!(lane_u32(cpu().xmm.0[0], 2) == 0x80000000);
     }
-    ins = xi(OP_CVTDQ2PS, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_f(cpu().xmm.0[0], 1) == -2.0 && lane_f(cpu().xmm.0[0], 2) == 100.0);
-
-    reset_cpu();
-    cpu().xmm.0[1] = q4f(1.9, -1.9, 1e30, 0.0);
-    ins = xi(OP_CVTTPS2DQ, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(((lane_u32(cpu().xmm.0[0], 0)) as i32) == 1);
-    check!(((lane_u32(cpu().xmm.0[0], 1)) as i32) == -1);
-    check!(lane_u32(cpu().xmm.0[0], 2) == 0x80000000);
-
-}
 }
 fn test_int_arith() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u32; 4],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
+            a.u[0] = 0xffffffff;
+            a.u[1] = 1;
+            a.u[2] = 0;
+            a.u[3] = 7;
+            b.u[0] = 1;
+            b.u[1] = 2;
+            b.u[2] = 3;
+            b.u[3] = 4;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        let mut ins = xi(OP_PADDD, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 0);
+        check!(lane_u32(cpu().xmm.0[0], 3) == 11);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u32; 4] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i16; 8],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-        a.u[0] = 0xffffffff; a.u[1] = 1; a.u[2] = 0; a.u[3] = 7;
-        b.u[0] = 1; b.u[1] = 2; b.u[2] = 3; b.u[3] = 4;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
+            a.q = Vec128 { lo: 0, hi: 0 };
+            b.q = Vec128 { lo: 0, hi: 0 };
+            a.i[0] = 0x7fff;
+            b.i[0] = 1;
+            a.i[1] = -0x8000;
+            b.i[1] = -1;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PADDSW, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(((lane_u16(cpu().xmm.0[0], 0)) as i16) == 0x7fff);
+        check!(((lane_u16(cpu().xmm.0[0], 1)) as i16) == -0x8000);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            a.q = Vec128 { lo: 0, hi: 0 };
+            b.q = Vec128 { lo: 0, hi: 0 };
+            a.u[0] = 0x10;
+            b.u[0] = 0x80;
+            a.u[1] = 0xff;
+            b.u[1] = 0x01;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PSUBUSB, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 0);
+        check!(lane_u8(cpu().xmm.0[0], 1) == 0xfe);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i16; 8],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            a.q = Vec128 { lo: 0, hi: 0 };
+            b.q = Vec128 { lo: 0, hi: 0 };
+            a.i[0] = 0x4000;
+            b.i[0] = 0x4000;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PMULHW, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u16(cpu().xmm.0[0], 0) == 0x1000);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            a.q = Vec128 { lo: 0, hi: 0 };
+            b.q = Vec128 { lo: 0, hi: 0 };
+            a.u[0] = 3;
+            b.u[0] = 4;
+            a.u[1] = 255;
+            b.u[1] = 255;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PAVGB, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 4);
+        check!(lane_u8(cpu().xmm.0[0], 1) == 255);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            for i in (0..16) {
+                a.u[i] = ((i + 10) as u8);
+                b.u[i] = ((i) as u8);
+            }
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PSADBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u16(cpu().xmm.0[0], 0) == 80);
+        check!(lane_u16(cpu().xmm.0[0], 4) == 80);
+        check!(lane_u16(cpu().xmm.0[0], 1) == 0);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union Lb {
+                q: Vec128,
+                i: [i32; 4],
+            }
+            let mut b = Lb {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            b.i[0] = -5;
+            b.i[1] = 6;
+            b.i[2] = -2147483647;
+            b.i[3] = 0;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PABSD, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 5);
+        check!(lane_u32(cpu().xmm.0[0], 2) == 2147483647);
     }
-    let mut ins = xi(OP_PADDD, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 0);
-    check!(lane_u32(cpu().xmm.0[0], 3) == 11);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i16; 8] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.q = Vec128 { lo: 0, hi: 0 }; b.q = Vec128 { lo: 0, hi: 0 };
-        a.i[0] = 0x7fff; b.i[0] = 1;
-        a.i[1] = -0x8000; b.i[1] = -1;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PADDSW, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(((lane_u16(cpu().xmm.0[0], 0)) as i16) == 0x7fff);
-    check!(((lane_u16(cpu().xmm.0[0], 1)) as i16) == -0x8000);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.q = Vec128 { lo: 0, hi: 0 }; b.q = Vec128 { lo: 0, hi: 0 };
-        a.u[0] = 0x10; b.u[0] = 0x80;
-        a.u[1] = 0xff; b.u[1] = 0x01;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PSUBUSB, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 0);
-    check!(lane_u8(cpu().xmm.0[0], 1) == 0xfe);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i16; 8] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.q = Vec128 { lo: 0, hi: 0 }; b.q = Vec128 { lo: 0, hi: 0 };
-        a.i[0] = 0x4000; b.i[0] = 0x4000;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PMULHW, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u16(cpu().xmm.0[0], 0) == 0x1000);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.q = Vec128 { lo: 0, hi: 0 }; b.q = Vec128 { lo: 0, hi: 0 };
-        a.u[0] = 3; b.u[0] = 4;
-        a.u[1] = 255; b.u[1] = 255;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PAVGB, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 4);
-    check!(lane_u8(cpu().xmm.0[0], 1) == 255);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        for i in (0..16) {  a.u[i] = (((i + 10)) as u8); b.u[i] = ((i) as u8);  }
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PSADBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u16(cpu().xmm.0[0], 0) == 80);
-    check!(lane_u16(cpu().xmm.0[0], 4) == 80);
-    check!(lane_u16(cpu().xmm.0[0], 1) == 0);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union Lb { q: Vec128, i: [i32; 4] }
-let mut b = Lb { q: Vec128 { lo: 0, hi: 0 } };
-
-        b.i[0] = -5; b.i[1] = 6; b.i[2] = -2147483647; b.i[3] = 0;
-        cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PABSD, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 5);
-    check!(lane_u32(cpu().xmm.0[0], 2) == 2147483647);
-
-}
 }
 fn test_pack_shuffle() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i16; 8],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
+            for i in (0..8) {
+                a.i[i] = 0;
+                b.i[i] = 0;
+            }
+            a.i[0] = 200;
+            a.i[1] = -200;
+            a.i[2] = 50;
+            b.i[0] = 1000;
+            b.i[1] = -1000;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        let mut ins = xi(OP_PACKSSWB, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(((lane_u8(cpu().xmm.0[0], 0)) as i8) == 127);
+        check!(((lane_u8(cpu().xmm.0[0], 1)) as i8) == -128);
+        check!(((lane_u8(cpu().xmm.0[0], 2)) as i8) == 50);
+        check!(((lane_u8(cpu().xmm.0[0], 8)) as i8) == 127);
+        check!(((lane_u8(cpu().xmm.0[0], 9)) as i8) == -128);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i16; 8] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-        for i in (0..8) {  a.i[i] = 0; b.i[i] = 0;  }
-        a.i[0] = 200; a.i[1] = -200; a.i[2] = 50;
-        b.i[0] = 1000; b.i[1] = -1000;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
+            for i in (0..16) {
+                a.u[i] = ((0x10 + i) as u8);
+                b.u[i] = ((0xa0 + i) as u8);
+            }
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PUNPCKLBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 0x10);
+        check!(lane_u8(cpu().xmm.0[0], 1) == 0xa0);
+        check!(lane_u8(cpu().xmm.0[0], 2) == 0x11);
+        check!(lane_u8(cpu().xmm.0[0], 3) == 0xa1);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union Lb {
+                q: Vec128,
+                u: [u32; 4],
+            }
+            let mut b = Lb {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            b.u[0] = 0xA;
+            b.u[1] = 0xB;
+            b.u[2] = 0xC;
+            b.u[3] = 0xD;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PSHUFD, 3, xreg(0, 16), xreg(1, 16), imm(0x1B));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 0xD);
+        check!(lane_u32(cpu().xmm.0[0], 1) == 0xC);
+        check!(lane_u32(cpu().xmm.0[0], 2) == 0xB);
+        check!(lane_u32(cpu().xmm.0[0], 3) == 0xA);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut ctl = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            for i in (0..16) {
+                a.u[i] = ((0xf0 + i) as u8);
+                ctl.u[i] = 0;
+            }
+            ctl.u[0] = 0x03;
+            ctl.u[1] = 0x80;
+            ctl.u[2] = 0x1f;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = ctl.q;
+        }
+        ins = xi(OP_PSHUFB, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 0xf3);
+        check!(lane_u8(cpu().xmm.0[0], 1) == 0x00);
+        check!(lane_u8(cpu().xmm.0[0], 2) == 0xff);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            for i in (0..16) {
+                a.u[i] = ((0x80 + i) as u8);
+                b.u[i] = ((i) as u8);
+            }
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PALIGNR, 3, xreg(0, 16), xreg(1, 16), imm(3));
+        run(&ins);
+
+        check!(lane_u8(cpu().xmm.0[0], 0) == 3);
+
+        check!(lane_u8(cpu().xmm.0[0], 13) == 0x80);
+
+        check!(lane_u8(cpu().xmm.0[0], 15) == 0x82);
+
+        reset_cpu();
+        cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
+        cpu().xmm.0[1] = q4f(5.0, 6.0, 7.0, 8.0);
+        ins = xi(OP_SHUFPS, 3, xreg(0, 16), xreg(1, 16), imm(0x88));
+        run(&ins);
+
+        check!(lane_f(cpu().xmm.0[0], 0) == 1.0);
+        check!(lane_f(cpu().xmm.0[0], 1) == 3.0);
+        check!(lane_f(cpu().xmm.0[0], 2) == 5.0);
+        check!(lane_f(cpu().xmm.0[0], 3) == 7.0);
     }
-    let mut ins = xi(OP_PACKSSWB, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(((lane_u8(cpu().xmm.0[0], 0)) as i8) == 127);
-    check!(((lane_u8(cpu().xmm.0[0], 1)) as i8) == -128);
-    check!(((lane_u8(cpu().xmm.0[0], 2)) as i8) == 50);
-    check!(((lane_u8(cpu().xmm.0[0], 8)) as i8) == 127);
-    check!(((lane_u8(cpu().xmm.0[0], 9)) as i8) == -128);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        for i in (0..16) {  a.u[i] = (((0x10 + i)) as u8); b.u[i] = (((0xa0 + i)) as u8);  }
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PUNPCKLBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 0x10);
-    check!(lane_u8(cpu().xmm.0[0], 1) == 0xa0);
-    check!(lane_u8(cpu().xmm.0[0], 2) == 0x11);
-    check!(lane_u8(cpu().xmm.0[0], 3) == 0xa1);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union Lb { q: Vec128, u: [u32; 4] }
-let mut b = Lb { q: Vec128 { lo: 0, hi: 0 } };
-
-        b.u[0] = 0xA; b.u[1] = 0xB; b.u[2] = 0xC; b.u[3] = 0xD;
-        cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PSHUFD, 3, xreg(0, 16), xreg(1, 16), imm(0x1B));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 0xD);
-    check!(lane_u32(cpu().xmm.0[0], 1) == 0xC);
-    check!(lane_u32(cpu().xmm.0[0], 2) == 0xB);
-    check!(lane_u32(cpu().xmm.0[0], 3) == 0xA);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut ctl = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        for i in (0..16) {  a.u[i] = (((0xf0 + i)) as u8); ctl.u[i] = 0;  }
-        ctl.u[0] = 0x03;
-        ctl.u[1] = 0x80;
-        ctl.u[2] = 0x1f;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = ctl.q;
-    }
-    ins = xi(OP_PSHUFB, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 0xf3);
-    check!(lane_u8(cpu().xmm.0[0], 1) == 0x00);
-    check!(lane_u8(cpu().xmm.0[0], 2) == 0xff);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        for i in (0..16) {  a.u[i] = (((0x80 + i)) as u8); b.u[i] = ((i) as u8);  }
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PALIGNR, 3, xreg(0, 16), xreg(1, 16), imm(3));
-    run(&ins);
-
-    check!(lane_u8(cpu().xmm.0[0], 0) == 3);
-
-    check!(lane_u8(cpu().xmm.0[0], 13) == 0x80);
-
-    check!(lane_u8(cpu().xmm.0[0], 15) == 0x82);
-
-    reset_cpu();
-    cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
-    cpu().xmm.0[1] = q4f(5.0, 6.0, 7.0, 8.0);
-    ins = xi(OP_SHUFPS, 3, xreg(0, 16), xreg(1, 16), imm(0x88));
-    run(&ins);
-
-    check!(lane_f(cpu().xmm.0[0], 0) == 1.0);
-    check!(lane_f(cpu().xmm.0[0], 1) == 3.0);
-    check!(lane_f(cpu().xmm.0[0], 2) == 5.0);
-    check!(lane_f(cpu().xmm.0[0], 3) == 7.0);
-
-}
 }
 fn test_shifts() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u32; 4],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
+            a.u[0] = 1;
+            a.u[1] = 0x80000000;
+            a.u[2] = 0xff;
+            a.u[3] = 2;
+            cpu().xmm.0[0] = a.q;
+        }
+        let mut ins = xi(OP_PSLLD, 2, xreg(0, 16), imm(4), imm(0));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 0x10);
+        check!(lane_u32(cpu().xmm.0[0], 1) == 0);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u32; 4] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
+        reset_cpu();
+        cpu().xmm.0[0].lo = 0x1111111122222222;
+        cpu().xmm.0[0].hi = 0x3333333344444444;
+        ins = xi(OP_PSLLD, 2, xreg(0, 16), imm(40), imm(0));
+        run(&ins);
+        check!(cpu().xmm.0[0].lo == 0 && cpu().xmm.0[0].hi == 0);
 
-        a.u[0] = 1; a.u[1] = 0x80000000; a.u[2] = 0xff; a.u[3] = 2;
-        cpu().xmm.0[0] = a.q;
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i32; 4],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            a.i[0] = -16;
+            a.i[1] = 16;
+            a.i[2] = -1;
+            a.i[3] = 0;
+            cpu().xmm.0[0] = a.q;
+        }
+        ins = xi(OP_PSRAD, 2, xreg(0, 16), imm(2), imm(0));
+        run(&ins);
+        check!(((lane_u32(cpu().xmm.0[0], 0)) as i32) == -4);
+        check!(((lane_u32(cpu().xmm.0[0], 1)) as i32) == 4);
+
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i32; 4],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            a.i[0] = -1;
+            a.i[1] = 5;
+            a.i[2] = 0;
+            a.i[3] = 0;
+            cpu().xmm.0[0] = a.q;
+        }
+        ins = xi(OP_PSRAD, 2, xreg(0, 16), imm(50), imm(0));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 0xffffffff);
+        check!(lane_u32(cpu().xmm.0[0], 1) == 0);
+
+        reset_cpu();
+        {
+            let mut bb = [0 as u8; 16];
+            for i in (0..16) {
+                bb[i] = ((i + 1) as u8);
+            }
+            cpu().xmm.0[0] = q16b(&bb);
+        }
+        ins = xi(OP_PSLLDQ, 2, xreg(0, 16), imm(3), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 0);
+        check!(lane_u8(cpu().xmm.0[0], 2) == 0);
+        check!(lane_u8(cpu().xmm.0[0], 3) == 1);
+        check!(lane_u8(cpu().xmm.0[0], 15) == 13);
+
+        reset_cpu();
+        {
+            let mut bb = [0 as u8; 16];
+            for i in (0..16) {
+                bb[i] = ((i + 1) as u8);
+            }
+            cpu().xmm.0[0] = q16b(&bb);
+        }
+        ins = xi(OP_PSRLDQ, 2, xreg(0, 16), imm(5), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 6);
+        check!(lane_u8(cpu().xmm.0[0], 10) == 16);
+        check!(lane_u8(cpu().xmm.0[0], 11) == 0);
+        check!(lane_u8(cpu().xmm.0[0], 15) == 0);
+
+        reset_cpu();
+        cpu().xmm.0[0].lo = !0;
+        cpu().xmm.0[0].hi = !0;
+        ins = xi(OP_PSLLDQ, 2, xreg(0, 16), imm(20), imm(0));
+        run(&ins);
+        check!(cpu().xmm.0[0].lo == 0 && cpu().xmm.0[0].hi == 0);
     }
-    let mut ins = xi(OP_PSLLD, 2, xreg(0, 16), imm(4), imm(0));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 0x10);
-    check!(lane_u32(cpu().xmm.0[0], 1) == 0);
-
-    reset_cpu();
-    cpu().xmm.0[0].lo = 0x1111111122222222;
-    cpu().xmm.0[0].hi = 0x3333333344444444;
-    ins = xi(OP_PSLLD, 2, xreg(0, 16), imm(40), imm(0));
-    run(&ins);
-    check!(cpu().xmm.0[0].lo == 0 && cpu().xmm.0[0].hi == 0);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i32; 4] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.i[0] = -16; a.i[1] = 16; a.i[2] = -1; a.i[3] = 0;
-        cpu().xmm.0[0] = a.q;
-    }
-    ins = xi(OP_PSRAD, 2, xreg(0, 16), imm(2), imm(0));
-    run(&ins);
-    check!(((lane_u32(cpu().xmm.0[0], 0)) as i32) == -4);
-    check!(((lane_u32(cpu().xmm.0[0], 1)) as i32) == 4);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i32; 4] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.i[0] = -1; a.i[1] = 5; a.i[2] = 0; a.i[3] = 0;
-        cpu().xmm.0[0] = a.q;
-    }
-    ins = xi(OP_PSRAD, 2, xreg(0, 16), imm(50), imm(0));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 0xffffffff);
-    check!(lane_u32(cpu().xmm.0[0], 1) == 0);
-
-    reset_cpu();
-    {
-        let mut bb = [0 as u8; 16];
-        for i in (0..16) { bb[i] = (((i + 1)) as u8); }
-        cpu().xmm.0[0] = q16b(&bb);
-    }
-    ins = xi(OP_PSLLDQ, 2, xreg(0, 16), imm(3), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 0);
-    check!(lane_u8(cpu().xmm.0[0], 2) == 0);
-    check!(lane_u8(cpu().xmm.0[0], 3) == 1);
-    check!(lane_u8(cpu().xmm.0[0], 15) == 13);
-
-    reset_cpu();
-    {
-        let mut bb = [0 as u8; 16];
-        for i in (0..16) { bb[i] = (((i + 1)) as u8); }
-        cpu().xmm.0[0] = q16b(&bb);
-    }
-    ins = xi(OP_PSRLDQ, 2, xreg(0, 16), imm(5), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 6);
-    check!(lane_u8(cpu().xmm.0[0], 10) == 16);
-    check!(lane_u8(cpu().xmm.0[0], 11) == 0);
-    check!(lane_u8(cpu().xmm.0[0], 15) == 0);
-
-    reset_cpu();
-    cpu().xmm.0[0].lo = !0; cpu().xmm.0[0].hi = !0;
-    ins = xi(OP_PSLLDQ, 2, xreg(0, 16), imm(20), imm(0));
-    run(&ins);
-    check!(cpu().xmm.0[0].lo == 0 && cpu().xmm.0[0].hi == 0);
-
-}
 }
 fn test_logic_pcmp() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        cpu().xmm.0[0].lo = 0xff00ff00ff00ff00;
+        cpu().xmm.0[0].hi = 0;
+        cpu().xmm.0[1].lo = 0x0f0f0f0f0f0f0f0f;
+        cpu().xmm.0[1].hi = !0;
+        let mut ins = xi(OP_ANDNPS, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(cpu().xmm.0[0].lo == (!0xff00ff00ff00ff00 & 0x0f0f0f0f0f0f0f0f));
+        check!(cpu().xmm.0[0].hi == !0);
 
+        reset_cpu();
+        cpu().xmm.0[3].lo = 0x123;
+        cpu().xmm.0[3].hi = 0x456;
+        ins = xi(OP_PXOR, 2, xreg(3, 16), xreg(3, 16), imm(0));
+        run(&ins);
+        check!(cpu().xmm.0[3].lo == 0 && cpu().xmm.0[3].hi == 0);
 
-    reset_cpu();
-    cpu().xmm.0[0].lo = 0xff00ff00ff00ff00; cpu().xmm.0[0].hi = 0;
-    cpu().xmm.0[1].lo = 0x0f0f0f0f0f0f0f0f; cpu().xmm.0[1].hi = !0;
-    let mut ins = xi(OP_ANDNPS, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(cpu().xmm.0[0].lo == (!0xff00ff00ff00ff00 & 0x0f0f0f0f0f0f0f0f));
-    check!(cpu().xmm.0[0].hi == !0);
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-    reset_cpu();
-    cpu().xmm.0[3].lo = 0x123; cpu().xmm.0[3].hi = 0x456;
-    ins = xi(OP_PXOR, 2, xreg(3, 16), xreg(3, 16), imm(0));
-    run(&ins);
-    check!(cpu().xmm.0[3].lo == 0 && cpu().xmm.0[3].hi == 0);
+            a.q = Vec128 { lo: 0, hi: 0 };
+            b.q = Vec128 { lo: 0, hi: 0 };
+            a.i[0] = -1;
+            b.i[0] = 0;
+            a.i[1] = 5;
+            b.i[1] = -3;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PCMPGTB, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u8(cpu().xmm.0[0], 0) == 0);
+        check!(lane_u8(cpu().xmm.0[0], 1) == 0xff);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u32; 4],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-        a.q = Vec128 { lo: 0, hi: 0 }; b.q = Vec128 { lo: 0, hi: 0 };
-        a.i[0] = -1; b.i[0] = 0;
-        a.i[1] = 5; b.i[1] = -3;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
+            a.u[0] = 5;
+            a.u[1] = 6;
+            a.u[2] = 7;
+            a.u[3] = 8;
+            b.u[0] = 5;
+            b.u[1] = 0;
+            b.u[2] = 7;
+            b.u[3] = 0;
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PCMPEQD, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 0xffffffff);
+        check!(lane_u32(cpu().xmm.0[0], 1) == 0);
+        check!(lane_u32(cpu().xmm.0[0], 2) == 0xffffffff);
     }
-    ins = xi(OP_PCMPGTB, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u8(cpu().xmm.0[0], 0) == 0);
-    check!(lane_u8(cpu().xmm.0[0], 1) == 0xff);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u32; 4] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.u[0] = 5; a.u[1] = 6; a.u[2] = 7; a.u[3] = 8;
-        b.u[0] = 5; b.u[1] = 0; b.u[2] = 7; b.u[3] = 0;
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
-    }
-    ins = xi(OP_PCMPEQD, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 0xffffffff);
-    check!(lane_u32(cpu().xmm.0[0], 1) == 0);
-    check!(lane_u32(cpu().xmm.0[0], 2) == 0xffffffff);
-
-}
 }
 fn test_pmovmskb() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        for i in (0..16) { a.u[i] = match ((i % 2)) != 0 { true => 0x80, false => 0x00 }; }
-        cpu().xmm.0[2] = a.q;
+            for i in (0..16) {
+                a.u[i] = match (i % 2) != 0 {
+                    true => 0x80,
+                    false => 0x00,
+                };
+            }
+            cpu().xmm.0[2] = a.q;
+        }
+        cpu().gpr[RDX] = !0;
+        let mut ins = xi(OP_PMOVMSKB, 2, greg(RDX, 4), xreg(2, 16), imm(0));
+        run(&ins);
+        check!(cpu().gpr[RDX] == 0xAAAA);
     }
-    cpu().gpr[RDX] = !0;
-    let mut ins = xi(OP_PMOVMSKB, 2, greg(RDX, 4), xreg(2, 16), imm(0));
-    run(&ins);
-    check!(cpu().gpr[RDX] == 0xAAAA);
-
-}
 }
 fn test_insert_extract() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
+            for i in (0..16) {
+                a.u[i] = ((0x10 + i) as u8);
+            }
+            cpu().xmm.0[1] = a.q;
+        }
+        cpu().gpr[RAX] = !0;
+        let mut ins = xi(OP_PEXTRB, 3, greg(RAX, 4), xreg(1, 16), imm(5));
+        run(&ins);
+        check!(cpu().gpr[RAX] == 0x15);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
+        reset_cpu();
+        cpu().gpr[RCX] = 0xdeadbeef;
+        cpu().xmm.0[0].lo = 0;
+        cpu().xmm.0[0].hi = 0;
+        ins = xi(OP_PINSRW, 3, xreg(0, 16), greg(RCX, 4), imm(2));
+        run(&ins);
+        check!(lane_u16(cpu().xmm.0[0], 2) == 0xbeef);
+        check!(lane_u16(cpu().xmm.0[0], 0) == 0);
 
-        for i in (0..16) { a.u[i] = (((0x10 + i)) as u8); }
-        cpu().xmm.0[1] = a.q;
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u32; 4],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+
+            a.u[0] = 1;
+            a.u[1] = 2;
+            a.u[2] = 0xcafef00d;
+            a.u[3] = 4;
+            cpu().xmm.0[1] = a.q;
+        }
+        ins = xi(OP_PEXTRD, 3, mem(scratch(), 4), xreg(1, 16), imm(2));
+        run(&ins);
+        check!(((ld(scratch(), 4)) as u32) == 0xcafef00d);
+
+        reset_cpu();
+        cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
+        cpu().xmm.0[1] = q4f(10.0, 20.0, 30.0, 40.0);
+
+        ins = xi(OP_INSERTPS, 3, xreg(0, 16), xreg(1, 16), imm((2 << 6) | (1 << 4) | 0x1));
+        run(&ins);
+        check!(lane_u32(cpu().xmm.0[0], 0) == 0);
+        check!(lane_f(cpu().xmm.0[0], 1) == 30.0);
+        check!(lane_f(cpu().xmm.0[0], 2) == 3.0);
+        check!(lane_f(cpu().xmm.0[0], 3) == 4.0);
+
+        reset_cpu();
+        cpu().xmm.0[1] = q4f(1.0, 2.0, 3.0, 4.0);
+        cpu().gpr[RAX] = !0;
+        ins = xi(OP_EXTRACTPS, 3, greg(RAX, 4), xreg(1, 16), imm(3));
+        run(&ins);
+        check!(((cpu().gpr[RAX]) as u32) == 0x40800000);
+        check!(cpu().gpr[RAX] == 0x40800000);
     }
-    cpu().gpr[RAX] = !0;
-    let mut ins = xi(OP_PEXTRB, 3, greg(RAX, 4), xreg(1, 16), imm(5));
-    run(&ins);
-    check!(cpu().gpr[RAX] == 0x15);
-
-    reset_cpu();
-    cpu().gpr[RCX] = 0xdeadbeef;
-    cpu().xmm.0[0].lo = 0; cpu().xmm.0[0].hi = 0;
-    ins = xi(OP_PINSRW, 3, xreg(0, 16), greg(RCX, 4), imm(2));
-    run(&ins);
-    check!(lane_u16(cpu().xmm.0[0], 2) == 0xbeef);
-    check!(lane_u16(cpu().xmm.0[0], 0) == 0);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u32; 4] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.u[0] = 1; a.u[1] = 2; a.u[2] = 0xcafef00d; a.u[3] = 4;
-        cpu().xmm.0[1] = a.q;
-    }
-    ins = xi(OP_PEXTRD, 3, mem(scratch(), 4), xreg(1, 16), imm(2));
-    run(&ins);
-    check!(((ld(scratch(), 4)) as u32) == 0xcafef00d);
-
-    reset_cpu();
-    cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
-    cpu().xmm.0[1] = q4f(10.0, 20.0, 30.0, 40.0);
-
-    ins = xi(OP_INSERTPS, 3, xreg(0, 16), xreg(1, 16), imm((2 << 6) | (1 << 4) | 0x1));
-    run(&ins);
-    check!(lane_u32(cpu().xmm.0[0], 0) == 0);
-    check!(lane_f(cpu().xmm.0[0], 1) == 30.0);
-    check!(lane_f(cpu().xmm.0[0], 2) == 3.0);
-    check!(lane_f(cpu().xmm.0[0], 3) == 4.0);
-
-    reset_cpu();
-    cpu().xmm.0[1] = q4f(1.0, 2.0, 3.0, 4.0);
-    cpu().gpr[RAX] = !0;
-    ins = xi(OP_EXTRACTPS, 3, greg(RAX, 4), xreg(1, 16), imm(3));
-    run(&ins);
-    check!(((cpu().gpr[RAX]) as u32) == 0x40800000);
-    check!(cpu().gpr[RAX] == 0x40800000);
-
-}
 }
 fn test_ptest_blend() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        cpu().xmm.0[0].lo = 0x0f;
+        cpu().xmm.0[0].hi = 0;
+        cpu().xmm.0[1].lo = 0xf0;
+        cpu().xmm.0[1].hi = 0;
+        let mut ins = xi(OP_PTEST, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!((cpu().rflags & ZF) != 0);
+        check!((cpu().rflags & CF) == 0);
 
+        reset_cpu();
+        cpu().xmm.0[0].lo = !0;
+        cpu().xmm.0[0].hi = !0;
+        cpu().xmm.0[1].lo = 0x55;
+        cpu().xmm.0[1].hi = 0;
+        ins = xi(OP_PTEST, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!((cpu().rflags & ZF) == 0);
+        check!((cpu().rflags & CF) != 0);
 
-    reset_cpu();
-    cpu().xmm.0[0].lo = 0x0f; cpu().xmm.0[0].hi = 0;
-    cpu().xmm.0[1].lo = 0xf0; cpu().xmm.0[1].hi = 0;
-    let mut ins = xi(OP_PTEST, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!((cpu().rflags & ZF) != 0);
-    check!((cpu().rflags & CF) == 0);
+        reset_cpu();
+        cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
+        cpu().xmm.0[1] = q4f(5.0, 6.0, 7.0, 8.0);
+        ins = xi(OP_BLENDPS, 3, xreg(0, 16), xreg(1, 16), imm(0x5));
+        run(&ins);
+        check!(lane_f(cpu().xmm.0[0], 0) == 5.0);
+        check!(lane_f(cpu().xmm.0[0], 1) == 2.0);
+        check!(lane_f(cpu().xmm.0[0], 2) == 7.0);
+        check!(lane_f(cpu().xmm.0[0], 3) == 4.0);
 
-    reset_cpu();
-    cpu().xmm.0[0].lo = !0; cpu().xmm.0[0].hi = !0;
-    cpu().xmm.0[1].lo = 0x55; cpu().xmm.0[1].hi = 0;
-    ins = xi(OP_PTEST, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!((cpu().rflags & ZF) == 0);
-    check!((cpu().rflags & CF) != 0);
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u16; 8],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
+            let mut b = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-    reset_cpu();
-    cpu().xmm.0[0] = q4f(1.0, 2.0, 3.0, 4.0);
-    cpu().xmm.0[1] = q4f(5.0, 6.0, 7.0, 8.0);
-    ins = xi(OP_BLENDPS, 3, xreg(0, 16), xreg(1, 16), imm(0x5));
-    run(&ins);
-    check!(lane_f(cpu().xmm.0[0], 0) == 5.0);
-    check!(lane_f(cpu().xmm.0[0], 1) == 2.0);
-    check!(lane_f(cpu().xmm.0[0], 2) == 7.0);
-    check!(lane_f(cpu().xmm.0[0], 3) == 4.0);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u16; 8] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-let mut b = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        for i in (0..8) {  a.u[i] = (((0x100 + i)) as u16); b.u[i] = (((0x200 + i)) as u16);  }
-        cpu().xmm.0[0] = a.q; cpu().xmm.0[1] = b.q;
+            for i in (0..8) {
+                a.u[i] = ((0x100 + i) as u16);
+                b.u[i] = ((0x200 + i) as u16);
+            }
+            cpu().xmm.0[0] = a.q;
+            cpu().xmm.0[1] = b.q;
+        }
+        ins = xi(OP_PBLENDW, 3, xreg(0, 16), xreg(1, 16), imm(0x81));
+        run(&ins);
+        check!(lane_u16(cpu().xmm.0[0], 0) == 0x200);
+        check!(lane_u16(cpu().xmm.0[0], 1) == 0x101);
+        check!(lane_u16(cpu().xmm.0[0], 7) == 0x207);
     }
-    ins = xi(OP_PBLENDW, 3, xreg(0, 16), xreg(1, 16), imm(0x81));
-    run(&ins);
-    check!(lane_u16(cpu().xmm.0[0], 0) == 0x200);
-    check!(lane_u16(cpu().xmm.0[0], 1) == 0x101);
-    check!(lane_u16(cpu().xmm.0[0], 7) == 0x207);
-
-}
 }
 fn test_pmovzx_round() {
-unsafe {
+    unsafe {
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                u: [u8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
+            for i in (0..16) {
+                a.u[i] = ((0x80 + i) as u8);
+            }
+            cpu().xmm.0[1] = a.q;
+        }
+        let mut ins = xi(OP_PMOVZXBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(lane_u16(cpu().xmm.0[0], 0) == 0x80);
+        check!(lane_u16(cpu().xmm.0[0], 7) == 0x87);
 
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, u: [u8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
+        reset_cpu();
+        {
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            union La {
+                q: Vec128,
+                i: [i8; 16],
+            }
+            let mut a = La {
+                q: Vec128 { lo: 0, hi: 0 },
+            };
 
-        for i in (0..16) { a.u[i] = (((0x80 + i)) as u8); }
-        cpu().xmm.0[1] = a.q;
+            a.q = Vec128 { lo: 0, hi: 0 };
+            a.i[0] = -1;
+            a.i[1] = 127;
+            a.i[2] = -128;
+            cpu().xmm.0[1] = a.q;
+        }
+        ins = xi(OP_PMOVSXBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
+        run(&ins);
+        check!(((lane_u16(cpu().xmm.0[0], 0)) as i16) == -1);
+        check!(((lane_u16(cpu().xmm.0[0], 1)) as i16) == 127);
+        check!(((lane_u16(cpu().xmm.0[0], 2)) as i16) == -128);
+
+        reset_cpu();
+        cpu().xmm.0[0] = q2d(7.0, 8.0);
+        cpu().xmm.0[1] = q2d(-2.5, 99.0);
+        ins = xi(OP_ROUNDSD, 3, xreg(0, 16), xreg(1, 16), imm(1));
+        run(&ins);
+        check!(lane_d(cpu().xmm.0[0], 0) == -3.0);
+        check!(lane_d(cpu().xmm.0[0], 1) == 8.0);
+
+        reset_cpu();
+        cpu().xmm.0[0] = q2d(0.0, 0.0);
+        cpu().xmm.0[1] = q2d(-2.9, 0.0);
+        ins = xi(OP_ROUNDSD, 3, xreg(0, 16), xreg(1, 16), imm(3));
+        run(&ins);
+        check!(lane_d(cpu().xmm.0[0], 0) == -2.0);
+
+        reset_cpu();
+        cpu().xmm.0[1] = q4f(1.1, -1.1, 2.5, -2.5);
+        ins = xi(OP_ROUNDPS, 3, xreg(0, 16), xreg(1, 16), imm(2));
+        run(&ins);
+        check!(lane_f(cpu().xmm.0[0], 0) == 2.0);
+        check!(lane_f(cpu().xmm.0[0], 1) == -1.0);
+        check!(lane_f(cpu().xmm.0[0], 3) == -2.0);
     }
-    let mut ins = xi(OP_PMOVZXBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(lane_u16(cpu().xmm.0[0], 0) == 0x80);
-    check!(lane_u16(cpu().xmm.0[0], 7) == 0x87);
-
-    reset_cpu();
-    {
-        #[repr(C)] #[derive(Clone, Copy)] union La { q: Vec128, i: [i8; 16] }
-let mut a = La { q: Vec128 { lo: 0, hi: 0 } };
-
-        a.q = Vec128 { lo: 0, hi: 0 };
-        a.i[0] = -1; a.i[1] = 127; a.i[2] = -128;
-        cpu().xmm.0[1] = a.q;
-    }
-    ins = xi(OP_PMOVSXBW, 2, xreg(0, 16), xreg(1, 16), imm(0));
-    run(&ins);
-    check!(((lane_u16(cpu().xmm.0[0], 0)) as i16) == -1);
-    check!(((lane_u16(cpu().xmm.0[0], 1)) as i16) == 127);
-    check!(((lane_u16(cpu().xmm.0[0], 2)) as i16) == -128);
-
-    reset_cpu();
-    cpu().xmm.0[0] = q2d(7.0, 8.0);
-    cpu().xmm.0[1] = q2d(-2.5, 99.0);
-    ins = xi(OP_ROUNDSD, 3, xreg(0, 16), xreg(1, 16), imm(1));
-    run(&ins);
-    check!(lane_d(cpu().xmm.0[0], 0) == -3.0);
-    check!(lane_d(cpu().xmm.0[0], 1) == 8.0);
-
-    reset_cpu();
-    cpu().xmm.0[0] = q2d(0.0, 0.0);
-    cpu().xmm.0[1] = q2d(-2.9, 0.0);
-    ins = xi(OP_ROUNDSD, 3, xreg(0, 16), xreg(1, 16), imm(3));
-    run(&ins);
-    check!(lane_d(cpu().xmm.0[0], 0) == -2.0);
-
-    reset_cpu();
-    cpu().xmm.0[1] = q4f(1.1, -1.1, 2.5, -2.5);
-    ins = xi(OP_ROUNDPS, 3, xreg(0, 16), xreg(1, 16), imm(2));
-    run(&ins);
-    check!(lane_f(cpu().xmm.0[0], 0) == 2.0);
-    check!(lane_f(cpu().xmm.0[0], 1) == -1.0);
-    check!(lane_f(cpu().xmm.0[0], 3) == -2.0);
-
-}
 }
 
 #[test]

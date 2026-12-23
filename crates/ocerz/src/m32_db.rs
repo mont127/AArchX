@@ -1,9 +1,11 @@
 //! m32's i386 API database (runtime/apis32/macos/<version>/<leaf>.api, written by
 //! tools/sdkgen.sh --guest i386).  Records:
 //!
-//!     fn32 <export> <host symbol> <guest notation> <host notation>
-//!     data32 <export> <host symbol> <guest size> <host size> ptr|int|blob
-//!     bad32 <export> <reason>
+//! ```text
+//! fn32 <export> <host symbol> <guest notation> <host notation>
+//! data32 <export> <host symbol> <guest size> <host size> ptr|int|blob
+//! bad32 <export> <reason>
+//! ```
 //!
 //! A library's file is read the first time something is looked up in it and kept for the life of the process.
 //! i386 import names carry variant suffixes the x86_64 export list does not ($UNIX2003, $INODE64, $DARWIN_EXTSN,

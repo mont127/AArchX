@@ -48,7 +48,11 @@ fn check_bad(fails: &mut Vec<String>) {
     for &(mode32, note, bytes) in BAD {
         let (rc, insn) = mode(bytes, 0x1000, mode32);
         if rc == OK {
-            fails.push(format!("{note}: decoded as {} (len {}), expected undefined", name(insn.op.into()), insn.len));
+            fails.push(format!(
+                "{note}: decoded as {} (len {}), expected undefined",
+                name(insn.op.into()),
+                insn.len
+            ));
         }
     }
 }
@@ -64,13 +68,21 @@ fn check_rex_still_rex(fails: &mut Vec<String>) {
         }
         let size = if b & 8 != 0 { 8 } else { 4 };
         if rex_b && (insn.opsize != size || insn.ops[1].reg != 8) {
-            fails.push(format!("64-bit {b:02x} 90: opsize {} reg {}, expected {size}/8", insn.opsize, insn.ops[1].reg));
+            fails.push(format!(
+                "64-bit {b:02x} 90: opsize {} reg {}, expected {size}/8",
+                insn.opsize, insn.ops[1].reg
+            ));
         }
     }
     for b in 0x40u8..=0x4f {
         let want = if b < 0x48 { "inc" } else { "dec" };
         let (rc, insn) = mode(&[b, 0x90], 0x1000, 1);
-        if rc != OK || insn.len != 1 || name(insn.op.into()) != want || insn.ops[0].reg != b & 7 || insn.ops[0].size != 4 {
+        if rc != OK
+            || insn.len != 1
+            || name(insn.op.into()) != want
+            || insn.ops[0].reg != b & 7
+            || insn.ops[0].size != 4
+        {
             fails.push(format!("32-bit {b:02x}: expected 1-byte {want} of reg {}", b & 7));
         }
     }
@@ -84,10 +96,15 @@ fn check_82_aliases_80(fails: &mut Vec<String>) {
             let (rb, b) = mode(&[0x82, modrm, 1, 2, 3, 4, imm, 0], 0x1000, 1);
             let differ = ra != rb
                 || ra == OK
-                    && (a.op != b.op || a.len != b.len || a.opsize != b.opsize || a.nops != b.nops
+                    && (a.op != b.op
+                        || a.len != b.len
+                        || a.opsize != b.opsize
+                        || a.nops != b.nops
                         || raw(&a.ops) != raw(&b.ops));
             if differ {
-                fails.push(format!("0x82 alias diverges from 0x80 at modrm {modrm:02x} imm {imm:02x}"));
+                fails.push(format!(
+                    "0x82 alias diverges from 0x80 at modrm {modrm:02x} imm {imm:02x}"
+                ));
                 bad += 1;
                 if bad > 4 {
                     return;
@@ -212,5 +229,11 @@ fn cases() {
     check_rex_still_rex(&mut fails);
     check_82_aliases_80(&mut fails);
     check_default_entry(&mut fails);
-    assert!(fails.is_empty(), "{} failures across {} cases:\n{}", fails.len(), CASES.len(), fails.join("\n"));
+    assert!(
+        fails.is_empty(),
+        "{} failures across {} cases:\n{}",
+        fails.len(),
+        CASES.len(),
+        fails.join("\n")
+    );
 }

@@ -108,35 +108,100 @@ const REFUSALS: &[(&str, u32, &str)] = &[
 
 fn committed() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/apis/macos");
-    let newest = std::fs::read_dir(&base).ok().and_then(|d| d.filter_map(Result::ok).map(|e| e.path()).max());
+    let newest = std::fs::read_dir(&base)
+        .ok()
+        .and_then(|d| d.filter_map(Result::ok).map(|e| e.path()).max());
     let Some(dir) = newest else {
         check!(false, "no generated databases in {} (make apis)", base.display());
         return;
     };
     let files = [
         ("libSystem.B.dylib.api", "/usr/lib/libSystem.B.dylib"),
-        ("CoreFoundation.api", "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"),
-        ("ExceptionHandling.api", "/System/Library/Frameworks/ExceptionHandling.framework/Versions/A/ExceptionHandling"),
-        ("LatentSemanticMapping.api", "/System/Library/Frameworks/LatentSemanticMapping.framework/Versions/A/LatentSemanticMapping"),
-        ("GLKit.api", "/System/Library/Frameworks/GLKit.framework/Versions/A/GLKit"),
-        ("ICADevices.api", "/System/Library/Frameworks/ICADevices.framework/Versions/A/ICADevices"),
-        ("MLCompute.api", "/System/Library/Frameworks/MLCompute.framework/Versions/A/MLCompute"),
-        ("ParavirtualizedGraphics.api", "/System/Library/Frameworks/ParavirtualizedGraphics.framework/Versions/A/ParavirtualizedGraphics"),
-        ("ReplayKit.api", "/System/Library/Frameworks/ReplayKit.framework/Versions/A/ReplayKit"),
-        ("InputMethodKit.api", "/System/Library/Frameworks/InputMethodKit.framework/Versions/A/InputMethodKit"),
-        ("SyncServices.api", "/System/Library/Frameworks/SyncServices.framework/Versions/A/SyncServices"),
+        (
+            "CoreFoundation.api",
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        ),
+        (
+            "ExceptionHandling.api",
+            "/System/Library/Frameworks/ExceptionHandling.framework/Versions/A/ExceptionHandling",
+        ),
+        (
+            "LatentSemanticMapping.api",
+            "/System/Library/Frameworks/LatentSemanticMapping.framework/Versions/A/LatentSemanticMapping",
+        ),
+        (
+            "GLKit.api",
+            "/System/Library/Frameworks/GLKit.framework/Versions/A/GLKit",
+        ),
+        (
+            "ICADevices.api",
+            "/System/Library/Frameworks/ICADevices.framework/Versions/A/ICADevices",
+        ),
+        (
+            "MLCompute.api",
+            "/System/Library/Frameworks/MLCompute.framework/Versions/A/MLCompute",
+        ),
+        (
+            "ParavirtualizedGraphics.api",
+            "/System/Library/Frameworks/ParavirtualizedGraphics.framework/Versions/A/ParavirtualizedGraphics",
+        ),
+        (
+            "ReplayKit.api",
+            "/System/Library/Frameworks/ReplayKit.framework/Versions/A/ReplayKit",
+        ),
+        (
+            "InputMethodKit.api",
+            "/System/Library/Frameworks/InputMethodKit.framework/Versions/A/InputMethodKit",
+        ),
+        (
+            "SyncServices.api",
+            "/System/Library/Frameworks/SyncServices.framework/Versions/A/SyncServices",
+        ),
         ("libpcap.A.dylib.api", "/usr/lib/libpcap.A.dylib"),
-        ("AdSupport.api", "/System/Library/Frameworks/AdSupport.framework/Versions/A/AdSupport"),
-        ("AppTrackingTransparency.api", "/System/Library/Frameworks/AppTrackingTransparency.framework/Versions/A/AppTrackingTransparency"),
-        ("CalendarStore.api", "/System/Library/Frameworks/CalendarStore.framework/Versions/A/CalendarStore"),
-        ("ExecutionPolicy.api", "/System/Library/Frameworks/ExecutionPolicy.framework/Versions/A/ExecutionPolicy"),
-        ("FinderSync.api", "/System/Library/Frameworks/FinderSync.framework/Versions/A/FinderSync"),
-        ("InstantMessage.api", "/System/Library/Frameworks/InstantMessage.framework/Versions/A/InstantMessage"),
-        ("IntentsUI.api", "/System/Library/Frameworks/IntentsUI.framework/Versions/A/IntentsUI"),
-        ("MediaLibrary.api", "/System/Library/Frameworks/MediaLibrary.framework/Versions/A/MediaLibrary"),
-        ("MultipeerConnectivity.api", "/System/Library/Frameworks/MultipeerConnectivity.framework/Versions/A/MultipeerConnectivity"),
-        ("NotificationCenter.api", "/System/Library/Frameworks/NotificationCenter.framework/Versions/A/NotificationCenter"),
-        ("Social.api", "/System/Library/Frameworks/Social.framework/Versions/A/Social"),
+        (
+            "AdSupport.api",
+            "/System/Library/Frameworks/AdSupport.framework/Versions/A/AdSupport",
+        ),
+        (
+            "AppTrackingTransparency.api",
+            "/System/Library/Frameworks/AppTrackingTransparency.framework/Versions/A/AppTrackingTransparency",
+        ),
+        (
+            "CalendarStore.api",
+            "/System/Library/Frameworks/CalendarStore.framework/Versions/A/CalendarStore",
+        ),
+        (
+            "ExecutionPolicy.api",
+            "/System/Library/Frameworks/ExecutionPolicy.framework/Versions/A/ExecutionPolicy",
+        ),
+        (
+            "FinderSync.api",
+            "/System/Library/Frameworks/FinderSync.framework/Versions/A/FinderSync",
+        ),
+        (
+            "InstantMessage.api",
+            "/System/Library/Frameworks/InstantMessage.framework/Versions/A/InstantMessage",
+        ),
+        (
+            "IntentsUI.api",
+            "/System/Library/Frameworks/IntentsUI.framework/Versions/A/IntentsUI",
+        ),
+        (
+            "MediaLibrary.api",
+            "/System/Library/Frameworks/MediaLibrary.framework/Versions/A/MediaLibrary",
+        ),
+        (
+            "MultipeerConnectivity.api",
+            "/System/Library/Frameworks/MultipeerConnectivity.framework/Versions/A/MultipeerConnectivity",
+        ),
+        (
+            "NotificationCenter.api",
+            "/System/Library/Frameworks/NotificationCenter.framework/Versions/A/NotificationCenter",
+        ),
+        (
+            "Social.api",
+            "/System/Library/Frameworks/Social.framework/Versions/A/Social",
+        ),
     ];
     for (file, install_name) in files {
         let path = dir.join(file);
@@ -146,7 +211,11 @@ fn committed() {
         };
         match parse(file, &text) {
             Ok(lib) => {
-                check!(s(lib.install_name) == install_name, "{file} describes {}", s(lib.install_name));
+                check!(
+                    s(lib.install_name) == install_name,
+                    "{file} describes {}",
+                    s(lib.install_name)
+                );
                 check!(lib.nentries > 0, "{file} declares nothing");
             }
             Err(e) => {
@@ -175,10 +244,20 @@ fn parse(path: &str, text: &[u8]) -> Result<&'static ApiLibrary, String> {
     err[0] = b'?' as c_char;
     // SAFETY: a C string, `len` readable bytes and a buffer of its length; libraries live for the process.
     unsafe {
-        let lib = apidb_parse(path.as_ptr(), text.as_ptr().cast(), text.len(), err.as_mut_ptr(), err.len());
+        let lib = apidb_parse(
+            path.as_ptr(),
+            text.as_ptr().cast(),
+            text.len(),
+            err.as_mut_ptr(),
+            err.len(),
+        );
         match lib.as_ref() {
             Some(lib) => {
-                check!(err[0] == 0, "a successful parse left {:?} in the error buffer", s(err.as_ptr()));
+                check!(
+                    err[0] == 0,
+                    "a successful parse left {:?} in the error buffer",
+                    s(err.as_ptr())
+                );
                 Ok(lib)
             }
             None => Err(s(err.as_ptr()).to_string()),
@@ -245,23 +324,46 @@ fn test_records() {
     if lib.nentries != 8 || lib.nshapes != 2 {
         return;
     }
-    let order = ["_MakeThing", "_kThingDefault", "___guard", "_exit", "_printf", "dyld_stub_binder", "_Other", "_Stream"];
+    let order = [
+        "_MakeThing",
+        "_kThingDefault",
+        "___guard",
+        "_exit",
+        "_printf",
+        "dyld_stub_binder",
+        "_Other",
+        "_Stream",
+    ];
     for (i, name) in order.iter().enumerate() {
         let e = &entries(lib)[i];
-        check!(s(e.export_name) == *name, "entry {i} is {}, want {name}: not in file order", s(e.export_name));
-        check!(find(lib, name).is_some_and(|f| core::ptr::eq(f, e)), "find({name}) does not return entry {i}");
+        check!(
+            s(e.export_name) == *name,
+            "entry {i} is {}, want {name}: not in file order",
+            s(e.export_name)
+        );
+        check!(
+            find(lib, name).is_some_and(|f| core::ptr::eq(f, e)),
+            "find({name}) does not return entry {i}"
+        );
     }
     let is = |name: &str, kind: u32| find(lib, name).filter(|e| e.kind as u32 == kind);
 
     let e = is("_MakeThing", API_FN);
     check!(
-        e.is_some_and(|e| s(e.host) == "MakeThing" && s(e.sig) == "p(plpp)" && e.handler.is_null()
-            && e.filler.is_null() && e.reason.is_null() && e.bytes == 0),
+        e.is_some_and(|e| s(e.host) == "MakeThing"
+            && s(e.sig) == "p(plpp)"
+            && e.handler.is_null()
+            && e.filler.is_null()
+            && e.reason.is_null()
+            && e.bytes == 0),
         "_MakeThing is not fn MakeThing p(plpp) with nothing else set"
     );
     check!(
-        e.is_some_and(|e| e.nstructs == 2 && e.structs[0].argpos == 2 && s(e.structs[0].shape) == "ThingCallBacks"
-            && e.structs[1].argpos == 3 && s(e.structs[1].shape) == "ThingCallBacks"),
+        e.is_some_and(|e| e.nstructs == 2
+            && e.structs[0].argpos == 2
+            && s(e.structs[0].shape) == "ThingCallBacks"
+            && e.structs[1].argpos == 3
+            && s(e.structs[1].shape) == "ThingCallBacks"),
         "_MakeThing's struct records, one before it and one after, are not bound in order"
     );
     check!(
@@ -277,24 +379,41 @@ fn test_records() {
         is("_exit", API_SPECIAL).is_some_and(|e| s(e.handler) == "exit" && e.host.is_null()),
         "_exit is not special exit"
     );
-    check!(is("_printf", API_STUB).is_some_and(|e| s(e.reason) == "variadic"), "_printf is not stub variadic");
+    check!(
+        is("_printf", API_STUB).is_some_and(|e| s(e.reason) == "variadic"),
+        "_printf is not stub variadic"
+    );
     check!(
         is("dyld_stub_binder", API_STUB).is_some_and(|e| s(e.reason) == "override"),
         "dyld_stub_binder, with no underscore, is not stub override"
     );
     let o = is("_Other", API_FN);
-    check!(o.is_some_and(|e| e.nstructs == 1 && e.structs[0].argpos == 1), "_Other's struct record is not bound");
-    check!(o.is_some_and(|e| e.ninplace == 0), "_Other has inplace records, want none");
     check!(
-        is("_Stream", API_FN).is_some_and(|e| e.nstructs == 0 && e.ninplace == 2 && e.inplace[0].argpos == 0
-            && e.inplace[0].offset == 64 && s(e.inplace[0].sig) == "p(puu)" && e.inplace[1].argpos == 0
-            && e.inplace[1].offset == 72 && s(e.inplace[1].sig) == "v(pp)"),
+        o.is_some_and(|e| e.nstructs == 1 && e.structs[0].argpos == 1),
+        "_Other's struct record is not bound"
+    );
+    check!(
+        o.is_some_and(|e| e.ninplace == 0),
+        "_Other has inplace records, want none"
+    );
+    check!(
+        is("_Stream", API_FN).is_some_and(|e| e.nstructs == 0
+            && e.ninplace == 2
+            && e.inplace[0].argpos == 0
+            && e.inplace[0].offset == 64
+            && s(e.inplace[0].sig) == "p(puu)"
+            && e.inplace[1].argpos == 0
+            && e.inplace[1].offset == 72
+            && s(e.inplace[1].sig) == "v(pp)"),
         "_Stream's inplace records, one before it and one after, are not bound in order"
     );
 
     let (s0, s1) = (shape(lib, "ThingCallBacks", 0), shape(lib, "ThingCallBacks", 1));
     check!(
-        s0.is_some_and(|x| x.version == 0 && x.words == 3 && x.word[0].is_null() && s(x.word[1]) == "p(p)"
+        s0.is_some_and(|x| x.version == 0
+            && x.words == 3
+            && x.word[0].is_null()
+            && s(x.word[1]) == "p(p)"
             && s(x.word[2]) == "v(p)"),
         "ThingCallBacks version 0 is not - p(p) v(p)"
     );
@@ -302,20 +421,41 @@ fn test_records() {
         s1.is_some_and(|x| x.version == 1 && x.words == 4 && x.word[0].is_null() && s(x.word[3]) == "B(pp)"),
         "ThingCallBacks version 1 is not - p(p) v(p) B(pp)"
     );
-    check!(!matches!((s0, s1), (Some(a), Some(b)) if core::ptr::eq(a, b)), "both versions are the same record");
-    check!(shape(lib, "ThingCallBacks", 2).is_none(), "a version nobody declared resolved");
-    check!(shape(lib, "NoSuchShape", 0).is_none(), "a shape nobody declared resolved");
+    check!(
+        !matches!((s0, s1), (Some(a), Some(b)) if core::ptr::eq(a, b)),
+        "both versions are the same record"
+    );
+    check!(
+        shape(lib, "ThingCallBacks", 2).is_none(),
+        "a version nobody declared resolved"
+    );
+    check!(
+        shape(lib, "NoSuchShape", 0).is_none(),
+        "a shape nobody declared resolved"
+    );
     // SAFETY: a null library and a C string.
     unsafe {
-        check!(apidb_shape(core::ptr::null(), c"ThingCallBacks".as_ptr(), 0).is_null(), "a shape in no library");
+        check!(
+            apidb_shape(core::ptr::null(), c"ThingCallBacks".as_ptr(), 0).is_null(),
+            "a shape in no library"
+        );
     }
-    check!(find(lib, "_NoSuchExport").is_none(), "an export nobody declared resolved");
+    check!(
+        find(lib, "_NoSuchExport").is_none(),
+        "an export nobody declared resolved"
+    );
     check!(find(lib, "_MakeThin").is_none(), "a prefix of an export resolved");
     check!(find(lib, "MakeThing").is_none(), "a host symbol resolved as an export");
     // SAFETY: null arguments, refused.
     unsafe {
-        check!(apidb_find(core::ptr::null(), c"_exit".as_ptr()).is_null(), "an export resolved in no library");
-        check!(apidb_find(lib, core::ptr::null()).is_null(), "a null export name resolved");
+        check!(
+            apidb_find(core::ptr::null(), c"_exit".as_ptr()).is_null(),
+            "an export resolved in no library"
+        );
+        check!(
+            apidb_find(lib, core::ptr::null()).is_null(),
+            "a null export name resolved"
+        );
     }
 
     let big = format!("{HEAD}shape Wide 7 16 - - - - - - - - - - - - - - - v()\n");
@@ -348,18 +488,33 @@ fn test_refusals() {
     }
     let nul = [HEAD.as_bytes(), b"stub _a\0b x\n"].concat();
     let got = parse("dir/f.api", &nul).err();
-    check!(got.as_deref() == Some("dir/f.api:4: the line contains a NUL byte"), "a NUL byte was refused as {got:?}");
+    check!(
+        got.as_deref() == Some("dir/f.api:4: the line contains a NUL byte"),
+        "a NUL byte was refused as {got:?}"
+    );
 
     let mut small = [b'x' as c_char; 12];
     let junk = c"junk\n".as_ptr();
     // SAFETY: C strings and buffers of the lengths given.
     unsafe {
         let p = c"a-rather-long-path.api".as_ptr();
-        check!(apidb_parse(p, junk, 5, small.as_mut_ptr(), 8).is_null(), "junk was accepted");
-        check!(small[7] == 0 && small[8] == b'x' as c_char, "a refusal overran an 8-byte error buffer");
+        check!(
+            apidb_parse(p, junk, 5, small.as_mut_ptr(), 8).is_null(),
+            "junk was accepted"
+        );
+        check!(
+            small[7] == 0 && small[8] == b'x' as c_char,
+            "a refusal overran an 8-byte error buffer"
+        );
         let p = c"p".as_ptr();
-        check!(apidb_parse(p, junk, 5, core::ptr::null_mut(), 0).is_null(), "junk was accepted with no buffer");
-        check!(apidb_parse(p, core::ptr::null(), 5, small.as_mut_ptr(), small.len()).is_null(), "no text accepted");
+        check!(
+            apidb_parse(p, junk, 5, core::ptr::null_mut(), 0).is_null(),
+            "junk was accepted with no buffer"
+        );
+        check!(
+            apidb_parse(p, core::ptr::null(), 5, small.as_mut_ptr(), small.len()).is_null(),
+            "no text accepted"
+        );
     }
 }
 
@@ -382,7 +537,10 @@ fn in_child(what: &str, f: impl FnOnce()) {
         }
         let mut status = 0;
         let ok = pid > 0 && libc::waitpid(pid, &mut status, 0) == pid && libc::WIFEXITED(status);
-        check!(ok && libc::WEXITSTATUS(status) == 0, "{what}: the child failed (status {status:#x})");
+        check!(
+            ok && libc::WEXITSTATUS(status) == 0,
+            "{what}: the child failed (status {status:#x})"
+        );
     }
 }
 
@@ -399,12 +557,21 @@ fn build_tree() -> PathBuf {
         std::fs::create_dir(&dir).unwrap();
         let t = format!("ocerz-apidb 1\nlibrary /usr/lib/libT.dylib\nsdk macos {v}\nstub _only_{v} x\n");
         write(&dir.join("libT.dylib.api"), &t);
-        write(&dir.join("libBroken.dylib.api"), "ocerz-apidb 1\nlibrary /usr/lib/libBroken.dylib\nsdk macos 1\nnope\n");
-        write(&dir.join("libElse.dylib.api"), "ocerz-apidb 1\nlibrary /usr/lib/libSomethingElse.dylib\nsdk macos 1\n");
+        write(
+            &dir.join("libBroken.dylib.api"),
+            "ocerz-apidb 1\nlibrary /usr/lib/libBroken.dylib\nsdk macos 1\nnope\n",
+        );
+        write(
+            &dir.join("libElse.dylib.api"),
+            "ocerz-apidb 1\nlibrary /usr/lib/libSomethingElse.dylib\nsdk macos 1\n",
+        );
     }
     for d in ["latest", ".hidden", "10.256", "70000.0"] {
         std::fs::create_dir(macos.join(d)).unwrap();
-        write(&macos.join(d).join("libT.dylib.api"), "ocerz-apidb 1\nlibrary /usr/lib/libT.dylib\nsdk macos 99.0\n");
+        write(
+            &macos.join(d).join("libT.dylib.api"),
+            "ocerz-apidb 1\nlibrary /usr/lib/libT.dylib\nsdk macos 99.0\n",
+        );
     }
     write(&macos.join("28.0"), "not a directory\n");
     write(&macos.join("README"), "decoy\n");
@@ -436,11 +603,23 @@ fn choose(minos: u32, want: &str) {
     set_root(root().to_str().unwrap());
     apidb_set_minos(minos);
     let dir = dir();
-    check!(dir.as_deref().map(leaf) == Some(want), "minos {minos:#x} was given {dir:?}, want {want}");
-    check!(dir.as_deref().is_some_and(|d| d.starts_with('/')), "the chosen directory {dir:?} is not absolute");
+    check!(
+        dir.as_deref().map(leaf) == Some(want),
+        "minos {minos:#x} was given {dir:?}, want {want}"
+    );
+    check!(
+        dir.as_deref().is_some_and(|d| d.starts_with('/')),
+        "the chosen directory {dir:?} is not absolute"
+    );
     let lib = library("/usr/lib/libT.dylib");
-    check!(lib.is_some_and(|l| s(l.sdk_version) == want), "libT came from the wrong directory, want {want}");
-    check!(lib.is_some_and(|l| find(l, &format!("_only_{want}")).is_some()), "libT does not export _only_{want}");
+    check!(
+        lib.is_some_and(|l| s(l.sdk_version) == want),
+        "libT came from the wrong directory, want {want}"
+    );
+    check!(
+        lib.is_some_and(|l| find(l, &format!("_only_{want}")).is_some()),
+        "libT does not export _only_{want}"
+    );
 }
 
 fn test_selection() {
@@ -474,8 +653,14 @@ fn choice_stands() {
     let first = dir();
     apidb_set_minos(0);
     let second = dir();
-    check!(first.is_some() && second.as_deref().map(leaf) == Some("10.9"), "a later minimum OS moved it to {second:?}");
-    check!(library("/usr/lib/libT.dylib").is_some_and(|l| s(l.sdk_version) == "10.9"), "libT not from 10.9");
+    check!(
+        first.is_some() && second.as_deref().map(leaf) == Some("10.9"),
+        "a later minimum OS moved it to {second:?}"
+    );
+    check!(
+        library("/usr/lib/libT.dylib").is_some_and(|l| s(l.sdk_version) == "10.9"),
+        "libT not from 10.9"
+    );
 }
 
 fn libraries() {
@@ -485,7 +670,10 @@ fn libraries() {
     let got: Vec<usize> = threads.into_iter().map(|t| t.join().unwrap()).collect();
     let lib = load();
     check!(lib != 0, "libT does not load");
-    check!(got.iter().all(|&g| g == lib), "threads loaded libT at {got:x?}, the main thread has {lib:x}");
+    check!(
+        got.iter().all(|&g| g == lib),
+        "threads loaded libT at {got:x?}, the main thread has {lib:x}"
+    );
     check!(load() == lib, "a repeated load moved libT");
     let l = library("/usr/lib/libT.dylib");
     check!(
@@ -494,32 +682,66 @@ fn libraries() {
     );
     let missing = "/usr/lib/libNoSuchThing.dylib";
     check!(library(missing).is_none(), "a library with no file loaded");
-    check!(library(missing).is_none(), "a library with no file loaded on the second ask");
-    check!(library("/opt/elsewhere/libT.dylib").is_none(), "another install name took libT's file");
-    check!(library("/usr/lib/libElse.dylib").is_none(), "a file describing another install name was taken");
-    check!(library("/usr/lib/libBroken.dylib").is_none(), "a file that breaks a rule loaded");
-    check!(library("/usr/lib/libBroken.dylib").is_none(), "a broken file loaded on the second ask");
-    check!(library("/usr/lib/").is_none(), "an install name with no last component loaded");
+    check!(
+        library(missing).is_none(),
+        "a library with no file loaded on the second ask"
+    );
+    check!(
+        library("/opt/elsewhere/libT.dylib").is_none(),
+        "another install name took libT's file"
+    );
+    check!(
+        library("/usr/lib/libElse.dylib").is_none(),
+        "a file describing another install name was taken"
+    );
+    check!(
+        library("/usr/lib/libBroken.dylib").is_none(),
+        "a file that breaks a rule loaded"
+    );
+    check!(
+        library("/usr/lib/libBroken.dylib").is_none(),
+        "a broken file loaded on the second ask"
+    );
+    check!(
+        library("/usr/lib/").is_none(),
+        "an install name with no last component loaded"
+    );
     check!(library("").is_none(), "the empty install name loaded");
     // SAFETY: null is refused.
-    check!(unsafe { apidb_library(core::ptr::null()) }.is_null(), "no install name loaded");
+    check!(
+        unsafe { apidb_library(core::ptr::null()) }.is_null(),
+        "no install name loaded"
+    );
     check!(load() == lib, "libT moved after the misses");
 }
 
 fn relative_root() {
     let (parent, base) = (root().parent().unwrap(), root().file_name().unwrap().to_str().unwrap());
-    check!(std::env::set_current_dir(parent).is_ok(), "cannot enter {}", parent.display());
+    check!(
+        std::env::set_current_dir(parent).is_ok(),
+        "cannot enter {}",
+        parent.display()
+    );
     set_root(base);
     let d = dir();
-    check!(d.as_deref().is_some_and(|d| d.starts_with('/')), "a relative root chose {d:?}, not absolute");
+    check!(
+        d.as_deref().is_some_and(|d| d.starts_with('/')),
+        "a relative root chose {d:?}, not absolute"
+    );
     check!(std::env::set_current_dir("/").is_ok(), "cannot leave for /");
-    check!(library("/usr/lib/libT.dylib").is_some(), "after a chdir a relative root no longer finds libT");
+    check!(
+        library("/usr/lib/libT.dylib").is_some(),
+        "after a chdir a relative root no longer finds libT"
+    );
 }
 
 fn missing_root() {
     set_root(root().join("nowhere").to_str().unwrap());
     check!(dir().is_none(), "a root that does not exist chose a directory");
-    check!(library("/usr/lib/libT.dylib").is_none(), "a root that does not exist loaded libT");
+    check!(
+        library("/usr/lib/libT.dylib").is_none(),
+        "a root that does not exist loaded libT"
+    );
 }
 
 fn empty_root() {
@@ -532,14 +754,28 @@ fn default_root() {
     let bin = root().join("bin");
     let apis = bin.join("runtime/apis/macos/5.0");
     let copy = bin.join("test_apidb_copy");
-    check!(std::fs::create_dir_all(&apis).is_ok() && std::fs::copy(&exe, &copy).is_ok(), "cannot stage a copy");
+    check!(
+        std::fs::create_dir_all(&apis).is_ok() && std::fs::copy(&exe, &copy).is_ok(),
+        "cannot stage a copy"
+    );
     let t = "ocerz-apidb 1\nlibrary /usr/lib/libT.dylib\nsdk macos 5.0\nstub _five x\n";
-    check!(write(&apis.join("libT.dylib.api"), t), "cannot write the default-root file");
-    let out = std::process::Command::new(&copy).arg("--print-default").env_remove("OCERZ_APIDB").output();
-    let line = out.map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_default();
+    check!(
+        write(&apis.join("libT.dylib.api"), t),
+        "cannot write the default-root file"
+    );
+    let out = std::process::Command::new(&copy)
+        .arg("--print-default")
+        .env_remove("OCERZ_APIDB")
+        .output();
+    let line = out
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+        .unwrap_or_default();
     let real = std::fs::canonicalize(&bin).unwrap_or(bin);
     let want = format!("{}/runtime/apis/macos/5.0 1", real.display());
-    check!(line == want, "with no OCERZ_APIDB the copy chose {line:?}, want {want:?}");
+    check!(
+        line == want,
+        "with no OCERZ_APIDB the copy chose {line:?}, want {want:?}"
+    );
 }
 
 fn print_default() {

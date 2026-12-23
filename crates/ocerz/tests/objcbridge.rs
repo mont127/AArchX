@@ -237,7 +237,12 @@ mod rt {
         pub fn property_getAttributes(p: *mut c_void) -> *const c_char;
         pub fn objc_getProtocol(name: *const c_char) -> *mut c_void;
         pub fn protocol_conformsToProtocol(p: *mut c_void, q: *mut c_void) -> bool;
-        pub fn protocol_getMethodDescription(p: *mut c_void, sel: *mut c_void, required: bool, inst: bool) -> Description;
+        pub fn protocol_getMethodDescription(
+            p: *mut c_void,
+            sel: *mut c_void,
+            required: bool,
+            inst: bool,
+        ) -> Description;
         pub fn protocol_getProperty(p: *mut c_void, name: *const c_char, required: bool, inst: bool) -> *mut c_void;
     }
 
@@ -451,14 +456,35 @@ fn notation(enc: &CStr, cap: usize) -> Notation {
     let mut out = [0 as c_char; NOTATION_MAX];
     let (mut nargs, mut blocks, mut fnptrs) = (-1, 99, 99);
     // SAFETY: a C string, `cap` writable bytes and three writable words.
-    let rc = unsafe { objc_notation(enc.as_ptr(), out.as_mut_ptr(), cap, &mut nargs, &mut blocks, &mut fnptrs) };
-    Notation { rc, text: text_of(out.as_ptr()).to_string(), nargs, blocks, fnptrs }
+    let rc = unsafe {
+        objc_notation(
+            enc.as_ptr(),
+            out.as_mut_ptr(),
+            cap,
+            &mut nargs,
+            &mut blocks,
+            &mut fnptrs,
+        )
+    };
+    Notation {
+        rc,
+        text: text_of(out.as_ptr()).to_string(),
+        nargs,
+        blocks,
+        fnptrs,
+    }
 }
 
 fn test_encoding_table() {
     for (enc, rc, want, blocks, fnptrs) in ENCODINGS {
         let n = notation(enc, NOTATION_MAX);
-        check!(n.rc == rc as i32, "{enc:?}: rc {} ({}), want {rc} ({})", n.rc, refusal(n.rc), refusal(rc as i32));
+        check!(
+            n.rc == rc as i32,
+            "{enc:?}: rc {} ({}), want {rc} ({})",
+            n.rc,
+            refusal(n.rc),
+            refusal(rc as i32)
+        );
         if n.rc == OBJC_OK as i32 && rc == OBJC_OK {
             let want = want.unwrap_or("");
             check!(n.text == want, "{enc:?}: notation {}, want {want}", n.text);
@@ -471,11 +497,20 @@ fn test_encoding_table() {
         }
     }
     let tiny = notation(c"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", 6);
-    check!(tiny.rc == OBJC_TOO_LONG as i32, "a notation longer than its buffer is refused");
+    check!(
+        tiny.rc == OBJC_TOO_LONG as i32,
+        "a notation longer than its buffer is refused"
+    );
     let long = cs(&format!("v@:{}", "{S={T=dd}{U=ii}}".repeat(14)));
-    check!(notation(&long, NOTATION_MAX).rc == OBJC_OK as i32, "fourteen structure arguments fit a notation");
+    check!(
+        notation(&long, NOTATION_MAX).rc == OBJC_OK as i32,
+        "fourteen structure arguments fit a notation"
+    );
     for i in OBJC_OK..=OBJC_MALFORMED {
-        check!(!refusal(i as i32).is_empty() && refusal(i as i32) != "(null)", "refusal {i} has words");
+        check!(
+            !refusal(i as i32).is_empty() && refusal(i as i32) != "(null)",
+            "refusal {i} has words"
+        );
     }
 }
 
@@ -534,7 +569,13 @@ fn past_quoted(p: &[u8]) -> &[u8] {
 
 fn number(p: &[u8]) -> (u64, usize) {
     let n = p.iter().take_while(|c| c.is_ascii_digit()).count();
-    (std::str::from_utf8(&p[..n]).ok().and_then(|s| s.parse().ok()).unwrap_or(0), n)
+    (
+        std::str::from_utf8(&p[..n])
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        n,
+    )
 }
 
 fn runtime_size_align(t: &[u8]) -> (u64, u64) {
@@ -799,7 +840,11 @@ fn sweep_class(c: O, t: &mut Tally) {
         }
         // SAFETY: the runtime's strings.
         let (enc, class, selector) = unsafe {
-            (CStr::from_ptr(enc), rt::class_getName(c), rt::sel_getName(rt::method_getName(m)))
+            (
+                CStr::from_ptr(enc),
+                rt::class_getName(c),
+                rt::sel_getName(rt::method_getName(m)),
+            )
         };
         let who = || format!("{} {} {enc:?}", text_of(class), text_of(selector));
         let n = notation(enc, NOTATION_MAX);
@@ -831,13 +876,22 @@ fn sweep_class(c: O, t: &mut Tally) {
         // SAFETY: a method.
         let rt_type = taken(unsafe { rt::method_copyReturnType(m) });
         let (got, want) = (class_size(sig.ret as u8, &sig.ret_struct), runtime_size(&rt_type));
-        check!(got == want, "{}: the result is {got} bytes as {}, the runtime says {want}", who(), sig.ret as u8 as char);
+        check!(
+            got == want,
+            "{}: the result is {got} bytes as {}, the runtime says {want}",
+            who(),
+            sig.ret as u8 as char
+        );
         for a in 0..args.min(sig.nargs.max(0) as u32) {
             // SAFETY: as above.
             let t = taken(unsafe { rt::method_copyArgumentType(m, a) });
             let k = a as usize;
             let (got, want) = (class_size(sig.arg[k] as u8, &sig.arg_struct[k]), runtime_size(&t));
-            check!(got == want, "{}: argument {a} is {got} bytes, the runtime says {want}", who());
+            check!(
+                got == want,
+                "{}: argument {a} is {got} bytes, the runtime says {want}",
+                who()
+            );
         }
     }
     // SAFETY: the list is malloc'd.
@@ -875,8 +929,15 @@ fn test_encoding_sweep() {
         // SAFETY: the list is malloc'd.
         unsafe { libc::free(names.cast()) };
     }
-    check!(classes > 500 && t.methods > 10000, "swept {classes} classes and {} methods", t.methods);
-    eprintln!("objcbridge: {classes} classes, {} method encodings, {} converted", t.methods, t.converted);
+    check!(
+        classes > 500 && t.methods > 10000,
+        "swept {classes} classes and {} methods",
+        t.methods
+    );
+    eprintln!(
+        "objcbridge: {classes} classes, {} method encodings, {} converted",
+        t.methods, t.converted
+    );
     for (r, (n, example)) in &t.refused {
         eprintln!("objcbridge:   {n:5} refused for {}, e.g. {example}", refusal(*r));
     }
@@ -889,7 +950,11 @@ fn format_classes(fmt: *const c_char, dialect: u32, cap: usize) -> (i32, String,
     let mut why = unset.as_ptr();
     // SAFETY: a C string or null, `cap` writable bytes and a writable pointer.
     let n = unsafe { objc_format_classes(fmt, dialect as i32, out.as_mut_ptr(), cap, &mut why) };
-    (n, text_of(out.as_ptr()).to_string(), (!why.is_null() && why != unset.as_ptr()).then(|| text_of(why)))
+    (
+        n,
+        text_of(out.as_ptr()).to_string(),
+        (!why.is_null() && why != unset.as_ptr()).then(|| text_of(why)),
+    )
 }
 
 fn test_formats() {
@@ -910,10 +975,19 @@ fn test_formats() {
     let max = OBJC_VARIADIC_MAX as usize;
     let many = cs(&"%d".repeat(max + 1));
     let (n, _, why) = format_classes(many.as_ptr(), OBJC_FMT_C, max + 1);
-    check!(n == -1 && why.is_some_and(|w| w.contains("more")), "more conversions than slots is refused");
+    check!(
+        n == -1 && why.is_some_and(|w| w.contains("more")),
+        "more conversions than slots is refused"
+    );
     let exact = cs(&"%d".repeat(max));
-    check!(format_classes(exact.as_ptr(), OBJC_FMT_C, max + 1).0 == max as i32, "exactly as many as slots is taken");
-    check!(format_classes(core::ptr::null(), OBJC_FMT_CF, max + 1).0 == 0, "a null format consumes nothing");
+    check!(
+        format_classes(exact.as_ptr(), OBJC_FMT_C, max + 1).0 == max as i32,
+        "exactly as many as slots is taken"
+    );
+    check!(
+        format_classes(core::ptr::null(), OBJC_FMT_CF, max + 1).0 == 0,
+        "a null format consumes nothing"
+    );
 }
 
 fn variadic(s: &CStr) -> Option<&'static ObjcVariadic> {
@@ -925,7 +999,8 @@ fn test_variadic_table() {
     for (s, kind, arg, dialect) in VARIADIC {
         let v = variadic(s);
         check!(
-            v.is_some_and(|v| v.kind == kind as i32 && v.arg == arg
+            v.is_some_and(|v| v.kind == kind as i32
+                && v.arg == arg
                 && (kind != OBJC_VA_FORMAT || v.dialect == dialect as i32)),
             "{s:?} is variadic of kind {kind} at argument {arg}"
         );
@@ -973,7 +1048,17 @@ fn test_va_cursor() {
     // SAFETY: a record of integers and pointers.
     let mut va: AbiVaList = unsafe { zeroed() };
     let cpu = fresh_cpu();
-    set_args(cpu, &[0x1000, 0xffff_ffff_0000_0000 | 0xffff_fff6, 0x1234_5678_9abc_def0, 0x2000, 0xdead_0000_0000_0007, 0]);
+    set_args(
+        cpu,
+        &[
+            0x1000,
+            0xffff_ffff_0000_0000 | 0xffff_fff6,
+            0x1234_5678_9abc_def0,
+            0x2000,
+            0xdead_0000_0000_0007,
+            0,
+        ],
+    );
     cpu.xmm.0[0].lo = 0x3ff8_0000_0000_0000;
     cpu.xmm.0[1].lo = 0x4004_0000_0000_0000;
     stack_arg(cpu, 0, 0x7777_0000_0000_0011);
@@ -992,7 +1077,11 @@ fn test_va_cursor() {
     ];
     for (i, (c, want)) in wants.into_iter().enumerate() {
         let (r, v) = va_arg(&mut va, cpu, c);
-        check!(r == OK && v == want, "variadic word {i} of class {}: {v:#x} ({r}), want {want:#x}", c as char);
+        check!(
+            r == OK && v == want,
+            "variadic word {i} of class {}: {v:#x} ({r}), want {want:#x}",
+            c as char
+        );
     }
 
     let cpu = fresh_cpu();
@@ -1000,29 +1089,57 @@ fn test_va_cursor() {
     stack_arg(cpu, 0, 0x400c_0000_0000_0000);
     stack_arg(cpu, 1, 0x77);
     check!(va_start("v(ddddddddi)", cpu, &mut va), "va_start after eight doubles");
-    check!(va_arg(&mut va, cpu, b'l') == (OK, 0x55), "the next integer is rsi, after the named int took rdi");
-    check!(va_arg(&mut va, cpu, b'd') == (OK, 0x400c_0000_0000_0000), "a double past xmm7 is the first eightbyte");
-    check!(va_arg(&mut va, cpu, b'l') == (OK, 0x66), "an integer after it is rdx, not the stack");
+    check!(
+        va_arg(&mut va, cpu, b'l') == (OK, 0x55),
+        "the next integer is rsi, after the named int took rdi"
+    );
+    check!(
+        va_arg(&mut va, cpu, b'd') == (OK, 0x400c_0000_0000_0000),
+        "a double past xmm7 is the first eightbyte"
+    );
+    check!(
+        va_arg(&mut va, cpu, b'l') == (OK, 0x66),
+        "an integer after it is rdx, not the stack"
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[0xaaaa, 1, 2, 3, 4, 0x99]);
     cpu.xmm.0[2].lo = 0x4020_0000_0000_0000;
-    check!(va_start("{LLL}(p{LL}p{dd})", cpu, &mut va), "va_start past the result pointer and structures");
+    check!(
+        va_start("{LLL}(p{LL}p{dd})", cpu, &mut va),
+        "va_start past the result pointer and structures"
+    );
     check!(va_arg(&mut va, cpu, b'l') == (OK, 0x99), "the next integer is r9");
-    check!(va_arg(&mut va, cpu, b'd') == (OK, 0x4020_0000_0000_0000), "the next double is xmm2");
+    check!(
+        va_arg(&mut va, cpu, b'd') == (OK, 0x4020_0000_0000_0000),
+        "the next double is xmm2"
+    );
 
     let cpu = fresh_cpu();
     set(cpu, R9, 0x606);
     for (i, v) in [0xa, 0xb, 0xc].into_iter().enumerate() {
         stack_arg(cpu, i as u64, v);
     }
-    check!(va_start("v(lllll{LL}l)", cpu, &mut va), "va_start past a stacked structure");
-    check!(va_arg(&mut va, cpu, b'l') == (OK, 0xc), "the first variadic word is stack 16");
+    check!(
+        va_start("v(lllll{LL}l)", cpu, &mut va),
+        "va_start past a stacked structure"
+    );
+    check!(
+        va_arg(&mut va, cpu, b'l') == (OK, 0xc),
+        "the first variadic word is stack 16"
+    );
     for &bad in b"fbBhH{c" {
-        check!(va_arg(&mut va, cpu, bad).0 == ocerz::types::EUNSUP, "class {} is no variadic argument", bad as char);
+        check!(
+            va_arg(&mut va, cpu, bad).0 == ocerz::types::EUNSUP,
+            "class {} is no variadic argument",
+            bad as char
+        );
     }
     // SAFETY: a null signature is refused.
-    check!(unsafe { abi_va_start(core::ptr::null(), cpu, &mut va) } == ocerz::types::EUNDEF, "va_start with none");
+    check!(
+        unsafe { abi_va_start(core::ptr::null(), cpu, &mut va) } == ocerz::types::EUNDEF,
+        "va_start with none"
+    );
 }
 
 const MH_MAGIC: u32 = 0xfeed_face;
@@ -1081,7 +1198,14 @@ fn test_selrefs() {
         at += n.len() as u64 + 1;
         here
     });
-    let data = segment("__DATA_CONST", &[("__objc_selrefs", selrefs, 32), ("__objc_msgrefs", msgrefs, 16), ("__objc_classref", other, 8)]);
+    let data = segment(
+        "__DATA_CONST",
+        &[
+            ("__objc_selrefs", selrefs, 32),
+            ("__objc_msgrefs", msgrefs, 16),
+            ("__objc_classref", other, 8),
+        ],
+    );
     let tseg = segment("__TEXT", &[("__objc_selrefs", text, 8)]);
     let img = write_header(base, &[data, tseg]);
     for (at, v) in [
@@ -1098,23 +1222,44 @@ fn test_selrefs() {
     }
     let n = fix_selrefs(img, base as i64);
     check!(n == 4, "four selector words rewritten, got {n}");
-    check!(ld(base + selrefs, 8) == gsel("length"), "a selref becomes the native SEL");
+    check!(
+        ld(base + selrefs, 8) == gsel("length"),
+        "a selref becomes the native SEL"
+    );
     check!(ld(base + selrefs + 8, 8) == 0, "a null selref stays null");
     check!(ld(base + selrefs + 16, 8) == gsel("fooBar:baz:"), "a second selref");
     let fresh = ld(base + selrefs + 24, 8);
-    check!(fresh != base + addr[3] && fresh == gsel(names[3]), "an unregistered selector is registered");
+    check!(
+        fresh != base + addr[3] && fresh == gsel(names[3]),
+        "an unregistered selector is registered"
+    );
     common::put_guest(base + addr[3], b"X");
     // SAFETY: a selector.
     let registered = text_of(unsafe { rt::sel_getName(fresh as O) });
-    check!(registered == names[3], "the registered name does not point into the image");
-    check!(ld(base + msgrefs, 8) == 0x1234, "a message reference keeps its implementation word");
+    check!(
+        registered == names[3],
+        "the registered name does not point into the image"
+    );
+    check!(
+        ld(base + msgrefs, 8) == 0x1234,
+        "a message reference keeps its implementation word"
+    );
     check!(ld(base + msgrefs + 8, 8) == gsel("count"), "and gets the native SEL");
-    check!(ld(base + text, 8) == base + addr[0], "a section of the name outside __DATA is untouched");
-    check!(ld(base + other, 8) == base + addr[0], "a __DATA section of another name is untouched");
+    check!(
+        ld(base + text, 8) == base + addr[0],
+        "a section of the name outside __DATA is untouched"
+    );
+    check!(
+        ld(base + other, 8) == base + addr[0],
+        "a __DATA section of another name is untouched"
+    );
     check!(fix_selrefs(img, base as i64) == 0, "a second pass rewrites nothing");
     check!(fix_selrefs(core::ptr::null(), 0) == 0, "no image, nothing");
     let bad = MH_MAGIC;
-    check!(fix_selrefs((&raw const bad).cast(), 0) == 0, "a 32-bit header is not walked");
+    check!(
+        fix_selrefs((&raw const bad).cast(), 0) == 0,
+        "a 32-bit header is not walked"
+    );
 }
 
 fn zero_results(cpu: &Cpu) -> bool {
@@ -1144,7 +1289,10 @@ fn test_nil() {
         "it answers the result pointer in rax"
     );
     let b = guest_bytes(buf, 32);
-    check!(b[0] == 0xaa && b[31] == 0xaa, "and leaves the memory, whose size no class says");
+    check!(
+        b[0] == 0xaa && b[31] == 0xaa,
+        "and leaves the memory, whose size no class says"
+    );
 
     let sup = objc_super(scratch() + 0x200, 0, guest(cls("NSValue")));
     let cpu = fresh_cpu();
@@ -1177,14 +1325,24 @@ fn test_sends() {
     let hello = guest(nsstr("hello, world"));
     let cpu = fresh_cpu();
     set_args(cpu, &[hello, gsel("length")]);
-    check!(run(objc_msg_send, cpu) && get(cpu, RAX) == 12, "-length answers 12, got {:#x}", get(cpu, RAX));
+    check!(
+        run(objc_msg_send, cpu) && get(cpu, RAX) == 12,
+        "-length answers 12, got {:#x}",
+        get(cpu, RAX)
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[hello, gsel("rangeOfString:"), gns("world")]);
     run(objc_msg_send, cpu);
-    check!(get(cpu, RAX) == 7 && get(cpu, RDX) == 5, "-rangeOfString: answers {{7, 5}} in rax:rdx");
+    check!(
+        get(cpu, RAX) == 7 && get(cpu, RDX) == 5,
+        "-rangeOfString: answers {{7, 5}} in rax:rdx"
+    );
 
-    check!(gsend(&[hello, gsel("isEqual:"), gns("hello, world")]) == 1, "-isEqual: answers YES");
+    check!(
+        gsend(&[hello, gsel("isEqual:"), gns("hello, world")]) == 1,
+        "-isEqual: answers YES"
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[guest(cls("NSNumber")), gsel("numberWithFloat:")]);
@@ -1200,14 +1358,17 @@ fn test_sends() {
     );
 
     let cpu = fresh_cpu();
-    set_args(cpu, &[
-        guest(cls("NSString")),
-        gsel("stringWithFormat:"),
-        gns("%d|%@|%.2f|%ld|%s|%f|%c|%lu|%d"),
-        0xffff_ffff_0000_0000 | u64::from(-42i32 as u32),
-        gns("obj"),
-        1_234_567_890_123,
-    ]);
+    set_args(
+        cpu,
+        &[
+            guest(cls("NSString")),
+            gsel("stringWithFormat:"),
+            gns("%d|%@|%.2f|%ld|%s|%f|%c|%lu|%d"),
+            0xffff_ffff_0000_0000 | u64::from(-42i32 as u32),
+            gns("obj"),
+            1_234_567_890_123,
+        ],
+    );
     cpu.xmm.0[0].lo = 0x4004_0000_0000_0000;
     cpu.xmm.0[1].lo = 0x3fe0_0000_0000_0000;
     stack_arg(cpu, 0, gstr("cstr"));
@@ -1222,21 +1383,43 @@ fn test_sends() {
     );
 
     let cpu = fresh_cpu();
-    set_args(cpu, &[guest(cls("NSArray")), gsel("arrayWithObjects:"), gns("a"), gns("b"), gns("c"), gns("d")]);
+    set_args(
+        cpu,
+        &[
+            guest(cls("NSArray")),
+            gsel("arrayWithObjects:"),
+            gns("a"),
+            gns("b"),
+            gns("c"),
+            gns("d"),
+        ],
+    );
     stack_arg(cpu, 0, gns("e"));
     stack_arg(cpu, 1, 0);
     run(objc_msg_send, cpu);
     let count = count_of(get(cpu, RAX) as O);
-    check!(count == 5, "+arrayWithObjects: stops at the nil on the stack, got {count}");
+    check!(
+        count == 5,
+        "+arrayWithObjects: stops at the nil on the stack, got {count}"
+    );
     let empty = gsend(&[guest(cls("NSArray")), gsel("arrayWithObjects:"), 0]);
     let count = count_of(empty as O);
-    check!(count == 0, "+arrayWithObjects:nil reads no variadic argument, got {count}");
+    check!(
+        count == 0,
+        "+arrayWithObjects:nil reads no variadic argument, got {count}"
+    );
 
     let rect = [1.5f64, 2.5, 30.0, 40.0];
     // SAFETY: +valueWithRect: takes a CGRect, four doubles in v0-v3.
     let value = unsafe {
         msg::<extern "C" fn(O, O, f64, f64, f64, f64) -> O>()(
-            cls("NSValue"), sel("valueWithRect:"), rect[0], rect[1], rect[2], rect[3])
+            cls("NSValue"),
+            sel("valueWithRect:"),
+            rect[0],
+            rect[1],
+            rect[2],
+            rect[3],
+        )
     };
     let out = scratch() + 0x300;
     fill(out, 0x55, 40);
@@ -1255,29 +1438,41 @@ fn test_sends() {
     let cpu = fresh_cpu();
     set_args(cpu, &[sup, gsel("length")]);
     run(objc_msg_send_super, cpu);
-    check!(get(cpu, RAX) == 3, "a super send through a guest objc_super reaches the receiver");
+    check!(
+        get(cpu, RAX) == 3,
+        "a super send through a guest objc_super reaches the receiver"
+    );
 
     let buf = scratch() + 0x500;
     let cpu = fresh_cpu();
-    set_args(cpu, &[
-        buf,
-        64,
-        gstr("%d %s %.2f %ld %p %c%%"),
-        0xdead_beef_0000_0000 | u64::from(-7i32 as u32),
-        gstr("str"),
-        -5i64 as u64,
-    ]);
+    set_args(
+        cpu,
+        &[
+            buf,
+            64,
+            gstr("%d %s %.2f %ld %p %c%%"),
+            0xdead_beef_0000_0000 | u64::from(-7i32 as u32),
+            gstr("str"),
+            -5i64 as u64,
+        ],
+    );
     cpu.xmm.0[0].lo = 0x400c_0000_0000_0000;
     stack_arg(cpu, 0, 0x1234);
     stack_arg(cpu, 1, 0x7700_0000_0000_0000 | u64::from(b'k'));
     check!(run(fmt_snprintf, cpu), "snprintf crosses");
     let t = guest_text(buf);
-    check!(t == "-7 str 3.50 -5 0x1234 k%" && get(cpu, RAX) == 24, "snprintf formats \"{t}\"");
+    check!(
+        t == "-7 str 3.50 -5 0x1234 k%" && get(cpu, RAX) == 24,
+        "snprintf formats \"{t}\""
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[buf, 4, gstr("%s"), gstr("truncated")]);
     run(fmt_snprintf, cpu);
-    check!(guest_text(buf) == "tru" && get(cpu, RAX) == 9, "snprintf truncates and answers the full length");
+    check!(
+        guest_text(buf) == "tru" && get(cpu, RAX) == 9,
+        "snprintf truncates and answers the full length"
+    );
 
     let (gva, saved, overflow) = (scratch() + 0x800, scratch() + 0x840, scratch() + 0x940);
     ocerz_st(gva, 4, 40);
@@ -1293,7 +1488,10 @@ fn test_sends() {
     set_args(cpu, &[buf, 64, gstr("%d %s %.2f %.2f %ld"), gva]);
     check!(run(fmt_vsnprintf, cpu), "vsnprintf crosses");
     let t = guest_text(buf);
-    check!(t == "-7 str 3.50 2.50 -5" && get(cpu, RAX) == 19, "vsnprintf gathers the save and overflow areas: \"{t}\"");
+    check!(
+        t == "-7 str 3.50 2.50 -5" && get(cpu, RAX) == 19,
+        "vsnprintf gathers the save and overflow areas: \"{t}\""
+    );
     check!(
         ld(gva, 4) == 40 && ld(gva + 4, 4) == 160 && ld(gva + 8, 8) == overflow,
         "vsnprintf preserves the supplied va_list storage"
@@ -1304,7 +1502,10 @@ fn test_sends() {
     set_args(cpu, &[strp, gstr("%d-%d"), 4, 2]);
     run(fmt_asprintf, cpu);
     let p = ld(strp, 8) as *mut c_char;
-    check!(!p.is_null() && text_of(p) == "4-2" && get(cpu, RAX) == 3, "asprintf allocates \"4-2\"");
+    check!(
+        !p.is_null() && text_of(p) == "4-2" && get(cpu, RAX) == 3,
+        "asprintf allocates \"4-2\""
+    );
     // SAFETY: asprintf's malloc'd string.
     unsafe { libc::free(p.cast()) };
 
@@ -1329,19 +1530,29 @@ fn test_sends() {
     unsafe { *libc::__error() = 0 };
     run(fmt_dprintf, cpu);
     let e = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-    check!(get(cpu, RAX) as i32 == -1 && e == libc::EBADF, "dprintf to a closed fd answers -1 EBADF, errno {e}");
+    check!(
+        get(cpu, RAX) as i32 == -1 && e == libc::EBADF,
+        "dprintf to a closed fd answers -1 EBADF, errno {e}"
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[buf, 0, 64, gstr("chk %s %d"), gstr("ok"), 3]);
     run(fmt_sprintf_chk, cpu);
-    check!(guest_text(buf) == "chk ok 3" && get(cpu, RAX) == 8, "__sprintf_chk takes its format fourth");
+    check!(
+        guest_text(buf) == "chk ok 3" && get(cpu, RAX) == 8,
+        "__sprintf_chk takes its format fourth"
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[buf, 64, 0, 64, gstr("%s|%d|%d"), gstr("snchk")]);
     stack_arg(cpu, 0, 11);
     stack_arg(cpu, 1, 12);
     run(fmt_snprintf_chk, cpu);
-    check!(guest_text(buf) == "snchk|11|12", "__snprintf_chk takes variadics from r9 then the stack: {}", guest_text(buf));
+    check!(
+        guest_text(buf) == "snchk|11|12",
+        "__snprintf_chk takes variadics from r9 then the stack: {}",
+        guest_text(buf)
+    );
 
     let cpu = fresh_cpu();
     set_args(cpu, &[0, 0, gns("cf %d %@ %.1f"), 5, gns("x")]);
@@ -1358,7 +1569,10 @@ fn test_sends() {
     check!(t == "m+77" && ok && get(cpu, RAX) == 0, "CFStringAppendFormat: \"{t}\"");
 
     // SAFETY: reads this thread's bridge frames.
-    check!(unsafe { ocerz::bridge::bridge_in_flight() }.is_null(), "no bridge frame is left raised");
+    check!(
+        unsafe { ocerz::bridge::bridge_in_flight() }.is_null(),
+        "no bridge frame is left raised"
+    );
 }
 
 fn pipe() -> [i32; 2] {
@@ -1533,28 +1747,91 @@ fn r_null_super(cpu: &mut Cpu) {
 fn test_refusals() {
     type Setup = fn(&mut Cpu);
     let refusals: [(&str, Setup, Handler, &str); 15] = [
-        ("a MEMORY result through plain objc_msgSend", r_memory_plain, objc_msg_send,
-         "rectValue] returns a structure System V returns in memory"),
-        ("a register result through objc_msgSend_stret", r_stret_small, objc_msg_send_stret,
-         "length] was sent with objc_msgSend_stret, but its result"),
+        (
+            "a MEMORY result through plain objc_msgSend",
+            r_memory_plain,
+            objc_msg_send,
+            "rectValue] returns a structure System V returns in memory",
+        ),
+        (
+            "a register result through objc_msgSend_stret",
+            r_stret_small,
+            objc_msg_send_stret,
+            "length] was sent with objc_msgSend_stret, but its result",
+        ),
         ("objc_msgSend_fpret", r_fpret, objc_msg_send_fpret, "long double result"),
-        ("objc_msgSend_fp2ret", r_fpret, objc_msg_send_fp2ret, "long double _Complex result"),
-        ("an unrecognized selector", r_unrecognized, objc_msg_send,
-         "ocerzNoSuchMethod] is not a selector the receiver recognizes"),
-        ("a guest block with no signature", r_guest_block, objc_msg_send,
-         "a guest block handed to native code was called, and it cannot be: it has no signature"),
-        ("a guest function pointer", r_guest_fnptr, objc_msg_send,
-         "setHashFunction:] cannot cross: argument 0 is an x86 function pointer"),
-        ("a bitfield result", r_bitfield, objc_msg_send, "flagBits] cannot cross: its method type encoding {"),
-        ("a null va_list", r_va_null, fmt_vsnprintf, "_vsnprintf: null guest va_list"),
-        ("invalid va_list GP offsets", r_va_offsets, fmt_vsnprintf, "invalid guest va_list offsets"),
-        ("invalid va_list FP offsets", r_va_fp_offset, fmt_vsnprintf, "invalid guest va_list offsets"),
-        ("a null va_list save area", r_va_saved, fmt_vsnprintf, "null guest va_list register save area"),
-        ("a null va_list overflow area", r_va_overflow, fmt_vsnprintf, "null guest va_list overflow area"),
-        ("NSLog mixing positional and sequential", r_nslog_mixed, fmt_nslog,
-         "_NSLog refuses the format \"%1$@ %@\": it has positional and sequential arguments mixed"),
-        ("a null objc_super", r_null_super, objc_msg_send_super,
-         "_objc_msgSendSuper was handed a null struct objc_super"),
+        (
+            "objc_msgSend_fp2ret",
+            r_fpret,
+            objc_msg_send_fp2ret,
+            "long double _Complex result",
+        ),
+        (
+            "an unrecognized selector",
+            r_unrecognized,
+            objc_msg_send,
+            "ocerzNoSuchMethod] is not a selector the receiver recognizes",
+        ),
+        (
+            "a guest block with no signature",
+            r_guest_block,
+            objc_msg_send,
+            "a guest block handed to native code was called, and it cannot be: it has no signature",
+        ),
+        (
+            "a guest function pointer",
+            r_guest_fnptr,
+            objc_msg_send,
+            "setHashFunction:] cannot cross: argument 0 is an x86 function pointer",
+        ),
+        (
+            "a bitfield result",
+            r_bitfield,
+            objc_msg_send,
+            "flagBits] cannot cross: its method type encoding {",
+        ),
+        (
+            "a null va_list",
+            r_va_null,
+            fmt_vsnprintf,
+            "_vsnprintf: null guest va_list",
+        ),
+        (
+            "invalid va_list GP offsets",
+            r_va_offsets,
+            fmt_vsnprintf,
+            "invalid guest va_list offsets",
+        ),
+        (
+            "invalid va_list FP offsets",
+            r_va_fp_offset,
+            fmt_vsnprintf,
+            "invalid guest va_list offsets",
+        ),
+        (
+            "a null va_list save area",
+            r_va_saved,
+            fmt_vsnprintf,
+            "null guest va_list register save area",
+        ),
+        (
+            "a null va_list overflow area",
+            r_va_overflow,
+            fmt_vsnprintf,
+            "null guest va_list overflow area",
+        ),
+        (
+            "NSLog mixing positional and sequential",
+            r_nslog_mixed,
+            fmt_nslog,
+            "_NSLog refuses the format \"%1$@ %@\": it has positional and sequential arguments mixed",
+        ),
+        (
+            "a null objc_super",
+            r_null_super,
+            objc_msg_send_super,
+            "_objc_msgSendSuper was handed a null struct objc_super",
+        ),
     ];
     for (what, setup, handler, message) in refusals {
         let got = child(|| {
@@ -1573,7 +1850,10 @@ fn test_callables_allowed() {
         let a = empty_array();
         gsend(&[a, gsel("enumerateObjectsUsingBlock:"), 0]);
     });
-    check!(got.as_ref().is_some_and(|(e, _)| !e.contains("cannot cross")), "a null block is not refused: {got:?}");
+    check!(
+        got.as_ref().is_some_and(|(e, _)| !e.contains("cannot cross")),
+        "a null block is not refused: {got:?}"
+    );
     let got = child(|| {
         let a = empty_array();
         let isa = guest(symbol(None, c"_NSConcreteGlobalBlock"));
@@ -1581,7 +1861,8 @@ fn test_callables_allowed() {
         gsend(&[a, gsel("enumerateObjectsUsingBlock:"), block]);
     });
     check!(
-        got.as_ref().is_some_and(|(e, s)| !e.contains("cannot cross") && exited(*s, 0)),
+        got.as_ref()
+            .is_some_and(|(e, s)| !e.contains("cannot cross") && exited(*s, 0)),
         "a block whose invoke is native code is not refused: {got:?}"
     );
 }
@@ -1597,7 +1878,12 @@ extern "C" fn chain_target_imp(_: O, _: O, _: O) -> O {
 fn test_forwarding_target() {
     type Imp = extern "C" fn(O, O, O) -> O;
     let class = |name, imp: Imp| {
-        new_class(name, "forwardingTargetForSelector:", imp as *const c_void, c"@24@0:8:16")
+        new_class(
+            name,
+            "forwardingTargetForSelector:",
+            imp as *const c_void,
+            c"@24@0:8:16",
+        )
     };
     let fwd = class("OcerzForwarder", forward_target_imp);
     let chain = class("OcerzForwarderChain", chain_target_imp);
@@ -1629,7 +1915,10 @@ extern "C" fn runtime_native_imp(_: O, _: O) -> i64 {
 fn test_runtime_classes() {
     let cpu = fresh_cpu();
     set_args(cpu, &[guest(cls("NSObject")), gstr("OcerzRuntimeUnit"), 0]);
-    check!(run(objc_allocate_class_pair, cpu), "runtime class allocation returns through the call frame");
+    check!(
+        run(objc_allocate_class_pair, cpu),
+        "runtime class allocation returns through the call frame"
+    );
     let created = get(cpu, RAX);
     check!(created != 0, "runtime class allocation creates a class");
     if created == 0 {
@@ -1638,12 +1927,15 @@ fn test_runtime_classes() {
     let imp = guest(runtime_native_imp as extern "C" fn(O, O) -> i64 as *const c_void);
     for i in 0..3 {
         let cpu = fresh_cpu();
-        set_args(cpu, &[
-            if i == 2 { 0 } else { created },
-            gsel("runtimeUnitValue"),
-            imp,
-            if i == 1 { 0 } else { gstr("q@:") },
-        ]);
+        set_args(
+            cpu,
+            &[
+                if i == 2 { 0 } else { created },
+                gsel("runtimeUnitValue"),
+                imp,
+                if i == 1 { 0 } else { gstr("q@:") },
+            ],
+        );
         check!(
             run(objc_class_add_method, cpu) && get(cpu, RAX) == u64::from(i == 0),
             "class_addMethod succeeds once, refuses duplicates and accepts a null class ({i})"
@@ -1655,7 +1947,10 @@ fn test_runtime_classes() {
         rt::objc_registerClassPair(c);
         let obj = send(c, "new");
         let v = msg::<extern "C" fn(O, O) -> i64>()(obj, sel("runtimeUnitValue"));
-        check!(v == 42, "a native implementation passes through class_addMethod without a wrapper");
+        check!(
+            v == 42,
+            "a native implementation passes through class_addMethod without a wrapper"
+        );
         msg::<extern "C" fn(O, O)>()(obj, sel("release"));
         rt::objc_disposeClassPair(c);
     }
@@ -1675,7 +1970,11 @@ impl Syn {
         let base = ocerz_map_anywhere(SYN_SPAN, RW);
         assert_ne!(base, 0, "synthetic image alloc failed");
         fill(base, 0, SYN_SPAN as usize);
-        Syn { base, at: SYN_HEADER, sects: Vec::new() }
+        Syn {
+            base,
+            at: SYN_HEADER,
+            sects: Vec::new(),
+        }
     }
 
     fn alloc(&mut self, n: u64) -> u64 {
@@ -1748,7 +2047,13 @@ impl Syn {
         ocerz_st(ro, 4, c.flags.into());
         ocerz_st(ro + 4, 4, c.start.into());
         ocerz_st(ro + 8, 4, c.size.into());
-        for (at, v) in [(24, name), (32, c.imethods), (40, c.protocols), (48, c.ivars), (64, c.props)] {
+        for (at, v) in [
+            (24, name),
+            (32, c.imethods),
+            (40, c.protocols),
+            (48, c.ivars),
+            (64, c.props),
+        ] {
             ocerz_st(ro + at, 8, v);
         }
         ocerz_st(mro, 4, (c.flags | 1).into());
@@ -1807,7 +2112,15 @@ struct SynClass {
 
 /// A class named `name`, instance start and size 8.
 fn plain(name: &'static str, sup: u64, supermeta: u64) -> SynClass {
-    SynClass { name, sup, supermeta, flags: 0x80, start: 8, size: 8, ..SynClass::default() }
+    SynClass {
+        name,
+        sup,
+        supermeta,
+        flags: 0x80,
+        start: 8,
+        size: 8,
+        ..SynClass::default()
+    }
 }
 
 fn under_nsobject(name: &'static str) -> SynClass {
@@ -1833,17 +2146,27 @@ fn test_class_layouts() {
     let read_ro = |a| read::<ObjcRo>(|o| unsafe { objc_read_ro(a, o) });
     let (rc, r) = read_ro(ro);
     check!(
-        rc == OBJC_OK && r.flags == 0x1312_1110 && r.instance_start == 0x1716_1514 && r.instance_size == 0x1b1a_1918
-            && r.reserved == 0x1f1e_1d1c && r.ivar_layout == 0x2726_2524_2322_2120 && r.name == 0x2f2e_2d2c_2b2a_2928
-            && r.base_methods == 0x3736_3534_3332_3130 && r.base_protocols == 0x3f3e_3d3c_3b3a_3938
-            && r.ivars == 0x4746_4544_4342_4140 && r.weak_ivar_layout == 0x4f4e_4d4c_4b4a_4948
+        rc == OBJC_OK
+            && r.flags == 0x1312_1110
+            && r.instance_start == 0x1716_1514
+            && r.instance_size == 0x1b1a_1918
+            && r.reserved == 0x1f1e_1d1c
+            && r.ivar_layout == 0x2726_2524_2322_2120
+            && r.name == 0x2f2e_2d2c_2b2a_2928
+            && r.base_methods == 0x3736_3534_3332_3130
+            && r.base_protocols == 0x3f3e_3d3c_3b3a_3938
+            && r.ivars == 0x4746_4544_4342_4140
+            && r.weak_ivar_layout == 0x4f4e_4d4c_4b4a_4948
             && r.base_properties == 0x5756_5554_5352_5150,
         "class_ro_t is read field by field at its LP64 offsets"
     );
     ocerz_st(ro, 4, 0x40);
     ocerz_st(ro + 72, 8, 0x5f5e_5d5c_5b5a_5958);
     let (rc, r) = read_ro(ro);
-    check!(rc == OBJC_OK && r.swift_initializer == 0x5f5e_5d5c_5b5a_5958, "the Swift initializer follows 72 bytes");
+    check!(
+        rc == OBJC_OK && r.swift_initializer == 0x5f5e_5d5c_5b5a_5958,
+        "the Swift initializer follows 72 bytes"
+    );
     check!(read_ro(0).0 == OBJC_NULL, "a null class_ro_t");
 
     let cl = s.words(&[0x1111, 0x2222, 0x3333, 0x4444, ro]);
@@ -1853,8 +2176,13 @@ fn test_class_layouts() {
     };
     let (rc, c) = read_class();
     check!(
-        rc == OBJC_OK && c.isa == 0x1111 && c.superclass == 0x2222 && c.cache == 0x3333 && c.vtable == 0x4444
-            && c.ro == ro && c.swift == 0,
+        rc == OBJC_OK
+            && c.isa == 0x1111
+            && c.superclass == 0x2222
+            && c.cache == 0x3333
+            && c.vtable == 0x4444
+            && c.ro == ro
+            && c.swift == 0,
         "class_t is isa, superclass, cache, vtable and bits"
     );
     for (bit, what) in [(1, "the legacy Swift bit"), (2, "the stable Swift bit")] {
@@ -1876,12 +2204,21 @@ fn test_class_layouts() {
     // SAFETY: as above, a list read by objc_method_list.
     let method_at = |l: &ObjcList, i| read::<ObjcMethod>(|o| unsafe { objc_method_at(l, i, o) });
     let (rc, l) = method_list(abs);
-    check!(rc == OBJC_OK && l.count == 2 && l.entsize == 24 && l.flags == 3, "an absolute method list");
+    check!(
+        rc == OBJC_OK && l.count == 2 && l.entsize == 24 && l.flags == 3,
+        "an absolute method list"
+    );
     let (rc, m) = method_at(&l, 1);
-    check!(rc == OBJC_OK && m.name == n1 && m.types == t1 && m.imp == 0xbbbb, "an entry is name, types, imp");
+    check!(
+        rc == OBJC_OK && m.name == n1 && m.types == t1 && m.imp == 0xbbbb,
+        "an entry is name, types, imp"
+    );
     check!(method_at(&l, 2).0 == OBJC_BAD_LIST, "an index past the count");
     ocerz_st(abs, 4, 16);
-    check!(method_list(abs).0 == OBJC_BAD_LIST, "an absolute list of 16-byte entries is refused");
+    check!(
+        method_list(abs).0 == OBJC_BAD_LIST,
+        "an absolute list of 16-byte entries is refused"
+    );
     let (rc, empty) = method_list(0);
     check!(rc == OBJC_OK && empty.count == 0, "no list is an empty list");
 
@@ -1898,7 +2235,10 @@ fn test_class_layouts() {
     off(24, t1);
     ocerz_st(rel + 28, 4, 0);
     let (rc, l) = method_list(rel);
-    check!(rc == OBJC_OK && l.entsize == 12 && l.count == 2, "a relative method list");
+    check!(
+        rc == OBJC_OK && l.entsize == 12 && l.count == 2,
+        "a relative method list"
+    );
     let (rc, m) = method_at(&l, 0);
     check!(
         rc == OBJC_OK && m.name == n0 && m.types == t0 && m.imp == imp_target,
@@ -1912,9 +2252,15 @@ fn test_class_layouts() {
     ocerz_st(rel, 4, 0xc000_0000 | 12);
     off(8, n1);
     let (rc, l) = method_list(rel);
-    check!(rc == OBJC_OK && method_at(&l, 0).1.name == n1, "direct selectors name their string itself");
+    check!(
+        rc == OBJC_OK && method_at(&l, 0).1.name == n1,
+        "direct selectors name their string itself"
+    );
     ocerz_st(rel, 4, 0x8000_0000 | 24);
-    check!(method_list(rel).0 == OBJC_BAD_LIST, "a relative list of 24-byte entries is refused");
+    check!(
+        method_list(rel).0 == OBJC_BAD_LIST,
+        "a relative list of 24-byte entries is refused"
+    );
 
     let (ivoff, iname, itype) = (s.alloc(8), s.str("_count"), s.str("i"));
     let ivars = s.alloc(8 + 32);
@@ -1929,12 +2275,20 @@ fn test_class_layouts() {
     // SAFETY: as above.
     let (rc2, iv) = read::<ObjcIvar>(|o| unsafe { objc_ivar_at(&l, 0, o) });
     check!(
-        rc == OBJC_OK && rc2 == OBJC_OK && iv.offset == ivoff && iv.name == iname && iv.type_ == itype
-            && iv.alignment == 2 && iv.size == 4,
+        rc == OBJC_OK
+            && rc2 == OBJC_OK
+            && iv.offset == ivoff
+            && iv.name == iname
+            && iv.type_ == itype
+            && iv.alignment == 2
+            && iv.size == 4,
         "an ivar entry is offset pointer, name, type, alignment and size"
     );
     ocerz_st(ivars, 4, 24);
-    check!(ivar_list().0 == OBJC_BAD_LIST, "an ivar list of 24-byte entries is refused");
+    check!(
+        ivar_list().0 == OBJC_BAD_LIST,
+        "an ivar list of 24-byte entries is refused"
+    );
 
     let attrs = "T@\"NSString\",C,N,V_name";
     let props = s.props(&[("name", attrs)]);
@@ -1960,12 +2314,21 @@ fn test_class_layouts() {
     };
     let (rc, c) = category(1);
     check!(
-        rc == OBJC_OK && c.name == 0x100 && c.cls == 0x101 && c.instance_methods == 0x102 && c.class_methods == 0x103
-            && c.protocols == 0x104 && c.instance_properties == 0x105 && c.class_properties == 0x106,
+        rc == OBJC_OK
+            && c.name == 0x100
+            && c.cls == 0x101
+            && c.instance_methods == 0x102
+            && c.class_methods == 0x103
+            && c.protocols == 0x104
+            && c.instance_properties == 0x105
+            && c.class_properties == 0x106,
         "category_t with class properties"
     );
     let (rc, c) = category(0);
-    check!(rc == OBJC_OK && c.class_properties == 0, "category_t of an image with no class properties");
+    check!(
+        rc == OBJC_OK && c.class_properties == 0,
+        "category_t of an image with no class properties"
+    );
 
     let proto = s.words(&core::array::from_fn::<u64, 12, _>(|i| 0x200 + i as u64));
     ocerz_st(proto + 64, 4, 96);
@@ -1976,15 +2339,27 @@ fn test_class_layouts() {
     };
     let (rc, p) = protocol();
     check!(
-        rc == OBJC_OK && p.name == 0x201 && p.protocols == 0x202 && p.instance_methods == 0x203
-            && p.class_methods == 0x204 && p.optional_instance_methods == 0x205 && p.optional_class_methods == 0x206
-            && p.instance_properties == 0x207 && p.size == 96 && p.flags == 5 && p.extended_types == 0x209
-            && p.demangled_name == 0x20a && p.class_properties == 0x20b,
+        rc == OBJC_OK
+            && p.name == 0x201
+            && p.protocols == 0x202
+            && p.instance_methods == 0x203
+            && p.class_methods == 0x204
+            && p.optional_instance_methods == 0x205
+            && p.optional_class_methods == 0x206
+            && p.instance_properties == 0x207
+            && p.size == 96
+            && p.flags == 5
+            && p.extended_types == 0x209
+            && p.demangled_name == 0x20a
+            && p.class_properties == 0x20b,
         "protocol_t of 96 bytes"
     );
     ocerz_st(proto + 64, 4, 72);
     let (rc, p) = protocol();
-    check!(rc == OBJC_OK && p.extended_types == 0 && p.class_properties == 0, "protocol_t of 72 bytes");
+    check!(
+        rc == OBJC_OK && p.extended_types == 0 && p.class_properties == 0,
+        "protocol_t of 72 bytes"
+    );
 }
 
 fn test_guest_notation() {
@@ -1992,7 +2367,12 @@ fn test_guest_notation() {
         let mut out = [0 as c_char; NOTATION_MAX];
         // SAFETY: a C string and a buffer of that length.
         let got = unsafe { objc_method_notation(types.as_ptr(), out.as_mut_ptr(), out.len()) };
-        check!(got == rc as i32, "x86 types {types:?}: {}, want {}", refusal(got), refusal(rc as i32));
+        check!(
+            got == rc as i32,
+            "x86 types {types:?}: {}, want {}",
+            refusal(got),
+            refusal(rc as i32)
+        );
         if got == OBJC_OK as i32
             && let Some(want) = want
         {
@@ -2002,11 +2382,17 @@ fn test_guest_notation() {
     }
     for i in OBJC_NOT_METHOD..=OBJC_CYCLE {
         let words = refusal(i as i32);
-        check!(!words.is_empty() && words != "(null)" && words != refusal(99), "class refusal {i} has words");
+        check!(
+            !words.is_empty() && words != "(null)" && words != refusal(99),
+            "class refusal {i} has words"
+        );
     }
 
     let attributes = |attrs: *const c_char, max: i32, cap: usize| {
-        let mut a = [ObjcAttribute { name: core::ptr::null(), value: core::ptr::null() }; 8];
+        let mut a = [ObjcAttribute {
+            name: core::ptr::null(),
+            value: core::ptr::null(),
+        }; 8];
         let mut storage = Box::new([0 as c_char; 128]);
         // SAFETY: a C string or null, `max` records and `cap` bytes.
         let n = unsafe { objc_property_attributes(attrs, a.as_mut_ptr(), max, storage.as_mut_ptr(), cap) };
@@ -2018,18 +2404,33 @@ fn test_guest_notation() {
     let pair = |n: &str, v: &str| (n.to_string(), v.to_string());
     let (n, a) = attributes(c"T@\"NSString\",C,N,V_name".as_ptr(), 8, 128);
     check!(
-        n == 4 && a == [pair("T", "@\"NSString\""), pair("C", ""), pair("N", ""), pair("V", "_name")],
+        n == 4
+            && a == [
+                pair("T", "@\"NSString\""),
+                pair("C", ""),
+                pair("N", ""),
+                pair("V", "_name")
+            ],
         "property attributes split at commas, one letter of name each, got {a:?}"
     );
     let (n, a) = attributes(c"T{CGRect={CGPoint=dd}{CGSize=dd}},R".as_ptr(), 8, 128);
-    check!(n == 2 && a[0].1 == "{CGRect={CGPoint=dd}{CGSize=dd}}" && a[1].0 == "R", "a structure type attribute");
+    check!(
+        n == 2 && a[0].1 == "{CGRect={CGPoint=dd}{CGSize=dd}}" && a[1].0 == "R",
+        "a structure type attribute"
+    );
     check!(
         attributes(c"".as_ptr(), 8, 128).0 == 0 && attributes(core::ptr::null(), 8, 128).0 == 0,
         "no attributes"
     );
-    check!(attributes(c"Ti,N,R,C,&,W,D,P,G_g,S_s:".as_ptr(), 4, 128).0 == -1, "more attributes than room");
+    check!(
+        attributes(c"Ti,N,R,C,&,W,D,P,G_g,S_s:".as_ptr(), 4, 128).0 == -1,
+        "more attributes than room"
+    );
     let long = c"T@\"AVeryLongClassNameThatDoesNotFit\"";
-    check!(attributes(long.as_ptr(), 8, 16).0 == -1, "attributes longer than the storage");
+    check!(
+        attributes(long.as_ptr(), 8, 16).0 == -1,
+        "attributes longer than the storage"
+    );
 }
 
 fn class_order(classes: &[u64], supers: &[u64]) -> (u32, i32, Vec<i32>) {
@@ -2037,7 +2438,13 @@ fn class_order(classes: &[u64], supers: &[u64]) -> (u32, i32, Vec<i32>) {
     let mut culprit = -1;
     // SAFETY: `n` classes, superclasses and order slots.
     let r = unsafe {
-        objc_class_order(classes.as_ptr(), supers.as_ptr(), classes.len() as i32, order.as_mut_ptr(), &mut culprit)
+        objc_class_order(
+            classes.as_ptr(),
+            supers.as_ptr(),
+            classes.len() as i32,
+            order.as_mut_ptr(),
+            &mut culprit,
+        )
     };
     (r as u32, culprit, order)
 }
@@ -2055,9 +2462,15 @@ fn test_class_order() {
         }
     }
     check!(ok, "every class comes after its superclass and exactly once: {order:?}");
-    check!(order[..3] == [2, 1, 0], "a chain whose root is native starts at the class nearest the root");
+    check!(
+        order[..3] == [2, 1, 0],
+        "a chain whose root is native starts at the class nearest the root"
+    );
     let (rc, culprit, _) = class_order(&[0x10, 0x20, 0x30], &[0x20, 0x30, 0x10]);
-    check!(rc == OBJC_CYCLE && (0..3).contains(&culprit), "a chain that comes back to itself");
+    check!(
+        rc == OBJC_CYCLE && (0..3).contains(&culprit),
+        "a chain that comes back to itself"
+    );
     let (rc, culprit, _) = class_order(&[0x10, 0x20], &[0, 0x20]);
     check!(rc == OBJC_CYCLE && culprit == 1, "a class that is its own superclass");
     check!(class_order(&[], &[]).0 == OBJC_OK, "no classes");
@@ -2102,8 +2515,15 @@ struct Defined {
 fn build_defined_image() -> Defined {
     let mut s = Syn::new();
     let guest_at = s.base + 0x100;
-    let [imp_count, imp_sub_count, imp_cat_count, imp_equal, imp_long_double, imp_make, imp_reverse] =
-        core::array::from_fn(|i| guest_at + 0x10 * (i as u64 + 1));
+    let [
+        imp_count,
+        imp_sub_count,
+        imp_cat_count,
+        imp_equal,
+        imp_long_double,
+        imp_make,
+        imp_reverse,
+    ] = core::array::from_fn(|i| guest_at + 0x10 * (i as u64 + 1));
     let counter = s.alloc(8);
     let mut slot = [0; 3];
     let mut who = [0; 3];
@@ -2128,8 +2548,9 @@ fn build_defined_image() -> Defined {
     let ivars = s.alloc(8 + 2 * 32);
     ocerz_st(ivars, 4, 32);
     ocerz_st(ivars + 4, 4, 2);
-    for (i, (off, name, type_, align, size)) in
-        [(off_count, "_count", "i", 2, 4), (off_obj, "_obj", "@", 3, 8)].into_iter().enumerate()
+    for (i, (off, name, type_, align, size)) in [(off_count, "_count", "i", 2, 4), (off_obj, "_obj", "@", 3, 8)]
+        .into_iter()
+        .enumerate()
     {
         let at = ivars + 8 + 32 * i as u64;
         let w = [off, s.str(name), s.str(type_)];
@@ -2170,7 +2591,10 @@ fn build_defined_image() -> Defined {
 
     let str_i = s.methods(&[("ocerzM11Reverse", "@16@0:8", imp_reverse)]);
     let load2 = load_stub(&mut s, counter, slot[2], who[2]);
-    let str_c = s.methods(&[("ocerzM11StringCount", "Q16@0:8", guest_at + 0x90), ("load", "v16@0:8", load2)]);
+    let str_c = s.methods(&[
+        ("ocerzM11StringCount", "Q16@0:8", guest_at + 0x90),
+        ("load", "v16@0:8", load2),
+    ]);
     let cat_protos = s.refs(&[guest_proto]);
     let str_props = s.props(&[("ocerzM11Reversed", "T@\"NSString\",R")]);
     let strcat = s.category("OcerzM11", guest(cls("NSString")), str_i, str_c, cat_protos, str_props);
@@ -2210,7 +2634,11 @@ fn imp_of(k: O, selector: &str) -> *mut c_void {
     // SAFETY: a class and a selector.
     unsafe {
         let m = rt::class_getInstanceMethod(k, sel(selector));
-        if m.is_null() { m } else { rt::method_getImplementation(m) }
+        if m.is_null() {
+            m
+        } else {
+            rt::method_getImplementation(m)
+        }
     }
 }
 
@@ -2225,8 +2653,13 @@ fn callback_sig(imp: *mut c_void) -> (*const AbiSig, u64) {
 fn slot_notation(imp: *mut c_void, want: &str, want_fn: u64) -> bool {
     let (sig, f) = callback_sig(imp);
     // SAFETY: a parsed signature that lives as long as its slot.
-    let Some(sig) = (unsafe { sig.as_ref() }) else { return false };
-    let got: String = core::iter::once(sig.ret).chain(sig.arg[..sig.nargs as usize].iter().copied()).map(|c| c as u8 as char).collect();
+    let Some(sig) = (unsafe { sig.as_ref() }) else {
+        return false;
+    };
+    let got: String = core::iter::once(sig.ret)
+        .chain(sig.arg[..sig.nargs as usize].iter().copied())
+        .map(|c| c as u8 as char)
+        .collect();
     f == want_fn && got == want
 }
 
@@ -2248,14 +2681,21 @@ fn test_define_image() {
     let property_attrs = |c, n: &CStr| {
         // SAFETY: as above.
         let p = unsafe { rt::class_getProperty(c, n.as_ptr()) };
-        if p.is_null() { String::new() } else { text_of(unsafe { rt::property_getAttributes(p) }).to_string() }
+        if p.is_null() {
+            String::new()
+        } else {
+            text_of(unsafe { rt::property_getAttributes(p) }).to_string()
+        }
     };
 
     check!(
         cls("OcerzM11Base") == base && cls("OcerzM11Sub") == sub,
         "the native runtime finds both classes by name at the guest's own addresses"
     );
-    check!(superclass(sub) == base && superclass(base) == cls("NSObject"), "the subclass was defined after its super");
+    check!(
+        superclass(sub) == base && superclass(base) == cls("NSObject"),
+        "the subclass was defined after its super"
+    );
     check!(
         meta_of(base) == g2h(d.base_meta).cast() && meta_of(sub) == g2h(d.sub_meta).cast(),
         "each class's metaclass is the guest's own"
@@ -2265,7 +2705,10 @@ fn test_define_image() {
         defined(d.base) && defined(d.sub) && !defined(guest(cls("NSObject"))),
         "ocerz records the two guest classes and not the native one"
     );
-    check!(ld(d.base + 16, 8) == guest(symbol(None, c"_objc_empty_cache")), "the cache word is the empty cache");
+    check!(
+        ld(d.base + 16, 8) == guest(symbol(None, c"_objc_empty_cache")),
+        "the cache word is the empty cache"
+    );
     check!(
         ld(d.off_count, 8) == 12 && ld(d.off_obj, 8) == 0xaaaa_aaaa_0000_0018,
         "the runtime slid the ivars past NSObject's 8 bytes: {:#x} {:#x}",
@@ -2274,25 +2717,51 @@ fn test_define_image() {
     );
     // SAFETY: as above.
     let size = |c| unsafe { rt::class_getInstanceSize(c) };
-    check!(size(base) == 32 && size(sub) == 32, "instance sizes after the slide: {} {}", size(base), size(sub));
+    check!(
+        size(base) == 32 && size(sub) == 32,
+        "instance sizes after the slide: {} {}",
+        size(base),
+        size(sub)
+    );
 
     let (count_imp, sub_imp) = (imp_of(base, "ocerzM11Count"), imp_of(sub, "ocerzM11Count"));
-    check!(slot_notation(count_imp, "ipp", d.imp_count), "-[OcerzM11Base ocerzM11Count] is a slot under i(pp)");
+    check!(
+        slot_notation(count_imp, "ipp", d.imp_count),
+        "-[OcerzM11Base ocerzM11Count] is a slot under i(pp)"
+    );
     check!(
         slot_notation(sub_imp, "ipp", d.imp_sub_count) && sub_imp != count_imp,
         "the override in the subclass is a slot of its own"
     );
-    check!(callback_sig(count_imp).0 == callback_sig(sub_imp).0, "one notation shares one parsed signature");
-    check!(slot_notation(imp_of(base, "isEqual:"), "bppp", d.imp_equal), "an x86 BOOL result is b");
+    check!(
+        callback_sig(count_imp).0 == callback_sig(sub_imp).0,
+        "one notation shares one parsed signature"
+    );
+    check!(
+        slot_notation(imp_of(base, "isEqual:"), "bppp", d.imp_equal),
+        "an x86 BOOL result is b"
+    );
     // SAFETY: no precondition.
     let dead = unsafe { objcbridge_dead_imp() };
-    check!(imp_of(base, "ocerzM11LongDouble") == dead, "a long double method is bound to the named refusal");
-    check!(slot_notation(imp_of(meta_of(base), "ocerzM11Make"), "ppp", d.imp_make), "a class method is on the meta");
-    check!(slot_notation(imp_of(base, "ocerzM11Replaced"), "ipp", d.imp_cat_count), "a category replaces a method");
+    check!(
+        imp_of(base, "ocerzM11LongDouble") == dead,
+        "a long double method is bound to the named refusal"
+    );
+    check!(
+        slot_notation(imp_of(meta_of(base), "ocerzM11Make"), "ppp", d.imp_make),
+        "a class method is on the meta"
+    );
+    check!(
+        slot_notation(imp_of(base, "ocerzM11Replaced"), "ipp", d.imp_cat_count),
+        "a category replaces a method"
+    );
 
     let proto = get_protocol(c"OcerzM11Proto");
     let copying = get_protocol(c"NSCopying");
-    check!(!proto.is_null() && proto as u64 != d.guest_proto, "the guest-only protocol is registered natively");
+    check!(
+        !proto.is_null() && proto as u64 != d.guest_proto,
+        "the guest-only protocol is registered natively"
+    );
     // SAFETY: -conformsToProtocol: on a class.
     let through = unsafe { msg::<extern "C" fn(O, O, O) -> bool>()(sub, sel("conformsToProtocol:"), proto) };
     check!(
@@ -2308,7 +2777,10 @@ fn test_define_image() {
     check!(adopts, "the registered protocol adopts the native NSObject");
     // SAFETY: as above.
     let described = unsafe { rt::protocol_getMethodDescription(proto, sel("ocerzM11Count"), true, true) }.types;
-    check!(!described.is_null() && text_of(described) == "i16@0:8", "the registered protocol has its method");
+    check!(
+        !described.is_null() && text_of(described) == "i16@0:8",
+        "the registered protocol has its method"
+    );
     type Extended = extern "C" fn(O, O, bool, bool) -> *const c_char;
     let f = symbol(None, c"_protocol_getMethodTypeEncoding");
     // SAFETY: that function's signature.
@@ -2321,7 +2793,10 @@ fn test_define_image() {
     // SAFETY: as above.
     let prop = unsafe { rt::protocol_getProperty(proto, c"ocerzM11Count".as_ptr(), true, true) };
     check!(!prop.is_null(), "and its property");
-    check!(property_attrs(base, c"ocerzM11Count") == "Ti,R,V_count", "the class property list is the guest's own");
+    check!(
+        property_attrs(base, c"ocerzM11Count") == "Ti,R,V_count",
+        "the class property list is the guest's own"
+    );
 
     let nsstring = cls("NSString");
     // SAFETY: as above.
@@ -2331,12 +2806,22 @@ fn test_define_image() {
         "a category on a native class adds its instance method as a slot"
     );
     check!(
-        slot_notation(imp_of(meta_of(nsstring), "ocerzM11StringCount"), "Lpp", d.s.base + 0x190),
+        slot_notation(
+            imp_of(meta_of(nsstring), "ocerzM11StringCount"),
+            "Lpp",
+            d.s.base + 0x190
+        ),
         "and its class method"
     );
-    check!(property_attrs(nsstring, c"ocerzM11Reversed") == "T@\"NSString\",R", "and its property");
+    check!(
+        property_attrs(nsstring, c"ocerzM11Reversed") == "T@\"NSString\",R",
+        "and its property"
+    );
     check!(conforms(nsstring, proto), "and its protocol");
-    check!(define_image(img) == 0 && cls("OcerzM11Base") == base, "defining the same image again defines nothing");
+    check!(
+        define_image(img) == 0 && cls("OcerzM11Base") == base,
+        "defining the same image again defines nothing"
+    );
 
     // SAFETY: the harness VM and a guest stack.
     let run_loads = || unsafe { objcbridge_run_loads(vm(), stack_top()) };
@@ -2348,7 +2833,10 @@ fn test_define_image() {
     *jit = saved;
     check!(ran == 3, "three +load methods ran, got {ran}");
     let order: Vec<u64> = d.slot.iter().map(|&a| ld(a, 8)).collect();
-    check!(order == [1, 2, 3], "+load order is superclass, non-lazy class, category: {order:?}");
+    check!(
+        order == [1, 2, 3],
+        "+load order is superclass, non-lazy class, category: {order:?}"
+    );
     check!(
         ld(d.who[0], 8) == d.base && ld(d.who[1], 8) == d.sub && ld(d.who[2], 8) == guest(nsstring),
         "each +load receives its class in rdi"
@@ -2362,7 +2850,13 @@ fn classlist(s: &mut Syn, c: &SynClass) {
 }
 
 fn cr_root(s: &mut Syn) {
-    classlist(s, &SynClass { flags: 0x82, ..plain("OcerzM11Root", 0, 0) });
+    classlist(
+        s,
+        &SynClass {
+            flags: 0x82,
+            ..plain("OcerzM11Root", 0, 0)
+        },
+    );
 }
 
 fn cr_unknown_super(s: &mut Syn) {
@@ -2390,7 +2884,13 @@ fn cr_category(s: &mut Syn) {
 
 fn dead_class(s: &mut Syn, types: &str) {
     let m = s.methods(&[("ocerzM11Wide", types, s.base + 0x100)]);
-    classlist(s, &SynClass { imethods: m, ..under_nsobject("OcerzM11Dead") });
+    classlist(
+        s,
+        &SynClass {
+            imethods: m,
+            ..under_nsobject("OcerzM11Dead")
+        },
+    );
 }
 
 fn cr_call_dead(s: &mut Syn) {
@@ -2410,17 +2910,33 @@ fn cr_full_bank(s: &mut Syn) {
 fn test_class_refusals() {
     type Build = fn(&mut Syn);
     let refusals: [(&str, Build, &str); 5] = [
-        ("a superclass ocerz never defined", cr_unknown_super,
-         "guest class OcerzM11Orphan has the superclass OcerzM11NotListed at"),
-        ("a superclass cycle", cr_cycle, "is its own superclass, through a chain of superclasses"),
-        ("a category on an undefined guest class", cr_category,
-         "guest category Stray is on the class OcerzM11NotDefined at"),
-        ("calling a method whose types do not cross", cr_call_dead,
-         "-[OcerzM11Dead ocerzM11Wide] is guest code native code cannot call: its type encoding D16@0:8 has a long \
-          double"),
-        ("calling a method the full bank had no slot for", cr_full_bank,
-         "-[OcerzM11Dead ocerzM11Wide] is guest code native code cannot call: its type encoding v16@0:8 has no slot \
-          left in the callback bank"),
+        (
+            "a superclass ocerz never defined",
+            cr_unknown_super,
+            "guest class OcerzM11Orphan has the superclass OcerzM11NotListed at",
+        ),
+        (
+            "a superclass cycle",
+            cr_cycle,
+            "is its own superclass, through a chain of superclasses",
+        ),
+        (
+            "a category on an undefined guest class",
+            cr_category,
+            "guest category Stray is on the class OcerzM11NotDefined at",
+        ),
+        (
+            "calling a method whose types do not cross",
+            cr_call_dead,
+            "-[OcerzM11Dead ocerzM11Wide] is guest code native code cannot call: its type encoding D16@0:8 has a long \
+          double",
+        ),
+        (
+            "calling a method the full bank had no slot for",
+            cr_full_bank,
+            "-[OcerzM11Dead ocerzM11Wide] is guest code native code cannot call: its type encoding v16@0:8 has no slot \
+          left in the callback bank",
+        ),
     ];
     for (what, build, message) in refusals {
         let got = child(|| {
@@ -2487,7 +3003,10 @@ fn main() {
     SCRATCH.store(at, Relaxed);
     for image in [OBJC_LIBOBJC, OBJC_FOUNDATION, BRIDGE_COREFOUNDATION] {
         // SAFETY: a C string; the handle is kept.
-        assert!(!unsafe { libc::dlopen(image.as_ptr(), libc::RTLD_LAZY) }.is_null(), "cannot open {image:?}");
+        assert!(
+            !unsafe { libc::dlopen(image.as_ptr(), libc::RTLD_LAZY) }.is_null(),
+            "cannot open {image:?}"
+        );
     }
     // SAFETY: popped before exit.
     let pool = unsafe { rt::objc_autoreleasePoolPush() };

@@ -25,8 +25,8 @@ use ocerz::abi::*;
 use ocerz::cpu::{Cpu, RCX, RDI, RDX, RSI, RSP};
 use ocerz::mem::{g2h, h2g, ld, ocerz_st};
 use ocerz::vm::{Vm, thread_attach, thread_detach, vm_current_cpu};
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 const ARENA: u64 = 4 << 30;
 const BANK_SLOTS: usize = 65536;
@@ -562,9 +562,19 @@ unsafe fn scall_6(addr: *mut c_void) {
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_7(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(*mut c_void, *mut c_void, Stoddcoddc, *mut c_void) -> Stoddcoddc>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<
+            *mut c_void,
+            extern "C" fn(*mut c_void, *mut c_void, Stoddcoddc, *mut c_void) -> Stoddcoddc,
+        >(addr)
+    };
     let a2: Stoddcoddc = build(ST_OODDCODDCC, 2);
-    keep(f(cb_scalar(b'p', 0) as *mut c_void, cb_scalar(b'p', 1) as *mut c_void, a2, cb_scalar(b'p', 3) as *mut c_void));
+    keep(f(
+        cb_scalar(b'p', 0) as *mut c_void,
+        cb_scalar(b'p', 1) as *mut c_void,
+        a2,
+        cb_scalar(b'p', 3) as *mut c_void,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
@@ -643,31 +653,71 @@ unsafe fn scall_15(addr: *mut c_void) {
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_16(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, StLL, u64) -> u64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, StLL, u64) -> u64>(addr)
+    };
     let a7: StLL = build(ST_OLLC, 7);
-    keep(f(cb_scalar(b'L', 0), cb_scalar(b'L', 1), cb_scalar(b'L', 2), cb_scalar(b'L', 3), cb_scalar(b'L', 4), cb_scalar(b'L', 5), cb_scalar(b'L', 6), a7, cb_scalar(b'L', 8)));
+    keep(f(
+        cb_scalar(b'L', 0),
+        cb_scalar(b'L', 1),
+        cb_scalar(b'L', 2),
+        cb_scalar(b'L', 3),
+        cb_scalar(b'L', 4),
+        cb_scalar(b'L', 5),
+        cb_scalar(b'L', 6),
+        a7,
+        cb_scalar(b'L', 8),
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_17(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, f64, Stdd, f64) -> f64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, f64, Stdd, f64) -> f64>(addr)
+    };
     let a7: Stdd = build(ST_ODDC, 7);
-    keep(f(cb_double(0), cb_double(1), cb_double(2), cb_double(3), cb_double(4), cb_double(5), cb_double(6), a7, cb_double(8)));
+    keep(f(
+        cb_double(0),
+        cb_double(1),
+        cb_double(2),
+        cb_double(3),
+        cb_double(4),
+        cb_double(5),
+        cb_double(6),
+        a7,
+        cb_double(8),
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_18(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, Stfff, f32) -> f64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, Stfff, f32) -> f64>(addr)
+    };
     let a6: Stfff = build(ST_OFFFC, 6);
-    keep(f(cb_double(0), cb_double(1), cb_double(2), cb_double(3), cb_double(4), cb_double(5), a6, cb_float(7)));
+    keep(f(
+        cb_double(0),
+        cb_double(1),
+        cb_double(2),
+        cb_double(3),
+        cb_double(4),
+        cb_double(5),
+        a6,
+        cb_float(7),
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_19(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, StB, Sth, Sti, StB, i8, Stbhb, Stfi, StBBB) -> u64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<
+            *mut c_void,
+            extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, StB, Sth, Sti, StB, i8, Stbhb, Stfi, StBBB) -> u64,
+        >(addr)
+    };
     let a8: StB = build(ST_OBC, 8);
     let a9: Sth = build(ST_OHC, 9);
     let a10: Sti = build(ST_OIC, 10);
@@ -675,53 +725,153 @@ unsafe fn scall_19(addr: *mut c_void) {
     let a13: Stbhb = build(ST_OBHBC, 13);
     let a14: Stfi = build(ST_OFIC, 14);
     let a15: StBBB = build(ST_OBBBC, 15);
-    keep(f(cb_scalar(b'L', 0), cb_scalar(b'L', 1), cb_scalar(b'L', 2), cb_scalar(b'L', 3), cb_scalar(b'L', 4), cb_scalar(b'L', 5), cb_scalar(b'L', 6), cb_scalar(b'L', 7), a8, a9, a10, a11, cb_scalar(b'b', 12) as i8, a13, a14, a15));
+    keep(f(
+        cb_scalar(b'L', 0),
+        cb_scalar(b'L', 1),
+        cb_scalar(b'L', 2),
+        cb_scalar(b'L', 3),
+        cb_scalar(b'L', 4),
+        cb_scalar(b'L', 5),
+        cb_scalar(b'L', 6),
+        cb_scalar(b'L', 7),
+        a8,
+        a9,
+        a10,
+        a11,
+        cb_scalar(b'b', 12) as i8,
+        a13,
+        a14,
+        a15,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_20(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, f64, f64, Stff, Stf, Stdd, f32, Stfff, i8, Std) -> u64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<
+            *mut c_void,
+            extern "C" fn(f64, f64, f64, f64, f64, f64, f64, f64, Stff, Stf, Stdd, f32, Stfff, i8, Std) -> u64,
+        >(addr)
+    };
     let a8: Stff = build(ST_OFFC, 8);
     let a9: Stf = build(ST_OFC, 9);
     let a10: Stdd = build(ST_ODDC, 10);
     let a12: Stfff = build(ST_OFFFC, 12);
     let a14: Std = build(ST_ODC, 14);
-    keep(f(cb_double(0), cb_double(1), cb_double(2), cb_double(3), cb_double(4), cb_double(5), cb_double(6), cb_double(7), a8, a9, a10, cb_float(11), a12, cb_scalar(b'b', 13) as i8, a14));
+    keep(f(
+        cb_double(0),
+        cb_double(1),
+        cb_double(2),
+        cb_double(3),
+        cb_double(4),
+        cb_double(5),
+        cb_double(6),
+        cb_double(7),
+        a8,
+        a9,
+        a10,
+        cb_float(11),
+        a12,
+        cb_scalar(b'b', 13) as i8,
+        a14,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_21(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, i32, StLi, i8, Stfff, i8, Stdf) -> u64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<
+            *mut c_void,
+            extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, i32, StLi, i8, Stfff, i8, Stdf) -> u64,
+        >(addr)
+    };
     let a9: StLi = build(ST_OLIC, 9);
     let a11: Stfff = build(ST_OFFFC, 11);
     let a13: Stdf = build(ST_ODFC, 13);
-    keep(f(cb_scalar(b'L', 0), cb_scalar(b'L', 1), cb_scalar(b'L', 2), cb_scalar(b'L', 3), cb_scalar(b'L', 4), cb_scalar(b'L', 5), cb_scalar(b'L', 6), cb_scalar(b'L', 7), cb_scalar(b'i', 8) as i32, a9, cb_scalar(b'b', 10) as i8, a11, cb_scalar(b'b', 12) as i8, a13));
+    keep(f(
+        cb_scalar(b'L', 0),
+        cb_scalar(b'L', 1),
+        cb_scalar(b'L', 2),
+        cb_scalar(b'L', 3),
+        cb_scalar(b'L', 4),
+        cb_scalar(b'L', 5),
+        cb_scalar(b'L', 6),
+        cb_scalar(b'L', 7),
+        cb_scalar(b'i', 8) as i32,
+        a9,
+        cb_scalar(b'b', 10) as i8,
+        a11,
+        cb_scalar(b'b', 12) as i8,
+        a13,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_22(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, i8, StLLL, i8) -> u64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, i8, StLLL, i8) -> u64>(
+            addr,
+        )
+    };
     let a9: StLLL = build(ST_OLLLC, 9);
-    keep(f(cb_scalar(b'L', 0), cb_scalar(b'L', 1), cb_scalar(b'L', 2), cb_scalar(b'L', 3), cb_scalar(b'L', 4), cb_scalar(b'L', 5), cb_scalar(b'L', 6), cb_scalar(b'L', 7), cb_scalar(b'b', 8) as i8, a9, cb_scalar(b'b', 10) as i8));
+    keep(f(
+        cb_scalar(b'L', 0),
+        cb_scalar(b'L', 1),
+        cb_scalar(b'L', 2),
+        cb_scalar(b'L', 3),
+        cb_scalar(b'L', 4),
+        cb_scalar(b'L', 5),
+        cb_scalar(b'L', 6),
+        cb_scalar(b'L', 7),
+        cb_scalar(b'b', 8) as i8,
+        a9,
+        cb_scalar(b'b', 10) as i8,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_23(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, StLLL) -> StLLL>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, StLLL) -> StLLL>(addr)
+    };
     let a8: StLLL = build(ST_OLLLC, 8);
-    keep(f(cb_scalar(b'L', 0), cb_scalar(b'L', 1), cb_scalar(b'L', 2), cb_scalar(b'L', 3), cb_scalar(b'L', 4), cb_scalar(b'L', 5), cb_scalar(b'L', 6), cb_scalar(b'L', 7), a8));
+    keep(f(
+        cb_scalar(b'L', 0),
+        cb_scalar(b'L', 1),
+        cb_scalar(b'L', 2),
+        cb_scalar(b'L', 3),
+        cb_scalar(b'L', 4),
+        cb_scalar(b'L', 5),
+        cb_scalar(b'L', 6),
+        cb_scalar(b'L', 7),
+        a8,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_24(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, f64, f64, Stdddd) -> Stdddd>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(f64, f64, f64, f64, f64, f64, f64, f64, Stdddd) -> Stdddd>(
+            addr,
+        )
+    };
     let a8: Stdddd = build(ST_ODDDDC, 8);
-    keep(f(cb_double(0), cb_double(1), cb_double(2), cb_double(3), cb_double(4), cb_double(5), cb_double(6), cb_double(7), a8));
+    keep(f(
+        cb_double(0),
+        cb_double(1),
+        cb_double(2),
+        cb_double(3),
+        cb_double(4),
+        cb_double(5),
+        cb_double(6),
+        cb_double(7),
+        a8,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
@@ -758,10 +908,21 @@ unsafe fn scall_28(addr: *mut c_void) {
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_29(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, Stfi, Stfi) -> Stfi>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<*mut c_void, extern "C" fn(u64, u64, u64, u64, u64, u64, Stfi, Stfi) -> Stfi>(addr)
+    };
     let a6: Stfi = build(ST_OFIC, 6);
     let a7: Stfi = build(ST_OFIC, 7);
-    keep(f(cb_scalar(b'L', 0), cb_scalar(b'L', 1), cb_scalar(b'L', 2), cb_scalar(b'L', 3), cb_scalar(b'L', 4), cb_scalar(b'L', 5), a6, a7));
+    keep(f(
+        cb_scalar(b'L', 0),
+        cb_scalar(b'L', 1),
+        cb_scalar(b'L', 2),
+        cb_scalar(b'L', 3),
+        cb_scalar(b'L', 4),
+        cb_scalar(b'L', 5),
+        a6,
+        a7,
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
@@ -777,7 +938,12 @@ unsafe fn scall_30(addr: *mut c_void) {
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_31(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(StLL, StLL, StLL, StLL, Stdddd, Stdddd, i8, Stff, i8, Stdd, f32) -> u64>(addr) };
+    let f = unsafe {
+        core::mem::transmute::<
+            *mut c_void,
+            extern "C" fn(StLL, StLL, StLL, StLL, Stdddd, Stdddd, i8, Stff, i8, Stdd, f32) -> u64,
+        >(addr)
+    };
     let a0: StLL = build(ST_OLLC, 0);
     let a1: StLL = build(ST_OLLC, 1);
     let a2: StLL = build(ST_OLLC, 2);
@@ -786,7 +952,19 @@ unsafe fn scall_31(addr: *mut c_void) {
     let a5: Stdddd = build(ST_ODDDDC, 5);
     let a7: Stff = build(ST_OFFC, 7);
     let a9: Stdd = build(ST_ODDC, 9);
-    keep(f(a0, a1, a2, a3, a4, a5, cb_scalar(b'b', 6) as i8, a7, cb_scalar(b'b', 8) as i8, a9, cb_float(10)));
+    keep(f(
+        a0,
+        a1,
+        a2,
+        a3,
+        a4,
+        a5,
+        cb_scalar(b'b', 6) as i8,
+        a7,
+        cb_scalar(b'b', 8) as i8,
+        a9,
+        cb_float(10),
+    ));
 }
 /// # Safety
 /// `addr` is a slot bound under the matching notation.
@@ -802,7 +980,8 @@ unsafe fn scall_32(addr: *mut c_void) {
 /// `addr` is a slot bound under the matching notation.
 unsafe fn scall_33(addr: *mut c_void) {
     // SAFETY: per the contract.
-    let f = unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(Stdddddddddddddddd) -> Stdddddddddddddddd>(addr) };
+    let f =
+        unsafe { core::mem::transmute::<*mut c_void, extern "C" fn(Stdddddddddddddddd) -> Stdddddddddddddddd>(addr) };
     let a0: Stdddddddddddddddd = build(ST_ODDDDDDDDDDDDDDDDC, 0);
     keep(f(a0));
 }
@@ -856,7 +1035,52 @@ const ACCEPT: [(&CStr, u8, &str, &[(usize, &str)]); 10] = [
     (c"c{p(ppp)}()", b'c', "", &[]),
     (c"{dd}(c{{{dd}{dd}}(pp{{dd}{dd}}p)}{dd})", b'{', "c{", &[(0, "{{dd}{dd}}(pp{{dd}{dd}}p)")]),
 ];
-const REJECT: [&CStr; 44] = [c"c()", c"c(pp)", c"c{i(c{v()})}(pp)", c"c{c{v()}()}()", c"v(c)", c"v(pLLc)", c"v(cp)", c"p(ppLLc)", c"v(c())", c"v(ci(pp))", c"v(c{", c"v(c{i(pp)", c"v(c{i(pp))", c"v(pLLc{i(pp))", c"v(c{i(pp)}", c"v(c{v(c{i(pp)})})", c"v(c{i(pc{i(pp)})})", c"v(c{i(c)})", c"v(c{c()})", c"v(c{})", c"v(c{i(pp})", c"v(c{x(p)})", c"v(c{i(v)})", c"v(c{i(pp)x})", c"v(c{i(s)})", c"v(c{(pp)})", c"v(c{i})", c"v(p{i(pp)})", c"v(pLLc{i(pp)}})", c"v(c})", c"v({i(pp)})", c"v(b{B(h)})", c"v(c{b(c{H()})})", c"v(c{B(hv)})", c"v(c{h(H)b})", c"v(c{v({dd)})", c"v(c{v({})})", c"v(c{v({c})})", c"v(c{{v}()})", c"v(c{v({dd}})})", c"v(c{v({dd})}", c"v({c{v()}})", c"v(c{v({{dd})})", c"v(c{{dd}(c{v()})})"];
+const REJECT: [&CStr; 44] = [
+    c"c()",
+    c"c(pp)",
+    c"c{i(c{v()})}(pp)",
+    c"c{c{v()}()}()",
+    c"v(c)",
+    c"v(pLLc)",
+    c"v(cp)",
+    c"p(ppLLc)",
+    c"v(c())",
+    c"v(ci(pp))",
+    c"v(c{",
+    c"v(c{i(pp)",
+    c"v(c{i(pp))",
+    c"v(pLLc{i(pp))",
+    c"v(c{i(pp)}",
+    c"v(c{v(c{i(pp)})})",
+    c"v(c{i(pc{i(pp)})})",
+    c"v(c{i(c)})",
+    c"v(c{c()})",
+    c"v(c{})",
+    c"v(c{i(pp})",
+    c"v(c{x(p)})",
+    c"v(c{i(v)})",
+    c"v(c{i(pp)x})",
+    c"v(c{i(s)})",
+    c"v(c{(pp)})",
+    c"v(c{i})",
+    c"v(p{i(pp)})",
+    c"v(pLLc{i(pp)}})",
+    c"v(c})",
+    c"v({i(pp)})",
+    c"v(b{B(h)})",
+    c"v(c{b(c{H()})})",
+    c"v(c{B(hv)})",
+    c"v(c{h(H)b})",
+    c"v(c{v({dd)})",
+    c"v(c{v({})})",
+    c"v(c{v({c})})",
+    c"v(c{{v}()})",
+    c"v(c{v({dd}})})",
+    c"v(c{v({dd})}",
+    c"v({c{v()}})",
+    c"v(c{v({{dd})})",
+    c"v(c{{dd}(c{v()})})",
+];
 
 fn guest() -> u64 {
     GUEST.load(Relaxed)
@@ -884,10 +1108,16 @@ fn used_slots() -> usize {
 
 fn note_new(addr: usize, what: &str) {
     let slot = slot_of(addr);
-    check!(slot.is_some(), "{what}: {addr:#x} is not a slot of the bank on an 8-byte boundary");
+    check!(
+        slot.is_some(),
+        "{what}: {addr:#x} is not a slot of the bank on an 8-byte boundary"
+    );
     let Some(slot) = slot else { return };
     let mut used = USED.lock().unwrap();
-    check!(!used[slot as usize], "{what}: slot {slot} at {addr:#x} was already handed out");
+    check!(
+        !used[slot as usize],
+        "{what}: slot {slot} at {addr:#x} was already handed out"
+    );
     used[slot as usize] = true;
 }
 
@@ -918,7 +1148,10 @@ fn test_bank() {
     check!(bank_hi() > bank_lo(), "the bank ends before it starts");
     let span = bank_hi() - bank_lo();
     check!(span == 65536 * 8, "the bank spans {span} bytes, want 65536 slots of 8");
-    check!(ABI_CALLBACK_SLOTS == 65536 && ABI_CALLBACK_STRIDE == 8, "the declared slot count or stride is wrong");
+    check!(
+        ABI_CALLBACK_SLOTS == 65536 && ABI_CALLBACK_STRIDE == 8,
+        "the declared slot count or stride is wrong"
+    );
 }
 
 fn check_accept(notation: &CStr, ret: u8, args: &str, nested: &[(usize, &str)]) {
@@ -928,10 +1161,25 @@ fn check_accept(notation: &CStr, ret: u8, args: &str, nested: &[(usize, &str)]) 
     if r != OK {
         return;
     }
-    check!(sig.ret as u8 == ret, "{n}: parsed result class '{}', want '{}'", sig.ret as u8 as char, ret as char);
-    check!(sig.nargs as usize == args.len(), "{n}: parsed {} arguments, want {}", sig.nargs, args.len());
+    check!(
+        sig.ret as u8 == ret,
+        "{n}: parsed result class '{}', want '{}'",
+        sig.ret as u8 as char,
+        ret as char
+    );
+    check!(
+        sig.nargs as usize == args.len(),
+        "{n}: parsed {} arguments, want {}",
+        sig.nargs,
+        args.len()
+    );
     for (i, c) in args.bytes().enumerate().take(sig.nargs.max(0) as usize) {
-        check!(sig.arg[i] as u8 == c, "{n}: argument {i} is '{}', want '{}'", sig.arg[i] as u8 as char, c as char);
+        check!(
+            sig.arg[i] as u8 == c,
+            "{n}: argument {i} is '{}', want '{}'",
+            sig.arg[i] as u8 as char,
+            c as char
+        );
     }
     for i in 0..ABI_MAX_ARGS as usize {
         let want = nested.iter().find(|(at, _)| *at == i).map(|(_, s)| *s);
@@ -940,7 +1188,10 @@ fn check_accept(notation: &CStr, ret: u8, args: &str, nested: &[(usize, &str)]) 
                 check!(text(&sig.cb[i]).as_deref() == Some(w), "{n}: cb[{i}] is not \"{w}\"");
             }
             None => {
-                check!(sig.cb[i][0] == 0, "{n}: cb[{i}] is set, but argument {i} names no callback");
+                check!(
+                    sig.cb[i][0] == 0,
+                    "{n}: cb[{i}] is set, but argument {i} names no callback"
+                );
             }
         }
     }
@@ -964,7 +1215,10 @@ fn test_parse() {
         "a function result of class c does not keep its callback notation"
     );
     let long = c"L({LL}{LL}{LL}{LL}{dddd}{dddd}b{ff}b{dd}f{ff}ff)";
-    check!(parse(long).0 == OK, "the 48-character notation does not parse on its own");
+    check!(
+        parse(long).0 == OK,
+        "the 48-character notation does not parse on its own"
+    );
     let nested = std::ffi::CString::new(format!("v(c{{{}}})", long.to_str().unwrap())).unwrap();
     check_reject(&nested, "a nested notation of 48 characters and 14 arguments");
     for len in [ABI_CB_MAX as usize, ABI_CB_MAX as usize + 1, 64] {
@@ -979,7 +1233,10 @@ fn test_intern() {
     if a != 0 {
         note_new(a, "FN_A i(pp)");
     }
-    check!(intern(FN_A, "i(pp)") == a, "a second interning from a different string moved");
+    check!(
+        intern(FN_A, "i(pp)") == a,
+        "a second interning from a different string moved"
+    );
     let b = intern(FN_B, "i(pp)");
     check!(b != 0 && b != a, "a different function got {b:#x}");
     if b != 0 && b != a {
@@ -1001,7 +1258,10 @@ fn test_intern() {
         check!(intern(FN_A, n) == 0, "interning the malformed \"{n}\" succeeded");
     }
     for n in ["v(c{i(pp)})", "v(pLLc{i(pp)})", "i(pc{v()})"] {
-        check!(intern(FN_B, n) == 0, "interning \"{n}\", which takes a callback, succeeded");
+        check!(
+            intern(FN_B, n) == 0,
+            "interning \"{n}\", which takes a callback, succeeded"
+        );
     }
     CMP_ADDR.store(a, Relaxed);
     DBL_ADDR.store(d, Relaxed);
@@ -1017,7 +1277,15 @@ fn dispatch8(addr: usize, x: &[u64; 8], v: &[u64; 8], stack: *const u8, x8: *mut
     let (mut ox, mut ov) = ([OUT_POISON; 2], [OUT_POISON; 4]);
     // SAFETY: eight words each, the stack and x8 the case needs (or null, to be refused), and result buffers.
     unsafe {
-        ocerz_abi_callback_dispatch(slot, x.as_ptr(), v.as_ptr(), stack, x8.cast(), ox.as_mut_ptr(), ov.as_mut_ptr());
+        ocerz_abi_callback_dispatch(
+            slot,
+            x.as_ptr(),
+            v.as_ptr(),
+            stack,
+            x8.cast(),
+            ox.as_mut_ptr(),
+            ov.as_mut_ptr(),
+        );
     }
     Some((ox, ov))
 }
@@ -1033,11 +1301,17 @@ fn refuse_here(place: &str) {
         x[0] = (&raw const ka) as u64;
         x[1] = (&raw const kb) as u64;
         let r = dispatch8(cmp_addr, &x, &v, stack.as_ptr(), core::ptr::null_mut());
-        check!(r.is_some_and(|(ox, ov)| zero(&ox) && zero(&ov)), "{place}: a refused i(pp) left {r:x?}");
+        check!(
+            r.is_some_and(|(ox, ov)| zero(&ox) && zero(&ov)),
+            "{place}: a refused i(pp) left {r:x?}"
+        );
         // SAFETY: the slot bound as i(pp).
         let f = unsafe { core::mem::transmute::<usize, extern "C" fn(*const i32, *const i32) -> i32>(cmp_addr) };
         let r = f(&ka, &kb);
-        check!(r == 0, "{place}: calling the i(pp) slot returned {r}, want the refusal's 0");
+        check!(
+            r == 0,
+            "{place}: calling the i(pp) slot returned {r}, want the refusal's 0"
+        );
     } else {
         check!(false, "{place}: no i(pp) slot was interned");
     }
@@ -1047,7 +1321,10 @@ fn refuse_here(place: &str) {
         v[0] = 0x3ff8_0000_0000_0000;
         v[1] = 0xc002_0000_0000_0000;
         let r = dispatch8(dbl_addr, &x, &v, stack.as_ptr(), core::ptr::null_mut());
-        check!(r.is_some_and(|(ox, ov)| zero(&ox) && zero(&ov)), "{place}: a refused d(dd) left {r:x?}");
+        check!(
+            r.is_some_and(|(ox, ov)| zero(&ox) && zero(&ov)),
+            "{place}: a refused d(dd) left {r:x?}"
+        );
         // SAFETY: the slot bound as d(dd).
         let f = unsafe { core::mem::transmute::<usize, extern "C" fn(f64, f64) -> f64>(dbl_addr) };
         let bits = f(1.5, -2.25).to_bits();
@@ -1103,7 +1380,11 @@ fn place_of(word: usize, xmm: usize, stack: usize) -> String {
 
 fn expect_word(what: &str, word: usize, want: u64) {
     let got = rec_word(word);
-    check!(got == want, "{what}: the guest's {} held {got:#x}, want {want:#x}", place_of(word, REC_XMM, REC_STACK));
+    check!(
+        got == want,
+        "{what}: the guest's {} held {got:#x}, want {want:#x}",
+        place_of(word, REC_XMM, REC_STACK)
+    );
 }
 
 fn expect_ran(what: &str) {
@@ -1148,7 +1429,10 @@ fn narrow_results() {
         let stack = [0u8; 16];
         if let Some((ox, ov)) = dispatch8(addr[i], &[0; 8], &[0; 8], stack.as_ptr(), core::ptr::null_mut()) {
             expect_ran(notation);
-            check!(ox == [x0, 0] && zero(&ov), "{notation}: dispatch left x {ox:x?} v {ov:x?}, want x0 {x0:#x}");
+            check!(
+                ox == [x0, 0] && zero(&ov),
+                "{notation}: dispatch left x {ox:x?} v {ov:x?}, want x0 {x0:#x}"
+            );
         }
     }
 }
@@ -1202,7 +1486,11 @@ fn narrow_registers() {
             }
             expect_word(what, REC_STACK, want[6]);
             expect_word(what, REC_STACK + 1, want[7]);
-            check!(ox[0] == 0xfedc_ba98_7654_3210, "{what}: x0 is {:#x}, want the guest's whole rax", ox[0]);
+            check!(
+                ox[0] == 0xfedc_ba98_7654_3210,
+                "{what}: x0 is {:#x}, want the guest's whole rax",
+                ox[0]
+            );
         }
     }
     if afp != 0 {
@@ -1220,16 +1508,44 @@ fn narrow_registers() {
         expect_word(what, REC_XMM + 1, 0xc002_0000_0000_0000);
         expect_word(what, REC_XMM + 2, 0x3f00_0000);
         expect_word(what, REC_XMM + 3, 0xbf40_0000);
-        check!(bits == 0x4008_8000_0000_0000, "{what}: returned {bits:#x}, want the guest's xmm0");
+        check!(
+            bits == 0x4008_8000_0000_0000,
+            "{what}: returned {bits:#x}, want the guest's xmm0"
+        );
     }
 }
 
 fn narrow_stack() {
-    let ints: [i32; 8] = [0x8000_0001u32 as i32, 2, -3, 0x7fff_fffc, 0x8000_0005u32 as i32, 6, -7, 0xffff_fff8u32 as i32];
-    let packed: [u8; 16] = [0x80, 0xa5, 0x01, 0x80, 0xff, 0xa5, 0xfe, 0xff, 0x09, 0, 0, 0x80, 0xa5, 0xa5, 0xa5, 0xa5];
+    let ints: [i32; 8] = [
+        0x8000_0001u32 as i32,
+        2,
+        -3,
+        0x7fff_fffc,
+        0x8000_0005u32 as i32,
+        6,
+        -7,
+        0xffff_fff8u32 as i32,
+    ];
+    let packed: [u8; 16] = [
+        0x80, 0xa5, 0x01, 0x80, 0xff, 0xa5, 0xfe, 0xff, 0x09, 0, 0, 0x80, 0xa5, 0xa5, 0xa5, 0xa5,
+    ];
     let want16: [u64; 16] = [
-        0xffff_ffff_ffff_ff81, 0xffff_ffff_ffff_8002, 0x83, 0x8004, 0x05, 0x06, 0xf7, 0xfff8,
-        0xffff_ffff_ffff_ff89, 0x700a, 0x8b, 0x800c, 0x7f, 0x7fff, 0xff, 0xffff,
+        0xffff_ffff_ffff_ff81,
+        0xffff_ffff_ffff_8002,
+        0x83,
+        0x8004,
+        0x05,
+        0x06,
+        0xf7,
+        0xfff8,
+        0xffff_ffff_ffff_ff89,
+        0x700a,
+        0x8b,
+        0x800c,
+        0x7f,
+        0x7fff,
+        0xff,
+        0xffff,
     ];
     let a13 = bind_recorder("l(iiiiiiiibhBHi)");
     let a16 = bind_recorder("h(bhBHbhBHbhBHbhBH)");
@@ -1242,7 +1558,21 @@ fn narrow_stack() {
         let f = unsafe { slot_fn::<F13>(a13) };
         guest_prime(0x0123_4567_89ab_cdef, 0);
         let [a, b, c, d, e, g, h, i] = ints;
-        let r = f(a, b, c, d, e, g, h, i, -2, 0x8001u16 as i16, 0xfe, 0x8001, 0x8000_0009u32 as i32);
+        let r = f(
+            a,
+            b,
+            c,
+            d,
+            e,
+            g,
+            h,
+            i,
+            -2,
+            0x8001u16 as i16,
+            0xfe,
+            0x8001,
+            0x8000_0009u32 as i32,
+        );
         expect_ran(what);
         for k in 0..6 {
             expect_word(what, k, wide(ints[k]));
@@ -1254,7 +1584,10 @@ fn narrow_stack() {
         expect_word(what, REC_STACK + 4, 0xfe);
         expect_word(what, REC_STACK + 5, 0x8001);
         expect_word(what, REC_STACK + 6, 0xffff_ffff_8000_0009);
-        check!(r == 0x0123_4567_89ab_cdef, "{what}: returned {r:#x}, want the guest's whole rax");
+        check!(
+            r == 0x0123_4567_89ab_cdef,
+            "{what}: returned {r:#x}, want the guest's whole rax"
+        );
 
         let what = "l(iiiiiiiibhBHi) dispatched with a hand-packed stack";
         let x = ints.map(|v| 0xdead_beef_0000_0000 | u64::from(v as u32));
@@ -1271,7 +1604,11 @@ fn narrow_stack() {
             expect_word(what, REC_STACK + 4, 0xff);
             expect_word(what, REC_STACK + 5, 0xfffe);
             expect_word(what, REC_STACK + 6, 0xffff_ffff_8000_0009);
-            check!(ox[0] == 0xdead_beef_cafe_1280, "{what}: x0 is {:#x}, want the guest's whole rax", ox[0]);
+            check!(
+                ox[0] == 0xdead_beef_cafe_1280,
+                "{what}: x0 is {:#x}, want the guest's whole rax",
+                ox[0]
+            );
         }
     }
     if a16 != 0 {
@@ -1281,8 +1618,22 @@ fn narrow_stack() {
         let f = unsafe { slot_fn::<F16>(a16) };
         guest_prime(0xdead_beef_cafe_7ffe, 0);
         let w0 = f(
-            0x81u8 as i8, 0x8002u16 as i16, 0x83, 0x8004, 5, 6, 0xf7, 0xfff8, 0x89u8 as i8, 0x700a, 0x8b, 0x800c, 0x7f,
-            0x7fff, 0xff, 0xffff,
+            0x81u8 as i8,
+            0x8002u16 as i16,
+            0x83,
+            0x8004,
+            5,
+            6,
+            0xf7,
+            0xfff8,
+            0x89u8 as i8,
+            0x700a,
+            0x8b,
+            0x800c,
+            0x7f,
+            0x7fff,
+            0xff,
+            0xffff,
         ) as i32 as u32;
         expect_ran(what);
         for (i, &w) in want16.iter().enumerate().take(6) {
@@ -1300,7 +1651,10 @@ fn attached(what: &'static str, f: fn()) {
     let t = std::thread::spawn(move || {
         // SAFETY: the harness VM, which lives for the process.
         let cpu = unsafe { thread_attach(VM.load(Relaxed)) };
-        check!(!cpu.is_null(), "attaching a created thread returned null, so no {what} callback reaches guest code");
+        check!(
+            !cpu.is_null(),
+            "attaching a created thread returned null, so no {what} callback reaches guest code"
+        );
         if cpu.is_null() {
             return;
         }
@@ -1530,10 +1884,17 @@ fn run_native(c: &StCase) {
         return;
     }
     if w.hidden != 0 {
-        check!(srec_word(0) != 0, "{sig}: rdi is null, want space for the MEMORY result");
+        check!(
+            srec_word(0) != 0,
+            "{sig}: rdi is null, want space for the MEMORY result"
+        );
     }
     for (k, &v) in w.gpr.iter().enumerate().skip(w.hidden) {
-        check!(srec_word(k) == v, "{sig}: guest integer register {k} held {:#x}, want {v:#x}", srec_word(k));
+        check!(
+            srec_word(k) == v,
+            "{sig}: guest integer register {k} held {:#x}, want {v:#x}",
+            srec_word(k)
+        );
     }
     for (k, &v) in w.xmm.iter().enumerate() {
         let got = srec_word(SREC_XMM + k);
@@ -1549,17 +1910,29 @@ fn run_native(c: &StCase) {
         for (m, &cls) in t.cls.iter().enumerate() {
             let range = t.off[m]..t.off[m] + cls_size(cls);
             let (g, e) = (&out[range.clone()], &want[range]);
-            check!(g == e, "{sig}: result member {m} ({}) of {} is {g:02x?}, want {e:02x?}", cls as char, t.notation);
+            check!(
+                g == e,
+                "{sig}: result member {m} ({}) of {} is {g:02x?}, want {e:02x?}",
+                cls as char,
+                t.notation
+            );
         }
     } else if c.ret != b'v' {
         let (g, e) = (word_at(&out, 0), word_at(&want, 0));
-        check!(g == e, "{sig}: the result reached the native caller as {g:#x}, want {e:#x}");
+        check!(
+            g == e,
+            "{sig}: the result reached the native caller as {g:#x}, want {e:#x}"
+        );
     }
 }
 
 fn expect_srec(what: &str, word: usize, want: u64) {
     let got = srec_word(word);
-    check!(got == want, "{what}: the guest's {} held {got:#x}, want {want:#x}", place_of(word, SREC_XMM, SREC_STACK));
+    check!(
+        got == want,
+        "{what}: the guest's {} held {got:#x}, want {want:#x}",
+        place_of(word, SREC_XMM, SREC_STACK)
+    );
 }
 
 fn expect_srec_ran(what: &str, times: u64) {
@@ -1590,7 +1963,10 @@ fn struct_dispatch_small() {
         expect_srec(what, 0, 0xb1);
         expect_srec(what, 1, 0x8002);
         expect_srec(what, 2, 0x0000_0009_4049_0fdb);
-        check!(ox == [0xc3, 0] && zero(&ov), "{what}: x {ox:x?} v {ov:x?}, want x0 0xc3 alone");
+        check!(
+            ox == [0xc3, 0] && zero(&ov),
+            "{what}: x {ox:x?} v {ov:x?}, want x0 0xc3 alone"
+        );
     }
 
     let what = "{fff}(dddddd{fff}f) dispatched with the aggregate spilled";
@@ -1610,7 +1986,10 @@ fn struct_dispatch_small() {
         expect_srec(what, SREC_XMM + 6, 0x3fa0_0002_3fa0_0001);
         expect_srec(what, SREC_XMM + 7, 0x3fa0_0003);
         expect_srec(what, SREC_STACK, 0x3fa0_0004);
-        check!(ov == [0x40a0_0002, 0x40a0_0001, 0x40a0_0003, 0] && zero(&ox), "{what}: d0..d3 are {ov:x?}");
+        check!(
+            ov == [0x40a0_0002, 0x40a0_0001, 0x40a0_0003, 0] && zero(&ox),
+            "{what}: d0..d3 are {ov:x?}"
+        );
     }
 
     let what = "{dddd}(ddddddd{dddd}d) dispatched with the aggregate and the double after it stacked";
@@ -1629,7 +2008,10 @@ fn struct_dispatch_small() {
     srec_memory_result(&res);
     if let Some((ox, ov)) = dispatch8(a, &junk, &v, stack.as_ptr(), NULL8) {
         expect_srec_ran(what, 1);
-        check!(srec_word(0) != 0, "{what}: rdi is null, want space for the MEMORY result");
+        check!(
+            srec_word(0) != 0,
+            "{what}: rdi is null, want space for the MEMORY result"
+        );
         for k in 0..7 {
             expect_srec(what, SREC_XMM + k, 0x4010_0000_0000_0000 + k as u64);
         }
@@ -1671,7 +2053,10 @@ fn struct_dispatch_small() {
     srec_clear();
     if let Some((ox, ov)) = dispatch8(a, &x, &vjunk, core::ptr::null(), NULL8) {
         expect_srec_ran(what, 0);
-        check!(zero(&ox) && zero(&ov), "{what}: a refused callback left {ox:x?} {ov:x?}");
+        check!(
+            zero(&ox) && zero(&ov),
+            "{what}: a refused callback left {ox:x?} {ov:x?}"
+        );
     }
 }
 
@@ -1705,9 +2090,18 @@ fn struct_dispatch_memory() {
         for (k, &v) in src.iter().enumerate() {
             expect_srec(what, SREC_STACK + k, v);
         }
-        check!(buf[..24] == res, "{what}: the x8 buffer does not hold the structure the guest wrote");
-        check!(buf[24..].iter().all(|&b| b == 0x77), "{what}: bytes past the structure were written");
-        check!(zero(&ox) && zero(&ov), "{what}: x {ox:x?} v {ov:x?}, want zero beside an x8 result");
+        check!(
+            buf[..24] == res,
+            "{what}: the x8 buffer does not hold the structure the guest wrote"
+        );
+        check!(
+            buf[24..].iter().all(|&b| b == 0x77),
+            "{what}: bytes past the structure were written"
+        );
+        check!(
+            zero(&ox) && zero(&ov),
+            "{what}: x {ox:x?} v {ov:x?}, want zero beside an x8 result"
+        );
     }
 
     let what = "{LLL}({LLL}) dispatched with x8 null";
@@ -1715,7 +2109,10 @@ fn struct_dispatch_memory() {
     srec_memory_result(&res);
     if let Some((ox, ov)) = dispatch8(a, &x, &vjunk, stack.as_ptr(), NULL8) {
         expect_srec_ran(what, 0);
-        check!(zero(&ox) && zero(&ov), "{what}: a refused callback left {ox:x?} {ov:x?}");
+        check!(
+            zero(&ox) && zero(&ov),
+            "{what}: a refused callback left {ox:x?} {ov:x?}"
+        );
     }
     let what = "{LLL}({LLL}) dispatched with a null copy address";
     x[0] = 0;
@@ -1724,7 +2121,10 @@ fn struct_dispatch_memory() {
     srec_memory_result(&res);
     if let Some((ox, ov)) = dispatch8(a, &x, &vjunk, stack.as_ptr(), buf.as_mut_ptr()) {
         expect_srec_ran(what, 0);
-        check!(buf.iter().all(|&b| b == 0x77) && zero(&ox) && zero(&ov), "{what}: a refused callback left something");
+        check!(
+            buf.iter().all(|&b| b == 0x77) && zero(&ox) && zero(&ov),
+            "{what}: a refused callback left something"
+        );
     }
 
     let what = "{pdi}({pdi}) dispatched through a copy and an x8 buffer";
@@ -1747,7 +2147,10 @@ fn struct_dispatch_memory() {
         expect_srec(what, SREC_STACK, guest() + 0x40);
         expect_srec(what, SREC_STACK + 1, 0x3ff8_0000_0000_0000);
         expect_srec(what, SREC_STACK + 2, 0x7fff_ffff);
-        check!(buf[..24] == res, "{what}: the x8 buffer does not hold what the guest returned");
+        check!(
+            buf[..24] == res,
+            "{what}: the x8 buffer does not hold what the guest returned"
+        );
     }
 }
 
@@ -1798,7 +2201,10 @@ fn qsort_crossing(comparator: u64, place: &str) {
         cpu.rip
     );
     let calls = NATIVE_CMP_CALLS.load(Relaxed);
-    check!(is_sorted && calls > 0, "{place}: sorted {is_sorted}, the native comparator ran {calls} times");
+    check!(
+        is_sorted && calls > 0,
+        "{place}: sorted {is_sorted}, the native comparator ran {calls} times"
+    );
 }
 
 /// (status, result) of abi_callback_convert.
@@ -1816,18 +2222,36 @@ fn test_convert() {
     let guest_fn = guest() + 0x40;
     let is_guest = |p| abi_is_guest_code(p) != 0;
 
-    check!(!is_guest(native), "a function of the test binary, {native:#x}, is classed as guest code");
-    check!(!is_guest(cached) && !is_guest(libc::qsort as *const () as u64), "strcmp or qsort is classed as guest code");
-    check!(bank != 0 && !is_guest(bank), "the bank slot {bank:#x} is classed as guest code");
-    check!(is_guest(guest()) && is_guest(guest() + GUEST_SPAN - 1), "the guest mapping is not classed as guest code");
+    check!(
+        !is_guest(native),
+        "a function of the test binary, {native:#x}, is classed as guest code"
+    );
+    check!(
+        !is_guest(cached) && !is_guest(libc::qsort as *const () as u64),
+        "strcmp or qsort is classed as guest code"
+    );
+    check!(
+        bank != 0 && !is_guest(bank),
+        "the bank slot {bank:#x} is classed as guest code"
+    );
+    check!(
+        is_guest(guest()) && is_guest(guest() + GUEST_SPAN - 1),
+        "the guest mapping is not classed as guest code"
+    );
     let (lo, hi) = (ocerz::mem::ARENA_LO.load(Relaxed), ocerz::mem::ARENA_HI.load(Relaxed));
-    check!(is_guest(lo) && is_guest(hi - 1), "the ends of the reservation [{lo:#x}, {hi:#x}) are not guest code");
+    check!(
+        is_guest(lo) && is_guest(hi - 1),
+        "the ends of the reservation [{lo:#x}, {hi:#x}) are not guest code"
+    );
     // SAFETY: a new anonymous page, unmapped below.
     unsafe {
         let (prot, flags) = (libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON);
         let host = libc::mmap(core::ptr::null_mut(), 0x4000, prot, flags, -1, 0);
         if host != libc::MAP_FAILED {
-            check!(is_guest(host as u64), "anonymous memory {host:p} is classed as host code");
+            check!(
+                is_guest(host as u64),
+                "anonymous memory {host:p} is classed as host code"
+            );
             libc::munmap(host, 0x4000);
         }
     }
@@ -1835,19 +2259,31 @@ fn test_convert() {
     let (r, out) = convert(0, c"i(pp)");
     check!(r == OK && out == 0, "converting null returned {r} and {out:#x}");
     let (r, out) = convert(native, c"i(pp)");
-    check!(r == OK && out == native, "converting a native function returned {r} and {out:#x}");
+    check!(
+        r == OK && out == native,
+        "converting a native function returned {r} and {out:#x}"
+    );
     let (r, out) = convert(cached, c"i(pp)");
     check!(r == OK && out == cached, "converting strcmp returned {r} and {out:#x}");
     let (r, out) = convert(bank, c"i(pp)");
-    check!(r == OK && out == bank, "converting a bank slot returned {r} and {out:#x}");
+    check!(
+        r == OK && out == bank,
+        "converting a bank slot returned {r} and {out:#x}"
+    );
     let (r, out) = convert(guest_fn, c"i(pp)");
-    check!(r == OK && out != 0 && out != guest_fn, "converting guest code returned {r} and {out:#x}");
+    check!(
+        r == OK && out != 0 && out != guest_fn,
+        "converting guest code returned {r} and {out:#x}"
+    );
     if r == OK && out != 0 && out != guest_fn {
         note_new(g2h(out) as usize, "converted guest function");
         let (r, again) = convert(guest_fn, c"i(pp)");
         // SAFETY: identity map.
         let interned = unsafe { h2g(intern(guest_fn, "i(pp)") as *const c_void) };
-        check!(r == OK && again == out && out == interned, "converting again gave {again:#x}, want {interned:#x}");
+        check!(
+            r == OK && again == out && out == interned,
+            "converting again gave {again:#x}, want {interned:#x}"
+        );
     }
     let (r, out) = convert(guest_fn + 8, c"i(pp");
     check!(r != OK && out == 0, "a malformed notation returned {r} and {out:#x}");
@@ -1869,7 +2305,11 @@ fn test_convert() {
             let mut call: Box<AbiCall> = unsafe { Box::new(core::mem::zeroed()) };
             // SAFETY: a parsed signature, the CPU and a writable record.
             let r = unsafe { abi_read_guest(&sig, &*cpu, &mut *call) };
-            check!(r == OK && call.x[3] == want, "rcx {comparator:#x} gave x3 {:#x} ({r}), want {want:#x}", call.x[3]);
+            check!(
+                r == OK && call.x[3] == want,
+                "rcx {comparator:#x} gave x3 {:#x} ({r}), want {want:#x}",
+                call.x[3]
+            );
         }
     }
     qsort_crossing(native, "with a free bank");
@@ -1886,9 +2326,15 @@ fn test_convert() {
 fn test_convert_full() {
     let native = native_cmp as *const () as u64;
     let (r, out) = convert(guest() + 0x80, c"i(pp)");
-    check!(r != OK && out == 0, "converting guest code with the bank full returned {r} and {out:#x}");
+    check!(
+        r != OK && out == 0,
+        "converting guest code with the bank full returned {r} and {out:#x}"
+    );
     let (r, out) = convert(native, c"i(pp)");
-    check!(r == OK && out == native, "converting a native function with the bank full returned {r} and {out:#x}");
+    check!(
+        r == OK && out == native,
+        "converting a native function with the bank full returned {r} and {out:#x}"
+    );
     qsort_crossing(native, "with the bank full");
 }
 
@@ -1913,12 +2359,21 @@ fn test_exhaustion() {
         used == BANK_SLOTS && before + handed == BANK_SLOTS,
         "the bank refused after {used} slots, {before} earlier and {handed} here"
     );
-    check!(intern(FN_EXHAUST + 16 * (limit + 1), "i(pp)") == 0, "a new function after the refusal got a slot");
+    check!(
+        intern(FN_EXHAUST + 16 * (limit + 1), "i(pp)") == 0,
+        "a new function after the refusal got a slot"
+    );
     let cmp = CMP_ADDR.load(Relaxed);
     let again = intern(FN_A, "i(pp)");
-    check!(again != 0 && again == cmp, "re-interning FN_A with the bank full gave {again:#x}, want {cmp:#x}");
+    check!(
+        again != 0 && again == cmp,
+        "re-interning FN_A with the bank full gave {again:#x}, want {cmp:#x}"
+    );
     if first != 0 {
-        check!(intern(FN_EXHAUST, "i(pp)") == first, "re-interning the first exhaustion function moved");
+        check!(
+            intern(FN_EXHAUST, "i(pp)") == first,
+            "re-interning the first exhaustion function moved"
+        );
     }
 }
 

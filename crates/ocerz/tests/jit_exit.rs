@@ -33,7 +33,10 @@ fn prepare_cpu(vm: &mut Vm, exit_code: i32) {
     cpu.gpr[R11 as usize] = 0xbbbb_bbbb_bbbb_bbbb;
     cpu.xmm.0[0] = Vec128 { lo: 1, hi: 2 };
     cpu.xmm.0[1] = Vec128 { lo: 3, hi: 4 };
-    cpu.xmm.0[15] = Vec128 { lo: 0x1515_1515_1515_1515, hi: 0xf0f0_f0f0_f0f0_f0f0 };
+    cpu.xmm.0[15] = Vec128 {
+        lo: 0x1515_1515_1515_1515,
+        hi: 0xf0f0_f0f0_f0f0_f0f0,
+    };
 }
 
 fn check_result(vm: &Vm, rc: i32, exit_code: i32) {
@@ -51,12 +54,21 @@ fn check_result(vm: &Vm, rc: i32, exit_code: i32) {
     let xmm = |i: usize| (cpu.xmm.0[i].lo, cpu.xmm.0[i].hi);
     assert_eq!(xmm(0), (4, 6), "xmm0");
     assert_eq!(xmm(1), (3, 4), "xmm1 changed");
-    assert_eq!(xmm(15), (0x1515_1515_1515_1515, 0xf0f0_f0f0_f0f0_f0f0), "untouched xmm15 changed");
+    assert_eq!(
+        xmm(15),
+        (0x1515_1515_1515_1515, 0xf0f0_f0f0_f0f0_f0f0),
+        "untouched xmm15 changed"
+    );
 }
 
 fn main() {
     common::require_no_arm_exec();
-    for name in ["OCERZ_NO_FULLPIN", "OCERZ_NO_REGFLAGS", "OCERZ_NO_XMM_PIN", "OCERZ_NO_XMM_GLOBAL"] {
+    for name in [
+        "OCERZ_NO_FULLPIN",
+        "OCERZ_NO_REGFLAGS",
+        "OCERZ_NO_XMM_PIN",
+        "OCERZ_NO_XMM_GLOBAL",
+    ] {
         // SAFETY: the test holds the serial guard and nothing else reads the environment yet.
         unsafe { std::env::remove_var(name) };
     }

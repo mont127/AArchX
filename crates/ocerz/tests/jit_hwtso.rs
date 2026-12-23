@@ -70,10 +70,16 @@ fn three_memory_models() {
     // SAFETY: the test holds the serial guard and nothing else reads the environment yet.
     unsafe { std::env::set_var("OCERZ_PRETEND_HW_TSO", "1") };
     hwtso_enable();
-    assert_ne!(HWTSO_ON.load(Relaxed), 0, "OCERZ_PRETEND_HW_TSO did not turn hardware TSO on");
+    assert_ne!(
+        HWTSO_ON.load(Relaxed),
+        0,
+        "OCERZ_PRETEND_HW_TSO did not turn hardware TSO on"
+    );
     common::map_guest(CODE_BASE, 0x10000);
     // mov [rdi], rax; mov rcx, [rdi+16]; lock add [rdi+8], rax; xchg [rdi+24], rdx
-    let a = [0x48, 0x89, 0x07, 0x48, 0x8b, 0x4f, 0x10, 0xf0, 0x48, 0x01, 0x47, 0x08, 0x48, 0x87, 0x57, 0x18];
+    let a = [
+        0x48, 0x89, 0x07, 0x48, 0x8b, 0x4f, 0x10, 0xf0, 0x48, 0x01, 0x47, 0x08, 0x48, 0x87, 0x57, 0x18,
+    ];
     common::put_guest(A_RIP, &a);
     common::put_rel32(A_RIP + a.len() as u64, 0xe9, DONE_RIP);
     let mut vm = common::jit_vm(true);
@@ -83,7 +89,10 @@ fn three_memory_models() {
     let mark = common::code_range(&mut vm).1;
     assert!(run_a(&mut vm, 10), "plain block computed wrong");
     let f = forms_since(&mut vm, mark);
-    assert!(f.ordered == 0 && f.barriers == 0 && f.atomics == 0, "plain block: {f:?}");
+    assert!(
+        f.ordered == 0 && f.barriers == 0 && f.atomics == 0,
+        "plain block: {f:?}"
+    );
 
     // SAFETY: an initialized VM.
     unsafe { jit_require_ordered(&mut *vm) };
@@ -93,8 +102,15 @@ fn three_memory_models() {
     assert_eq!(blocks(&vm), before + 1, "ordering did not translate A again");
     let f = forms_since(&mut vm, mark);
     assert!(f.ordered == 0 && f.barriers == 0, "hardware-ordered block: {f:?}");
-    assert!(f.atomics >= 2, "hardware-ordered block, want the locked add and the exchange: {f:?}");
-    assert_ne!(HWTSO_ON.load(Relaxed), 0, "this thread's pretended order was taken back");
+    assert!(
+        f.atomics >= 2,
+        "hardware-ordered block, want the locked add and the exchange: {f:?}"
+    );
+    assert_ne!(
+        HWTSO_ON.load(Relaxed),
+        0,
+        "this thread's pretended order was taken back"
+    );
 
     // SAFETY: an initialized VM.
     unsafe { jit_hwtso_lost(&mut *vm) };
@@ -102,16 +118,33 @@ fn three_memory_models() {
     let mark = common::code_range(&mut vm).1;
     let before = blocks(&vm);
     assert!(run_a(&mut vm, 30), "software-ordered block computed wrong");
-    assert_eq!(blocks(&vm), before + 1, "losing the order did not retire the hardware-ordered block");
+    assert_eq!(
+        blocks(&vm),
+        before + 1,
+        "losing the order did not retire the hardware-ordered block"
+    );
     let f = forms_since(&mut vm, mark);
-    assert!(f.ordered >= 2, "software-ordered block, want the store and the load: {f:?}");
-    assert!(f.atomics >= 2, "software-ordered block, want the locked add and the exchange: {f:?}");
+    assert!(
+        f.ordered >= 2,
+        "software-ordered block, want the store and the load: {f:?}"
+    );
+    assert!(
+        f.atomics >= 2,
+        "software-ordered block, want the locked add and the exchange: {f:?}"
+    );
 
     // SAFETY: an initialized VM.
     unsafe { jit_hwtso_lost(&mut *vm) };
     let before = blocks(&vm);
-    assert!(run_a(&mut vm, 40), "software-ordered block computed wrong the second time");
-    assert_eq!(blocks(&vm), before, "losing the order twice retired the software-ordered block");
+    assert!(
+        run_a(&mut vm, 40),
+        "software-ordered block computed wrong the second time"
+    );
+    assert_eq!(
+        blocks(&vm),
+        before,
+        "losing the order twice retired the software-ordered block"
+    );
     // SAFETY: no longer run.
     unsafe { jit_destroy(vm.jit) };
 }

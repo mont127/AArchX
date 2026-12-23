@@ -142,5 +142,11 @@ fn cases() {
     let mut fails = Vec::new();
     CASES.iter().for_each(|c| run_case(c, &mut fails));
     check_default_entry(&mut fails);
-    assert!(fails.is_empty(), "{} failures across {} cases:\n{}", fails.len(), CASES.len(), fails.join("\n"));
+    assert!(
+        fails.is_empty(),
+        "{} failures across {} cases:\n{}",
+        fails.len(),
+        CASES.len(),
+        fails.join("\n")
+    );
 }

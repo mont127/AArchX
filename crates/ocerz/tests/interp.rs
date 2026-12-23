@@ -6,9 +6,9 @@ mod common;
 mod stmt;
 
 use common::put_guest as common_emit;
-use stmt::*;
-use ocerz::cpu::{CF, ZF, SF, OF, DF, IF_, FLAG_FIXED1};
+use ocerz::cpu::{CF, DF, FLAG_FIXED1, IF_, OF, SF, ZF};
 use ocerz::mem::{ld, ocerz_st as st};
+use stmt::*;
 
 const STEP_FATAL: u64 = ocerz::interp::STEP_FATAL as u64;
 const STEP_OK: u64 = ocerz::interp::STEP_OK as u64;
@@ -32,7 +32,6 @@ fn instructions() {
     let mut vm = common::new_vm();
     vm.jit_enabled = 0;
     adopt(vm);
-
 
     let mut rc;
 
@@ -384,7 +383,7 @@ fn instructions() {
 
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RAX] = ((((-3i64) as u8)) as u64);
+    cpu().gpr[RAX] = (((-3i64) as u8) as u64);
     cpu().gpr[RBX] = 5;
     common_emit(CODE_BASE, &[0xf6, 0xeb]);
     step_at(CODE_BASE);
@@ -393,7 +392,7 @@ fn instructions() {
 
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RBX] = ((((-3i64) as u32)) as u64);
+    cpu().gpr[RBX] = (((-3i64) as u32) as u64);
     common_emit(CODE_BASE, &[0x6b, 0xc3, 0x05]);
     step_at(CODE_BASE);
     eu!("imul3.eax", ((-15i64) as u32), cpu().gpr[RAX]);
@@ -499,7 +498,7 @@ fn instructions() {
     ef!("lahf.ah_fixed", 1, ((cpu().gpr[RAX] >> 8) >> 1) & 1);
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RAX] = (((CF | ZF | FLAG_FIXED1)) as u64) << 8;
+    cpu().gpr[RAX] = ((CF | ZF | FLAG_FIXED1) as u64) << 8;
     common_emit(CODE_BASE, &[0x9e]);
     step_at(CODE_BASE);
     ef!("sahf.cf", 1, cf());
@@ -675,13 +674,17 @@ fn instructions() {
 
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    common_emit(CODE_BASE, &[0xf9]); step_at(CODE_BASE);
+    common_emit(CODE_BASE, &[0xf9]);
+    step_at(CODE_BASE);
     ef!("stc.cf", 1, cf());
-    common_emit(CODE_BASE, &[0xf5]); step_at(CODE_BASE);
+    common_emit(CODE_BASE, &[0xf5]);
+    step_at(CODE_BASE);
     ef!("cmc.cf", 0, cf());
-    common_emit(CODE_BASE, &[0xfd]); step_at(CODE_BASE);
+    common_emit(CODE_BASE, &[0xfd]);
+    step_at(CODE_BASE);
     ef!("std.df", 1, (cpu().rflags & DF) != 0);
-    common_emit(CODE_BASE, &[0xfc]); step_at(CODE_BASE);
+    common_emit(CODE_BASE, &[0xfc]);
+    step_at(CODE_BASE);
     ef!("cld.df", 0, (cpu().rflags & DF) != 0);
 
     // SAFETY: the VM's cpu.
@@ -776,5 +779,4 @@ fn instructions() {
     rc = step_at(CODE_BASE);
     eu!("movseg.rc", STEP_OK, rc);
     eu!("movseg.fs_base_unchanged", 0xfeed0000, cpu().fs_base);
-
-    }
+}

@@ -23,8 +23,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 pub use clang_sys::{
-    CXClientData, CXCursor, CXCursorVisitor, CXDiagnostic, CXFieldVisitor, CXFile, CXIndex, CXSourceLocation,
-    CXString, CXTranslationUnit, CXType,
+    CXClientData, CXCursor, CXCursorVisitor, CXDiagnostic, CXFieldVisitor, CXFile, CXIndex, CXSourceLocation, CXString,
+    CXTranslationUnit, CXType,
 };
 
 pub const CXCHILDVISIT_BREAK: c_int = 0;
@@ -191,7 +191,10 @@ pub fn parse_translation_unit(
 ) -> Result<CXTranslationUnit, i32> {
     let cfile = CString::new(file).unwrap_or_default();
     let ccontents = CString::new(contents).unwrap_or_default();
-    let cargs: Vec<CString> = args.iter().map(|a| CString::new(a.as_str()).unwrap_or_default()).collect();
+    let cargs: Vec<CString> = args
+        .iter()
+        .map(|a| CString::new(a.as_str()).unwrap_or_default())
+        .collect();
     let argv: Vec<*const c_char> = cargs.iter().map(|a| a.as_ptr()).collect();
     let mut uf = clang_sys::CXUnsavedFile {
         Filename: cfile.as_ptr(),

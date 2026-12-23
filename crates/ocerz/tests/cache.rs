@@ -37,11 +37,18 @@ fn map_and_resolve() {
 
         let mut c = Cache::default();
         if cache_map(&mut c) != ocerz::types::OK {
-            assert!(expect.is_none(), "a shared cache exists in {expect:?} but could not be mapped");
+            assert!(
+                expect.is_none(),
+                "a shared cache exists in {expect:?} but could not be mapped"
+            );
             eprintln!("SKIP (no x86_64 shared cache on this machine)");
             return;
         }
-        assert!(c.images_cnt > 1000, "expected thousands of images, got {}", c.images_cnt);
+        assert!(
+            c.images_cnt > 1000,
+            "expected thousands of images, got {}",
+            c.images_cnt
+        );
         let range = c.base..c.base + 0x100_0000_0000;
         let c = &mut c;
         let mut resolve = |s: &CStr| cache_resolve(c, s.as_ptr());
@@ -50,21 +57,32 @@ fn map_and_resolve() {
             let a = resolve(name);
             assert!(range.contains(&a), "{name:?} resolved to {a:#x}");
             let code: [u8; 2] = read(a);
-            let prologue = matches!(code[0], 0x55 | 0x48 | 0x41 | 0x53 | 0x40 | 0x89 | 0x31 | 0xe9)
-                || code == [0xf3, 0x0f];
-            assert!(prologue, "{name:?} @ {a:#x} first bytes {code:02x?} not a plausible prologue");
+            let prologue =
+                matches!(code[0], 0x55 | 0x48 | 0x41 | 0x53 | 0x40 | 0x89 | 0x31 | 0xe9) || code == [0xf3, 0x0f];
+            assert!(
+                prologue,
+                "{name:?} @ {a:#x} first bytes {code:02x?} not a plausible prologue"
+            );
         }
         let printf = resolve(c"_printf");
         assert!(
             (0x7ff8_0200_0000..0x7ff8_1000_0000).contains(&printf),
             "_printf {printf:#x} outside libsystem_c text region"
         );
-        assert_eq!(resolve(c"_this_symbol_does_not_exist_xyzzy"), 0, "bogus symbol unexpectedly resolved");
+        assert_eq!(
+            resolve(c"_this_symbol_does_not_exist_xyzzy"),
+            0,
+            "bogus symbol unexpectedly resolved"
+        );
 
         let libc_mh = (0..c.images_cnt).find_map(|i| {
             let mut path = core::ptr::null();
             let mh = cache_image_addr(c, i, &mut path);
-            let found = !path.is_null() && CStr::from_ptr(path).to_bytes().windows(17).any(|w| w == b"libsystem_c.dylib");
+            let found = !path.is_null()
+                && CStr::from_ptr(path)
+                    .to_bytes()
+                    .windows(17)
+                    .any(|w| w == b"libsystem_c.dylib");
             found.then_some(mh)
         });
         let libc_mh = libc_mh.expect("libsystem_c in the cache");
@@ -74,7 +92,10 @@ fn map_and_resolve() {
             if cmd == 0x19 && &read::<[u8; 12]>(p + 8) == b"__DATA_CONST" {
                 let va: u64 = read(p + 24);
                 let ptr: u64 = read(va);
-                assert!(range.contains(&ptr), "rebased __DATA_CONST[0] = {ptr:#x} (slide rebasing failed)");
+                assert!(
+                    range.contains(&ptr),
+                    "rebased __DATA_CONST[0] = {ptr:#x} (slide rebasing failed)"
+                );
                 for s in 0..u64::from(read::<u32>(p + 64)) {
                     let sec = p + 72 + 80 * s;
                     let name: [u8; 16] = read(sec);
@@ -84,7 +105,11 @@ fn map_and_resolve() {
                             .map(|k| read::<u64>(addr + 8 * k))
                             .filter(|&e| e != 0 && !range.contains(&e))
                             .count();
-                        assert_eq!(bad, 0, "libsystem_c {:?} entries un-rebased (slide page_start scaling bug)", name);
+                        assert_eq!(
+                            bad, 0,
+                            "libsystem_c {:?} entries un-rebased (slide page_start scaling bug)",
+                            name
+                        );
                     }
                 }
                 break;

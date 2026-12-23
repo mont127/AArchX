@@ -135,7 +135,11 @@ static HI: LazyLock<Option<Carbon>> = LazyLock::new(|| {
         unsafe {
             let cf_release = fn_ptr(libc::dlsym(libc::RTLD_DEFAULT, c"CFRelease".as_ptr()))?;
             let id = libc::dlsym(h, c"kHIViewWindowContentID".as_ptr()).cast::<HiViewId>();
-            Some(Carbon { hi, cf_release, content_id: *id.as_ref()? })
+            Some(Carbon {
+                hi,
+                cf_release,
+                content_id: *id.as_ref()?,
+            })
         }
     });
     if carbon.is_none() {
@@ -169,7 +173,12 @@ fn rd<T: Copy>(g: u32) -> T {
 }
 
 fn cg_rect(q: QdRect) -> CgRect {
-    CgRect::new(q.left.into(), q.top.into(), (q.right - q.left).into(), (q.bottom - q.top).into())
+    CgRect::new(
+        q.left.into(),
+        q.top.into(),
+        (q.right - q.left).into(),
+        (q.bottom - q.top).into(),
+    )
 }
 
 // ---- menus ----
@@ -438,7 +447,11 @@ unsafe fn frame_in_window(control: Ref) -> Option<CgRect> {
 /// `cpu` at the call.
 unsafe fn control(cpu: *mut Cpu) -> Option<(&'static Carbon, Ref)> {
     // SAFETY: per the contract.
-    unsafe { (m32_arg(cpu, 0) != 0).then(|| host_arg(cpu, 0)).and_then(|h| Some((carbon()?, h))) }
+    unsafe {
+        (m32_arg(cpu, 0) != 0)
+            .then(|| host_arg(cpu, 0))
+            .and_then(|h| Some((carbon()?, h)))
+    }
 }
 
 const PROP_CREATOR: u32 = four(b"ocrz");
@@ -661,8 +674,13 @@ fn clamp16(v: i32) -> u32 {
 unsafe fn part_at(control: Ref, at: QdPoint) -> i16 {
     // SAFETY: per the contract; the event is released.
     unsafe {
-        let (Some(c), Some(frame)) = (carbon(), frame_in_window(control)) else { return 0 };
-        let local = CgPoint { x: f64::from(at.h) - frame.origin.x, y: f64::from(at.v) - frame.origin.y };
+        let (Some(c), Some(frame)) = (carbon(), frame_in_window(control)) else {
+            return 0;
+        };
+        let local = CgPoint {
+            x: f64::from(at.h) - frame.origin.x,
+            y: f64::from(at.v) - frame.origin.y,
+        };
         let mut e = core::ptr::null_mut();
         if (c.hi.create_event)(core::ptr::null(), four(b"cntl"), 3 /* hit test */, 0.0, 0, &mut e) != NO_ERR {
             return 0;
@@ -681,7 +699,10 @@ unsafe fn part_at(control: Ref, at: QdPoint) -> i16 {
 }
 
 fn point_arg(w: u32) -> QdPoint {
-    QdPoint { v: w as i16, h: (w >> 16) as i16 }
+    QdPoint {
+        v: w as i16,
+        h: (w >> 16) as i16,
+    }
 }
 
 /// The deepest visible subview of `view` whose frame holds `at` (window coordinates).
@@ -717,7 +738,9 @@ unsafe fn subview_at(c: &Carbon, view: Ref, at: QdPoint) -> Ref {
 unsafe fn click(cpu: *mut Cpu, modifiers: u32) -> i32 {
     // SAFETY: per the contract.
     unsafe {
-        let Some((c, h)) = control(cpu) else { return m32_ok(cpu, 0) };
+        let Some((c, h)) = control(cpu) else {
+            return m32_ok(cpu, 0);
+        };
         let part = part_at(h, point_arg(m32_arg(cpu, 1)));
         let mut out = 0i16;
         if part != 0 {
@@ -793,7 +816,9 @@ struct UserPane {
 /// `F` the function pointer type of `sig`.
 unsafe fn callback<F: Copy>(proc_: u32, sig: &CStr) -> Option<F> {
     // SAFETY: per the contract.
-    (proc_ != 0).then(|| unsafe { fn_ptr::<F>(m32_callback(proc_, sig.as_ptr(), sig.as_ptr())) }).flatten()
+    (proc_ != 0)
+        .then(|| unsafe { fn_ptr::<F>(m32_callback(proc_, sig.as_ptr(), sig.as_ptr())) })
+        .flatten()
 }
 
 /// # Safety
@@ -804,7 +829,15 @@ unsafe fn param<T: Default>(c: &Carbon, e: Ref, name: u32, kind: u32) -> Option<
     let none = core::ptr::null_mut::<u64>();
     // SAFETY: a buffer of the size given.
     let st = unsafe {
-        (c.hi.get_param)(e, name, kind, none.cast(), size_of::<T>() as u64, none, (&raw mut v).cast())
+        (c.hi.get_param)(
+            e,
+            name,
+            kind,
+            none.cast(),
+            size_of::<T>() as u64,
+            none,
+            (&raw mut v).cast(),
+        )
     };
     (st == NO_ERR).then_some(v)
 }
@@ -817,7 +850,10 @@ unsafe fn param<T: Default>(c: &Carbon, e: Ref, name: u32, kind: u32) -> Option<
 unsafe fn to_window(view: Ref, local: CgPoint) -> QdPoint {
     // SAFETY: per the contract.
     let frame = unsafe { frame_in_window(view) }.unwrap_or_default();
-    QdPoint { v: (local.y + frame.origin.y) as i16, h: (local.x + frame.origin.x) as i16 }
+    QdPoint {
+        v: (local.y + frame.origin.y) as i16,
+        h: (local.x + frame.origin.x) as i16,
+    }
 }
 
 unsafe extern "C" fn pane_event(_next: *mut c_void, e: Ref, data: *mut c_void) -> i32 {
@@ -826,7 +862,10 @@ unsafe extern "C" fn pane_event(_next: *mut c_void, e: Ref, data: *mut c_void) -
     unsafe {
         let (class, kind) = ((c.hi.event_class)(e), (c.hi.event_kind)(e));
         if class == four(b"hiob") && kind == 1 {
-            let mut pane = Box::new(UserPane { view: core::ptr::null_mut(), proc_: [0; 8] });
+            let mut pane = Box::new(UserPane {
+                view: core::ptr::null_mut(),
+                proc_: [0; 8],
+            });
             let none = core::ptr::null_mut::<u64>();
             let view = (&raw mut pane.view).cast();
             (c.hi.get_param)(e, four(b"hioi"), four(b"hiob"), none.cast(), 8, none, view);
@@ -834,7 +873,9 @@ unsafe extern "C" fn pane_event(_next: *mut c_void, e: Ref, data: *mut c_void) -
             (c.hi.set_param)(e, four(b"hioi"), four(b"void"), 8, (&raw const pane).cast());
             return NO_ERR;
         }
-        let Some(p) = data.cast::<UserPane>().as_mut() else { return EVENT_NOT_HANDLED };
+        let Some(p) = data.cast::<UserPane>().as_mut() else {
+            return EVENT_NOT_HANDLED;
+        };
         if class == four(b"hiob") && kind == 3 {
             drop(Box::from_raw(data.cast::<UserPane>()));
             return NO_ERR;
@@ -894,7 +935,9 @@ unsafe extern "C" fn pane_event(_next: *mut c_void, e: Ref, data: *mut c_void) -
                 let part: i16 = if hit && proc_ == 0 {
                     let mut b = CgRect::default();
                     (c.hi.get_bounds)(p.view, &mut b);
-                    let inside = at.x >= b.origin.x && at.x < b.origin.x + b.size.width && at.y >= b.origin.y
+                    let inside = at.x >= b.origin.x
+                        && at.x < b.origin.x + b.size.width
+                        && at.y >= b.origin.y
                         && at.y < b.origin.y + b.size.height;
                     inside.into()
                 } else if proc_ == 0 {
@@ -951,7 +994,10 @@ fn pane_class() -> *const c_void {
         (b"cntl", 10),
         (b"cntl", 7),
     ]
-    .map(|(class, kind)| EventTypeSpec { class: four(class), kind });
+    .map(|(class, kind)| EventTypeSpec {
+        class: four(class),
+        kind,
+    });
     // CFSTR needs CoreFoundation linked, which ocerz is not
     // SAFETY: CFStringCreateWithCString, then HIObjectRegisterSubclass with its names and event list.
     unsafe {
@@ -963,7 +1009,8 @@ fn pane_class() -> *const c_void {
         let mut out = core::ptr::null_mut();
         let n = events.len() as u64;
         let none = core::ptr::null_mut();
-        if want.is_null() || base.is_null()
+        if want.is_null()
+            || base.is_null()
             || (c.hi.register_subclass)(want, base, 0, pane_event, n, events.as_ptr(), none, &mut out) != NO_ERR
         {
             return null;

@@ -65,11 +65,20 @@ fn first_shared_mapping_retires_plain_code() {
     assert!(step_at(vm, A_RIP, 10), "plain A did not return STEP_OK");
     assert_eq!(vm.cpu.rip, B_RIP, "plain A rip");
     assert!(step_at(vm, B_RIP, 10), "plain B did not return STEP_OK");
-    assert!(vm.cpu.rip == DONE_RIP && rax(vm) == 11, "plain B result rip={:#x} rax={:#x}", vm.cpu.rip, rax(vm));
+    assert!(
+        vm.cpu.rip == DONE_RIP && rax(vm) == 11,
+        "plain B result rip={:#x} rax={:#x}",
+        vm.cpu.rip,
+        rax(vm)
+    );
     assert_eq!(blocks(vm), 2, "plain generation blocks");
 
     assert!(step_at(vm, A_RIP, 20), "cached plain A did not return STEP_OK");
-    assert!(vm.cpu.rip == B_RIP || vm.cpu.rip == DONE_RIP, "cached plain result rip={:#x}", vm.cpu.rip);
+    assert!(
+        vm.cpu.rip == B_RIP || vm.cpu.rip == DONE_RIP,
+        "cached plain result rip={:#x}",
+        vm.cpu.rip
+    );
     assert_eq!(ld(DATA_ADDR, 8), 20, "plain store value");
 
     let one = 1 as *mut core::ffi::c_void;
@@ -88,16 +97,29 @@ fn first_shared_mapping_retires_plain_code() {
     assert_eq!(vm.cpu.rip, B_RIP, "ordered A rip");
     assert_eq!(blocks(vm), 3, "ordered A blocks");
     assert!(step_at(vm, B_RIP, 30), "ordered B did not return STEP_OK");
-    assert!(vm.cpu.rip == DONE_RIP && rax(vm) == 31, "ordered B result rip={:#x} rax={:#x}", vm.cpu.rip, rax(vm));
+    assert!(
+        vm.cpu.rip == DONE_RIP && rax(vm) == 31,
+        "ordered B result rip={:#x} rax={:#x}",
+        vm.cpu.rip,
+        rax(vm)
+    );
     assert_eq!(blocks(vm), 4, "ordered B blocks");
 
     require_ordered(vm);
     assert!(step_at(vm, A_RIP, 40), "idempotent ordered A did not return STEP_OK");
-    assert!(vm.cpu.rip == B_RIP || vm.cpu.rip == DONE_RIP, "idempotent A result rip={:#x}", vm.cpu.rip);
+    assert!(
+        vm.cpu.rip == B_RIP || vm.cpu.rip == DONE_RIP,
+        "idempotent A result rip={:#x}",
+        vm.cpu.rip
+    );
     if vm.cpu.rip == B_RIP {
         assert!(step_at(vm, B_RIP, 40), "cached ordered B did not return STEP_OK");
     }
-    assert!(vm.cpu.rip == DONE_RIP && rax(vm) == 41, "idempotent ordered result rax={:#x}", rax(vm));
+    assert!(
+        vm.cpu.rip == DONE_RIP && rax(vm) == 41,
+        "idempotent ordered result rax={:#x}",
+        rax(vm)
+    );
     assert_eq!(blocks(vm), 4, "idempotent transition retired ordered cache");
     assert_eq!(ld(DATA_ADDR, 8), 40, "ordered store value");
 
@@ -111,26 +133,43 @@ fn first_shared_mapping_retires_plain_code() {
     assert_eq!(blocks(vm), 4, "non-code invalidation retired cache");
 
     let from = common::code_range(vm).0;
-    let b_code = common::block_words(vm, from, B_RIP).last().expect("translated B not found in the arena").0;
+    let b_code = common::block_words(vm, from, B_RIP)
+        .last()
+        .expect("translated B not found in the arena")
+        .0;
     vm.cpu.ras_top = 2;
     vm.cpu.ras[0].guest_rip = B_RIP;
     vm.cpu.ras[0].host_entry = b_code.cast_mut().cast();
     vm.cpu.ras[1].guest_rip = A_RIP;
     vm.cpu.ras[1].host_entry = one;
     invalidate(vm, B_RIP + 1, 1);
-    assert!(vm.cpu.ras[0].host_entry.is_null(), "code invalidation kept a return entry into B");
-    assert_eq!(vm.cpu.ras[1].host_entry, one, "code invalidation dropped a return entry that does not point into B");
+    assert!(
+        vm.cpu.ras[0].host_entry.is_null(),
+        "code invalidation kept a return entry into B"
+    );
+    assert_eq!(
+        vm.cpu.ras[1].host_entry, one,
+        "code invalidation dropped a return entry that does not point into B"
+    );
 
     assert_eq!(unmap(CODE_BASE, 0x10000), OK, "executable mapping unmap failed");
     invalidate(vm, CODE_BASE, 0x10000);
     let rw = libc::PROT_READ | libc::PROT_WRITE;
-    assert_eq!(ocerz::mem::map_fixed(CODE_BASE, 0x10000, rw), OK, "executable address reuse failed");
+    assert_eq!(
+        ocerz::mem::map_fixed(CODE_BASE, 0x10000, rw),
+        OK,
+        "executable address reuse failed"
+    );
     emit(7);
 
     assert!(step_at(vm, A_RIP, 50), "reused A did not return STEP_OK");
     assert_eq!(vm.cpu.rip, B_RIP, "reused A rip");
     assert!(step_at(vm, B_RIP, 50), "reused B did not return STEP_OK");
-    assert!(vm.cpu.rip == DONE_RIP && rax(vm) == 57, "reused code result rax={:#x}", rax(vm));
+    assert!(
+        vm.cpu.rip == DONE_RIP && rax(vm) == 57,
+        "reused code result rax={:#x}",
+        rax(vm)
+    );
     assert_eq!(blocks(vm), 6, "reused code did not translate again");
     // SAFETY: no longer run.
     unsafe { jit_destroy(vm.jit) };

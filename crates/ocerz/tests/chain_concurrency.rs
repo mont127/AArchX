@@ -98,6 +98,12 @@ fn patching_under_a_running_thread() {
 
     let (done, b) = (SAW_DONE.load(SeqCst), SAW_B.load(SeqCst));
     assert_eq!(BAD_RC.load(SeqCst), 0, "spinner saw a non-STEP_OK step");
-    assert!(!BAD_RIP.load(SeqCst), "spinner saw a rip outside {{B,DONE}} -- torn/garbage patch");
-    assert!(done > 0, "chain never observed by the spinning thread (saw_done={done} saw_b={b}) -- icache publish missing?");
+    assert!(
+        !BAD_RIP.load(SeqCst),
+        "spinner saw a rip outside {{B,DONE}} -- torn/garbage patch"
+    );
+    assert!(
+        done > 0,
+        "chain never observed by the spinning thread (saw_done={done} saw_b={b}) -- icache publish missing?"
+    );
 }

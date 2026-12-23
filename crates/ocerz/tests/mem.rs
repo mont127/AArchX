@@ -36,13 +36,21 @@ fn region(from: u64) -> (i32, u64, u64, u32) {
 
 fn pwrite(fd: i32, v: u64, at: u64) {
     // SAFETY: 8 readable bytes.
-    assert_eq!(unsafe { libc::pwrite(fd, (&raw const v).cast(), 8, at as i64) }, 8, "pwrite");
+    assert_eq!(
+        unsafe { libc::pwrite(fd, (&raw const v).cast(), 8, at as i64) },
+        8,
+        "pwrite"
+    );
 }
 
 fn pread(fd: i32, at: u64) -> u64 {
     let mut v = u64::MAX;
     // SAFETY: 8 writable bytes.
-    assert_eq!(unsafe { libc::pread(fd, (&raw mut v).cast(), 8, at as i64) }, 8, "pread");
+    assert_eq!(
+        unsafe { libc::pread(fd, (&raw mut v).cast(), 8, at as i64) },
+        8,
+        "pread"
+    );
     v
 }
 
@@ -101,7 +109,10 @@ fn padded_shared_activation(base: u64) {
     let rejected = base + HP;
     assert_eq!(map_fixed(rejected, GP, RW), OK);
     ocerz_st(rejected, 8, clock_b);
-    assert_eq!(map_shared_file_padded(rejected, GP, PROT_READ, ro.as_raw_fd(), 0), EUNSUP);
+    assert_eq!(
+        map_shared_file_padded(rejected, GP, PROT_READ, ro.as_raw_fd(), 0),
+        EUNSUP
+    );
     assert_eq!(ld(rejected, 8), clock_b);
     assert_eq!(unmap(rejected, GP), OK);
 }
@@ -127,7 +138,10 @@ fn whole_owner_replace(base: u64) {
     assert_eq!(ocerz_addr_prot(lo + 64 * g), 0);
     assert_eq!(host_prot(lo) & 0xff, 0);
     assert_eq!(map_fixed(lo, len, RW), OK);
-    assert!((0..len).step_by(16 * g as usize).all(|off| ld(lo + off, 8) == 0), "not zeroed");
+    assert!(
+        (0..len).step_by(16 * g as usize).all(|off| ld(lo + off, 8) == 0),
+        "not zeroed"
+    );
     let (r, addr, size, _) = region(lo);
     assert_eq!((r, addr, size), (1, lo, len));
 
@@ -196,7 +210,10 @@ fn sibling_protection(page: u64) {
         }
         let mut status = 0;
         assert_eq!(libc::waitpid(child, &mut status, 0), child);
-        assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0, "sibling writer child: {status:#x}");
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "sibling writer child: {status:#x}"
+        );
     }
 }
 

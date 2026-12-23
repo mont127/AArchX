@@ -48,8 +48,16 @@ const OK: i32 = ocerz::types::OK;
 const MAX_ARGS: usize = ABI_MAX_ARGS as usize;
 const STRUCT_BYTES: usize = ABI_STRUCT_BYTES as usize;
 const INT_REG: [u32; 6] = [RDI, RSI, RDX, RCX, R8, R9];
-const EDGE_F: [u32; 8] =
-    [0x7fc0_dead, 0x7f80_0001, 0xff80_0000, 0x8000_0000, 0x0000_0001, 0x7f7f_ffff, 0x7f80_0000, 0xc2f6_e979];
+const EDGE_F: [u32; 8] = [
+    0x7fc0_dead,
+    0x7f80_0001,
+    0xff80_0000,
+    0x8000_0000,
+    0x0000_0001,
+    0x7f7f_ffff,
+    0x7f80_0000,
+    0xc2f6_e979,
+];
 const EDGE_D: [u64; 8] = [
     0x7ff8_0000_1234_5678,
     0x7ff0_0000_0000_0001,
@@ -71,7 +79,12 @@ struct Record {
     fpcr_in: u64,
 }
 
-static REC: Mutex<Record> = Mutex::new(Record { words: [0; REC_MAX], n: 0, entered: 0, fpcr_in: 0 });
+static REC: Mutex<Record> = Mutex::new(Record {
+    words: [0; REC_MAX],
+    n: 0,
+    entered: 0,
+    fpcr_in: 0,
+});
 static DEREF: AtomicU64 = AtomicU64::new(0);
 static DTIME_SEEN: AtomicU64 = AtomicU64::new(0);
 static SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -94,7 +107,14 @@ struct StCase {
 }
 
 fn st(sig: &'static str, f: *const (), ret: u8, ret_type: i32, args: &'static [u8], types: &'static [i32]) -> StCase {
-    StCase { sig, f, ret, ret_type, args, types }
+    StCase {
+        sig,
+        f,
+        ret,
+        ret_type,
+        args,
+        types,
+    }
 }
 
 struct Case {
@@ -262,7 +282,21 @@ extern "C" fn sum_bhBH(b: i8, h: i16, ub: u8, uh: u16) -> i64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-extern "C" fn sum_spill(a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32, a7: i32, b: i8, h: i16, ub: u8, uh: u16, i: i32) -> i64 {
+extern "C" fn sum_spill(
+    a0: i32,
+    a1: i32,
+    a2: i32,
+    a3: i32,
+    a4: i32,
+    a5: i32,
+    a6: i32,
+    a7: i32,
+    b: i8,
+    h: i16,
+    ub: u8,
+    uh: u16,
+    i: i32,
+) -> i64 {
     enter();
     let ints = [a0, a1, a2, a3, a4, a5, a6, a7];
     let head: i64 = ints.iter().zip(1i64..).map(|(&a, k)| k * i64::from(a)).sum();
@@ -975,7 +1009,19 @@ extern "C" fn fn_L10(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u
     rec(a9);
     RES_LU
 }
-extern "C" fn fn_L11(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, a9: u64, a10: u64) -> u64 {
+extern "C" fn fn_L11(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: u64,
+    a9: u64,
+    a10: u64,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -990,7 +1036,20 @@ extern "C" fn fn_L11(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u
     rec(a10);
     RES_LU
 }
-extern "C" fn fn_L12(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, a9: u64, a10: u64, a11: u64) -> u64 {
+extern "C" fn fn_L12(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: u64,
+    a9: u64,
+    a10: u64,
+    a11: u64,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -1117,7 +1176,20 @@ extern "C" fn fn_l8(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i6
     rec(a7 as u64);
     RES_L
 }
-extern "C" fn fn_i12(a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32, a7: i32, a8: i32, a9: i32, a10: i32, a11: i32) -> i32 {
+extern "C" fn fn_i12(
+    a0: i32,
+    a1: i32,
+    a2: i32,
+    a3: i32,
+    a4: i32,
+    a5: i32,
+    a6: i32,
+    a7: i32,
+    a8: i32,
+    a9: i32,
+    a10: i32,
+    a11: i32,
+) -> i32 {
     enter();
     rec(u64::from(a0 as u32));
     rec(u64::from(a1 as u32));
@@ -1145,7 +1217,19 @@ extern "C" fn fn_u8(a0: u32, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32, a6: u3
     rec(a7 as u64);
     RES_U
 }
-extern "C" fn fn_mixw(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: i32, a9: i32, a10: u64) -> i64 {
+extern "C" fn fn_mixw(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: i32,
+    a9: i32,
+    a10: u64,
+) -> i64 {
     enter();
     rec(a0);
     rec(a1);
@@ -1172,7 +1256,20 @@ extern "C" fn fn_F8(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: f3
     rec_f(a7);
     res_f()
 }
-extern "C" fn fn_F12(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: f32, a7: f32, a8: f32, a9: f32, a10: f32, a11: f32) -> f32 {
+extern "C" fn fn_F12(
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    a4: f32,
+    a5: f32,
+    a6: f32,
+    a7: f32,
+    a8: f32,
+    a9: f32,
+    a10: f32,
+    a11: f32,
+) -> f32 {
     enter();
     rec_f(a0);
     rec_f(a1);
@@ -1188,7 +1285,20 @@ extern "C" fn fn_F12(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: f
     rec_f(a11);
     res_f()
 }
-extern "C" fn fn_FD12(a0: f32, a1: f64, a2: f32, a3: f64, a4: f32, a5: f64, a6: f32, a7: f64, a8: f32, a9: f64, a10: f32, a11: f64) -> f32 {
+extern "C" fn fn_FD12(
+    a0: f32,
+    a1: f64,
+    a2: f32,
+    a3: f64,
+    a4: f32,
+    a5: f64,
+    a6: f32,
+    a7: f64,
+    a8: f32,
+    a9: f64,
+    a10: f32,
+    a11: f64,
+) -> f32 {
     enter();
     rec_f(a0);
     rec_d(a1);
@@ -1218,7 +1328,20 @@ extern "C" fn fn_F8D2(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: 
     rec_d(a9);
     res_d()
 }
-extern "C" fn fn_ALT12(a0: u64, a1: f64, a2: u64, a3: f64, a4: u64, a5: f64, a6: u64, a7: f64, a8: u64, a9: f64, a10: u64, a11: f64) -> u64 {
+extern "C" fn fn_ALT12(
+    a0: u64,
+    a1: f64,
+    a2: u64,
+    a3: f64,
+    a4: u64,
+    a5: f64,
+    a6: u64,
+    a7: f64,
+    a8: u64,
+    a9: f64,
+    a10: u64,
+    a11: f64,
+) -> u64 {
     enter();
     rec(a0);
     rec_d(a1);
@@ -1248,7 +1371,20 @@ extern "C" fn fn_I8D2(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     rec_d(a9);
     RES_LU
 }
-extern "C" fn fn_I2D10(a0: u64, a1: u64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: f64, a9: f64, a10: f64, a11: f64) -> f64 {
+extern "C" fn fn_I2D10(
+    a0: u64,
+    a1: u64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: f64,
+    a9: f64,
+    a10: f64,
+    a11: f64,
+) -> f64 {
     enter();
     rec(a0);
     rec(a1);
@@ -1264,7 +1400,20 @@ extern "C" fn fn_I2D10(a0: u64, a1: u64, a2: f64, a3: f64, a4: f64, a5: f64, a6:
     rec_d(a11);
     res_d()
 }
-extern "C" fn fn_D4I8(a0: f64, a1: f64, a2: f64, a3: f64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, a9: u64, a10: u64, a11: u64) -> u64 {
+extern "C" fn fn_D4I8(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: u64,
+    a9: u64,
+    a10: u64,
+    a11: u64,
+) -> u64 {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -1280,7 +1429,20 @@ extern "C" fn fn_D4I8(a0: f64, a1: f64, a2: f64, a3: f64, a4: u64, a5: u64, a6: 
     rec(a11);
     RES_LU
 }
-extern "C" fn fn_I8D4(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: f64, a9: f64, a10: f64, a11: f64) -> u64 {
+extern "C" fn fn_I8D4(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: f64,
+    a9: f64,
+    a10: f64,
+    a11: f64,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -1296,7 +1458,24 @@ extern "C" fn fn_I8D4(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     rec_d(a11);
     RES_LU
 }
-extern "C" fn fn_D8I8(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: u64, a9: u64, a10: u64, a11: u64, a12: u64, a13: u64, a14: u64, a15: u64) -> u64 {
+extern "C" fn fn_D8I8(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: u64,
+    a9: u64,
+    a10: u64,
+    a11: u64,
+    a12: u64,
+    a13: u64,
+    a14: u64,
+    a15: u64,
+) -> u64 {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -1316,7 +1495,24 @@ extern "C" fn fn_D8I8(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: 
     rec(a15);
     RES_LU
 }
-extern "C" fn fn_7I9D(a0: u64, a1: f64, a2: u64, a3: f64, a4: u64, a5: f64, a6: u64, a7: f64, a8: u64, a9: f64, a10: u64, a11: f64, a12: u64, a13: f64, a14: f64, a15: f64) -> i64 {
+extern "C" fn fn_7I9D(
+    a0: u64,
+    a1: f64,
+    a2: u64,
+    a3: f64,
+    a4: u64,
+    a5: f64,
+    a6: u64,
+    a7: f64,
+    a8: u64,
+    a9: f64,
+    a10: u64,
+    a11: f64,
+    a12: u64,
+    a13: f64,
+    a14: f64,
+    a15: f64,
+) -> i64 {
     enter();
     rec(a0);
     rec_d(a1);
@@ -1336,7 +1532,19 @@ extern "C" fn fn_7I9D(a0: u64, a1: f64, a2: u64, a3: f64, a4: u64, a5: f64, a6: 
     rec_d(a15);
     RES_L
 }
-extern "C" fn fn_D8IFI(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: i32, a9: f32, a10: i32) -> f64 {
+extern "C" fn fn_D8IFI(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: i32,
+    a9: f32,
+    a10: i32,
+) -> f64 {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -1351,7 +1559,20 @@ extern "C" fn fn_D8IFI(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6:
     rec(u64::from(a10 as u32));
     res_d()
 }
-extern "C" fn fn_F10I2(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: f32, a7: f32, a8: f32, a9: f32, a10: i32, a11: i32) {
+extern "C" fn fn_F10I2(
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    a4: f32,
+    a5: f32,
+    a6: f32,
+    a7: f32,
+    a8: f32,
+    a9: f32,
+    a10: i32,
+    a11: i32,
+) {
     enter();
     rec_f(a0);
     rec_f(a1);
@@ -1406,7 +1627,21 @@ extern "C" fn fn_bBhH8(a0: i8, a1: u8, a2: i16, a3: u16, a4: i8, a5: u8, a6: i16
     rec_u16(a7);
     RES_LU
 }
-extern "C" fn fn_i8bhBHi(a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32, a7: i32, a8: i8, a9: i16, a10: u8, a11: u16, a12: i32) -> i64 {
+extern "C" fn fn_i8bhBHi(
+    a0: i32,
+    a1: i32,
+    a2: i32,
+    a3: i32,
+    a4: i32,
+    a5: i32,
+    a6: i32,
+    a7: i32,
+    a8: i8,
+    a9: i16,
+    a10: u8,
+    a11: u16,
+    a12: i32,
+) -> i64 {
     enter();
     rec(u64::from(a0 as u32));
     rec(u64::from(a1 as u32));
@@ -1423,7 +1658,24 @@ extern "C" fn fn_i8bhBHi(a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a
     rec(u64::from(a12 as u32));
     RES_L
 }
-extern "C" fn fn_n16(a0: i8, a1: i16, a2: u8, a3: u16, a4: i8, a5: i16, a6: u8, a7: u16, a8: i8, a9: i16, a10: u8, a11: u16, a12: i8, a13: i16, a14: u8, a15: u16) -> i16 {
+extern "C" fn fn_n16(
+    a0: i8,
+    a1: i16,
+    a2: u8,
+    a3: u16,
+    a4: i8,
+    a5: i16,
+    a6: u8,
+    a7: u16,
+    a8: i8,
+    a9: i16,
+    a10: u8,
+    a11: u16,
+    a12: i8,
+    a13: i16,
+    a14: u8,
+    a15: u16,
+) -> i16 {
     enter();
     rec_s8(a0);
     rec_s16(a1);
@@ -1443,7 +1695,22 @@ extern "C" fn fn_n16(a0: i8, a1: i16, a2: u8, a3: u16, a4: i8, a5: i16, a6: u8, 
     rec_u16(a15);
     RES_I16
 }
-extern "C" fn fn_align(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: i8, a9: i32, a10: u8, a11: i64, a12: i16, a13: u64) -> u64 {
+extern "C" fn fn_align(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: i8,
+    a9: i32,
+    a10: u8,
+    a11: i64,
+    a12: i16,
+    a13: u64,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -1473,7 +1740,24 @@ extern "C" fn fn_nfp(a0: i8, a1: f64, a2: u8, a3: f64, a4: i16, a5: f32, a6: u16
     rec_f(a7);
     res_d()
 }
-extern "C" fn fn_F9h(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: f32, a7: f32, a8: f32, a9: i16, a10: u8, a11: i8, a12: u16, a13: i64, a14: u8, a15: i16) -> u16 {
+extern "C" fn fn_F9h(
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    a4: f32,
+    a5: f32,
+    a6: f32,
+    a7: f32,
+    a8: f32,
+    a9: i16,
+    a10: u8,
+    a11: i8,
+    a12: u16,
+    a13: i64,
+    a14: u8,
+    a15: i16,
+) -> u16 {
     enter();
     rec_f(a0);
     rec_f(a1);
@@ -1525,7 +1809,16 @@ extern "C" fn fn_PNULL(a0: *mut c_void) -> *mut c_void {
     rec(a0 as u64);
     core::ptr::null_mut()
 }
-extern "C" fn fn_P8(a0: *mut c_void, a1: *mut c_void, a2: *mut c_void, a3: *mut c_void, a4: *mut c_void, a5: *mut c_void, a6: *mut c_void, a7: *mut c_void) -> *mut c_void {
+extern "C" fn fn_P8(
+    a0: *mut c_void,
+    a1: *mut c_void,
+    a2: *mut c_void,
+    a3: *mut c_void,
+    a4: *mut c_void,
+    a5: *mut c_void,
+    a6: *mut c_void,
+    a7: *mut c_void,
+) -> *mut c_void {
     enter();
     rec(a0 as u64);
     rec(a1 as u64);
@@ -2550,7 +2843,12 @@ extern "C" fn sfn_88(a0: Stbodcbodcbodcbodcbodcbodcbodcbodc) -> Stbodcbodcbodcbo
     st_result(&mut r, ST_OBODCBODCBODCBODCBODCBODCBODCBODCC);
     r
 }
-extern "C" fn sfn_89(a0: u64, a1: Stbodcbodcbodcbodcbodcbodcbodcbodc, a2: f64, a3: Stbodcbodcbodcbodcbodcbodcbodcbodc) -> Stbodcbodcbodcbodcbodcbodcbodcbodc {
+extern "C" fn sfn_89(
+    a0: u64,
+    a1: Stbodcbodcbodcbodcbodcbodcbodcbodc,
+    a2: f64,
+    a3: Stbodcbodcbodcbodcbodcbodcbodcbodc,
+) -> Stbodcbodcbodcbodcbodcbodcbodcbodc {
     enter();
     rec(a0);
     rec_s8(a1.m0);
@@ -2822,7 +3120,18 @@ extern "C" fn sfn_107(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     rec_d(a7);
     RES_LU
 }
-extern "C" fn sfn_108(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: StdL, a9: u64) -> u64 {
+extern "C" fn sfn_108(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: StdL,
+    a9: u64,
+) -> u64 {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -2837,7 +3146,24 @@ extern "C" fn sfn_108(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: 
     rec(a9);
     RES_LU
 }
-extern "C" fn sfn_109(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: StB, a9: Sth, a10: Sti, a11: StB, a12: i8, a13: Stbhb, a14: Stfi, a15: StBBB) -> u64 {
+extern "C" fn sfn_109(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: StB,
+    a9: Sth,
+    a10: Sti,
+    a11: StB,
+    a12: i8,
+    a13: Stbhb,
+    a14: Stfi,
+    a15: StBBB,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -2862,7 +3188,23 @@ extern "C" fn sfn_109(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     rec_u8(a15.m2);
     RES_LU
 }
-extern "C" fn sfn_110(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: Stff, a9: Stf, a10: Stdd, a11: f32, a12: Stfff, a13: i8, a14: Std) -> u64 {
+extern "C" fn sfn_110(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: Stff,
+    a9: Stf,
+    a10: Stdd,
+    a11: f32,
+    a12: Stfff,
+    a13: i8,
+    a14: Std,
+) -> u64 {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -2885,7 +3227,22 @@ extern "C" fn sfn_110(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: 
     rec_d(a14.m0);
     RES_LU
 }
-extern "C" fn sfn_111(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: i32, a9: StLi, a10: i8, a11: Stfff, a12: i8, a13: Stdf) -> u64 {
+extern "C" fn sfn_111(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: i32,
+    a9: StLi,
+    a10: i8,
+    a11: Stfff,
+    a12: i8,
+    a13: Stdf,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -2907,7 +3264,19 @@ extern "C" fn sfn_111(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     rec_f(a13.m1);
     RES_LU
 }
-extern "C" fn sfn_112(a0: StLL, a1: StLL, a2: StLL, a3: StLL, a4: Stdddd, a5: Stdddd, a6: i8, a7: Stff, a8: i8, a9: Stdd, a10: f32) -> u64 {
+extern "C" fn sfn_112(
+    a0: StLL,
+    a1: StLL,
+    a2: StLL,
+    a3: StLL,
+    a4: Stdddd,
+    a5: Stdddd,
+    a6: i8,
+    a7: Stff,
+    a8: i8,
+    a9: Stdd,
+    a10: f32,
+) -> u64 {
     enter();
     rec(a0.m0);
     rec(a0.m1);
@@ -2949,7 +3318,19 @@ extern "C" fn sfn_113(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     rec(a8);
     RES_LU
 }
-extern "C" fn sfn_114(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: i8, a9: StLLL, a10: i8) -> u64 {
+extern "C" fn sfn_114(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: i8,
+    a9: StLLL,
+    a10: i8,
+) -> u64 {
     enter();
     rec(a0);
     rec(a1);
@@ -3097,7 +3478,19 @@ extern "C" fn sfn_125(a0: *mut c_void, a1: *mut c_void) -> Stdddd {
     st_result(&mut r, ST_ODDDDC);
     r
 }
-extern "C" fn sfn_126(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: Std, a9: Stf, a10: Stff) -> f64 {
+extern "C" fn sfn_126(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: Std,
+    a9: Stf,
+    a10: Stff,
+) -> f64 {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -3156,7 +3549,19 @@ extern "C" fn sfn_129(a0: i8, a1: Stbf, a2: Stfd) -> Stbf {
     st_result(&mut r, ST_OBFC);
     r
 }
-extern "C" fn sfn_130(a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, a8: StLd, a9: StdL, a10: u64) -> StLd {
+extern "C" fn sfn_130(
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    a4: f64,
+    a5: f64,
+    a6: f64,
+    a7: f64,
+    a8: StLd,
+    a9: StdL,
+    a10: u64,
+) -> StLd {
     enter();
     rec_d(a0);
     rec_d(a1);
@@ -3316,7 +3721,17 @@ extern "C" fn sfn_138(a0: *mut c_void, a1: Stpdi, a2: *mut c_void, a3: Stp) -> S
     st_result(&mut r, ST_OPDIC);
     r
 }
-extern "C" fn sfn_139(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: Stodbcb, a8: Stodbcb) -> Stodbcb {
+extern "C" fn sfn_139(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: Stodbcb,
+    a8: Stodbcb,
+) -> Stodbcb {
     enter();
     rec(a0);
     rec(a1);
@@ -3335,7 +3750,20 @@ extern "C" fn sfn_139(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: 
     st_result(&mut r, ST_OODBCBC);
     r
 }
-extern "C" fn sfn_140(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32, a5: f32, a6: f32, a7: f32, a8: f32, a9: StHu, a10: Sthb, a11: i16) -> u16 {
+extern "C" fn sfn_140(
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    a4: f32,
+    a5: f32,
+    a6: f32,
+    a7: f32,
+    a8: f32,
+    a9: StHu,
+    a10: Sthb,
+    a11: i16,
+) -> u16 {
     enter();
     rec_f(a0);
     rec_f(a1);
@@ -3437,170 +3865,1123 @@ fn cases() -> [Case; 77] {
 fn st_cases() -> Vec<StCase> {
     vec![
         st("{B}({B})", sfn_0 as *const (), b'{', ST_OBC, b"{", &[ST_OBC]),
-        st("{B}(L{B}d{B})", sfn_1 as *const (), b'{', ST_OBC, b"L{d{", &[-1, ST_OBC, -1, ST_OBC]),
+        st(
+            "{B}(L{B}d{B})",
+            sfn_1 as *const (),
+            b'{',
+            ST_OBC,
+            b"L{d{",
+            &[-1, ST_OBC, -1, ST_OBC],
+        ),
         st("{h}({h})", sfn_2 as *const (), b'{', ST_OHC, b"{", &[ST_OHC]),
-        st("{h}(L{h}d{h})", sfn_3 as *const (), b'{', ST_OHC, b"L{d{", &[-1, ST_OHC, -1, ST_OHC]),
+        st(
+            "{h}(L{h}d{h})",
+            sfn_3 as *const (),
+            b'{',
+            ST_OHC,
+            b"L{d{",
+            &[-1, ST_OHC, -1, ST_OHC],
+        ),
         st("{i}({i})", sfn_4 as *const (), b'{', ST_OIC, b"{", &[ST_OIC]),
-        st("{i}(L{i}d{i})", sfn_5 as *const (), b'{', ST_OIC, b"L{d{", &[-1, ST_OIC, -1, ST_OIC]),
+        st(
+            "{i}(L{i}d{i})",
+            sfn_5 as *const (),
+            b'{',
+            ST_OIC,
+            b"L{d{",
+            &[-1, ST_OIC, -1, ST_OIC],
+        ),
         st("{L}({L})", sfn_6 as *const (), b'{', ST_OLC, b"{", &[ST_OLC]),
-        st("{L}(L{L}d{L})", sfn_7 as *const (), b'{', ST_OLC, b"L{d{", &[-1, ST_OLC, -1, ST_OLC]),
+        st(
+            "{L}(L{L}d{L})",
+            sfn_7 as *const (),
+            b'{',
+            ST_OLC,
+            b"L{d{",
+            &[-1, ST_OLC, -1, ST_OLC],
+        ),
         st("{p}({p})", sfn_8 as *const (), b'{', ST_OPC, b"{", &[ST_OPC]),
-        st("{p}(L{p}d{p})", sfn_9 as *const (), b'{', ST_OPC, b"L{d{", &[-1, ST_OPC, -1, ST_OPC]),
+        st(
+            "{p}(L{p}d{p})",
+            sfn_9 as *const (),
+            b'{',
+            ST_OPC,
+            b"L{d{",
+            &[-1, ST_OPC, -1, ST_OPC],
+        ),
         st("{LL}({LL})", sfn_10 as *const (), b'{', ST_OLLC, b"{", &[ST_OLLC]),
-        st("{LL}(L{LL}d{LL})", sfn_11 as *const (), b'{', ST_OLLC, b"L{d{", &[-1, ST_OLLC, -1, ST_OLLC]),
+        st(
+            "{LL}(L{LL}d{LL})",
+            sfn_11 as *const (),
+            b'{',
+            ST_OLLC,
+            b"L{d{",
+            &[-1, ST_OLLC, -1, ST_OLLC],
+        ),
         st("{iL}({iL})", sfn_12 as *const (), b'{', ST_OILC, b"{", &[ST_OILC]),
-        st("{iL}(L{iL}d{iL})", sfn_13 as *const (), b'{', ST_OILC, b"L{d{", &[-1, ST_OILC, -1, ST_OILC]),
+        st(
+            "{iL}(L{iL}d{iL})",
+            sfn_13 as *const (),
+            b'{',
+            ST_OILC,
+            b"L{d{",
+            &[-1, ST_OILC, -1, ST_OILC],
+        ),
         st("{Li}({Li})", sfn_14 as *const (), b'{', ST_OLIC, b"{", &[ST_OLIC]),
-        st("{Li}(L{Li}d{Li})", sfn_15 as *const (), b'{', ST_OLIC, b"L{d{", &[-1, ST_OLIC, -1, ST_OLIC]),
+        st(
+            "{Li}(L{Li}d{Li})",
+            sfn_15 as *const (),
+            b'{',
+            ST_OLIC,
+            b"L{d{",
+            &[-1, ST_OLIC, -1, ST_OLIC],
+        ),
         st("{f}({f})", sfn_16 as *const (), b'{', ST_OFC, b"{", &[ST_OFC]),
-        st("{f}(L{f}d{f})", sfn_17 as *const (), b'{', ST_OFC, b"L{d{", &[-1, ST_OFC, -1, ST_OFC]),
+        st(
+            "{f}(L{f}d{f})",
+            sfn_17 as *const (),
+            b'{',
+            ST_OFC,
+            b"L{d{",
+            &[-1, ST_OFC, -1, ST_OFC],
+        ),
         st("{ff}({ff})", sfn_18 as *const (), b'{', ST_OFFC, b"{", &[ST_OFFC]),
-        st("{ff}(L{ff}d{ff})", sfn_19 as *const (), b'{', ST_OFFC, b"L{d{", &[-1, ST_OFFC, -1, ST_OFFC]),
+        st(
+            "{ff}(L{ff}d{ff})",
+            sfn_19 as *const (),
+            b'{',
+            ST_OFFC,
+            b"L{d{",
+            &[-1, ST_OFFC, -1, ST_OFFC],
+        ),
         st("{fff}({fff})", sfn_20 as *const (), b'{', ST_OFFFC, b"{", &[ST_OFFFC]),
-        st("{fff}(L{fff}d{fff})", sfn_21 as *const (), b'{', ST_OFFFC, b"L{d{", &[-1, ST_OFFFC, -1, ST_OFFFC]),
-        st("{ffff}({ffff})", sfn_22 as *const (), b'{', ST_OFFFFC, b"{", &[ST_OFFFFC]),
-        st("{ffff}(L{ffff}d{ffff})", sfn_23 as *const (), b'{', ST_OFFFFC, b"L{d{", &[-1, ST_OFFFFC, -1, ST_OFFFFC]),
-        st("{fffff}({fffff})", sfn_24 as *const (), b'{', ST_OFFFFFC, b"{", &[ST_OFFFFFC]),
-        st("{fffff}(L{fffff}d{fffff})", sfn_25 as *const (), b'{', ST_OFFFFFC, b"L{d{", &[-1, ST_OFFFFFC, -1, ST_OFFFFFC]),
+        st(
+            "{fff}(L{fff}d{fff})",
+            sfn_21 as *const (),
+            b'{',
+            ST_OFFFC,
+            b"L{d{",
+            &[-1, ST_OFFFC, -1, ST_OFFFC],
+        ),
+        st(
+            "{ffff}({ffff})",
+            sfn_22 as *const (),
+            b'{',
+            ST_OFFFFC,
+            b"{",
+            &[ST_OFFFFC],
+        ),
+        st(
+            "{ffff}(L{ffff}d{ffff})",
+            sfn_23 as *const (),
+            b'{',
+            ST_OFFFFC,
+            b"L{d{",
+            &[-1, ST_OFFFFC, -1, ST_OFFFFC],
+        ),
+        st(
+            "{fffff}({fffff})",
+            sfn_24 as *const (),
+            b'{',
+            ST_OFFFFFC,
+            b"{",
+            &[ST_OFFFFFC],
+        ),
+        st(
+            "{fffff}(L{fffff}d{fffff})",
+            sfn_25 as *const (),
+            b'{',
+            ST_OFFFFFC,
+            b"L{d{",
+            &[-1, ST_OFFFFFC, -1, ST_OFFFFFC],
+        ),
         st("{d}({d})", sfn_26 as *const (), b'{', ST_ODC, b"{", &[ST_ODC]),
-        st("{d}(L{d}d{d})", sfn_27 as *const (), b'{', ST_ODC, b"L{d{", &[-1, ST_ODC, -1, ST_ODC]),
+        st(
+            "{d}(L{d}d{d})",
+            sfn_27 as *const (),
+            b'{',
+            ST_ODC,
+            b"L{d{",
+            &[-1, ST_ODC, -1, ST_ODC],
+        ),
         st("{dd}({dd})", sfn_28 as *const (), b'{', ST_ODDC, b"{", &[ST_ODDC]),
-        st("{dd}(L{dd}d{dd})", sfn_29 as *const (), b'{', ST_ODDC, b"L{d{", &[-1, ST_ODDC, -1, ST_ODDC]),
+        st(
+            "{dd}(L{dd}d{dd})",
+            sfn_29 as *const (),
+            b'{',
+            ST_ODDC,
+            b"L{d{",
+            &[-1, ST_ODDC, -1, ST_ODDC],
+        ),
         st("{ddd}({ddd})", sfn_30 as *const (), b'{', ST_ODDDC, b"{", &[ST_ODDDC]),
-        st("{ddd}(L{ddd}d{ddd})", sfn_31 as *const (), b'{', ST_ODDDC, b"L{d{", &[-1, ST_ODDDC, -1, ST_ODDDC]),
-        st("{dddd}({dddd})", sfn_32 as *const (), b'{', ST_ODDDDC, b"{", &[ST_ODDDDC]),
-        st("{dddd}(L{dddd}d{dddd})", sfn_33 as *const (), b'{', ST_ODDDDC, b"L{d{", &[-1, ST_ODDDDC, -1, ST_ODDDDC]),
-        st("{ddddd}({ddddd})", sfn_34 as *const (), b'{', ST_ODDDDDC, b"{", &[ST_ODDDDDC]),
-        st("{ddddd}(L{ddddd}d{ddddd})", sfn_35 as *const (), b'{', ST_ODDDDDC, b"L{d{", &[-1, ST_ODDDDDC, -1, ST_ODDDDDC]),
+        st(
+            "{ddd}(L{ddd}d{ddd})",
+            sfn_31 as *const (),
+            b'{',
+            ST_ODDDC,
+            b"L{d{",
+            &[-1, ST_ODDDC, -1, ST_ODDDC],
+        ),
+        st(
+            "{dddd}({dddd})",
+            sfn_32 as *const (),
+            b'{',
+            ST_ODDDDC,
+            b"{",
+            &[ST_ODDDDC],
+        ),
+        st(
+            "{dddd}(L{dddd}d{dddd})",
+            sfn_33 as *const (),
+            b'{',
+            ST_ODDDDC,
+            b"L{d{",
+            &[-1, ST_ODDDDC, -1, ST_ODDDDC],
+        ),
+        st(
+            "{ddddd}({ddddd})",
+            sfn_34 as *const (),
+            b'{',
+            ST_ODDDDDC,
+            b"{",
+            &[ST_ODDDDDC],
+        ),
+        st(
+            "{ddddd}(L{ddddd}d{ddddd})",
+            sfn_35 as *const (),
+            b'{',
+            ST_ODDDDDC,
+            b"L{d{",
+            &[-1, ST_ODDDDDC, -1, ST_ODDDDDC],
+        ),
         st("{df}({df})", sfn_36 as *const (), b'{', ST_ODFC, b"{", &[ST_ODFC]),
-        st("{df}(L{df}d{df})", sfn_37 as *const (), b'{', ST_ODFC, b"L{d{", &[-1, ST_ODFC, -1, ST_ODFC]),
+        st(
+            "{df}(L{df}d{df})",
+            sfn_37 as *const (),
+            b'{',
+            ST_ODFC,
+            b"L{d{",
+            &[-1, ST_ODFC, -1, ST_ODFC],
+        ),
         st("{dL}({dL})", sfn_38 as *const (), b'{', ST_ODLC, b"{", &[ST_ODLC]),
-        st("{dL}(L{dL}d{dL})", sfn_39 as *const (), b'{', ST_ODLC, b"L{d{", &[-1, ST_ODLC, -1, ST_ODLC]),
+        st(
+            "{dL}(L{dL}d{dL})",
+            sfn_39 as *const (),
+            b'{',
+            ST_ODLC,
+            b"L{d{",
+            &[-1, ST_ODLC, -1, ST_ODLC],
+        ),
         st("{Ld}({Ld})", sfn_40 as *const (), b'{', ST_OLDC, b"{", &[ST_OLDC]),
-        st("{Ld}(L{Ld}d{Ld})", sfn_41 as *const (), b'{', ST_OLDC, b"L{d{", &[-1, ST_OLDC, -1, ST_OLDC]),
-        st("{{dd}{dd}}({{dd}{dd}})", sfn_42 as *const (), b'{', ST_OODDCODDCC, b"{", &[ST_OODDCODDCC]),
-        st("{{dd}{dd}}(L{{dd}{dd}}d{{dd}{dd}})", sfn_43 as *const (), b'{', ST_OODDCODDCC, b"L{d{", &[-1, ST_OODDCODDCC, -1, ST_OODDCODDCC]),
+        st(
+            "{Ld}(L{Ld}d{Ld})",
+            sfn_41 as *const (),
+            b'{',
+            ST_OLDC,
+            b"L{d{",
+            &[-1, ST_OLDC, -1, ST_OLDC],
+        ),
+        st(
+            "{{dd}{dd}}({{dd}{dd}})",
+            sfn_42 as *const (),
+            b'{',
+            ST_OODDCODDCC,
+            b"{",
+            &[ST_OODDCODDCC],
+        ),
+        st(
+            "{{dd}{dd}}(L{{dd}{dd}}d{{dd}{dd}})",
+            sfn_43 as *const (),
+            b'{',
+            ST_OODDCODDCC,
+            b"L{d{",
+            &[-1, ST_OODDCODDCC, -1, ST_OODDCODDCC],
+        ),
         st("{LLL}({LLL})", sfn_44 as *const (), b'{', ST_OLLLC, b"{", &[ST_OLLLC]),
-        st("{LLL}(L{LLL}d{LLL})", sfn_45 as *const (), b'{', ST_OLLLC, b"L{d{", &[-1, ST_OLLLC, -1, ST_OLLLC]),
-        st("{bBhHiu}({bBhHiu})", sfn_46 as *const (), b'{', ST_OBBHHIUC, b"{", &[ST_OBBHHIUC]),
-        st("{bBhHiu}(L{bBhHiu}d{bBhHiu})", sfn_47 as *const (), b'{', ST_OBBHHIUC, b"L{d{", &[-1, ST_OBBHHIUC, -1, ST_OBBHHIUC]),
+        st(
+            "{LLL}(L{LLL}d{LLL})",
+            sfn_45 as *const (),
+            b'{',
+            ST_OLLLC,
+            b"L{d{",
+            &[-1, ST_OLLLC, -1, ST_OLLLC],
+        ),
+        st(
+            "{bBhHiu}({bBhHiu})",
+            sfn_46 as *const (),
+            b'{',
+            ST_OBBHHIUC,
+            b"{",
+            &[ST_OBBHHIUC],
+        ),
+        st(
+            "{bBhHiu}(L{bBhHiu}d{bBhHiu})",
+            sfn_47 as *const (),
+            b'{',
+            ST_OBBHHIUC,
+            b"L{d{",
+            &[-1, ST_OBBHHIUC, -1, ST_OBBHHIUC],
+        ),
         st("{pdi}({pdi})", sfn_48 as *const (), b'{', ST_OPDIC, b"{", &[ST_OPDIC]),
-        st("{pdi}(L{pdi}d{pdi})", sfn_49 as *const (), b'{', ST_OPDIC, b"L{d{", &[-1, ST_OPDIC, -1, ST_OPDIC]),
+        st(
+            "{pdi}(L{pdi}d{pdi})",
+            sfn_49 as *const (),
+            b'{',
+            ST_OPDIC,
+            b"L{d{",
+            &[-1, ST_OPDIC, -1, ST_OPDIC],
+        ),
         st("{bd}({bd})", sfn_50 as *const (), b'{', ST_OBDC, b"{", &[ST_OBDC]),
-        st("{bd}(L{bd}d{bd})", sfn_51 as *const (), b'{', ST_OBDC, b"L{d{", &[-1, ST_OBDC, -1, ST_OBDC]),
+        st(
+            "{bd}(L{bd}d{bd})",
+            sfn_51 as *const (),
+            b'{',
+            ST_OBDC,
+            b"L{d{",
+            &[-1, ST_OBDC, -1, ST_OBDC],
+        ),
         st("{bhb}({bhb})", sfn_52 as *const (), b'{', ST_OBHBC, b"{", &[ST_OBHBC]),
-        st("{bhb}(L{bhb}d{bhb})", sfn_53 as *const (), b'{', ST_OBHBC, b"L{d{", &[-1, ST_OBHBC, -1, ST_OBHBC]),
+        st(
+            "{bhb}(L{bhb}d{bhb})",
+            sfn_53 as *const (),
+            b'{',
+            ST_OBHBC,
+            b"L{d{",
+            &[-1, ST_OBHBC, -1, ST_OBHBC],
+        ),
         st("{Lb}({Lb})", sfn_54 as *const (), b'{', ST_OLBC, b"{", &[ST_OLBC]),
-        st("{Lb}(L{Lb}d{Lb})", sfn_55 as *const (), b'{', ST_OLBC, b"L{d{", &[-1, ST_OLBC, -1, ST_OLBC]),
+        st(
+            "{Lb}(L{Lb}d{Lb})",
+            sfn_55 as *const (),
+            b'{',
+            ST_OLBC,
+            b"L{d{",
+            &[-1, ST_OLBC, -1, ST_OLBC],
+        ),
         st("{fd}({fd})", sfn_56 as *const (), b'{', ST_OFDC, b"{", &[ST_OFDC]),
-        st("{fd}(L{fd}d{fd})", sfn_57 as *const (), b'{', ST_OFDC, b"L{d{", &[-1, ST_OFDC, -1, ST_OFDC]),
+        st(
+            "{fd}(L{fd}d{fd})",
+            sfn_57 as *const (),
+            b'{',
+            ST_OFDC,
+            b"L{d{",
+            &[-1, ST_OFDC, -1, ST_OFDC],
+        ),
         st("{bf}({bf})", sfn_58 as *const (), b'{', ST_OBFC, b"{", &[ST_OBFC]),
-        st("{bf}(L{bf}d{bf})", sfn_59 as *const (), b'{', ST_OBFC, b"L{d{", &[-1, ST_OBFC, -1, ST_OBFC]),
+        st(
+            "{bf}(L{bf}d{bf})",
+            sfn_59 as *const (),
+            b'{',
+            ST_OBFC,
+            b"L{d{",
+            &[-1, ST_OBFC, -1, ST_OBFC],
+        ),
         st("{fi}({fi})", sfn_60 as *const (), b'{', ST_OFIC, b"{", &[ST_OFIC]),
-        st("{fi}(L{fi}d{fi})", sfn_61 as *const (), b'{', ST_OFIC, b"L{d{", &[-1, ST_OFIC, -1, ST_OFIC]),
-        st("{{db}b}({{db}b})", sfn_62 as *const (), b'{', ST_OODBCBC, b"{", &[ST_OODBCBC]),
-        st("{{db}b}(L{{db}b}d{{db}b})", sfn_63 as *const (), b'{', ST_OODBCBC, b"L{d{", &[-1, ST_OODBCBC, -1, ST_OODBCBC]),
-        st("{{bh}i}({{bh}i})", sfn_64 as *const (), b'{', ST_OOBHCIC, b"{", &[ST_OOBHCIC]),
-        st("{{bh}i}(L{{bh}i}d{{bh}i})", sfn_65 as *const (), b'{', ST_OOBHCIC, b"L{d{", &[-1, ST_OOBHCIC, -1, ST_OOBHCIC]),
+        st(
+            "{fi}(L{fi}d{fi})",
+            sfn_61 as *const (),
+            b'{',
+            ST_OFIC,
+            b"L{d{",
+            &[-1, ST_OFIC, -1, ST_OFIC],
+        ),
+        st(
+            "{{db}b}({{db}b})",
+            sfn_62 as *const (),
+            b'{',
+            ST_OODBCBC,
+            b"{",
+            &[ST_OODBCBC],
+        ),
+        st(
+            "{{db}b}(L{{db}b}d{{db}b})",
+            sfn_63 as *const (),
+            b'{',
+            ST_OODBCBC,
+            b"L{d{",
+            &[-1, ST_OODBCBC, -1, ST_OODBCBC],
+        ),
+        st(
+            "{{bh}i}({{bh}i})",
+            sfn_64 as *const (),
+            b'{',
+            ST_OOBHCIC,
+            b"{",
+            &[ST_OOBHCIC],
+        ),
+        st(
+            "{{bh}i}(L{{bh}i}d{{bh}i})",
+            sfn_65 as *const (),
+            b'{',
+            ST_OOBHCIC,
+            b"L{d{",
+            &[-1, ST_OOBHCIC, -1, ST_OOBHCIC],
+        ),
         st("{BBB}({BBB})", sfn_66 as *const (), b'{', ST_OBBBC, b"{", &[ST_OBBBC]),
-        st("{BBB}(L{BBB}d{BBB})", sfn_67 as *const (), b'{', ST_OBBBC, b"L{d{", &[-1, ST_OBBBC, -1, ST_OBBBC]),
-        st("{{ff}{dd}}({{ff}{dd}})", sfn_68 as *const (), b'{', ST_OOFFCODDCC, b"{", &[ST_OOFFCODDCC]),
-        st("{{ff}{dd}}(L{{ff}{dd}}d{{ff}{dd}})", sfn_69 as *const (), b'{', ST_OOFFCODDCC, b"L{d{", &[-1, ST_OOFFCODDCC, -1, ST_OOFFCODDCC]),
-        st("{dddddd}({dddddd})", sfn_70 as *const (), b'{', ST_ODDDDDDC, b"{", &[ST_ODDDDDDC]),
-        st("{dddddd}(L{dddddd}d{dddddd})", sfn_71 as *const (), b'{', ST_ODDDDDDC, b"L{d{", &[-1, ST_ODDDDDDC, -1, ST_ODDDDDDC]),
-        st("{dddddddddddddddd}({dddddddddddddddd})", sfn_72 as *const (), b'{', ST_ODDDDDDDDDDDDDDDDC, b"{", &[ST_ODDDDDDDDDDDDDDDDC]),
-        st("{dddddddddddddddd}(L{dddddddddddddddd}d{dddddddddddddddd})", sfn_73 as *const (), b'{', ST_ODDDDDDDDDDDDDDDDC, b"L{d{", &[-1, ST_ODDDDDDDDDDDDDDDDC, -1, ST_ODDDDDDDDDDDDDDDDC]),
-        st("{{f}{f}}({{f}{f}})", sfn_74 as *const (), b'{', ST_OOFCOFCC, b"{", &[ST_OOFCOFCC]),
-        st("{{f}{f}}(L{{f}{f}}d{{f}{f}})", sfn_75 as *const (), b'{', ST_OOFCOFCC, b"L{d{", &[-1, ST_OOFCOFCC, -1, ST_OOFCOFCC]),
-        st("{{{d}}}({{{d}}})", sfn_76 as *const (), b'{', ST_OOODCCC, b"{", &[ST_OOODCCC]),
-        st("{{{d}}}(L{{{d}}}d{{{d}}})", sfn_77 as *const (), b'{', ST_OOODCCC, b"L{d{", &[-1, ST_OOODCCC, -1, ST_OOODCCC]),
+        st(
+            "{BBB}(L{BBB}d{BBB})",
+            sfn_67 as *const (),
+            b'{',
+            ST_OBBBC,
+            b"L{d{",
+            &[-1, ST_OBBBC, -1, ST_OBBBC],
+        ),
+        st(
+            "{{ff}{dd}}({{ff}{dd}})",
+            sfn_68 as *const (),
+            b'{',
+            ST_OOFFCODDCC,
+            b"{",
+            &[ST_OOFFCODDCC],
+        ),
+        st(
+            "{{ff}{dd}}(L{{ff}{dd}}d{{ff}{dd}})",
+            sfn_69 as *const (),
+            b'{',
+            ST_OOFFCODDCC,
+            b"L{d{",
+            &[-1, ST_OOFFCODDCC, -1, ST_OOFFCODDCC],
+        ),
+        st(
+            "{dddddd}({dddddd})",
+            sfn_70 as *const (),
+            b'{',
+            ST_ODDDDDDC,
+            b"{",
+            &[ST_ODDDDDDC],
+        ),
+        st(
+            "{dddddd}(L{dddddd}d{dddddd})",
+            sfn_71 as *const (),
+            b'{',
+            ST_ODDDDDDC,
+            b"L{d{",
+            &[-1, ST_ODDDDDDC, -1, ST_ODDDDDDC],
+        ),
+        st(
+            "{dddddddddddddddd}({dddddddddddddddd})",
+            sfn_72 as *const (),
+            b'{',
+            ST_ODDDDDDDDDDDDDDDDC,
+            b"{",
+            &[ST_ODDDDDDDDDDDDDDDDC],
+        ),
+        st(
+            "{dddddddddddddddd}(L{dddddddddddddddd}d{dddddddddddddddd})",
+            sfn_73 as *const (),
+            b'{',
+            ST_ODDDDDDDDDDDDDDDDC,
+            b"L{d{",
+            &[-1, ST_ODDDDDDDDDDDDDDDDC, -1, ST_ODDDDDDDDDDDDDDDDC],
+        ),
+        st(
+            "{{f}{f}}({{f}{f}})",
+            sfn_74 as *const (),
+            b'{',
+            ST_OOFCOFCC,
+            b"{",
+            &[ST_OOFCOFCC],
+        ),
+        st(
+            "{{f}{f}}(L{{f}{f}}d{{f}{f}})",
+            sfn_75 as *const (),
+            b'{',
+            ST_OOFCOFCC,
+            b"L{d{",
+            &[-1, ST_OOFCOFCC, -1, ST_OOFCOFCC],
+        ),
+        st(
+            "{{{d}}}({{{d}}})",
+            sfn_76 as *const (),
+            b'{',
+            ST_OOODCCC,
+            b"{",
+            &[ST_OOODCCC],
+        ),
+        st(
+            "{{{d}}}(L{{{d}}}d{{{d}}})",
+            sfn_77 as *const (),
+            b'{',
+            ST_OOODCCC,
+            b"L{d{",
+            &[-1, ST_OOODCCC, -1, ST_OOODCCC],
+        ),
         st("{Hu}({Hu})", sfn_78 as *const (), b'{', ST_OHUC, b"{", &[ST_OHUC]),
-        st("{Hu}(L{Hu}d{Hu})", sfn_79 as *const (), b'{', ST_OHUC, b"L{d{", &[-1, ST_OHUC, -1, ST_OHUC]),
+        st(
+            "{Hu}(L{Hu}d{Hu})",
+            sfn_79 as *const (),
+            b'{',
+            ST_OHUC,
+            b"L{d{",
+            &[-1, ST_OHUC, -1, ST_OHUC],
+        ),
         st("{lH}({lH})", sfn_80 as *const (), b'{', ST_OLHC, b"{", &[ST_OLHC]),
-        st("{lH}(L{lH}d{lH})", sfn_81 as *const (), b'{', ST_OLHC, b"L{d{", &[-1, ST_OLHC, -1, ST_OLHC]),
-        st("{{ff}f}({{ff}f})", sfn_82 as *const (), b'{', ST_OOFFCFC, b"{", &[ST_OOFFCFC]),
-        st("{{ff}f}(L{{ff}f}d{{ff}f})", sfn_83 as *const (), b'{', ST_OOFFCFC, b"L{d{", &[-1, ST_OOFFCFC, -1, ST_OOFFCFC]),
+        st(
+            "{lH}(L{lH}d{lH})",
+            sfn_81 as *const (),
+            b'{',
+            ST_OLHC,
+            b"L{d{",
+            &[-1, ST_OLHC, -1, ST_OLHC],
+        ),
+        st(
+            "{{ff}f}({{ff}f})",
+            sfn_82 as *const (),
+            b'{',
+            ST_OOFFCFC,
+            b"{",
+            &[ST_OOFFCFC],
+        ),
+        st(
+            "{{ff}f}(L{{ff}f}d{{ff}f})",
+            sfn_83 as *const (),
+            b'{',
+            ST_OOFFCFC,
+            b"L{d{",
+            &[-1, ST_OOFFCFC, -1, ST_OOFFCFC],
+        ),
         st("{hb}({hb})", sfn_84 as *const (), b'{', ST_OHBC, b"{", &[ST_OHBC]),
-        st("{hb}(L{hb}d{hb})", sfn_85 as *const (), b'{', ST_OHBC, b"L{d{", &[-1, ST_OHBC, -1, ST_OHBC]),
+        st(
+            "{hb}(L{hb}d{hb})",
+            sfn_85 as *const (),
+            b'{',
+            ST_OHBC,
+            b"L{d{",
+            &[-1, ST_OHBC, -1, ST_OHBC],
+        ),
         st("{ub}({ub})", sfn_86 as *const (), b'{', ST_OUBC, b"{", &[ST_OUBC]),
-        st("{ub}(L{ub}d{ub})", sfn_87 as *const (), b'{', ST_OUBC, b"L{d{", &[-1, ST_OUBC, -1, ST_OUBC]),
-        st("{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}}({b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}})", sfn_88 as *const (), b'{', ST_OBODCBODCBODCBODCBODCBODCBODCBODCC, b"{", &[ST_OBODCBODCBODCBODCBODCBODCBODCBODCC]),
-        st("{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}}(L{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}}d{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}})", sfn_89 as *const (), b'{', ST_OBODCBODCBODCBODCBODCBODCBODCBODCC, b"L{d{", &[-1, ST_OBODCBODCBODCBODCBODCBODCBODCBODCC, -1, ST_OBODCBODCBODCBODCBODCBODCBODCBODCC]),
-        st("{{{{{{{{d}}}}}}}}({{{{{{{{d}}}}}}}})", sfn_90 as *const (), b'{', ST_OOOOOOOODCCCCCCCC, b"{", &[ST_OOOOOOOODCCCCCCCC]),
-        st("{{{{{{{{d}}}}}}}}(L{{{{{{{{d}}}}}}}}d{{{{{{{{d}}}}}}}})", sfn_91 as *const (), b'{', ST_OOOOOOOODCCCCCCCC, b"L{d{", &[-1, ST_OOOOOOOODCCCCCCCC, -1, ST_OOOOOOOODCCCCCCCC]),
-        st("{{db}{db}b}({{db}{db}b})", sfn_92 as *const (), b'{', ST_OODBCODBCBC, b"{", &[ST_OODBCODBCBC]),
-        st("{{db}{db}b}(L{{db}{db}b}d{{db}{db}b})", sfn_93 as *const (), b'{', ST_OODBCODBCBC, b"L{d{", &[-1, ST_OODBCODBCBC, -1, ST_OODBCODBCBC]),
-        st("{{bhb}{Lb}}({{bhb}{Lb}})", sfn_94 as *const (), b'{', ST_OOBHBCOLBCC, b"{", &[ST_OOBHBCOLBCC]),
-        st("{{bhb}{Lb}}(L{{bhb}{Lb}}d{{bhb}{Lb}})", sfn_95 as *const (), b'{', ST_OOBHBCOLBCC, b"L{d{", &[-1, ST_OOBHBCOLBCC, -1, ST_OOBHBCOLBCC]),
+        st(
+            "{ub}(L{ub}d{ub})",
+            sfn_87 as *const (),
+            b'{',
+            ST_OUBC,
+            b"L{d{",
+            &[-1, ST_OUBC, -1, ST_OUBC],
+        ),
+        st(
+            "{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}}({b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}})",
+            sfn_88 as *const (),
+            b'{',
+            ST_OBODCBODCBODCBODCBODCBODCBODCBODCC,
+            b"{",
+            &[ST_OBODCBODCBODCBODCBODCBODCBODCBODCC],
+        ),
+        st(
+            "{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}}(L{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}}d{b{d}b{d}b{d}b{d}b{d}b{d}b{d}b{d}})",
+            sfn_89 as *const (),
+            b'{',
+            ST_OBODCBODCBODCBODCBODCBODCBODCBODCC,
+            b"L{d{",
+            &[
+                -1,
+                ST_OBODCBODCBODCBODCBODCBODCBODCBODCC,
+                -1,
+                ST_OBODCBODCBODCBODCBODCBODCBODCBODCC,
+            ],
+        ),
+        st(
+            "{{{{{{{{d}}}}}}}}({{{{{{{{d}}}}}}}})",
+            sfn_90 as *const (),
+            b'{',
+            ST_OOOOOOOODCCCCCCCC,
+            b"{",
+            &[ST_OOOOOOOODCCCCCCCC],
+        ),
+        st(
+            "{{{{{{{{d}}}}}}}}(L{{{{{{{{d}}}}}}}}d{{{{{{{{d}}}}}}}})",
+            sfn_91 as *const (),
+            b'{',
+            ST_OOOOOOOODCCCCCCCC,
+            b"L{d{",
+            &[-1, ST_OOOOOOOODCCCCCCCC, -1, ST_OOOOOOOODCCCCCCCC],
+        ),
+        st(
+            "{{db}{db}b}({{db}{db}b})",
+            sfn_92 as *const (),
+            b'{',
+            ST_OODBCODBCBC,
+            b"{",
+            &[ST_OODBCODBCBC],
+        ),
+        st(
+            "{{db}{db}b}(L{{db}{db}b}d{{db}{db}b})",
+            sfn_93 as *const (),
+            b'{',
+            ST_OODBCODBCBC,
+            b"L{d{",
+            &[-1, ST_OODBCODBCBC, -1, ST_OODBCODBCBC],
+        ),
+        st(
+            "{{bhb}{Lb}}({{bhb}{Lb}})",
+            sfn_94 as *const (),
+            b'{',
+            ST_OOBHBCOLBCC,
+            b"{",
+            &[ST_OOBHBCOLBCC],
+        ),
+        st(
+            "{{bhb}{Lb}}(L{{bhb}{Lb}}d{{bhb}{Lb}})",
+            sfn_95 as *const (),
+            b'{',
+            ST_OOBHBCOLBCC,
+            b"L{d{",
+            &[-1, ST_OOBHBCOLBCC, -1, ST_OOBHBCOLBCC],
+        ),
         st("{uLb}({uLb})", sfn_96 as *const (), b'{', ST_OULBC, b"{", &[ST_OULBC]),
-        st("{uLb}(L{uLb}d{uLb})", sfn_97 as *const (), b'{', ST_OULBC, b"L{d{", &[-1, ST_OULBC, -1, ST_OULBC]),
-        st("L(LLLLL{LL}L)", sfn_98 as *const (), b'L', -1, b"LLLLL{L", &[-1, -1, -1, -1, -1, ST_OLLC, -1]),
-        st("L(LLLLLL{LL}L)", sfn_99 as *const (), b'L', -1, b"LLLLLL{L", &[-1, -1, -1, -1, -1, -1, ST_OLLC, -1]),
-        st("L(LLLLLLL{LL}L)", sfn_100 as *const (), b'L', -1, b"LLLLLLL{L", &[-1, -1, -1, -1, -1, -1, -1, ST_OLLC, -1]),
-        st("L(LLLLLLL{iL}i)", sfn_101 as *const (), b'L', -1, b"LLLLLLL{i", &[-1, -1, -1, -1, -1, -1, -1, ST_OILC, -1]),
-        st("d(ddddddd{dd}d)", sfn_102 as *const (), b'd', -1, b"ddddddd{d", &[-1, -1, -1, -1, -1, -1, -1, ST_ODDC, -1]),
-        st("d(dddddd{dd}d)", sfn_103 as *const (), b'd', -1, b"dddddd{d", &[-1, -1, -1, -1, -1, -1, ST_ODDC, -1]),
-        st("f(dddddd{fff}f)", sfn_104 as *const (), b'f', -1, b"dddddd{f", &[-1, -1, -1, -1, -1, -1, ST_OFFFC, -1]),
-        st("f(ddddddd{fff}f)", sfn_105 as *const (), b'f', -1, b"ddddddd{f", &[-1, -1, -1, -1, -1, -1, -1, ST_OFFFC, -1]),
-        st("L(LLLLL{dL}L)", sfn_106 as *const (), b'L', -1, b"LLLLL{L", &[-1, -1, -1, -1, -1, ST_ODLC, -1]),
-        st("L(LLLLLL{dL}d)", sfn_107 as *const (), b'L', -1, b"LLLLLL{d", &[-1, -1, -1, -1, -1, -1, ST_ODLC, -1]),
-        st("L(dddddddd{dL}L)", sfn_108 as *const (), b'L', -1, b"dddddddd{L", &[-1, -1, -1, -1, -1, -1, -1, -1, ST_ODLC, -1]),
-        st("L(LLLLLLLL{B}{h}{i}{B}b{bhb}{fi}{BBB})", sfn_109 as *const (), b'L', -1, b"LLLLLLLL{{{{b{{{", &[-1, -1, -1, -1, -1, -1, -1, -1, ST_OBC, ST_OHC, ST_OIC, ST_OBC, -1, ST_OBHBC, ST_OFIC, ST_OBBBC]),
-        st("L(dddddddd{ff}{f}{dd}f{fff}b{d})", sfn_110 as *const (), b'L', -1, b"dddddddd{{{f{b{", &[-1, -1, -1, -1, -1, -1, -1, -1, ST_OFFC, ST_OFC, ST_ODDC, -1, ST_OFFFC, -1, ST_ODC]),
-        st("L(LLLLLLLLi{Li}b{fff}b{df})", sfn_111 as *const (), b'L', -1, b"LLLLLLLLi{b{b{", &[-1, -1, -1, -1, -1, -1, -1, -1, -1, ST_OLIC, -1, ST_OFFFC, -1, ST_ODFC]),
-        st("L({LL}{LL}{LL}{LL}{dddd}{dddd}b{ff}b{dd}f)", sfn_112 as *const (), b'L', -1, b"{{{{{{b{b{f", &[ST_OLLC, ST_OLLC, ST_OLLC, ST_OLLC, ST_ODDDDC, ST_ODDDDC, -1, ST_OFFC, -1, ST_ODDC, -1]),
-        st("L(LLLLLLL{LLL}L)", sfn_113 as *const (), b'L', -1, b"LLLLLLL{L", &[-1, -1, -1, -1, -1, -1, -1, ST_OLLLC, -1]),
-        st("L(LLLLLLLLb{LLL}b)", sfn_114 as *const (), b'L', -1, b"LLLLLLLLb{b", &[-1, -1, -1, -1, -1, -1, -1, -1, -1, ST_OLLLC, -1]),
-        st("{LLL}(LLLLLL)", sfn_115 as *const (), b'{', ST_OLLLC, b"LLLLLL", &[-1, -1, -1, -1, -1, -1]),
-        st("{LLL}(LLLLLLLL{LLL})", sfn_116 as *const (), b'{', ST_OLLLC, b"LLLLLLLL{", &[-1, -1, -1, -1, -1, -1, -1, -1, ST_OLLLC]),
-        st("{LL}(LLLLLL{LL})", sfn_117 as *const (), b'{', ST_OLLC, b"LLLLLL{", &[-1, -1, -1, -1, -1, -1, ST_OLLC]),
-        st("{{dd}{dd}}({{dd}{dd}}{{dd}{dd}}d)", sfn_118 as *const (), b'{', ST_OODDCODDCC, b"{{d", &[ST_OODDCODDCC, ST_OODDCODDCC, -1]),
-        st("{ddddd}({ddddd}L)", sfn_119 as *const (), b'{', ST_ODDDDDC, b"{L", &[ST_ODDDDDC, -1]),
-        st("{{dd}{dd}}(pp{{dd}{dd}}p)", sfn_120 as *const (), b'{', ST_OODDCODDCC, b"pp{p", &[-1, -1, ST_OODDCODDCC, -1]),
-        st("{LL}(pppL{LL})", sfn_121 as *const (), b'{', ST_OLLC, b"pppL{", &[-1, -1, -1, -1, ST_OLLC]),
-        st("{dd}(pp{dd}p)", sfn_122 as *const (), b'{', ST_ODDC, b"pp{p", &[-1, -1, ST_ODDC, -1]),
-        st("v(pp{{dd}{dd}})", sfn_123 as *const (), b'v', -1, b"pp{", &[-1, -1, ST_OODDCODDCC]),
-        st("{dddddd}(pp)", sfn_124 as *const (), b'{', ST_ODDDDDDC, b"pp", &[-1, -1]),
+        st(
+            "{uLb}(L{uLb}d{uLb})",
+            sfn_97 as *const (),
+            b'{',
+            ST_OULBC,
+            b"L{d{",
+            &[-1, ST_OULBC, -1, ST_OULBC],
+        ),
+        st(
+            "L(LLLLL{LL}L)",
+            sfn_98 as *const (),
+            b'L',
+            -1,
+            b"LLLLL{L",
+            &[-1, -1, -1, -1, -1, ST_OLLC, -1],
+        ),
+        st(
+            "L(LLLLLL{LL}L)",
+            sfn_99 as *const (),
+            b'L',
+            -1,
+            b"LLLLLL{L",
+            &[-1, -1, -1, -1, -1, -1, ST_OLLC, -1],
+        ),
+        st(
+            "L(LLLLLLL{LL}L)",
+            sfn_100 as *const (),
+            b'L',
+            -1,
+            b"LLLLLLL{L",
+            &[-1, -1, -1, -1, -1, -1, -1, ST_OLLC, -1],
+        ),
+        st(
+            "L(LLLLLLL{iL}i)",
+            sfn_101 as *const (),
+            b'L',
+            -1,
+            b"LLLLLLL{i",
+            &[-1, -1, -1, -1, -1, -1, -1, ST_OILC, -1],
+        ),
+        st(
+            "d(ddddddd{dd}d)",
+            sfn_102 as *const (),
+            b'd',
+            -1,
+            b"ddddddd{d",
+            &[-1, -1, -1, -1, -1, -1, -1, ST_ODDC, -1],
+        ),
+        st(
+            "d(dddddd{dd}d)",
+            sfn_103 as *const (),
+            b'd',
+            -1,
+            b"dddddd{d",
+            &[-1, -1, -1, -1, -1, -1, ST_ODDC, -1],
+        ),
+        st(
+            "f(dddddd{fff}f)",
+            sfn_104 as *const (),
+            b'f',
+            -1,
+            b"dddddd{f",
+            &[-1, -1, -1, -1, -1, -1, ST_OFFFC, -1],
+        ),
+        st(
+            "f(ddddddd{fff}f)",
+            sfn_105 as *const (),
+            b'f',
+            -1,
+            b"ddddddd{f",
+            &[-1, -1, -1, -1, -1, -1, -1, ST_OFFFC, -1],
+        ),
+        st(
+            "L(LLLLL{dL}L)",
+            sfn_106 as *const (),
+            b'L',
+            -1,
+            b"LLLLL{L",
+            &[-1, -1, -1, -1, -1, ST_ODLC, -1],
+        ),
+        st(
+            "L(LLLLLL{dL}d)",
+            sfn_107 as *const (),
+            b'L',
+            -1,
+            b"LLLLLL{d",
+            &[-1, -1, -1, -1, -1, -1, ST_ODLC, -1],
+        ),
+        st(
+            "L(dddddddd{dL}L)",
+            sfn_108 as *const (),
+            b'L',
+            -1,
+            b"dddddddd{L",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, ST_ODLC, -1],
+        ),
+        st(
+            "L(LLLLLLLL{B}{h}{i}{B}b{bhb}{fi}{BBB})",
+            sfn_109 as *const (),
+            b'L',
+            -1,
+            b"LLLLLLLL{{{{b{{{",
+            &[
+                -1, -1, -1, -1, -1, -1, -1, -1, ST_OBC, ST_OHC, ST_OIC, ST_OBC, -1, ST_OBHBC, ST_OFIC, ST_OBBBC,
+            ],
+        ),
+        st(
+            "L(dddddddd{ff}{f}{dd}f{fff}b{d})",
+            sfn_110 as *const (),
+            b'L',
+            -1,
+            b"dddddddd{{{f{b{",
+            &[
+                -1, -1, -1, -1, -1, -1, -1, -1, ST_OFFC, ST_OFC, ST_ODDC, -1, ST_OFFFC, -1, ST_ODC,
+            ],
+        ),
+        st(
+            "L(LLLLLLLLi{Li}b{fff}b{df})",
+            sfn_111 as *const (),
+            b'L',
+            -1,
+            b"LLLLLLLLi{b{b{",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, -1, ST_OLIC, -1, ST_OFFFC, -1, ST_ODFC],
+        ),
+        st(
+            "L({LL}{LL}{LL}{LL}{dddd}{dddd}b{ff}b{dd}f)",
+            sfn_112 as *const (),
+            b'L',
+            -1,
+            b"{{{{{{b{b{f",
+            &[
+                ST_OLLC, ST_OLLC, ST_OLLC, ST_OLLC, ST_ODDDDC, ST_ODDDDC, -1, ST_OFFC, -1, ST_ODDC, -1,
+            ],
+        ),
+        st(
+            "L(LLLLLLL{LLL}L)",
+            sfn_113 as *const (),
+            b'L',
+            -1,
+            b"LLLLLLL{L",
+            &[-1, -1, -1, -1, -1, -1, -1, ST_OLLLC, -1],
+        ),
+        st(
+            "L(LLLLLLLLb{LLL}b)",
+            sfn_114 as *const (),
+            b'L',
+            -1,
+            b"LLLLLLLLb{b",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, -1, ST_OLLLC, -1],
+        ),
+        st(
+            "{LLL}(LLLLLL)",
+            sfn_115 as *const (),
+            b'{',
+            ST_OLLLC,
+            b"LLLLLL",
+            &[-1, -1, -1, -1, -1, -1],
+        ),
+        st(
+            "{LLL}(LLLLLLLL{LLL})",
+            sfn_116 as *const (),
+            b'{',
+            ST_OLLLC,
+            b"LLLLLLLL{",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, ST_OLLLC],
+        ),
+        st(
+            "{LL}(LLLLLL{LL})",
+            sfn_117 as *const (),
+            b'{',
+            ST_OLLC,
+            b"LLLLLL{",
+            &[-1, -1, -1, -1, -1, -1, ST_OLLC],
+        ),
+        st(
+            "{{dd}{dd}}({{dd}{dd}}{{dd}{dd}}d)",
+            sfn_118 as *const (),
+            b'{',
+            ST_OODDCODDCC,
+            b"{{d",
+            &[ST_OODDCODDCC, ST_OODDCODDCC, -1],
+        ),
+        st(
+            "{ddddd}({ddddd}L)",
+            sfn_119 as *const (),
+            b'{',
+            ST_ODDDDDC,
+            b"{L",
+            &[ST_ODDDDDC, -1],
+        ),
+        st(
+            "{{dd}{dd}}(pp{{dd}{dd}}p)",
+            sfn_120 as *const (),
+            b'{',
+            ST_OODDCODDCC,
+            b"pp{p",
+            &[-1, -1, ST_OODDCODDCC, -1],
+        ),
+        st(
+            "{LL}(pppL{LL})",
+            sfn_121 as *const (),
+            b'{',
+            ST_OLLC,
+            b"pppL{",
+            &[-1, -1, -1, -1, ST_OLLC],
+        ),
+        st(
+            "{dd}(pp{dd}p)",
+            sfn_122 as *const (),
+            b'{',
+            ST_ODDC,
+            b"pp{p",
+            &[-1, -1, ST_ODDC, -1],
+        ),
+        st(
+            "v(pp{{dd}{dd}})",
+            sfn_123 as *const (),
+            b'v',
+            -1,
+            b"pp{",
+            &[-1, -1, ST_OODDCODDCC],
+        ),
+        st(
+            "{dddddd}(pp)",
+            sfn_124 as *const (),
+            b'{',
+            ST_ODDDDDDC,
+            b"pp",
+            &[-1, -1],
+        ),
         st("{dddd}(pp)", sfn_125 as *const (), b'{', ST_ODDDDC, b"pp", &[-1, -1]),
-        st("d(dddddddd{d}{f}{ff})", sfn_126 as *const (), b'd', -1, b"dddddddd{{{", &[-1, -1, -1, -1, -1, -1, -1, -1, ST_ODC, ST_OFC, ST_OFFC]),
-        st("{ff}(ffffff{fff}f)", sfn_127 as *const (), b'{', ST_OFFC, b"ffffff{f", &[-1, -1, -1, -1, -1, -1, ST_OFFFC, -1]),
-        st("{fi}(LLLLLL{fi}{fi})", sfn_128 as *const (), b'{', ST_OFIC, b"LLLLLL{{", &[-1, -1, -1, -1, -1, -1, ST_OFIC, ST_OFIC]),
-        st("{bf}(b{bf}{fd})", sfn_129 as *const (), b'{', ST_OBFC, b"b{{", &[-1, ST_OBFC, ST_OFDC]),
-        st("{Ld}(dddddddd{Ld}{dL}L)", sfn_130 as *const (), b'{', ST_OLDC, b"dddddddd{{L", &[-1, -1, -1, -1, -1, -1, -1, -1, ST_OLDC, ST_ODLC, -1]),
-        st("{dL}(LLLLLL{dL}{Ld}d)", sfn_131 as *const (), b'{', ST_ODLC, b"LLLLLL{{d", &[-1, -1, -1, -1, -1, -1, ST_ODLC, ST_OLDC, -1]),
-        st("{df}({df}{df}{df}{df}{df})", sfn_132 as *const (), b'{', ST_ODFC, b"{{{{{", &[ST_ODFC, ST_ODFC, ST_ODFC, ST_ODFC, ST_ODFC]),
-        st("{B}(bBhH{B}{h}{bhb}iu)", sfn_133 as *const (), b'{', ST_OBC, b"bBhH{{{iu", &[-1, -1, -1, -1, ST_OBC, ST_OHC, ST_OBHBC, -1, -1]),
-        st("{dddddddddddddddd}({dddddddddddddddd}{dddddddddddddddd})", sfn_134 as *const (), b'{', ST_ODDDDDDDDDDDDDDDDC, b"{{", &[ST_ODDDDDDDDDDDDDDDDC, ST_ODDDDDDDDDDDDDDDDC]),
-        st("d({dddd}{dddd}d{d})", sfn_135 as *const (), b'd', -1, b"{{d{", &[ST_ODDDDC, ST_ODDDDC, -1, ST_ODC]),
-        st("d({ddd}{ddd}{dd}d)", sfn_136 as *const (), b'd', -1, b"{{{d", &[ST_ODDDC, ST_ODDDC, ST_ODDC, -1]),
-        st("f({ffff}{ffff}{f}f)", sfn_137 as *const (), b'f', -1, b"{{{f", &[ST_OFFFFC, ST_OFFFFC, ST_OFC, -1]),
-        st("{pdi}(p{pdi}p{p})", sfn_138 as *const (), b'{', ST_OPDIC, b"p{p{", &[-1, ST_OPDIC, -1, ST_OPC]),
-        st("{{db}b}(LLLLLLL{{db}b}{{db}b})", sfn_139 as *const (), b'{', ST_OODBCBC, b"LLLLLLL{{", &[-1, -1, -1, -1, -1, -1, -1, ST_OODBCBC, ST_OODBCBC]),
-        st("H(fffffffff{Hu}{hb}h)", sfn_140 as *const (), b'H', -1, b"fffffffff{{h", &[-1, -1, -1, -1, -1, -1, -1, -1, -1, ST_OHUC, ST_OHBC, -1]),
+        st(
+            "d(dddddddd{d}{f}{ff})",
+            sfn_126 as *const (),
+            b'd',
+            -1,
+            b"dddddddd{{{",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, ST_ODC, ST_OFC, ST_OFFC],
+        ),
+        st(
+            "{ff}(ffffff{fff}f)",
+            sfn_127 as *const (),
+            b'{',
+            ST_OFFC,
+            b"ffffff{f",
+            &[-1, -1, -1, -1, -1, -1, ST_OFFFC, -1],
+        ),
+        st(
+            "{fi}(LLLLLL{fi}{fi})",
+            sfn_128 as *const (),
+            b'{',
+            ST_OFIC,
+            b"LLLLLL{{",
+            &[-1, -1, -1, -1, -1, -1, ST_OFIC, ST_OFIC],
+        ),
+        st(
+            "{bf}(b{bf}{fd})",
+            sfn_129 as *const (),
+            b'{',
+            ST_OBFC,
+            b"b{{",
+            &[-1, ST_OBFC, ST_OFDC],
+        ),
+        st(
+            "{Ld}(dddddddd{Ld}{dL}L)",
+            sfn_130 as *const (),
+            b'{',
+            ST_OLDC,
+            b"dddddddd{{L",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, ST_OLDC, ST_ODLC, -1],
+        ),
+        st(
+            "{dL}(LLLLLL{dL}{Ld}d)",
+            sfn_131 as *const (),
+            b'{',
+            ST_ODLC,
+            b"LLLLLL{{d",
+            &[-1, -1, -1, -1, -1, -1, ST_ODLC, ST_OLDC, -1],
+        ),
+        st(
+            "{df}({df}{df}{df}{df}{df})",
+            sfn_132 as *const (),
+            b'{',
+            ST_ODFC,
+            b"{{{{{",
+            &[ST_ODFC, ST_ODFC, ST_ODFC, ST_ODFC, ST_ODFC],
+        ),
+        st(
+            "{B}(bBhH{B}{h}{bhb}iu)",
+            sfn_133 as *const (),
+            b'{',
+            ST_OBC,
+            b"bBhH{{{iu",
+            &[-1, -1, -1, -1, ST_OBC, ST_OHC, ST_OBHBC, -1, -1],
+        ),
+        st(
+            "{dddddddddddddddd}({dddddddddddddddd}{dddddddddddddddd})",
+            sfn_134 as *const (),
+            b'{',
+            ST_ODDDDDDDDDDDDDDDDC,
+            b"{{",
+            &[ST_ODDDDDDDDDDDDDDDDC, ST_ODDDDDDDDDDDDDDDDC],
+        ),
+        st(
+            "d({dddd}{dddd}d{d})",
+            sfn_135 as *const (),
+            b'd',
+            -1,
+            b"{{d{",
+            &[ST_ODDDDC, ST_ODDDDC, -1, ST_ODC],
+        ),
+        st(
+            "d({ddd}{ddd}{dd}d)",
+            sfn_136 as *const (),
+            b'd',
+            -1,
+            b"{{{d",
+            &[ST_ODDDC, ST_ODDDC, ST_ODDC, -1],
+        ),
+        st(
+            "f({ffff}{ffff}{f}f)",
+            sfn_137 as *const (),
+            b'f',
+            -1,
+            b"{{{f",
+            &[ST_OFFFFC, ST_OFFFFC, ST_OFC, -1],
+        ),
+        st(
+            "{pdi}(p{pdi}p{p})",
+            sfn_138 as *const (),
+            b'{',
+            ST_OPDIC,
+            b"p{p{",
+            &[-1, ST_OPDIC, -1, ST_OPC],
+        ),
+        st(
+            "{{db}b}(LLLLLLL{{db}b}{{db}b})",
+            sfn_139 as *const (),
+            b'{',
+            ST_OODBCBC,
+            b"LLLLLLL{{",
+            &[-1, -1, -1, -1, -1, -1, -1, ST_OODBCBC, ST_OODBCBC],
+        ),
+        st(
+            "H(fffffffff{Hu}{hb}h)",
+            sfn_140 as *const (),
+            b'H',
+            -1,
+            b"fffffffff{{h",
+            &[-1, -1, -1, -1, -1, -1, -1, -1, -1, ST_OHUC, ST_OHBC, -1],
+        ),
     ]
 }
 fn test_struct_frames() {
     let cases = st_cases();
-    st_frame(&cases, "L(LLLLLLL{LL}L)", &[(b'x', 0, 0, 0), (b'x', 1, 1, 0), (b'x', 2, 2, 0), (b'x', 3, 3, 0), (b'x', 4, 4, 0), (b'x', 5, 5, 0), (b'x', 6, 6, 0), (b's', 0, 7, 0), (b's', 16, 8, 0)], 3);
-    st_frame(&cases, "L(LLLLLLL{iL}i)", &[(b'x', 0, 0, 0), (b'x', 6, 6, 0), (b's', 0, 7, 0), (b's', 16, 8, 0)], 3);
-    st_frame(&cases, "d(ddddddd{dd}d)", &[(b'v', 0, 0, 0), (b'v', 6, 6, 0), (b's', 0, 7, 0), (b's', 16, 8, 0)], 3);
-    st_frame(&cases, "f(dddddd{fff}f)", &[(b'v', 0, 0, 0), (b'v', 5, 5, 0), (b's', 0, 6, 0), (b's', 12, 7, 0)], 2);
-    st_frame(&cases, "L(LLLLLLLL{B}{h}{i}{B}b{bhb}{fi}{BBB})", &[(b'x', 7, 7, 0), (b's', 0, 8, 0), (b's', 8, 9, 0), (b's', 16, 10, 0), (b's', 24, 11, 0), (b's', 32, 12, 0), (b's', 40, 13, 0), (b's', 48, 14, 0), (b's', 56, 15, 0)], 8);
-    st_frame(&cases, "L(dddddddd{ff}{f}{dd}f{fff}b{d})", &[(b'v', 7, 7, 0), (b's', 0, 8, 0), (b's', 8, 9, 0), (b's', 16, 10, 0), (b's', 32, 11, 0), (b's', 36, 12, 0), (b'x', 0, 13, 0), (b's', 48, 14, 0)], 7);
-    st_frame(&cases, "L(LLLLLLLLi{Li}b{fff}b{df})", &[(b'x', 7, 7, 0), (b's', 0, 8, 0), (b's', 8, 9, 0), (b's', 24, 10, 0), (b'v', 0, 11, 0), (b'v', 1, 11, 1), (b'v', 2, 11, 2), (b's', 25, 12, 0), (b's', 32, 13, 0)], 6);
-    st_frame(&cases, "L(LLLLLLLLb{LLL}b)", &[(b'x', 7, 7, 0), (b's', 0, 8, 0), (b'Q', 8, 9, 0), (b's', 16, 10, 0)], 3);
-    st_frame(&cases, "L(LLLLLLL{LLL}L)", &[(b'x', 6, 6, 0), (b'P', 7, 7, 0), (b's', 0, 8, 0)], 1);
-    st_frame(&cases, "{LLL}(LLLLLLLL{LLL})", &[(b'x', 0, 0, 0), (b'x', 7, 7, 0), (b'Q', 0, 8, 0)], 1);
-    st_frame(&cases, "{{dd}{dd}}({{dd}{dd}}{{dd}{dd}}d)", &[(b'v', 0, 0, 0), (b'v', 1, 0, 1), (b'v', 2, 0, 2), (b'v', 3, 0, 3), (b'v', 4, 1, 0), (b'v', 5, 1, 1), (b'v', 6, 1, 2), (b'v', 7, 1, 3), (b's', 0, 2, 0)], 1);
-    st_frame(&cases, "L(LLLLLL{dL}d)", &[(b'x', 5, 5, 0), (b'x', 6, 6, 0), (b'x', 7, 6, 1), (b'v', 0, 7, 0)], 0);
-    st_frame(&cases, "L(LLLLL{dL}L)", &[(b'x', 4, 4, 0), (b'x', 5, 5, 0), (b'x', 6, 5, 1), (b'x', 7, 6, 0)], 0);
-    st_frame(&cases, "{LL}(pppL{LL})", &[(b'x', 0, 0, 0), (b'x', 1, 1, 0), (b'x', 2, 2, 0), (b'x', 3, 3, 0), (b'x', 4, 4, 0), (b'x', 5, 4, 1)], 0);
-    st_frame(&cases, "L({LL}{LL}{LL}{LL}{dddd}{dddd}b{ff}b{dd}f)", &[(b'x', 0, 0, 0), (b'x', 1, 0, 1), (b'x', 2, 1, 0), (b'x', 3, 1, 1), (b'x', 4, 2, 0), (b'x', 5, 2, 1), (b'x', 6, 3, 0), (b'x', 7, 3, 1), (b'v', 0, 4, 0), (b'v', 3, 4, 3), (b'v', 4, 5, 0), (b'v', 7, 5, 3), (b's', 0, 6, 0), (b's', 4, 7, 0), (b's', 12, 8, 0), (b's', 16, 9, 0), (b's', 32, 10, 0)], 5);
-    st_frame(&cases, "d(dddddddd{d}{f}{ff})", &[(b'v', 7, 7, 0), (b's', 0, 8, 0), (b's', 8, 9, 0), (b's', 12, 10, 0)], 3);
-    st_frame(&cases, "{ff}(ffffff{fff}f)", &[(b'v', 5, 5, 0), (b's', 0, 6, 0), (b's', 12, 7, 0)], 2);
+    st_frame(
+        &cases,
+        "L(LLLLLLL{LL}L)",
+        &[
+            (b'x', 0, 0, 0),
+            (b'x', 1, 1, 0),
+            (b'x', 2, 2, 0),
+            (b'x', 3, 3, 0),
+            (b'x', 4, 4, 0),
+            (b'x', 5, 5, 0),
+            (b'x', 6, 6, 0),
+            (b's', 0, 7, 0),
+            (b's', 16, 8, 0),
+        ],
+        3,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLLLL{iL}i)",
+        &[(b'x', 0, 0, 0), (b'x', 6, 6, 0), (b's', 0, 7, 0), (b's', 16, 8, 0)],
+        3,
+    );
+    st_frame(
+        &cases,
+        "d(ddddddd{dd}d)",
+        &[(b'v', 0, 0, 0), (b'v', 6, 6, 0), (b's', 0, 7, 0), (b's', 16, 8, 0)],
+        3,
+    );
+    st_frame(
+        &cases,
+        "f(dddddd{fff}f)",
+        &[(b'v', 0, 0, 0), (b'v', 5, 5, 0), (b's', 0, 6, 0), (b's', 12, 7, 0)],
+        2,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLLLLL{B}{h}{i}{B}b{bhb}{fi}{BBB})",
+        &[
+            (b'x', 7, 7, 0),
+            (b's', 0, 8, 0),
+            (b's', 8, 9, 0),
+            (b's', 16, 10, 0),
+            (b's', 24, 11, 0),
+            (b's', 32, 12, 0),
+            (b's', 40, 13, 0),
+            (b's', 48, 14, 0),
+            (b's', 56, 15, 0),
+        ],
+        8,
+    );
+    st_frame(
+        &cases,
+        "L(dddddddd{ff}{f}{dd}f{fff}b{d})",
+        &[
+            (b'v', 7, 7, 0),
+            (b's', 0, 8, 0),
+            (b's', 8, 9, 0),
+            (b's', 16, 10, 0),
+            (b's', 32, 11, 0),
+            (b's', 36, 12, 0),
+            (b'x', 0, 13, 0),
+            (b's', 48, 14, 0),
+        ],
+        7,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLLLLLi{Li}b{fff}b{df})",
+        &[
+            (b'x', 7, 7, 0),
+            (b's', 0, 8, 0),
+            (b's', 8, 9, 0),
+            (b's', 24, 10, 0),
+            (b'v', 0, 11, 0),
+            (b'v', 1, 11, 1),
+            (b'v', 2, 11, 2),
+            (b's', 25, 12, 0),
+            (b's', 32, 13, 0),
+        ],
+        6,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLLLLLb{LLL}b)",
+        &[(b'x', 7, 7, 0), (b's', 0, 8, 0), (b'Q', 8, 9, 0), (b's', 16, 10, 0)],
+        3,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLLLL{LLL}L)",
+        &[(b'x', 6, 6, 0), (b'P', 7, 7, 0), (b's', 0, 8, 0)],
+        1,
+    );
+    st_frame(
+        &cases,
+        "{LLL}(LLLLLLLL{LLL})",
+        &[(b'x', 0, 0, 0), (b'x', 7, 7, 0), (b'Q', 0, 8, 0)],
+        1,
+    );
+    st_frame(
+        &cases,
+        "{{dd}{dd}}({{dd}{dd}}{{dd}{dd}}d)",
+        &[
+            (b'v', 0, 0, 0),
+            (b'v', 1, 0, 1),
+            (b'v', 2, 0, 2),
+            (b'v', 3, 0, 3),
+            (b'v', 4, 1, 0),
+            (b'v', 5, 1, 1),
+            (b'v', 6, 1, 2),
+            (b'v', 7, 1, 3),
+            (b's', 0, 2, 0),
+        ],
+        1,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLLL{dL}d)",
+        &[(b'x', 5, 5, 0), (b'x', 6, 6, 0), (b'x', 7, 6, 1), (b'v', 0, 7, 0)],
+        0,
+    );
+    st_frame(
+        &cases,
+        "L(LLLLL{dL}L)",
+        &[(b'x', 4, 4, 0), (b'x', 5, 5, 0), (b'x', 6, 5, 1), (b'x', 7, 6, 0)],
+        0,
+    );
+    st_frame(
+        &cases,
+        "{LL}(pppL{LL})",
+        &[
+            (b'x', 0, 0, 0),
+            (b'x', 1, 1, 0),
+            (b'x', 2, 2, 0),
+            (b'x', 3, 3, 0),
+            (b'x', 4, 4, 0),
+            (b'x', 5, 4, 1),
+        ],
+        0,
+    );
+    st_frame(
+        &cases,
+        "L({LL}{LL}{LL}{LL}{dddd}{dddd}b{ff}b{dd}f)",
+        &[
+            (b'x', 0, 0, 0),
+            (b'x', 1, 0, 1),
+            (b'x', 2, 1, 0),
+            (b'x', 3, 1, 1),
+            (b'x', 4, 2, 0),
+            (b'x', 5, 2, 1),
+            (b'x', 6, 3, 0),
+            (b'x', 7, 3, 1),
+            (b'v', 0, 4, 0),
+            (b'v', 3, 4, 3),
+            (b'v', 4, 5, 0),
+            (b'v', 7, 5, 3),
+            (b's', 0, 6, 0),
+            (b's', 4, 7, 0),
+            (b's', 12, 8, 0),
+            (b's', 16, 9, 0),
+            (b's', 32, 10, 0),
+        ],
+        5,
+    );
+    st_frame(
+        &cases,
+        "d(dddddddd{d}{f}{ff})",
+        &[(b'v', 7, 7, 0), (b's', 0, 8, 0), (b's', 8, 9, 0), (b's', 12, 10, 0)],
+        3,
+    );
+    st_frame(
+        &cases,
+        "{ff}(ffffff{fff}f)",
+        &[(b'v', 5, 5, 0), (b's', 0, 6, 0), (b's', 12, 7, 0)],
+        2,
+    );
     st_frame(&cases, "{ddddd}({ddddd}L)", &[(b'P', 0, 0, 0), (b'x', 1, 1, 0)], 0);
-    st_frame(&cases, "{pdi}(p{pdi}p{p})", &[(b'x', 0, 0, 0), (b'P', 1, 1, 0), (b'x', 2, 2, 0), (b'x', 3, 3, 0)], 0);
-    st_frame(&cases, "{B}(bBhH{B}{h}{bhb}iu)", &[(b'x', 0, 0, 0), (b'x', 1, 1, 0), (b'x', 2, 2, 0), (b'x', 3, 3, 0), (b'x', 4, 4, 0), (b'x', 5, 5, 0), (b'x', 6, 6, 0), (b'x', 7, 7, 0), (b's', 0, 8, 0)], 1);
+    st_frame(
+        &cases,
+        "{pdi}(p{pdi}p{p})",
+        &[(b'x', 0, 0, 0), (b'P', 1, 1, 0), (b'x', 2, 2, 0), (b'x', 3, 3, 0)],
+        0,
+    );
+    st_frame(
+        &cases,
+        "{B}(bBhH{B}{h}{bhb}iu)",
+        &[
+            (b'x', 0, 0, 0),
+            (b'x', 1, 1, 0),
+            (b'x', 2, 2, 0),
+            (b'x', 3, 3, 0),
+            (b'x', 4, 4, 0),
+            (b'x', 5, 5, 0),
+            (b'x', 6, 6, 0),
+            (b'x', 7, 7, 0),
+            (b's', 0, 8, 0),
+        ],
+        1,
+    );
 }
 #[rustfmt::skip]
 const BAD_SIGS: [&CStr; 62] = [c"", c"v", c"L", c"(", c")", c"()", c"(pp)", c"ipp", c"i(pp", c"ipp)", c"i(", c"i)", c"i(pp))", c"i(pp)x", c"i()x", c"i((p))", c"z()", c"x(i)", c"n(i)", c"V()", c"I()", c"U(i)", c"P(p)", c"F(f)", c"i(v)", c"v(v)", c"d(vd)", c"d(dv)", c"i(V)", c"i(I)", c"i(U)", c"i(F)", c"s()", c"s(s)", c"S(i)", c"i(s)", c"i(S)", c"{}()", c"i(t)", c"i(0)", c"i(p,p)", c"i(p p)", c" i(p)", c"i (p)", c"L(LLLLLLLLLLLLLLLLL)", c"b(", c"B(bB", c"h(hH))", c"H(H)x", c"b(s)", c"i(bv)", c"v(Hh", c"bh(i)", c"(bBhH)", c"b()h", c"B(b h)", c"H(b,h)", c"g()", c"i(k)", c"c(b)", c"C()", c"h(bBhHbBhHbBhHbBhHb)"];
@@ -3655,11 +5036,19 @@ fn garbage64(i: usize) -> u64 {
 }
 
 fn arg_bits8(i: usize) -> u8 {
-    if i & 1 != 0 { 0x7fu8.wrapping_sub(i as u8) } else { 0x80u8.wrapping_add((3 * i) as u8) }
+    if i & 1 != 0 {
+        0x7fu8.wrapping_sub(i as u8)
+    } else {
+        0x80u8.wrapping_add((3 * i) as u8)
+    }
 }
 
 fn arg_bits16(i: usize) -> u16 {
-    if i & 1 != 0 { 0x7fffu16.wrapping_sub((0x0101 * i) as u16) } else { 0x8000u16.wrapping_add((0x0203 * i) as u16) }
+    if i & 1 != 0 {
+        0x7fffu16.wrapping_sub((0x0101 * i) as u16)
+    } else {
+        0x8000u16.wrapping_add((0x0203 * i) as u16)
+    }
 }
 
 fn garbage_above(i: usize, bits: u32) -> u64 {
@@ -3783,7 +5172,11 @@ fn setup_call(cls: &[u8], edge: bool, mxcsr: u32) -> Call {
                 (extend(c, b.into()), garbage_above(i, 16) | u64::from(b))
             }
             b'p' => {
-                let b = if edge && i & 1 == 0 { 0 } else { ptr_base() + 0x40 * (i as u64 + 1) };
+                let b = if edge && i & 1 == 0 {
+                    0
+                } else {
+                    ptr_base() + 0x40 * (i as u64 + 1)
+                };
                 (b, b)
             }
             _ => (arg_bits64(i), arg_bits64(i)),
@@ -3841,7 +5234,11 @@ fn check_result(sig: &str, nullret: bool, cpu: &Cpu) {
     match sig.as_bytes()[0] {
         b'v' => {}
         b'i' => {
-            check!(rax as u32 == RES_I as u32, "{sig}: eax is {:#x}, want {RES_I:#x}", rax as u32);
+            check!(
+                rax as u32 == RES_I as u32,
+                "{sig}: eax is {:#x}, want {RES_I:#x}",
+                rax as u32
+            );
         }
         b'u' => {
             check!(rax as u32 == RES_U, "{sig}: eax is {:#x}, want {RES_U:#x}", rax as u32);
@@ -3854,10 +5251,17 @@ fn check_result(sig: &str, nullret: bool, cpu: &Cpu) {
         b'L' => want_rax(RES_LU),
         b'p' => want_rax(if nullret { 0 } else { res_ptr() as u64 }),
         b'f' => {
-            check!(xmm as u32 == RES_FBITS, "{sig}: xmm0 holds {:#x}, want the float {RES_FBITS:#x}", xmm as u32);
+            check!(
+                xmm as u32 == RES_FBITS,
+                "{sig}: xmm0 holds {:#x}, want the float {RES_FBITS:#x}",
+                xmm as u32
+            );
         }
         b'd' => {
-            check!(xmm == RES_DBITS, "{sig}: xmm0 holds {xmm:#x}, want the double {RES_DBITS:#x}");
+            check!(
+                xmm == RES_DBITS,
+                "{sig}: xmm0 holds {xmm:#x}, want the double {RES_DBITS:#x}"
+            );
         }
         c => {
             check!(false, "{sig}: the test does not know result class '{}'", c as char);
@@ -3868,7 +5272,10 @@ fn check_result(sig: &str, nullret: bool, cpu: &Cpu) {
 fn check_slots(sig: &str, sp: u64, slots: &[u64]) {
     for (i, &v) in slots.iter().enumerate() {
         let got = ld(sp + 8 + 8 * i as u64, 8);
-        check!(got == v, "{sig}: the crossing changed guest stack slot {i} from {v:#x} to {got:#x}");
+        check!(
+            got == v,
+            "{sig}: the crossing changed guest stack slot {i} from {v:#x} to {got:#x}"
+        );
     }
 }
 
@@ -3883,15 +5290,34 @@ fn run_case_with(c: &Case, perform: Perform, mxcsr: u32) {
     if r != OK {
         return;
     }
-    check!(sig.ret as u8 == s.as_bytes()[0], "{s}: parsed result class '{}'", ch(sig.ret));
-    check!(sig.nargs as usize == cls.len(), "{s}: parsed {} arguments, want {}", sig.nargs, cls.len());
+    check!(
+        sig.ret as u8 == s.as_bytes()[0],
+        "{s}: parsed result class '{}'",
+        ch(sig.ret)
+    );
+    check!(
+        sig.nargs as usize == cls.len(),
+        "{s}: parsed {} arguments, want {}",
+        sig.nargs,
+        cls.len()
+    );
     if sig.nargs as usize != cls.len() {
         return;
     }
     for (i, &k) in cls.iter().enumerate() {
-        check!(sig.arg[i] as u8 == k, "{s}: parsed argument {i} as '{}', want '{}'", ch(sig.arg[i]), k as char);
+        check!(
+            sig.arg[i] as u8 == k,
+            "{s}: parsed argument {i} as '{}', want '{}'",
+            ch(sig.arg[i]),
+            k as char
+        );
     }
-    *record() = Record { words: [0; REC_MAX], n: -1, entered: 0, fpcr_in: !0 };
+    *record() = Record {
+        words: [0; REC_MAX],
+        n: -1,
+        entered: 0,
+        fpcr_in: !0,
+    };
     DEREF.store(0, Relaxed);
     let mut call = setup_call(cls, c.edge, mxcsr);
     apply_mxcsr_round(call.cpu.mxcsr);
@@ -3907,16 +5333,39 @@ fn run_case_with(c: &Case, perform: Perform, mxcsr: u32) {
     if entered != 1 {
         return;
     }
-    check!(n == cls.len() as i64, "{s}: the host function saw {n} arguments, want {}", cls.len());
+    check!(
+        n == cls.len() as i64,
+        "{s}: the host function saw {n} arguments, want {}",
+        cls.len()
+    );
     for (i, &w) in call.want.iter().enumerate().take(n.max(0) as usize) {
         let k = cls[i] as char;
-        check!(words[i] == w, "{s}: argument {i} (class '{k}') arrived as {:#x}, want {w:#x}", words[i]);
+        check!(
+            words[i] == w,
+            "{s}: argument {i} (class '{k}') arrived as {:#x}, want {w:#x}",
+            words[i]
+        );
     }
-    check!(after == before, "{s}: fpcr is {after:#x} after the crossing, want the guest's {before:#x}");
-    check!((fpcr_in >> 22) & 3 == 0, "{s}: the host function ran with rounding mode {}", (fpcr_in >> 22) & 3);
-    check!(call.cpu.mxcsr == mxcsr, "{s}: mxcsr is {:#x} after the crossing, want {mxcsr:#x}", call.cpu.mxcsr);
+    check!(
+        after == before,
+        "{s}: fpcr is {after:#x} after the crossing, want the guest's {before:#x}"
+    );
+    check!(
+        (fpcr_in >> 22) & 3 == 0,
+        "{s}: the host function ran with rounding mode {}",
+        (fpcr_in >> 22) & 3
+    );
+    check!(
+        call.cpu.mxcsr == mxcsr,
+        "{s}: mxcsr is {:#x} after the crossing, want {mxcsr:#x}",
+        call.cpu.mxcsr
+    );
     check_result(s, c.nullret, &call.cpu);
-    check!(call.cpu.rip == RET_ADDR, "{s}: rip is {:#x} after the crossing", call.cpu.rip);
+    check!(
+        call.cpu.rip == RET_ADDR,
+        "{s}: rip is {:#x} after the crossing",
+        call.cpu.rip
+    );
     let rsp = gpr(&call.cpu, RSP);
     check!(rsp == call.sp + 8, "{s}: rsp is {rsp:#x}, want {:#x}", call.sp + 8);
     check_slots(s, call.sp, &call.slots);
@@ -3944,12 +5393,26 @@ fn check_host_map(notation: &str, xi: &[usize], vi: &[usize]) {
         return;
     }
     for (i, &a) in xi.iter().enumerate() {
-        check!(call.x[i] == s.want[a], "{notation}: x{i} holds {:#x}, want argument {a}'s {:#x}", call.x[i], s.want[a]);
+        check!(
+            call.x[i] == s.want[a],
+            "{notation}: x{i} holds {:#x}, want argument {a}'s {:#x}",
+            call.x[i],
+            s.want[a]
+        );
     }
     for (i, &a) in vi.iter().enumerate() {
-        check!(call.v[i] == s.want[a], "{notation}: v{i} holds {:#x}, want argument {a}'s {:#x}", call.v[i], s.want[a]);
+        check!(
+            call.v[i] == s.want[a],
+            "{notation}: v{i} holds {:#x}, want argument {a}'s {:#x}",
+            call.v[i],
+            s.want[a]
+        );
     }
-    check!(call.nstack == 0, "{notation}: the host side spilled {} arguments", call.nstack);
+    check!(
+        call.nstack == 0,
+        "{notation}: the host side spilled {} arguments",
+        call.nstack
+    );
 }
 
 fn test_host_registers() {
@@ -3985,9 +5448,16 @@ fn check_host_stack(notation: &str, place: &[(usize, usize, usize)], nstack: i32
         for &(arg, at, size) in place {
             expect[at..at + size].copy_from_slice(&s.want[arg].to_le_bytes()[..size]);
         }
-        check!(call.nstack == nstack, "{notation}: the host side spilled {} eightbytes, want {nstack}", call.nstack);
+        check!(
+            call.nstack == nstack,
+            "{notation}: the host side spilled {} eightbytes, want {nstack}",
+            call.nstack
+        );
         for (k, (&g, &e)) in got.iter().zip(&expect).enumerate() {
-            check!(g == e, "{notation} (edge {edge}): host stack byte {k} is {g:#x}, want {e:#x}");
+            check!(
+                g == e,
+                "{notation} (edge {edge}): host stack byte {k} is {g:#x}, want {e:#x}"
+            );
         }
     }
 }
@@ -3995,7 +5465,16 @@ fn check_host_stack(notation: &str, place: &[(usize, usize, usize)], nstack: i32
 fn test_host_stack() {
     let mix = [(8, 0, 1), (9, 2, 2), (10, 4, 1), (11, 6, 2), (12, 8, 4)];
     let align = [(8, 0, 1), (9, 4, 4), (10, 8, 1), (11, 16, 8), (12, 24, 2), (13, 32, 8)];
-    let all = [(8, 0, 1), (9, 2, 2), (10, 4, 1), (11, 6, 2), (12, 8, 1), (13, 10, 2), (14, 12, 1), (15, 14, 2)];
+    let all = [
+        (8, 0, 1),
+        (9, 2, 2),
+        (10, 4, 1),
+        (11, 6, 2),
+        (12, 8, 1),
+        (13, 10, 2),
+        (14, 12, 1),
+        (15, 14, 2),
+    ];
     check_host_stack("l(iiiiiiiibhBHi)", &mix, 2);
     check_host_stack("L(LLLLLLLLbiBlhL)", &align, 5);
     check_host_stack("h(bhBHbhBHbhBHbhBH)", &all, 2);
@@ -4025,8 +5504,15 @@ fn narrow_call(notation: &str, f: *const (), reg: &[u64], slots: &[u64]) -> u64 
     record().entered = 0;
     let r = perform_with(abi_perform, &sig, f, &mut cpu);
     let entered = record().entered;
-    check!(r == OK && entered == 1, "{notation}: abi_perform returned {r} and ran the host function {entered} times");
-    check!(cpu.rip == RET_ADDR && gpr(&cpu, RSP) == sp + 8, "{notation}: rip {:#x} rsp wrong", cpu.rip);
+    check!(
+        r == OK && entered == 1,
+        "{notation}: abi_perform returned {r} and ran the host function {entered} times"
+    );
+    check!(
+        cpu.rip == RET_ADDR && gpr(&cpu, RSP) == sp + 8,
+        "{notation}: rip {:#x} rsp wrong",
+        cpu.rip
+    );
     gpr(&cpu, RAX)
 }
 
@@ -4049,30 +5535,70 @@ fn test_narrow_native() {
         let got = narrow_call(s, f, &[input], &[]);
         check!(got == out, "{s}: passed {input:#x}, left rax {got:#x}, want {out:#x}");
     }
-    for (s, out) in [("b()", 0xffff_ffff_ffff_ff80), ("B()", 0x80), ("h()", 0xffff_ffff_ffff_8080), ("H()", 0x8080)] {
+    for (s, out) in [
+        ("b()", 0xffff_ffff_ffff_ff80),
+        ("B()", 0x80),
+        ("h()", 0xffff_ffff_ffff_8080),
+        ("H()", 0x8080),
+    ] {
         let got = narrow_call(s, garbage_result as *const (), &[], &[]);
-        check!(got == out, "{s}: left rax {got:#x}, want only the low bits extended, {out:#x}");
+        check!(
+            got == out,
+            "{s}: left rax {got:#x}, want only the low bits extended, {out:#x}"
+        );
     }
-    let sum_reg = [0xdead_beef_cafe_12ffu64, 0xdead_beef_cafe_8001, 0x0123_4567_89ab_cdfe, 0xfedc_ba98_7654_8001];
-    let want = i64::from(sum_reg[0] as i8) + 3 * i64::from(sum_reg[1] as i16) + 5 * i64::from(sum_reg[2] as u8)
+    let sum_reg = [
+        0xdead_beef_cafe_12ffu64,
+        0xdead_beef_cafe_8001,
+        0x0123_4567_89ab_cdfe,
+        0xfedc_ba98_7654_8001,
+    ];
+    let want = i64::from(sum_reg[0] as i8)
+        + 3 * i64::from(sum_reg[1] as i16)
+        + 5 * i64::from(sum_reg[2] as u8)
         + 7 * i64::from(sum_reg[3] as u16);
     let got = narrow_call("l(bhBH)", sum_bhBH as *const (), &sum_reg, &[]);
-    check!(got == want as u64, "l(bhBH): a host checksum returned {}, want {want}", got as i64);
+    check!(
+        got == want as u64,
+        "l(bhBH): a host checksum returned {}, want {want}",
+        got as i64
+    );
 
     let spill_reg = [
-        0xdead_beef_8000_0001u64, 0x0123_4567_0000_0002, 0xffff_ffff_7fff_fffd, 0x0000_0001_ffff_fffc,
-        0xa5a5_a5a5_8000_0005, 0x5a5a_5a5a_0000_0006,
+        0xdead_beef_8000_0001u64,
+        0x0123_4567_0000_0002,
+        0xffff_ffff_7fff_fffd,
+        0x0000_0001_ffff_fffc,
+        0xa5a5_a5a5_8000_0005,
+        0x5a5a_5a5a_0000_0006,
     ];
     let s = [
-        0xdead_beef_8000_0007u64, 0xfeed_face_ffff_fff8, 0xdead_beef_cafe_12fe, 0xdead_beef_cafe_8002,
-        0xdead_beef_cafe_12fe, 0xdead_beef_cafe_8002, 0xdead_beef_8000_0009,
+        0xdead_beef_8000_0007u64,
+        0xfeed_face_ffff_fff8,
+        0xdead_beef_cafe_12fe,
+        0xdead_beef_cafe_8002,
+        0xdead_beef_cafe_12fe,
+        0xdead_beef_cafe_8002,
+        0xdead_beef_8000_0009,
     ];
-    let mut want: i64 = spill_reg.iter().zip(1i64..).map(|(&r, k)| k * i64::from(r as i32)).sum();
-    want += 7 * i64::from(s[0] as i32) + 8 * i64::from(s[1] as i32) + 11 * i64::from(s[2] as i8)
-        + 13 * i64::from(s[3] as i16) + 17 * i64::from(s[4] as u8) + 19 * i64::from(s[5] as u16)
+    let mut want: i64 = spill_reg
+        .iter()
+        .zip(1i64..)
+        .map(|(&r, k)| k * i64::from(r as i32))
+        .sum();
+    want += 7 * i64::from(s[0] as i32)
+        + 8 * i64::from(s[1] as i32)
+        + 11 * i64::from(s[2] as i8)
+        + 13 * i64::from(s[3] as i16)
+        + 17 * i64::from(s[4] as u8)
+        + 19 * i64::from(s[5] as u16)
         + 23 * i64::from(s[6] as i32);
     let got = narrow_call("l(iiiiiiiibhBHi)", sum_spill as *const (), &spill_reg, &s);
-    check!(got == want as u64, "l(iiiiiiiibhBHi): a host checksum returned {}, want {want}", got as i64);
+    check!(
+        got == want as u64,
+        "l(iiiiiiiibhBHi): a host checksum returned {}, want {want}",
+        got as i64
+    );
 }
 
 fn test_accept_classes() {
@@ -4118,21 +5644,44 @@ fn test_dispatch_time() {
     let walltime = -1_700_000_000_123_456_789i64 as u64;
     let (host, guest) = (abi_dtime_to_host, abi_dtime_to_guest);
     check!(host(0) == 0 && guest(0) == 0, "DISPATCH_TIME_NOW crosses unchanged");
-    check!(host(!0) == !0 && guest(!0) == !0, "DISPATCH_TIME_FOREVER crosses unchanged");
+    check!(
+        host(!0) == !0 && guest(!0) == !0,
+        "DISPATCH_TIME_FOREVER crosses unchanged"
+    );
     check!(host(!1) == !1, "DISPATCH_WALLTIME_NOW crosses unchanged");
-    check!(host(walltime) == walltime && guest(walltime) == walltime, "a wall-clock time crosses unchanged");
-    check!(host(ns) == ticks, "an uptime of {ns} ns is {ticks} host ticks, got {}", host(ns));
+    check!(
+        host(walltime) == walltime && guest(walltime) == walltime,
+        "a wall-clock time crosses unchanged"
+    );
+    check!(
+        host(ns) == ticks,
+        "an uptime of {ns} ns is {ticks} host ticks, got {}",
+        host(ns)
+    );
     check!(host(ns | mono) == ticks | mono, "a continuous time keeps its clock bit");
-    check!(guest(ticks) == (u128::from(ticks) * u128::from(tb.numer) / u128::from(tb.denom)) as u64, "ticks to ns");
-    check!(host(wall - 1) & wall == 0 && guest(wall - 1) & wall == 0, "the largest value spills into the clock bits");
+    check!(
+        guest(ticks) == (u128::from(ticks) * u128::from(tb.numer) / u128::from(tb.denom)) as u64,
+        "ticks to ns"
+    );
+    check!(
+        host(wall - 1) & wall == 0 && guest(wall - 1) & wall == 0,
+        "the largest value spills into the clock bits"
+    );
 
     let rax = narrow_call("T(T)", fn_dtime as *const (), &[ns | mono], &[]);
     let seen = DTIME_SEEN.load(Relaxed);
-    check!(seen == ticks | mono, "T(T): the host was handed {seen:#x}, want {:#x}", ticks | mono);
+    check!(
+        seen == ticks | mono,
+        "T(T): the host was handed {seen:#x}, want {:#x}",
+        ticks | mono
+    );
     check!(rax == guest((ticks | mono) + 1000), "T(T): the guest got {rax:#x} back");
     let rax = narrow_call("T(LLLLLLLT)", fn_dtime8 as *const (), &[1, 2, 3, 4, 5, 6], &[7, ns]);
     let seen = DTIME_SEEN.load(Relaxed);
-    check!(seen == ticks, "T(LLLLLLLT): a stacked T reached the host as {seen:#x}, want {ticks:#x}");
+    check!(
+        seen == ticks,
+        "T(LLLLLLLT): a stacked T reached the host as {seen:#x}, want {ticks:#x}"
+    );
     check!(rax == guest(ticks + 28), "T(LLLLLLLT): the guest got {rax:#x} back");
 }
 
@@ -4147,7 +5696,10 @@ fn test_rounding() {
         let mxcsr = MXCSR_DEFAULT | (rc as u32) << 13;
         apply_mxcsr_round(mxcsr);
         let got = (rd_fpcr() >> 22) & 3;
-        check!(got == want, "mxcsr rounding {rc} drove fpcr rounding mode {got}, want {want}");
+        check!(
+            got == want,
+            "mxcsr rounding {rc} drove fpcr rounding mode {got}, want {want}"
+        );
         run_case_with(&small_case(), abi_perform, mxcsr);
         run_case_with(&wide, abi_perform, mxcsr);
     }
@@ -4185,28 +5737,47 @@ fn test_register_lane() {
         }
         let expect = indep_register_only(cls, c.sig.as_bytes()[0]);
         let got = register_only(&sig);
-        check!(got == i32::from(expect), "{}: abi_register_only answered {got}, want {expect}", c.sig);
+        check!(
+            got == i32::from(expect),
+            "{}: abi_register_only answered {got}, want {expect}",
+            c.sig
+        );
         if !expect {
             continue;
         }
         run_case_with(&c, abi_perform_registers, MXCSR_DEFAULT);
         lane += 1;
     }
-    check!(lane >= 20, "only {lane} signatures took the register path, so it is barely tested");
+    check!(
+        lane >= 20,
+        "only {lane} signatures took the register path, so it is barely tested"
+    );
 
     for rc in 0..4u32 {
         let mxcsr = MXCSR_DEFAULT | rc << 13;
         apply_mxcsr_round(mxcsr);
         let mask = ABI_ROUND_MASK;
-        check!(rd_fpcr() & mask == abi_round_of_mxcsr(mxcsr), "mxcsr rounding {rc}: abi_round_of_mxcsr disagrees");
+        check!(
+            rd_fpcr() & mask == abi_round_of_mxcsr(mxcsr),
+            "mxcsr rounding {rc}: abi_round_of_mxcsr disagrees"
+        );
         let before = rd_fpcr();
         let got = abi_round_swap(ABI_ROUND_NEAREST);
         let inside = rd_fpcr();
-        check!(got == before, "mxcsr rounding {rc}: abi_round_swap returned {got:#x}, want {before:#x}");
-        check!(inside == before & !mask, "mxcsr rounding {rc}: fpcr is {inside:#x} inside the swap");
+        check!(
+            got == before,
+            "mxcsr rounding {rc}: abi_round_swap returned {got:#x}, want {before:#x}"
+        );
+        check!(
+            inside == before & !mask,
+            "mxcsr rounding {rc}: fpcr is {inside:#x} inside the swap"
+        );
         abi_round_swap(got & mask);
         let back = rd_fpcr();
-        check!(back == before, "mxcsr rounding {rc}: fpcr is {back:#x} after swapping back, want {before:#x}");
+        check!(
+            back == before,
+            "mxcsr rounding {rc}: fpcr is {back:#x} after swapping back, want {before:#x}"
+        );
 
         run_case_with(&small_case(), abi_perform_registers, mxcsr);
 
@@ -4231,10 +5802,24 @@ fn test_register_lane() {
                 let r = record();
                 (r.entered, r.fpcr_in)
             };
-            check!(r == OK && entered == 1, "{s} under rounding {rc}: returned {r}, ran {entered} times");
-            check!((fpcr_in >> 22) & 3 == 0, "{s} under rounding {rc}: the callee ran rounding {}", (fpcr_in >> 22) & 3);
-            check!(after == before, "{s} under rounding {rc}: left fpcr {after:#x}, want {before:#x}");
-            check!(call.cpu.rip == RET_ADDR, "{s} under rounding {rc}: rip is {:#x}", call.cpu.rip);
+            check!(
+                r == OK && entered == 1,
+                "{s} under rounding {rc}: returned {r}, ran {entered} times"
+            );
+            check!(
+                (fpcr_in >> 22) & 3 == 0,
+                "{s} under rounding {rc}: the callee ran rounding {}",
+                (fpcr_in >> 22) & 3
+            );
+            check!(
+                after == before,
+                "{s} under rounding {rc}: left fpcr {after:#x}, want {before:#x}"
+            );
+            check!(
+                call.cpu.rip == RET_ADDR,
+                "{s} under rounding {rc}: rip is {:#x}",
+                call.cpu.rip
+            );
         }
     }
     apply_mxcsr_round(MXCSR_DEFAULT);
@@ -4257,13 +5842,19 @@ fn test_register_lane() {
             continue;
         }
         let (i, o) = xmm_contract(&sig);
-        check!(i == win && o == wout, "{s}: abi_xmm_contract gives read {i:#x} written {o:#x}");
+        check!(
+            i == win && o == wout,
+            "{s}: abi_xmm_contract gives read {i:#x} written {o:#x}"
+        );
     }
 }
 
 fn test_reject_parse() {
     for s in BAD_SIGS {
-        check!(parse(s.to_bytes()).0 != OK, "abi_parse({s:?}) accepted a notation it does not support");
+        check!(
+            parse(s.to_bytes()).0 != OK,
+            "abi_parse({s:?}) accepted a notation it does not support"
+        );
     }
 }
 
@@ -4272,7 +5863,12 @@ fn chars<const N: usize>(s: &[u8]) -> [c_char; N] {
 }
 
 fn bad(ret: u8, args: &[u8], nargs: i32) -> AbiSig {
-    AbiSig { ret: ret as c_char, arg: chars(args), nargs, ..AbiSig::default() }
+    AbiSig {
+        ret: ret as c_char,
+        arg: chars(args),
+        nargs,
+        ..AbiSig::default()
+    }
 }
 
 fn layout(size: u16, align: u8, member: &[u8], offset: &[u8]) -> AbiStruct {
@@ -4330,12 +5926,22 @@ fn test_reject_perform() {
         let mut s = setup_call(b"", false, MXCSR_DEFAULT);
         let mut call = frame_call(0);
         let what = format!("result '{}', first argument '{}'", ch(sig.ret), ch(sig.arg[0]));
-        check!(read_guest(&sig, &s.cpu, &mut call) != OK, "abi_read_guest read a bad signature: {what}");
+        check!(
+            read_guest(&sig, &s.cpu, &mut call) != OK,
+            "abi_read_guest read a bad signature: {what}"
+        );
         let r = perform_with(abi_perform, &sig, fn_V0 as *const (), &mut s.cpu);
         check!(r != OK, "abi_perform ran a bad signature: {what}");
         let entered = record().entered;
-        check!(entered == 0, "abi_perform called the host function for a rejected signature: {what}");
-        check!(s.cpu.rip == TRAP_RIP, "a rejected signature moved rip to {:#x}", s.cpu.rip);
+        check!(
+            entered == 0,
+            "abi_perform called the host function for a rejected signature: {what}"
+        );
+        check!(
+            s.cpu.rip == TRAP_RIP,
+            "a rejected signature moved rip to {:#x}",
+            s.cpu.rip
+        );
         check!(gpr(&s.cpu, RSP) == s.sp, "a rejected signature moved rsp");
         check!(gpr(&s.cpu, RAX) == RAX_POISON, "a rejected signature wrote rax");
     }
@@ -4388,11 +5994,23 @@ fn member_bits(c: u8, arg: usize, m: usize, edge: bool, ne: &mut usize) -> u64 {
     };
     match c {
         b'f' => u64::from(if edge { EDGE_F[next()] } else { arg_fbits(k) }),
-        b'd' => if edge { EDGE_D[next()] } else { arg_dbits(k) },
+        b'd' => {
+            if edge {
+                EDGE_D[next()]
+            } else {
+                arg_dbits(k)
+            }
+        }
         b'b' | b'B' => u64::from(if edge { EDGE_8[next()] } else { arg_bits8(k) }),
         b'h' | b'H' => u64::from(if edge { EDGE_16[next()] } else { arg_bits16(k) }),
         b'i' | b'u' => u64::from(arg_bits32(k)),
-        b'p' => if edge && k & 1 == 0 { 0 } else { ptr_base() + 0x40 * (k as u64 + 1) },
+        b'p' => {
+            if edge && k & 1 == 0 {
+                0
+            } else {
+                ptr_base() + 0x40 * (k as u64 + 1)
+            }
+        }
         _ => arg_bits64(k),
     }
 }
@@ -4459,7 +6077,11 @@ fn st_setup(c: &StCase, edge: bool) -> StCall {
                 _ => bits,
             };
             want.push(extend(a, bits));
-            host[i] = if a == b'i' { i64::from(bits as u32 as i32) as u64 } else { extend(a, bits) };
+            host[i] = if a == b'i' {
+                i64::from(bits as u32 as i32) as u64
+            } else {
+                extend(a, bits)
+            };
             if if is_fp(a) { nf < 8 } else { ni < 6 } {
                 if is_fp(a) {
                     cpu.xmm.0[nf].lo = raw;
@@ -4507,7 +6129,15 @@ fn st_setup(c: &StCase, edge: bool) -> StCall {
     put_stack(sp, &slots);
     set_gpr(&mut cpu, RSP, sp);
     cpu.rip = TRAP_RIP;
-    StCall { cpu, sp, slots, want, bytes: structs, host, ret_buf }
+    StCall {
+        cpu,
+        sp,
+        slots,
+        want,
+        bytes: structs,
+        host,
+        ret_buf,
+    }
 }
 
 fn st_check_layout(sig: &str, what: &str, got: &AbiStruct, t: &StType) {
@@ -4547,12 +6177,20 @@ fn st_check_result(c: &StCase, s: &StCall) {
     let (n, cls) = sysv_class(t);
     if n == 0 {
         let rax = gpr(&s.cpu, RAX);
-        check!(rax == s.ret_buf, "{sig}: rax is {rax:#x} after a MEMORY result, want {:#x}", s.ret_buf);
+        check!(
+            rax == s.ret_buf,
+            "{sig}: rax is {rax:#x} after a MEMORY result, want {:#x}",
+            s.ret_buf
+        );
         for (k, b) in got.iter_mut().enumerate() {
             *b = ld(s.ret_buf + k as u64, 1) as u8;
         }
         let past = (t.size..ST_RET_SPAN).find(|&k| got[k] != 0xe1 ^ k as u8);
-        check!(past.is_none(), "{sig}: the crossing wrote byte {past:?} past the {}-byte structure", t.size);
+        check!(
+            past.is_none(),
+            "{sig}: the crossing wrote byte {past:?} past the {}-byte structure",
+            t.size
+        );
     } else {
         let (mut ri, mut si) = (0, 0);
         for (k, &class) in cls[..n].iter().enumerate() {
@@ -4561,7 +6199,11 @@ fn st_check_result(c: &StCase, s: &StCall) {
                 gpr(&s.cpu, if ri == 1 { RAX } else { RDX })
             } else {
                 let x = s.cpu.xmm.0[si];
-                check!(x.hi == 0, "{sig}: xmm{si}'s upper half is {:#x} after a structure result", x.hi);
+                check!(
+                    x.hi == 0,
+                    "{sig}: xmm{si}'s upper half is {:#x} after a structure result",
+                    x.hi
+                );
                 si += 1;
                 x.lo
             };
@@ -4571,7 +6213,11 @@ fn st_check_result(c: &StCase, s: &StCall) {
     for (m, &k) in t.cls.iter().enumerate() {
         let r = t.off[m]..t.off[m] + cls_size(k);
         let (g, w) = (&got[r.clone()], &want[r]);
-        check!(g == w, "{sig}: result member {m} ('{}') reached the guest as {g:02x?}, want {w:02x?}", k as char);
+        check!(
+            g == w,
+            "{sig}: result member {m} ('{}') reached the guest as {g:02x?}, want {w:02x?}",
+            k as char
+        );
     }
 }
 
@@ -4595,12 +6241,27 @@ fn st_run(c: &StCase, edge: bool) {
         st_check_layout(s, "the result", &sig.ret_struct, &ST_TYPES[c.ret_type as usize]);
     }
     for (i, &a) in c.args.iter().enumerate() {
-        check!(sig.arg[i] as u8 == a, "{s}: parsed argument {i} as '{}', want '{}'", ch(sig.arg[i]), a as char);
+        check!(
+            sig.arg[i] as u8 == a,
+            "{s}: parsed argument {i} as '{}', want '{}'",
+            ch(sig.arg[i]),
+            a as char
+        );
         if a == b'{' {
-            st_check_layout(s, &format!("argument {i}"), &sig.arg_struct[i], &ST_TYPES[c.types[i] as usize]);
+            st_check_layout(
+                s,
+                &format!("argument {i}"),
+                &sig.arg_struct[i],
+                &ST_TYPES[c.types[i] as usize],
+            );
         }
     }
-    *record() = Record { words: [0; REC_MAX], n: -1, entered: 0, fpcr_in: 0 };
+    *record() = Record {
+        words: [0; REC_MAX],
+        n: -1,
+        entered: 0,
+        fpcr_in: 0,
+    };
     let mut call = st_setup(c, edge);
     apply_mxcsr_round(call.cpu.mxcsr);
     let r = perform_with(abi_perform, &sig, c.f, &mut call.cpu);
@@ -4613,13 +6274,25 @@ fn st_run(c: &StCase, edge: bool) {
     if entered != 1 {
         return;
     }
-    check!(n == call.want.len() as i64, "{s}: the host function recorded {n} values, want {}", call.want.len());
+    check!(
+        n == call.want.len() as i64,
+        "{s}: the host function recorded {n} values, want {}",
+        call.want.len()
+    );
     for (i, &w) in call.want.iter().enumerate().take(n.clamp(0, REC_MAX as i64) as usize) {
-        check!(words[i] == w, "{s} (edge {edge}): value {i} the host read is {:#x}, want {w:#x}", words[i]);
+        check!(
+            words[i] == w,
+            "{s} (edge {edge}): value {i} the host read is {:#x}, want {w:#x}",
+            words[i]
+        );
     }
     st_check_result(c, &call);
     let rsp = gpr(&call.cpu, RSP);
-    check!(call.cpu.rip == RET_ADDR && rsp == call.sp + 8, "{s}: rip {:#x} rsp {rsp:#x}", call.cpu.rip);
+    check!(
+        call.cpu.rip == RET_ADDR && rsp == call.sp + 8,
+        "{s}: rip {:#x} rsp {rsp:#x}",
+        call.cpu.rip
+    );
     check_slots(s, call.sp, &call.slots);
 }
 
@@ -4635,18 +6308,27 @@ fn st_check_copy(sig: &str, c: &StCase, s: &StCall, arg: usize, ptr: u64, call: 
     let lo = (call as *const AbiCall) as u64;
     let hi = lo + size_of::<AbiCall>() as u64;
     let inside = ptr >= lo && ptr + t.size as u64 <= hi;
-    check!(inside, "{sig}: argument {arg} reaches the host as {ptr:#x}, not a copy inside the AbiCall");
+    check!(
+        inside,
+        "{sig}: argument {arg} reaches the host as {ptr:#x}, not a copy inside the AbiCall"
+    );
     if inside {
         // SAFETY: inside the call record.
         let got = unsafe { core::slice::from_raw_parts(ptr as *const u8, t.size) };
-        check!(got == &s.bytes[arg][..t.size], "{sig}: the copy of argument {arg} does not hold its bytes");
+        check!(
+            got == &s.bytes[arg][..t.size],
+            "{sig}: the copy of argument {arg} does not hold its bytes"
+        );
     }
 }
 
 /// `put` is (kind, register or byte offset, argument, part).
 fn st_frame(cases: &[StCase], notation: &str, put: &[(u8, usize, usize, usize)], nstack: i32) {
     let c = cases.iter().find(|c| c.sig == notation);
-    check!(c.is_some(), "{notation}: the frame table names a signature with no generated case");
+    check!(
+        c.is_some(),
+        "{notation}: the frame table names a signature with no generated case"
+    );
     let Some(c) = c else { return };
     let (r, sig) = parse(c.sig.as_bytes());
     check!(r == OK, "{notation}: abi_parse returned {r}");
@@ -4666,8 +6348,16 @@ fn st_frame(cases: &[StCase], notation: &str, put: &[(u8, usize, usize, usize)],
         let bytes = &s.bytes[arg];
         match kind {
             b'x' => {
-                let w = if t.is_some() { word_at(bytes, 8 * part) } else { s.host[arg] };
-                check!(call.x[at] == w, "{notation}: x{at} holds {:#x}, want {w:#x} from argument {arg}", call.x[at]);
+                let w = if t.is_some() {
+                    word_at(bytes, 8 * part)
+                } else {
+                    s.host[arg]
+                };
+                check!(
+                    call.x[at] == w,
+                    "{notation}: x{at} holds {:#x}, want {w:#x} from argument {arg}",
+                    call.x[at]
+                );
             }
             b'v' => {
                 let w = match t {
@@ -4679,7 +6369,11 @@ fn st_frame(cases: &[StCase], notation: &str, put: &[(u8, usize, usize, usize)],
                     }
                     None => s.host[arg],
                 };
-                check!(call.v[at] == w, "{notation}: v{at} holds {:#x}, want {w:#x} from argument {arg}", call.v[at]);
+                check!(
+                    call.v[at] == w,
+                    "{notation}: v{at} holds {:#x}, want {w:#x} from argument {arg}",
+                    call.v[at]
+                );
             }
             b's' => match t {
                 Some(t) => {
@@ -4698,19 +6392,35 @@ fn st_frame(cases: &[StCase], notation: &str, put: &[(u8, usize, usize, usize)],
                 expect[at..at + 8].copy_from_slice(&w.to_le_bytes());
             }
             _ => {
-                check!(false, "{notation}: the frame table has a placement of kind '{}'", kind as char);
+                check!(
+                    false,
+                    "{notation}: the frame table has a placement of kind '{}'",
+                    kind as char
+                );
             }
         }
     }
-    check!(call.nstack == nstack, "{notation}: the host side stacked {} eightbytes, want {nstack}", call.nstack);
+    check!(
+        call.nstack == nstack,
+        "{notation}: the host side stacked {} eightbytes, want {nstack}",
+        call.nstack
+    );
     for (k, (&g, &e)) in call_stack_bytes(&call).iter().zip(&expect).enumerate() {
         check!(g == e, "{notation}: host stack byte {k} is {g:#x}, want {e:#x}");
     }
     let own = call.ret.as_ptr() as u64;
     if c.ret == b'{' && ST_TYPES[c.ret_type as usize].size > 16 && !hfa(&ST_TYPES[c.ret_type as usize]) {
-        check!(call.x8 as u64 == own, "{notation}: x8 is {:p}, want the AbiCall's own result buffer", call.x8);
+        check!(
+            call.x8 as u64 == own,
+            "{notation}: x8 is {:p}, want the AbiCall's own result buffer",
+            call.x8
+        );
     } else {
-        check!(call.x8.is_null(), "{notation}: x8 is {:p} for a result that does not use it", call.x8);
+        check!(
+            call.x8.is_null(),
+            "{notation}: x8 is {:p} for a result that does not use it",
+            call.x8
+        );
     }
 }
 
@@ -4720,14 +6430,21 @@ fn test_struct_parse() {
         check!(r == OK, "abi_parse({s:?}) returned {r}");
     }
     for s in STRUCT_REJECT {
-        check!(parse(s.to_bytes()).0 != OK, "abi_parse({s:?}) accepted a structure notation that is not well formed");
+        check!(
+            parse(s.to_bytes()).0 != OK,
+            "abi_parse({s:?}) accepted a structure notation that is not well formed"
+        );
     }
 }
 
 fn test_block_parse() {
     for (s, ret, ret_cb, nargs, karg, cb) in BLOCK_ACCEPT {
         let (r, sig) = parse(s.to_bytes());
-        let got_cb = if sig.ret as u8 == b'k' { text(&sig.ret_cb) } else { String::new() };
+        let got_cb = if sig.ret as u8 == b'k' {
+            text(&sig.ret_cb)
+        } else {
+            String::new()
+        };
         check!(
             r == OK && sig.ret as u8 == ret && sig.nargs == nargs && got_cb == ret_cb,
             "abi_parse({s:?}) returned {r} with result '{}', {} argument(s) and result block {got_cb}",
@@ -4745,12 +6462,21 @@ fn test_block_parse() {
         }
     }
     for s in BLOCK_REJECT {
-        check!(parse(s.to_bytes()).0 != OK, "abi_parse({s:?}) accepted a block notation that is not well formed");
+        check!(
+            parse(s.to_bytes()).0 != OK,
+            "abi_parse({s:?}) accepted a block notation that is not well formed"
+        );
     }
     let (r, sig) = parse(b"k{v()}(dk{v()}d)");
-    check!(r == OK && register_only(&sig) == 0, "a signature with a block argument is taken for register-only");
+    check!(
+        r == OK && register_only(&sig) == 0,
+        "a signature with a block argument is taken for register-only"
+    );
     let (i, o) = xmm_contract(&sig);
-    check!(i == 0x3 && o == 0, "k{{v()}}(dk{{v()}}d) reads xmm mask {i:#x} and writes {o:#x}, want 0x3 and 0");
+    check!(
+        i == 0x3 && o == 0,
+        "k{{v()}}(dk{{v()}}d) reads xmm mask {i:#x} and writes {o:#x}, want 0x3 and 0"
+    );
 }
 
 fn main() {
@@ -4766,7 +6492,10 @@ fn main() {
     ocerz_st(ptr_base() + 0x40, 8, word);
     run_case(&case("L(p)", fn_DEREF as *const (), false, false));
     let read = DEREF.load(Relaxed);
-    check!(read == word, "L(p): the host function read {read:#x} through its pointer argument");
+    check!(
+        read == word,
+        "L(p): the host function read {read:#x} through its pointer argument"
+    );
 
     test_host_registers();
     test_host_stack();

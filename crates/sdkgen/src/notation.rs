@@ -233,7 +233,15 @@ fn first_byte(s: &str) -> u8 {
     s.as_bytes().first().copied().unwrap_or(0)
 }
 
-fn flat_type(f: &mut Flat, out: &mut String, t: CXType, depth: i32, level: i32, size: &mut i64, align: &mut i64) -> Reason {
+fn flat_type(
+    f: &mut Flat,
+    out: &mut String,
+    t: CXType,
+    depth: i32,
+    level: i32,
+    size: &mut i64,
+    align: &mut i64,
+) -> Reason {
     let tk = tk();
     let c = canon(t);
     if c.kind == tk.record {
@@ -251,9 +259,18 @@ fn flat_type(f: &mut Flat, out: &mut String, t: CXType, depth: i32, level: i32, 
         let mut g = Flat::default();
         let mut esize = 0i64;
         let mut ealign = 1i64;
-        let mut r = flat_type(&mut g, &mut one, clang_getArrayElementType(c), depth, level, &mut esize, &mut ealign);
+        let mut r = flat_type(
+            &mut g,
+            &mut one,
+            clang_getArrayElementType(c),
+            depth,
+            level,
+            &mut esize,
+            &mut ealign,
+        );
         if r.is_none()
-            && (n > i64::from(SIG_STRUCT_MEMBERS) || i64::from(f.members) + i64::from(g.members) * n > i64::from(SIG_STRUCT_MEMBERS))
+            && (n > i64::from(SIG_STRUCT_MEMBERS)
+                || i64::from(f.members) + i64::from(g.members) * n > i64::from(SIG_STRUCT_MEMBERS))
         {
             r = Some("struct-too-many-members");
         }
@@ -331,7 +348,15 @@ fn flat_members(
         }
         let mut msize = 0i64;
         let mut malign = 1i64;
-        let r = flat_type(f, out, clang_getCursorType(*field), depth, level, &mut msize, &mut malign);
+        let r = flat_type(
+            f,
+            out,
+            clang_getCursorType(*field),
+            depth,
+            level,
+            &mut msize,
+            &mut malign,
+        );
         if r.is_some() {
             return r;
         }
@@ -350,7 +375,15 @@ fn flat_members(
     None
 }
 
-fn flat_record(f: &mut Flat, out: &mut String, rec: CXType, depth: i32, level: i32, size: &mut i64, align: &mut i64) -> Reason {
+fn flat_record(
+    f: &mut Flat,
+    out: &mut String,
+    rec: CXType,
+    depth: i32,
+    level: i32,
+    size: &mut i64,
+    align: &mut i64,
+) -> Reason {
     if level > SIG_STRUCT_DEPTH {
         return Some("struct-too-deep");
     }
@@ -477,7 +510,11 @@ pub fn type_class(t: CXType, depth: i32, is_result: bool, out: &mut String) -> R
         let pc = canon(clang_getPointeeType(c));
         if is_fn_kind(pc.kind) {
             if depth > 0 {
-                return Some(if is_result { "callback-result" } else { "nested-callback" });
+                return Some(if is_result {
+                    "callback-result"
+                } else {
+                    "nested-callback"
+                });
             }
             let mut cb = String::new();
             let mut r = fn_notation(pc, depth + 1, &mut cb);
@@ -494,7 +531,8 @@ pub fn type_class(t: CXType, depth: i32, is_result: bool, out: &mut String) -> R
         if is_va_list_tag(pc) {
             return Some("va-list");
         }
-        if guest_side() && (pc.kind == tk.char_s || pc.kind == tk.char_u || pc.kind == tk.schar || pc.kind == tk.uchar) {
+        if guest_side() && (pc.kind == tk.char_s || pc.kind == tk.char_u || pc.kind == tk.schar || pc.kind == tk.uchar)
+        {
             out.push('s');
             return None;
         }
@@ -596,15 +634,33 @@ pub fn fn_notation(fnc: CXType, depth: i32, out: &mut String) -> Reason {
     let outer_small = SMALL_ALIGN_ONLY.load(Ordering::Relaxed);
     SMALL_ALIGN_ONLY.store(false, Ordering::Relaxed);
     let rs = clang_getResultType(fnc);
-    let mut r = type_class(if keeps_typedef(rs) { rs } else { clang_getResultType(fc) }, depth, true, out);
+    let mut r = type_class(
+        if keeps_typedef(rs) { rs } else { clang_getResultType(fc) },
+        depth,
+        true,
+        out,
+    );
     let mut gprs = 0i32;
     let mut fprs = 0i32;
     out.push('(');
     let mut i = 0;
     while r.is_none() && i < n {
-        let as_ = if fnc.kind == tk.functionproto { clang_getArgType(fnc, i as u32) } else { fc };
+        let as_ = if fnc.kind == tk.functionproto {
+            clang_getArgType(fnc, i as u32)
+        } else {
+            fc
+        };
         let at = out.len();
-        r = type_class(if keeps_typedef(as_) { as_ } else { clang_getArgType(fc, i as u32) }, depth, false, out);
+        r = type_class(
+            if keeps_typedef(as_) {
+                as_
+            } else {
+                clang_getArgType(fc, i as u32)
+            },
+            depth,
+            false,
+            out,
+        );
         if r.is_some() {
             break;
         }
@@ -638,7 +694,10 @@ pub fn fn_notation(fnc: CXType, depth: i32, out: &mut String) -> Reason {
     if r.is_none() && SMALL_ALIGN_ONLY.load(Ordering::Relaxed) && (gprs > 8 || fprs > 8) {
         r = Some("struct-layout");
     }
-    SMALL_ALIGN_ONLY.store(outer_small || SMALL_ALIGN_ONLY.load(Ordering::Relaxed), Ordering::Relaxed);
+    SMALL_ALIGN_ONLY.store(
+        outer_small || SMALL_ALIGN_ONLY.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
     if r.is_some() {
         return r;
     }

@@ -50,7 +50,11 @@ fn measure(name: &str, arch: usize, c: CXType, fl: &[CXCursor], key: &str) {
             Some(&i) => i,
             None => {
                 let i = ms.v.len();
-                ms.v.push(Meas { name: name.to_string(), size: [-1, -1], ..Meas::default() });
+                ms.v.push(Meas {
+                    name: name.to_string(),
+                    size: [-1, -1],
+                    ..Meas::default()
+                });
                 ms.map.insert(name.to_string(), i);
                 i
             }
@@ -121,7 +125,11 @@ fn record_same(x: CXType, a: CXType, xsugar: CXType) -> bool {
         (depth, saved)
     });
 
-    let name = if nameable(&key) { Some(key.clone()) } else { innermost_typedef(xsugar) };
+    let name = if nameable(&key) {
+        Some(key.clone())
+    } else {
+        innermost_typedef(xsugar)
+    };
 
     let fx = fields_of(x);
     let fa = fields_of(a);
@@ -136,8 +144,16 @@ fn record_same(x: CXType, a: CXType, xsugar: CXType) -> bool {
         if clang_Cursor_getOffsetOfField(fx[i]) != clang_Cursor_getOffsetOfField(fa[i]) {
             same = false;
         }
-        let bx = if clang_Cursor_isBitField(fx[i]) != 0 { clang_getFieldDeclBitWidth(fx[i]) } else { -1 };
-        let ba = if clang_Cursor_isBitField(fa[i]) != 0 { clang_getFieldDeclBitWidth(fa[i]) } else { -1 };
+        let bx = if clang_Cursor_isBitField(fx[i]) != 0 {
+            clang_getFieldDeclBitWidth(fx[i])
+        } else {
+            -1
+        };
+        let ba = if clang_Cursor_isBitField(fa[i]) != 0 {
+            clang_getFieldDeclBitWidth(fa[i])
+        } else {
+            -1
+        };
         if bx != ba {
             same = false;
         }
@@ -176,11 +192,13 @@ pub fn layout_same(x: CXType, a: CXType, xsugar: CXType) -> bool {
         return true;
     }
     if x.kind != a.kind {
-        let aggregate = |k: i32| k == tk.record || k == tk.constantarray || k == tk.incompletearray || k == tk.variablearray;
+        let aggregate =
+            |k: i32| k == tk.record || k == tk.constantarray || k == tk.incompletearray || k == tk.variablearray;
         if aggregate(x.kind) || aggregate(a.kind) || is_fn_kind(x.kind) || is_fn_kind(a.kind) {
             return false;
         }
-        return clang_Type_getSizeOf(x) == clang_Type_getSizeOf(a) && clang_Type_getAlignOf(x) == clang_Type_getAlignOf(a);
+        return clang_Type_getSizeOf(x) == clang_Type_getSizeOf(a)
+            && clang_Type_getAlignOf(x) == clang_Type_getAlignOf(a);
     }
     let k = x.kind;
     if k == tk.void {
@@ -267,7 +285,10 @@ fn opaque_record(c: CXType) -> bool {
         return false;
     }
     let key = record_key(c);
-    let bare = key.strip_prefix("struct ").or_else(|| key.strip_prefix("union ")).unwrap_or(&key);
+    let bare = key
+        .strip_prefix("struct ")
+        .or_else(|| key.strip_prefix("union "))
+        .unwrap_or(&key);
     let mut hit = false;
     for o in ovr().iter() {
         if o.kind == "opaque" && o.f[1] == bare {
@@ -341,8 +362,16 @@ pub fn pair_checks(fx: CXType, fa: CXType, depth: i32, w: &[Waiver]) -> Option<&
     let fa = canon(fa);
     let n = clang_getNumArgTypes(fx);
     for i in -1..n {
-        let mut tx = if i < 0 { clang_getResultType(fx) } else { clang_getArgType(fx, i as u32) };
-        let ta = if i < 0 { clang_getResultType(fa) } else { clang_getArgType(fa, i as u32) };
+        let mut tx = if i < 0 {
+            clang_getResultType(fx)
+        } else {
+            clang_getArgType(fx, i as u32)
+        };
+        let ta = if i < 0 {
+            clang_getResultType(fa)
+        } else {
+            clang_getArgType(fa, i as u32)
+        };
         let kx = canon(tx).kind;
         if kx == tk.constantarray || kx == tk.incompletearray || kx == tk.variablearray {
             tx = clang_getArgType(canon(fx), i as u32);
@@ -356,7 +385,11 @@ pub fn pair_checks(fx: CXType, fa: CXType, depth: i32, w: &[Waiver]) -> Option<&
                 let mx = clang_getCursorType(ux[j]);
                 let ma = clang_getCursorType(ua[j]);
                 r = if canon(mx).kind != tk.pointer || canon(ma).kind != tk.pointer {
-                    if layout_same(canon(mx), canon(ma), mx) { None } else { Some("layout") }
+                    if layout_same(canon(mx), canon(ma), mx) {
+                        None
+                    } else {
+                        Some("layout")
+                    }
                 } else if is_fn_kind(canon(clang_getPointeeType(canon(mx))).kind) {
                     Some("callback-pointer")
                 } else {

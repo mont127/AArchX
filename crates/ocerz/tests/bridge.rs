@@ -37,9 +37,275 @@ const ARENA: u64 = 4 << 30;
 const SCRATCH_LEN: u64 = 0x10000;
 const LIB: &CStr = c"/usr/lib/libSystem.B.dylib";
 
-const BRIDGED: [&CStr; 140] = [c"___bzero", c"___error", c"___stack_chk_fail", c"__tlv_bootstrap", c"___memcpy_chk", c"___memmove_chk", c"___memset_chk", c"___strcpy_chk", c"___stpcpy_chk", c"___strcat_chk", c"___strncpy_chk", c"___stpncpy_chk", c"___strncat_chk", c"___strlcpy_chk", c"___strlcat_chk", c"_memcpy", c"_memcmp", c"_memmove", c"_memset", c"_memchr", c"_strcmp", c"_strncmp", c"_strcpy", c"_strncpy", c"_strlen", c"_strnlen", c"_strcat", c"_strchr", c"_strrchr", c"_strstr", c"_strdup", c"_strtod", c"_puts", c"_putchar", c"_malloc", c"_calloc", c"_realloc", c"_free", c"_exit", c"_abort", c"_getenv", c"_qsort", c"_bsearch", c"_abs", c"_labs", c"_atoi", c"_atol", c"_atof", c"_write", c"_read", c"_close", c"_isatty", c"_getpid", c"_time", c"_clock", c"_pthread_create", c"_pthread_join", c"_pthread_detach", c"_pthread_self", c"_pthread_mutex_init", c"_pthread_mutex_lock", c"_pthread_mutex_unlock", c"_pthread_mutex_destroy", c"_pthread_cond_init", c"_pthread_cond_wait", c"_pthread_cond_signal", c"_pthread_cond_broadcast", c"_pthread_cond_destroy", c"_dispatch_get_global_queue", c"_dispatch_async_f", c"_dispatch_sync_f", c"_dispatch_apply_f", c"_dispatch_semaphore_create", c"_dispatch_semaphore_wait", c"_dispatch_semaphore_signal", c"_dispatch_release", c"_signal", c"_sigaction", c"_raise", c"_kill", c"_sigprocmask", c"_pthread_sigmask", c"_sigaltstack", c"_pthread_kill", c"_sigemptyset", c"_sigfillset", c"_sigaddset", c"_sigdelset", c"_sigismember", c"_open", c"_open$NOCANCEL", c"_openat", c"_openat$NOCANCEL", c"_fcntl", c"_fcntl$NOCANCEL", c"_ioctl", c"_sem_open", c"_shm_open", c"_semctl", c"_ulimit", c"_mmap", c"_munmap", c"_mprotect", c"_madvise", c"_mach_vm_allocate", c"_mach_vm_deallocate", c"_mach_vm_protect", c"_vm_allocate", c"_vm_deallocate", c"_vm_protect", c"_setjmp", c"__setjmp", c"_sigsetjmp", c"_longjmp", c"__longjmp", c"_siglongjmp", c"_fork", c"_vfork", c"_execve", c"_execv", c"_execvp", c"_execvP", c"_execl", c"_execle", c"_execlp", c"_posix_spawn", c"_posix_spawnp", c"_posix_spawnattr_init", c"_posix_spawn_file_actions_adddup2", c"_system", c"_popen", c"_pclose", c"_syslog", c"_vsyslog", c"_warn", c"_warnx", c"_swprintf", c"_vswprintf", c"_asl_log", c"_asl_vlog"];
-const CF_BRIDGED: [&CStr; 89] = [c"_CFRetain", c"_CFRelease", c"_CFGetRetainCount", c"_CFEqual", c"_CFHash", c"_CFGetTypeID", c"_CFStringGetTypeID", c"_CFArrayGetTypeID", c"_CFDictionaryGetTypeID", c"_CFNumberGetTypeID", c"_CFBooleanGetTypeID", c"_CFDataGetTypeID", c"_CFCopyDescription", c"_CFGetAllocator", c"_CFStringCreateWithCString", c"_CFStringCreateWithBytes", c"_CFStringCreateCopy", c"_CFStringCreateMutable", c"_CFStringCreateMutableCopy", c"_CFStringAppendCString", c"_CFStringAppend", c"_CFStringGetLength", c"_CFStringGetCharacterAtIndex", c"_CFStringGetCString", c"_CFStringGetCStringPtr", c"_CFStringGetMaximumSizeForEncoding", c"_CFStringCompare", c"_CFStringHasPrefix", c"_CFStringHasSuffix", c"_CFStringGetIntValue", c"_CFStringGetDoubleValue", c"_CFStringCreateArrayBySeparatingStrings", c"_CFStringCreateByCombiningStrings", c"___CFStringMakeConstantString", c"_CFArrayCreate", c"_CFArrayCreateMutable", c"_CFArrayCreateCopy", c"_CFArrayCreateMutableCopy", c"_CFArrayGetCount", c"_CFArrayGetValueAtIndex", c"_CFArrayAppendValue", c"_CFArrayInsertValueAtIndex", c"_CFArraySetValueAtIndex", c"_CFArrayRemoveValueAtIndex", c"_CFArrayRemoveAllValues", c"_CFDictionaryCreate", c"_CFDictionaryCreateMutable", c"_CFDictionaryCreateCopy", c"_CFDictionaryCreateMutableCopy", c"_CFDictionaryGetCount", c"_CFDictionaryGetValue", c"_CFDictionaryGetValueIfPresent", c"_CFDictionaryContainsKey", c"_CFDictionaryAddValue", c"_CFDictionarySetValue", c"_CFDictionaryRemoveValue", c"_CFDictionaryGetKeysAndValues", c"_CFDictionaryApplyFunction", c"_CFNumberCreate", c"_CFNumberGetValue", c"_CFNumberGetType", c"_CFNumberCompare", c"_CFBooleanGetValue", c"_CFDataCreate", c"_CFDataGetLength", c"_CFDataGetBytePtr", c"_CFAbsoluteTimeGetCurrent", c"_CFRunLoopGetCurrent", c"_CFRunLoopGetMain", c"_CFRunLoopRun", c"_CFRunLoopRunInMode", c"_CFRunLoopStop", c"_CFRunLoopWakeUp", c"_CFRunLoopAddTimer", c"_CFRunLoopRemoveTimer", c"_CFRunLoopTimerCreate", c"_CFRunLoopTimerInvalidate", c"_CFRunLoopTimerIsValid", c"_CFRunLoopTimerGetNextFireDate", c"_CFRunLoopTimerSetNextFireDate", c"_CFRunLoopObserverCreate", c"_CFRunLoopAddObserver", c"_CFRunLoopRemoveObserver", c"_CFRunLoopObserverInvalidate", c"_CFRunLoopSourceCreate", c"_CFRunLoopAddSource", c"_CFRunLoopRemoveSource", c"_CFRunLoopSourceSignal", c"_CFRunLoopSourceInvalidate"];
-const DL_SPECIALS: [&CStr; 34] = [c"_dlopen", c"_dlopen_audited", c"_dlopen_from", c"_dlopen_preflight", c"_dlsym", c"_dladdr", c"_dlclose", c"_dlerror", c"__dyld_image_count", c"__dyld_get_image_header", c"__dyld_get_image_name", c"__dyld_get_image_vmaddr_slide", c"__dyld_get_image_slide", c"__dyld_register_func_for_add_image", c"__dyld_register_func_for_remove_image", c"__dyld_get_image_header_containing_address", c"_dyld_image_header_containing_address", c"_dyld_image_path_containing_address", c"__dyld_image_containing_address", c"__dyld_get_prog_image_header", c"_dyld_get_program_sdk_version", c"_dyld_get_program_min_os_version", c"_dyld_get_sdk_version", c"_dyld_get_min_os_version", c"_dyld_get_active_platform", c"_dyld_program_sdk_at_least", c"_dyld_program_minos_at_least", c"_dyld_sdk_at_least", c"_dyld_minos_at_least", c"__dyld_is_memory_immutable", c"_dyld_shared_cache_some_image_overridden", c"__dyld_shared_cache_contains_path", c"__dyld_get_image_uuid", c"dyld_stub_binder"];
+const BRIDGED: [&CStr; 140] = [
+    c"___bzero",
+    c"___error",
+    c"___stack_chk_fail",
+    c"__tlv_bootstrap",
+    c"___memcpy_chk",
+    c"___memmove_chk",
+    c"___memset_chk",
+    c"___strcpy_chk",
+    c"___stpcpy_chk",
+    c"___strcat_chk",
+    c"___strncpy_chk",
+    c"___stpncpy_chk",
+    c"___strncat_chk",
+    c"___strlcpy_chk",
+    c"___strlcat_chk",
+    c"_memcpy",
+    c"_memcmp",
+    c"_memmove",
+    c"_memset",
+    c"_memchr",
+    c"_strcmp",
+    c"_strncmp",
+    c"_strcpy",
+    c"_strncpy",
+    c"_strlen",
+    c"_strnlen",
+    c"_strcat",
+    c"_strchr",
+    c"_strrchr",
+    c"_strstr",
+    c"_strdup",
+    c"_strtod",
+    c"_puts",
+    c"_putchar",
+    c"_malloc",
+    c"_calloc",
+    c"_realloc",
+    c"_free",
+    c"_exit",
+    c"_abort",
+    c"_getenv",
+    c"_qsort",
+    c"_bsearch",
+    c"_abs",
+    c"_labs",
+    c"_atoi",
+    c"_atol",
+    c"_atof",
+    c"_write",
+    c"_read",
+    c"_close",
+    c"_isatty",
+    c"_getpid",
+    c"_time",
+    c"_clock",
+    c"_pthread_create",
+    c"_pthread_join",
+    c"_pthread_detach",
+    c"_pthread_self",
+    c"_pthread_mutex_init",
+    c"_pthread_mutex_lock",
+    c"_pthread_mutex_unlock",
+    c"_pthread_mutex_destroy",
+    c"_pthread_cond_init",
+    c"_pthread_cond_wait",
+    c"_pthread_cond_signal",
+    c"_pthread_cond_broadcast",
+    c"_pthread_cond_destroy",
+    c"_dispatch_get_global_queue",
+    c"_dispatch_async_f",
+    c"_dispatch_sync_f",
+    c"_dispatch_apply_f",
+    c"_dispatch_semaphore_create",
+    c"_dispatch_semaphore_wait",
+    c"_dispatch_semaphore_signal",
+    c"_dispatch_release",
+    c"_signal",
+    c"_sigaction",
+    c"_raise",
+    c"_kill",
+    c"_sigprocmask",
+    c"_pthread_sigmask",
+    c"_sigaltstack",
+    c"_pthread_kill",
+    c"_sigemptyset",
+    c"_sigfillset",
+    c"_sigaddset",
+    c"_sigdelset",
+    c"_sigismember",
+    c"_open",
+    c"_open$NOCANCEL",
+    c"_openat",
+    c"_openat$NOCANCEL",
+    c"_fcntl",
+    c"_fcntl$NOCANCEL",
+    c"_ioctl",
+    c"_sem_open",
+    c"_shm_open",
+    c"_semctl",
+    c"_ulimit",
+    c"_mmap",
+    c"_munmap",
+    c"_mprotect",
+    c"_madvise",
+    c"_mach_vm_allocate",
+    c"_mach_vm_deallocate",
+    c"_mach_vm_protect",
+    c"_vm_allocate",
+    c"_vm_deallocate",
+    c"_vm_protect",
+    c"_setjmp",
+    c"__setjmp",
+    c"_sigsetjmp",
+    c"_longjmp",
+    c"__longjmp",
+    c"_siglongjmp",
+    c"_fork",
+    c"_vfork",
+    c"_execve",
+    c"_execv",
+    c"_execvp",
+    c"_execvP",
+    c"_execl",
+    c"_execle",
+    c"_execlp",
+    c"_posix_spawn",
+    c"_posix_spawnp",
+    c"_posix_spawnattr_init",
+    c"_posix_spawn_file_actions_adddup2",
+    c"_system",
+    c"_popen",
+    c"_pclose",
+    c"_syslog",
+    c"_vsyslog",
+    c"_warn",
+    c"_warnx",
+    c"_swprintf",
+    c"_vswprintf",
+    c"_asl_log",
+    c"_asl_vlog",
+];
+const CF_BRIDGED: [&CStr; 89] = [
+    c"_CFRetain",
+    c"_CFRelease",
+    c"_CFGetRetainCount",
+    c"_CFEqual",
+    c"_CFHash",
+    c"_CFGetTypeID",
+    c"_CFStringGetTypeID",
+    c"_CFArrayGetTypeID",
+    c"_CFDictionaryGetTypeID",
+    c"_CFNumberGetTypeID",
+    c"_CFBooleanGetTypeID",
+    c"_CFDataGetTypeID",
+    c"_CFCopyDescription",
+    c"_CFGetAllocator",
+    c"_CFStringCreateWithCString",
+    c"_CFStringCreateWithBytes",
+    c"_CFStringCreateCopy",
+    c"_CFStringCreateMutable",
+    c"_CFStringCreateMutableCopy",
+    c"_CFStringAppendCString",
+    c"_CFStringAppend",
+    c"_CFStringGetLength",
+    c"_CFStringGetCharacterAtIndex",
+    c"_CFStringGetCString",
+    c"_CFStringGetCStringPtr",
+    c"_CFStringGetMaximumSizeForEncoding",
+    c"_CFStringCompare",
+    c"_CFStringHasPrefix",
+    c"_CFStringHasSuffix",
+    c"_CFStringGetIntValue",
+    c"_CFStringGetDoubleValue",
+    c"_CFStringCreateArrayBySeparatingStrings",
+    c"_CFStringCreateByCombiningStrings",
+    c"___CFStringMakeConstantString",
+    c"_CFArrayCreate",
+    c"_CFArrayCreateMutable",
+    c"_CFArrayCreateCopy",
+    c"_CFArrayCreateMutableCopy",
+    c"_CFArrayGetCount",
+    c"_CFArrayGetValueAtIndex",
+    c"_CFArrayAppendValue",
+    c"_CFArrayInsertValueAtIndex",
+    c"_CFArraySetValueAtIndex",
+    c"_CFArrayRemoveValueAtIndex",
+    c"_CFArrayRemoveAllValues",
+    c"_CFDictionaryCreate",
+    c"_CFDictionaryCreateMutable",
+    c"_CFDictionaryCreateCopy",
+    c"_CFDictionaryCreateMutableCopy",
+    c"_CFDictionaryGetCount",
+    c"_CFDictionaryGetValue",
+    c"_CFDictionaryGetValueIfPresent",
+    c"_CFDictionaryContainsKey",
+    c"_CFDictionaryAddValue",
+    c"_CFDictionarySetValue",
+    c"_CFDictionaryRemoveValue",
+    c"_CFDictionaryGetKeysAndValues",
+    c"_CFDictionaryApplyFunction",
+    c"_CFNumberCreate",
+    c"_CFNumberGetValue",
+    c"_CFNumberGetType",
+    c"_CFNumberCompare",
+    c"_CFBooleanGetValue",
+    c"_CFDataCreate",
+    c"_CFDataGetLength",
+    c"_CFDataGetBytePtr",
+    c"_CFAbsoluteTimeGetCurrent",
+    c"_CFRunLoopGetCurrent",
+    c"_CFRunLoopGetMain",
+    c"_CFRunLoopRun",
+    c"_CFRunLoopRunInMode",
+    c"_CFRunLoopStop",
+    c"_CFRunLoopWakeUp",
+    c"_CFRunLoopAddTimer",
+    c"_CFRunLoopRemoveTimer",
+    c"_CFRunLoopTimerCreate",
+    c"_CFRunLoopTimerInvalidate",
+    c"_CFRunLoopTimerIsValid",
+    c"_CFRunLoopTimerGetNextFireDate",
+    c"_CFRunLoopTimerSetNextFireDate",
+    c"_CFRunLoopObserverCreate",
+    c"_CFRunLoopAddObserver",
+    c"_CFRunLoopRemoveObserver",
+    c"_CFRunLoopObserverInvalidate",
+    c"_CFRunLoopSourceCreate",
+    c"_CFRunLoopAddSource",
+    c"_CFRunLoopRemoveSource",
+    c"_CFRunLoopSourceSignal",
+    c"_CFRunLoopSourceInvalidate",
+];
+const DL_SPECIALS: [&CStr; 34] = [
+    c"_dlopen",
+    c"_dlopen_audited",
+    c"_dlopen_from",
+    c"_dlopen_preflight",
+    c"_dlsym",
+    c"_dladdr",
+    c"_dlclose",
+    c"_dlerror",
+    c"__dyld_image_count",
+    c"__dyld_get_image_header",
+    c"__dyld_get_image_name",
+    c"__dyld_get_image_vmaddr_slide",
+    c"__dyld_get_image_slide",
+    c"__dyld_register_func_for_add_image",
+    c"__dyld_register_func_for_remove_image",
+    c"__dyld_get_image_header_containing_address",
+    c"_dyld_image_header_containing_address",
+    c"_dyld_image_path_containing_address",
+    c"__dyld_image_containing_address",
+    c"__dyld_get_prog_image_header",
+    c"_dyld_get_program_sdk_version",
+    c"_dyld_get_program_min_os_version",
+    c"_dyld_get_sdk_version",
+    c"_dyld_get_min_os_version",
+    c"_dyld_get_active_platform",
+    c"_dyld_program_sdk_at_least",
+    c"_dyld_program_minos_at_least",
+    c"_dyld_sdk_at_least",
+    c"_dyld_minos_at_least",
+    c"__dyld_is_memory_immutable",
+    c"_dyld_shared_cache_some_image_overridden",
+    c"__dyld_shared_cache_contains_path",
+    c"__dyld_get_image_uuid",
+    c"dyld_stub_binder",
+];
 const UNBRIDGED: [&CStr; 1] = [c"_strfmon"];
 const NO_DESCRIPTOR: [(&CStr, &CStr); 7] = [
     (LIB, c"__dyld_bind_fully_image_containing_address"),
@@ -124,7 +390,12 @@ fn arm_call(a0: u64, a1: u64, a2: u64) -> u64 {
 
 fn check_return(sym: &str, sp: u64) {
     check!(cpu().rip == RET_ADDR, "{sym}: rip is {:#x} after the bridge", cpu().rip);
-    check!(*gpr(RSP) == sp + 8, "{sym}: rsp is {:#x}, want {:#x}", *gpr(RSP), sp + 8);
+    check!(
+        *gpr(RSP) == sp + 8,
+        "{sym}: rsp is {:#x}, want {:#x}",
+        *gpr(RSP),
+        sp + 8
+    );
 }
 
 /// (found, address) in the image's export trie.
@@ -153,7 +424,11 @@ fn test_table() {
     for sym in BRIDGED {
         let f = lookup(LIB, sym);
         check!(!f.is_null(), "{} has no bridge descriptor", name(sym));
-        check!(f == lookup(LIB, sym), "{} resolves to a different descriptor on a second lookup", name(sym));
+        check!(
+            f == lookup(LIB, sym),
+            "{} resolves to a different descriptor on a second lookup",
+            name(sym)
+        );
         if !img.is_null() {
             let (found, a) = trie(img, sym);
             check!(found, "{} is bridged but not exported", name(sym));
@@ -161,24 +436,50 @@ fn test_table() {
         }
     }
     for sym in UNBRIDGED {
-        check!(lookup(LIB, sym).is_null(), "{} has a bridge descriptor, but bridge.rs excludes it", name(sym));
+        check!(
+            lookup(LIB, sym).is_null(),
+            "{} has a bridge descriptor, but bridge.rs excludes it",
+            name(sym)
+        );
         if !img.is_null() {
             check!(trie(img, sym).0, "{} is neither bridged nor exported", name(sym));
         }
     }
-    check!(lookup(c"/usr/lib/libNoSuchLibrary.dylib", c"_memcpy").is_null(), "a missing library has _memcpy");
-    check!(lookup(c"", c"_memcpy").is_null(), "the empty install name has a bridge for _memcpy");
-    check!(lookup(LIB, c"_ocerz_no_such_export_xyzzy").is_null(), "a missing symbol has a descriptor");
+    check!(
+        lookup(c"/usr/lib/libNoSuchLibrary.dylib", c"_memcpy").is_null(),
+        "a missing library has _memcpy"
+    );
+    check!(
+        lookup(c"", c"_memcpy").is_null(),
+        "the empty install name has a bridge for _memcpy"
+    );
+    check!(
+        lookup(LIB, c"_ocerz_no_such_export_xyzzy").is_null(),
+        "a missing symbol has a descriptor"
+    );
     for (lib, sym) in NO_DESCRIPTOR {
-        check!(lookup(lib, sym).is_null(), "{} in {} has a descriptor", name(sym), name(lib));
+        check!(
+            lookup(lib, sym).is_null(),
+            "{} in {} has a descriptor",
+            name(sym),
+            name(lib)
+        );
     }
     let cf = image(BRIDGE_COREFOUNDATION);
     for sym in CF_BRIDGED {
         let f = lookup(BRIDGE_COREFOUNDATION, sym);
         check!(!f.is_null(), "CoreFoundation's {} has no bridge descriptor", name(sym));
-        check!(f == lookup(BRIDGE_COREFOUNDATION, sym), "{} moved on a second lookup", name(sym));
+        check!(
+            f == lookup(BRIDGE_COREFOUNDATION, sym),
+            "{} moved on a second lookup",
+            name(sym)
+        );
         if !cf.is_null() {
-            check!(trie(cf, sym).0, "{} is bridged but CoreFoundation does not export it", name(sym));
+            check!(
+                trie(cf, sym).0,
+                "{} is bridged but CoreFoundation does not export it",
+                name(sym)
+            );
         }
     }
     free(cf);
@@ -199,7 +500,10 @@ fn test_race() {
     let got: Vec<usize> = threads.into_iter().map(|t| t.join().unwrap()).collect();
     let f = lookup(LIB, c"_strncmp") as usize;
     check!(f != 0, "_strncmp has no descriptor");
-    check!(got.iter().all(|&g| g == f), "threads were handed {got:x?} for _strncmp, the main thread {f:x}");
+    check!(
+        got.iter().all(|&g| g == f),
+        "threads were handed {got:x?} for _strncmp, the main thread {f:x}"
+    );
 }
 
 /// Runs `f` with fd 2 in a temporary file: what it wrote.
@@ -234,9 +538,18 @@ fn test_report() {
         check!(false, "the report has no crossings line: {text}");
         return;
     };
-    check!(crossings == 6 && used == 4, "the report counts {crossings} crossings over {used} exports, want 6 over 4");
-    check!(declared >= (BRIDGED.len() + CF_BRIDGED.len()) as u64, "only {declared} bridged exports");
-    check!(text.contains(&format!("ocerz: BRIDGESTAT[{pid}]   # 1 _str")), "the busiest export is not _strlen/_strchr");
+    check!(
+        crossings == 6 && used == 4,
+        "the report counts {crossings} crossings over {used} exports, want 6 over 4"
+    );
+    check!(
+        declared >= (BRIDGED.len() + CF_BRIDGED.len()) as u64,
+        "only {declared} bridged exports"
+    );
+    check!(
+        text.contains(&format!("ocerz: BRIDGESTAT[{pid}]   # 1 _str")),
+        "the busiest export is not _strlen/_strchr"
+    );
 }
 
 /// Crosses `sym` with three arguments: rax.
@@ -267,32 +580,92 @@ fn test_dl_specials() {
         (e, guest_str(e))
     };
 
-    check!(dl_call(c"_dlerror", 0, 0, 0) == 0, "dlerror answered before any call failed");
-    check!(dl_call(c"_dlsym", -2i64 as u64, s("ocerz_no_such_symbol"), 0) == 0, "dlsym found a missing symbol");
+    check!(
+        dl_call(c"_dlerror", 0, 0, 0) == 0,
+        "dlerror answered before any call failed"
+    );
+    check!(
+        dl_call(c"_dlsym", -2i64 as u64, s("ocerz_no_such_symbol"), 0) == 0,
+        "dlsym found a missing symbol"
+    );
     let (e, t) = error();
-    check!(e != 0 && t == "dlsym(RTLD_DEFAULT, ocerz_no_such_symbol): symbol not found", "after a miss: '{t}'");
-    check!(dl_call(c"_dlerror", 0, 0, 0) == 0, "dlerror answered a second time for one failure");
-    check!(dl_call(c"_dlopen", 0, 2, 0) == -2i64 as u64, "dlopen(NULL) is not RTLD_DEFAULT");
-    check!(dl_call(c"_dlopen", 0, 0x102, 0) == -5i64 as u64, "dlopen(NULL, RTLD_FIRST) is not RTLD_MAIN_ONLY");
-    check!(dl_call(c"_dlerror", 0, 0, 0) == 0, "dlerror answered after dlopen(NULL) succeeded");
-    check!(dl_call(c"_dlopen", s("/nonexistent/ocerz/libnope.dylib"), 2, 0) == 0, "a missing path gave a handle");
+    check!(
+        e != 0 && t == "dlsym(RTLD_DEFAULT, ocerz_no_such_symbol): symbol not found",
+        "after a miss: '{t}'"
+    );
+    check!(
+        dl_call(c"_dlerror", 0, 0, 0) == 0,
+        "dlerror answered a second time for one failure"
+    );
+    check!(
+        dl_call(c"_dlopen", 0, 2, 0) == -2i64 as u64,
+        "dlopen(NULL) is not RTLD_DEFAULT"
+    );
+    check!(
+        dl_call(c"_dlopen", 0, 0x102, 0) == -5i64 as u64,
+        "dlopen(NULL, RTLD_FIRST) is not RTLD_MAIN_ONLY"
+    );
+    check!(
+        dl_call(c"_dlerror", 0, 0, 0) == 0,
+        "dlerror answered after dlopen(NULL) succeeded"
+    );
+    check!(
+        dl_call(c"_dlopen", s("/nonexistent/ocerz/libnope.dylib"), 2, 0) == 0,
+        "a missing path gave a handle"
+    );
     let (e, t) = error();
-    check!(e != 0 && t.contains("tried: '/nonexistent/ocerz/libnope.dylib' (no such file)"), "missing path: '{t}'");
-    check!(dl_call(c"_dlopen", s("/usr/lib/libmdns.dylib"), 2, 0) == 0, "a library with no database gave a handle");
+    check!(
+        e != 0 && t.contains("tried: '/nonexistent/ocerz/libnope.dylib' (no such file)"),
+        "missing path: '{t}'"
+    );
+    check!(
+        dl_call(c"_dlopen", s("/usr/lib/libmdns.dylib"), 2, 0) == 0,
+        "a library with no database gave a handle"
+    );
     let (e, t) = error();
-    check!(e != 0 && t.contains("native library without an API database"), "dlopen of libmdns left '{t}'");
-    check!(dl_call(c"_dlclose", -2i64 as u64, 0, 0) == 0, "dlclose(RTLD_DEFAULT) failed");
-    check!(dl_call(c"_dlclose", 0x1234, 0, 0) as u32 == u32::MAX, "dlclose of a bogus handle did not fail");
+    check!(
+        e != 0 && t.contains("native library without an API database"),
+        "dlopen of libmdns left '{t}'"
+    );
+    check!(
+        dl_call(c"_dlclose", -2i64 as u64, 0, 0) == 0,
+        "dlclose(RTLD_DEFAULT) failed"
+    );
+    check!(
+        dl_call(c"_dlclose", 0x1234, 0, 0) as u32 == u32::MAX,
+        "dlclose of a bogus handle did not fail"
+    );
     let (e, t) = error();
-    check!(e != 0 && t == "dlclose(0x1234): invalid handle", "dlclose of a bogus handle left '{t}'");
-    check!(dl_call(c"_dlsym", 0x1234, s("strlen"), 0) == 0, "dlsym on a bogus handle found something");
+    check!(
+        e != 0 && t == "dlclose(0x1234): invalid handle",
+        "dlclose of a bogus handle left '{t}'"
+    );
+    check!(
+        dl_call(c"_dlsym", 0x1234, s("strlen"), 0) == 0,
+        "dlsym on a bogus handle found something"
+    );
     let (e, t) = error();
-    check!(e != 0 && t == "dlsym(0x1234, strlen): invalid handle", "dlsym on a bogus handle left '{t}'");
-    check!(dl_call(c"__dyld_image_count", 0, 0, 0) as u32 == 0, "an empty image list is not empty");
-    check!(dl_call(c"__dyld_get_image_header", 0, 0, 0) == 0, "image 0 has a header with nothing loaded");
-    check!(dl_call(c"_dyld_shared_cache_some_image_overridden", 0, 0, 0) == 0, "an image is overridden");
+    check!(
+        e != 0 && t == "dlsym(0x1234, strlen): invalid handle",
+        "dlsym on a bogus handle left '{t}'"
+    );
+    check!(
+        dl_call(c"__dyld_image_count", 0, 0, 0) as u32 == 0,
+        "an empty image list is not empty"
+    );
+    check!(
+        dl_call(c"__dyld_get_image_header", 0, 0, 0) == 0,
+        "image 0 has a header with nothing loaded"
+    );
+    check!(
+        dl_call(c"_dyld_shared_cache_some_image_overridden", 0, 0, 0) == 0,
+        "an image is overridden"
+    );
     let contains = |t: &str| dl_call(c"__dyld_shared_cache_contains_path", s(t), 0, 0);
-    check!(contains(name(LIB)) == 1, "libSystem is not a library the cache contains");
+    check!(
+        contains(name(LIB)) == 1,
+        "libSystem is not a library the cache contains"
+    );
     let cf = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     check!(contains(cf) == 1, "CoreFoundation through its symlink is not contained");
     check!(contains("/usr/lib/libmdns.dylib") == 0, "libmdns is contained");
@@ -303,20 +676,30 @@ fn test_dl_specials() {
     // SAFETY: a record of pointers, valid zeroed.
     let mut host: libc::Dl_info = unsafe { core::mem::zeroed() };
     // SAFETY: a function address and a writable record.
-    check!(unsafe { libc::dladdr(strlen, &mut host) } != 0, "the host's dladdr does not know strlen");
+    check!(
+        unsafe { libc::dladdr(strlen, &mut host) } != 0,
+        "the host's dladdr does not know strlen"
+    );
     // SAFETY: identity map.
     let g = |p: *const c_void| unsafe { h2g(p) };
-    check!(dl_call(c"_dladdr", g(strlen), info, 0) == 1, "dladdr on the host's strlen answered nothing");
+    check!(
+        dl_call(c"_dladdr", g(strlen), info, 0) == 1,
+        "dladdr on the host's strlen answered nothing"
+    );
     // SAFETY: dladdr's symbol name.
     let want = unsafe { CStr::from_ptr(host.dli_sname) }.to_string_lossy().into_owned();
     check!(
-        ld(info + 8, 8) == g(host.dli_fbase.cast_const()) && ld(info + 0x18, 8) == g(host.dli_saddr.cast_const())
+        ld(info + 8, 8) == g(host.dli_fbase.cast_const())
+            && ld(info + 0x18, 8) == g(host.dli_saddr.cast_const())
             && guest_str(ld(info + 0x10, 8)) == want,
         "dladdr answered base {:#x} symbol {}",
         ld(info + 8, 8),
         guest_str(ld(info + 0x10, 8))
     );
-    check!(dl_call(c"_dladdr", scratch(), info, 0) == 0, "dladdr on guest memory answered something");
+    check!(
+        dl_call(c"_dladdr", scratch(), info, 0) == 0,
+        "dladdr on guest memory answered something"
+    );
 }
 
 /// Crosses a looked-up descriptor with three arguments: rax.
@@ -346,13 +729,19 @@ fn test_invoke_ptr() {
     let gs = put_str(scratch() + 128, b"ocerz-bridge");
     let Some(f) = found(c"_strchr") else { return };
     let got = cross(f, "_strchr", gs, u64::from(b'-'));
-    check!(got == gs + 5, "_strchr(.., '-') put {got:#x} in rax, want {:#x}", gs + 5);
+    check!(
+        got == gs + 5,
+        "_strchr(.., '-') put {got:#x} in rax, want {:#x}",
+        gs + 5
+    );
     let got = cross(f, "_strchr", gs, u64::from(b'q'));
     check!(got == 0, "_strchr(.., 'q') put {got:#x} in rax, want 0");
 }
 
 fn test_invoke_heap() {
-    let (Some(malloc), Some(free)) = (found(c"_malloc"), found(c"_free")) else { return };
+    let (Some(malloc), Some(free)) = (found(c"_malloc"), found(c"_free")) else {
+        return;
+    };
     let block = cross(malloc, "_malloc", 64, 0);
     check!(block != 0 && block != RAX_POISON, "_malloc(64) put {block:#x} in rax");
     if block == 0 || block == RAX_POISON {
@@ -361,7 +750,10 @@ fn test_invoke_heap() {
     fill(block, 0x5a, 64);
     // SAFETY: the 64 bytes malloc handed out.
     let back = unsafe { core::slice::from_raw_parts(g2h(block).cast::<u8>(), 64) };
-    check!(back.iter().all(|&b| b == 0x5a), "the bytes written at {block:#x} did not read back");
+    check!(
+        back.iter().all(|&b| b == 0x5a),
+        "the bytes written at {block:#x} did not read back"
+    );
     cross(free, "_free", block, 0);
 }
 
@@ -432,26 +824,47 @@ fn test_sys_files() {
 
     let fd = sys_call(c"_open", &[gpath, creat_excl, 0xdead_beef_0000_0000 | 0o640]);
     check!(fd as i32 >= 0, "_open with O_CREAT returned {fd}");
-    check!(mode(fd) == 0o640, "_open created the file with mode {:o}, want 640 from the low half of rdx", mode(fd));
+    check!(
+        mode(fd) == 0o640,
+        "_open created the file with mode {:o}, want 640 from the low half of rdx",
+        mode(fd)
+    );
     let rd = sys_call(c"_open$NOCANCEL", &[gpath, libc::O_RDONLY as u64, u64::MAX]);
     check!(rd as i32 >= 0, "_open$NOCANCEL without O_CREAT returned {rd}");
     close(rd);
     clear_errno();
     let miss = sys_call(c"_open", &[put_str(scratch() + 0x800, b"/ocerz/no/such/file"), 0]);
-    check!(miss == -1 && errno() == libc::ENOENT, "_open of a missing file gave {miss} errno {}", errno());
+    check!(
+        miss == -1 && errno() == libc::ENOENT,
+        "_open of a missing file gave {miss} errno {}",
+        errno()
+    );
     let cw = (libc::O_CREAT | libc::O_WRONLY) as u64;
     let at = sys_call(c"_openat", &[libc::AT_FDCWD as u64, gother, cw, 0o600]);
-    check!(at as i32 >= 0 && mode(at) == 0o600, "_openat with O_CREAT gave fd {at} mode {:o}", mode(at));
+    check!(
+        at as i32 >= 0 && mode(at) == 0o600,
+        "_openat with O_CREAT gave fd {at} mode {:o}",
+        mode(at)
+    );
     close(at);
 
     let ufd = fd as u64;
     let fl = sys_call(c"_fcntl", &[ufd, libc::F_GETFL as u64]);
-    check!(fl as i32 & libc::O_ACCMODE == libc::O_RDWR, "_fcntl F_GETFL gave {fl:#x}");
+    check!(
+        fl as i32 & libc::O_ACCMODE == libc::O_RDWR,
+        "_fcntl F_GETFL gave {fl:#x}"
+    );
     let dirty = 0x7777_7777_0000_0000 | (fl | i64::from(libc::O_NONBLOCK)) as u64;
-    check!(sys_call(c"_fcntl", &[ufd, libc::F_SETFL as u64, dirty]) == 0, "F_SETFL with a dirty upper half failed");
+    check!(
+        sys_call(c"_fcntl", &[ufd, libc::F_SETFL as u64, dirty]) == 0,
+        "F_SETFL with a dirty upper half failed"
+    );
     // SAFETY (the fcntl calls): an open descriptor.
     let host_fcntl = |cmd| unsafe { libc::fcntl(fd as i32, cmd) };
-    check!(host_fcntl(libc::F_GETFL) & libc::O_NONBLOCK != 0, "F_SETFL did not set O_NONBLOCK");
+    check!(
+        host_fcntl(libc::F_GETFL) & libc::O_NONBLOCK != 0,
+        "F_SETFL did not set O_NONBLOCK"
+    );
     let cloexec = 0xabcd_ef00_0000_0000 | libc::FD_CLOEXEC as u64;
     check!(
         sys_call(c"_fcntl$NOCANCEL", &[ufd, libc::F_SETFD as u64, cloexec]) == 0
@@ -460,26 +873,43 @@ fn test_sys_files() {
     );
     let gbuf = scratch() + 0x1000;
     fill(gbuf, 0, libc::PATH_MAX as usize);
-    let real = std::fs::canonicalize(&path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let real = std::fs::canonicalize(&path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     check!(
         sys_call(c"_fcntl", &[ufd, libc::F_GETPATH as u64, gbuf]) == 0 && guest_str(gbuf) == real,
         "F_GETPATH wrote '{}', want '{real}'",
         guest_str(gbuf)
     );
-    let lk = libc::flock { l_start: 0, l_len: 16, l_pid: 0, l_type: libc::F_WRLCK, l_whence: libc::SEEK_SET as i16 };
+    let lk = libc::flock {
+        l_start: 0,
+        l_len: 16,
+        l_pid: 0,
+        l_type: libc::F_WRLCK,
+        l_whence: libc::SEEK_SET as i16,
+    };
     let glk = scratch() + 0x2000;
     // SAFETY: room for a flock in the scratch.
     unsafe { g2h(glk).cast::<libc::flock>().write_unaligned(lk) };
-    check!(sys_call(c"_fcntl", &[ufd, libc::F_SETLK as u64, glk]) == 0, "_fcntl F_SETLK failed");
+    check!(
+        sys_call(c"_fcntl", &[ufd, libc::F_SETLK as u64, glk]) == 0,
+        "_fcntl F_SETLK failed"
+    );
     let got = sys_call(c"_fcntl", &[ufd, libc::F_GETLK as u64, glk]);
     // SAFETY: the flock just crossed.
     let l_type = unsafe { g2h(glk).cast::<libc::flock>().read_unaligned().l_type };
-    check!(got == 0 && l_type == libc::F_UNLCK, "F_GETLK on the owner's own lock did not answer F_UNLCK");
+    check!(
+        got == 0 && l_type == libc::F_UNLCK,
+        "F_GETLK on the owner's own lock did not answer F_UNLCK"
+    );
     close(fd);
 
     let p = pipe();
     // SAFETY: the pipe's write end.
-    check!(unsafe { libc::write(p[1], c"hello".as_ptr().cast(), 5) } == 5, "pipe write failed");
+    check!(
+        unsafe { libc::write(p[1], c"hello".as_ptr().cast(), 5) } == 5,
+        "pipe write failed"
+    );
     let gint = scratch() + 0x2100;
     ocerz_st(gint, 4, 0);
     check!(
@@ -507,21 +937,31 @@ fn test_sys_files() {
         // SAFETY: the semaphore just opened.
         unsafe {
             let tries = [libc::sem_trywait(h), libc::sem_trywait(h), libc::sem_trywait(h)];
-            check!(tries == [0, 0, -1], "the semaphore did not start at 2 from rcx: {tries:?}");
+            check!(
+                tries == [0, 0, -1],
+                "the semaphore did not start at 2 from rcx: {tries:?}"
+            );
             libc::sem_close(h);
         }
     }
     // SAFETY: a C string.
     unsafe { libc::sem_unlink(sem_name.as_ptr()) };
     clear_errno();
-    check!(sys_call(c"_sem_open", &[gname]) == -1 && errno() == libc::ENOENT, "_sem_open of an unlinked name");
+    check!(
+        sys_call(c"_sem_open", &[gname]) == -1 && errno() == libc::ENOENT,
+        "_sem_open of an unlinked name"
+    );
 
     let shm_name = std::ffi::CString::new(format!("/ocz-tb-shm-{pid}")).unwrap();
     // SAFETY: a C string.
     unsafe { libc::shm_unlink(shm_name.as_ptr()) };
     let gname = put_str(scratch() + 0x2200, shm_name.to_bytes());
     let shm = sys_call(c"_shm_open", &[gname, (libc::O_CREAT | libc::O_RDWR) as u64, 0o600]);
-    check!(shm as i32 >= 0 && mode(shm) == 0o600, "_shm_open with O_CREAT gave {shm} mode {:o}", mode(shm));
+    check!(
+        shm as i32 >= 0 && mode(shm) == 0o600,
+        "_shm_open with O_CREAT gave {shm} mode {:o}",
+        mode(shm)
+    );
     close(shm);
     // SAFETY: a C string.
     unsafe { libc::shm_unlink(shm_name.as_ptr()) };
@@ -533,7 +973,10 @@ fn test_sys_files() {
         rl
     };
     let ul = sys_call(c"_ulimit", &[1 /* UL_GETFSIZE */]);
-    check!(rl.rlim_cur == libc::RLIM_INFINITY || ul == (rl.rlim_cur / 512) as i64, "_ulimit gave {ul}");
+    check!(
+        rl.rlim_cur == libc::RLIM_INFINITY || ul == (rl.rlim_cur / 512) as i64,
+        "_ulimit gave {ul}"
+    );
 
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(other);
@@ -564,7 +1007,15 @@ fn host_prot(addr: u64) -> Option<(u32, u64)> {
     let mut info = [0i32; 9];
     // SAFETY: an info buffer of that count.
     let kr = unsafe {
-        mach_vm_region(mach_task_self_, &mut a, &mut size, 9, info.as_mut_ptr(), &mut count, &mut obj)
+        mach_vm_region(
+            mach_task_self_,
+            &mut a,
+            &mut size,
+            9,
+            info.as_mut_ptr(),
+            &mut count,
+            &mut obj,
+        )
     };
     (kr == 0).then(|| (info[0] as u32, a))
 }
@@ -579,34 +1030,57 @@ fn test_sys_memory() {
     let rw = libc::PROT_READ | libc::PROT_WRITE;
     let anon = (libc::MAP_ANON | libc::MAP_PRIVATE) as u64;
     let m = sys_call(c"_mmap", &[0, len, rw as u64, anon, 0xffff_ffff, 0]);
-    check!(m != -1 && mem_overlaps(m as u64, len) != 0 && m & 0xfff == 0, "_mmap handed out {m:#x}");
+    check!(
+        m != -1 && mem_overlaps(m as u64, len) != 0 && m & 0xfff == 0,
+        "_mmap handed out {m:#x}"
+    );
     if m == -1 {
         return;
     }
     let m = m as u64;
     fill(m, 0x6b, len as usize);
-    check!(ocerz_addr_prot(m) == rw, "the page table says {} for fresh mmap memory", ocerz_addr_prot(m));
     check!(
-        sys_call(c"_mprotect", &[m, 0x1000, libc::PROT_READ as u64]) == 0 && ocerz_addr_prot(m) == libc::PROT_READ
+        ocerz_addr_prot(m) == rw,
+        "the page table says {} for fresh mmap memory",
+        ocerz_addr_prot(m)
+    );
+    check!(
+        sys_call(c"_mprotect", &[m, 0x1000, libc::PROT_READ as u64]) == 0
+            && ocerz_addr_prot(m) == libc::PROT_READ
             && ocerz_addr_prot(m + 0x1000) == rw,
         "_mprotect of one 4 KB guest page did not change exactly that page"
     );
-    check!(sys_call(c"_madvise", &[m, len, libc::MADV_WILLNEED as u64]) == 0, "_madvise failed");
-    check!(sys_call(c"_munmap", &[m, len]) == 0 && ocerz_addr_prot(m) == -1, "_munmap left pages in the table");
+    check!(
+        sys_call(c"_madvise", &[m, len, libc::MADV_WILLNEED as u64]) == 0,
+        "_madvise failed"
+    );
+    check!(
+        sys_call(c"_munmap", &[m, len]) == 0 && ocerz_addr_prot(m) == -1,
+        "_munmap left pages in the table"
+    );
 
     let mut host = core::ptr::null_mut();
     // SAFETY: a writable pointer.
-    check!(unsafe { libc::posix_memalign(&mut host, 0x4000, 0x4000) } == 0, "posix_memalign failed");
+    check!(
+        unsafe { libc::posix_memalign(&mut host, 0x4000, 0x4000) } == 0,
+        "posix_memalign failed"
+    );
     if !host.is_null() {
         let h = host as u64;
-        check!(mem_overlaps(h, 0x4000) == 0, "a host heap page is inside the guest arena");
+        check!(
+            mem_overlaps(h, 0x4000) == 0,
+            "a host heap page is inside the guest arena"
+        );
         let read = sys_call(c"_mprotect", &[h, 0x4000, libc::PROT_READ as u64]);
         let prot = host_prot(h);
         check!(
             read == 0 && prot.is_some_and(|(p, base)| p == libc::PROT_READ as u32 && base <= h),
             "_mprotect of a host heap page did not reach the host kernel: {prot:?}"
         );
-        check!(sys_call(c"_mprotect", &[h, 0x4000, rw as u64]) == 0, "_mprotect could not restore write access");
+        check!(
+            sys_call(c"_mprotect", &[h, 0x4000, rw as u64]) == 0,
+            "_mprotect could not restore write access"
+        );
         // SAFETY: the page is writable again, then freed.
         unsafe {
             host.cast::<u8>().write_volatile(1);
@@ -617,7 +1091,10 @@ fn test_sys_memory() {
     let gaddr = scratch() + 0x2300;
     ocerz_st(gaddr, 8, 0);
     let r = sys_call(c"_mach_vm_allocate", &[mach_task(), gaddr, 0x3000, VM_FLAGS_ANYWHERE]);
-    check!(r == 0 && mem_overlaps(ld(gaddr, 8), 0x3000) != 0, "_mach_vm_allocate did not hand out arena memory");
+    check!(
+        r == 0 && mem_overlaps(ld(gaddr, 8), 0x3000) != 0,
+        "_mach_vm_allocate did not hand out arena memory"
+    );
     let va = ld(gaddr, 8);
     if va != 0 {
         check!(ld(va, 8) == 0, "_mach_vm_allocate memory is not zeroed");
@@ -636,7 +1113,10 @@ fn test_sys_memory() {
     let kr = unsafe { mach_vm_allocate(mach_task_self_, &mut hv, 0x4000, VM_FLAGS_ANYWHERE as i32) };
     check!(kr == 0, "the host would not allocate");
     if hv != 0 {
-        check!(mem_overlaps(hv, 0x4000) == 0, "host Mach memory is inside the guest arena");
+        check!(
+            mem_overlaps(hv, 0x4000) == 0,
+            "host Mach memory is inside the guest arena"
+        );
         let r = sys_call(c"_mach_vm_protect", &[mach_task(), hv, 0x4000, 0, VM_PROT_READ]);
         check!(
             r == 0 && host_prot(hv).is_some_and(|(p, _)| p == VM_PROT_READ as u32),
@@ -661,13 +1141,31 @@ fn jump(f: *const BridgeFn, env: u64, value: u64) -> bool {
 fn test_sys_jmp() {
     let env = scratch() + 0x3000;
     fill(env, 0xee, JB_BYTES);
-    let fs = [c"_setjmp", c"_longjmp", c"__setjmp", c"__longjmp", c"_sigsetjmp", c"_siglongjmp"].map(|s| lookup(LIB, s));
-    check!(fs.iter().all(|f| !f.is_null()), "a setjmp or longjmp export has no descriptor");
+    let fs = [
+        c"_setjmp",
+        c"_longjmp",
+        c"__setjmp",
+        c"__longjmp",
+        c"_sigsetjmp",
+        c"_siglongjmp",
+    ]
+    .map(|s| lookup(LIB, s));
+    check!(
+        fs.iter().all(|f| !f.is_null()),
+        "a setjmp or longjmp export has no descriptor"
+    );
     if fs.iter().any(|f| f.is_null()) {
         return;
     }
     let [sj, lj, usj, ulj, ssj, slj] = fs;
-    let saved = [(RBX, 0x1111), (RBP, 0x2222), (R12, 0x3333), (R13, 0x4444), (R14, 0x5555), (R15, 0x6666)];
+    let saved = [
+        (RBX, 0x1111),
+        (RBP, 0x2222),
+        (R12, 0x3333),
+        (R13, 0x4444),
+        (R14, 0x5555),
+        (R15, 0x6666),
+    ];
 
     let sp = arm_call(env, 0, 0);
     for (r, v) in saved {
@@ -684,15 +1182,24 @@ fn test_sys_jmp() {
         words == [0x1111, 0x2222, sp + 8, 0x3333, 0x4444, 0x5555, 0x6666, RET_ADDR],
         "_setjmp did not lay rbx, rbp, rsp, r12-r15 and rip out at 0..56: {words:x?}"
     );
-    check!(ld(env + 64, 8) == 0xeeee_eeee_eeee_eeee, "_setjmp wrote the unused rflags word");
-    check!(ld(env + 72, 4) == 0x3fa0 && ld(env + 76, 2) == 0x027f, "_setjmp did not save MXCSR and FCW");
+    check!(
+        ld(env + 64, 8) == 0xeeee_eeee_eeee_eeee,
+        "_setjmp wrote the unused rflags word"
+    );
+    check!(
+        ld(env + 72, 4) == 0x3fa0 && ld(env + 76, 2) == 0x027f,
+        "_setjmp did not save MXCSR and FCW"
+    );
     check!(
         ld(env + 80, 4) == 0x5 && ld(env + 88, 4) == 0x4,
         "_setjmp saved mask {:#x} and alternate-stack flags {:#x}, want 5 and SS_DISABLE",
         ld(env + 80, 4),
         ld(env + 88, 4)
     );
-    check!(ld(env + 84, 4) == 0xeeee_eeee, "_setjmp wrote sigsetjmp's savemask word");
+    check!(
+        ld(env + 84, 4) == 0xeeee_eeee,
+        "_setjmp wrote sigsetjmp's savemask word"
+    );
 
     arm_call(env, 0xffff_ffff_0000_0000, 0);
     cpu().mxcsr = 0x1f80;
@@ -700,15 +1207,30 @@ fn test_sys_jmp() {
     cpu().sig_mask = 0;
     cpu().rflags |= DF;
     check!(invoke(lj) == STEP_OK as i32, "_longjmp did not step");
-    check!(cpu().rip == RET_ADDR && *gpr(RSP) == sp + 8, "_longjmp went to rip {:#x} rsp {:#x}", cpu().rip, *gpr(RSP));
-    check!(*gpr(RAX) == 1, "_longjmp with a zero low half returned {:#x}, want 1", *gpr(RAX));
+    check!(
+        cpu().rip == RET_ADDR && *gpr(RSP) == sp + 8,
+        "_longjmp went to rip {:#x} rsp {:#x}",
+        cpu().rip,
+        *gpr(RSP)
+    );
+    check!(
+        *gpr(RAX) == 1,
+        "_longjmp with a zero low half returned {:#x}, want 1",
+        *gpr(RAX)
+    );
     check!(
         *gpr(RBX) == 0x1111 && *gpr(RBP) == 0x2222 && *gpr(R12) == 0x3333 && *gpr(R15) == 0x6666,
         "_longjmp did not restore the callee-saved registers"
     );
     let c = cpu();
-    check!(c.mxcsr == 0x3fa0 && c.fcw == 0x027f && c.rflags & DF == 0, "_longjmp did not restore MXCSR, FCW, DF");
-    check!(c.sig_mask == 0x5, "_longjmp did not restore the signal mask setjmp saved");
+    check!(
+        c.mxcsr == 0x3fa0 && c.fcw == 0x027f && c.rflags & DF == 0,
+        "_longjmp did not restore MXCSR, FCW, DF"
+    );
+    check!(
+        c.sig_mask == 0x5,
+        "_longjmp did not restore the signal mask setjmp saved"
+    );
     ocerz::cpu::apply_mxcsr_round(0x1f80);
     c.mxcsr = 0x1f80;
 
@@ -731,16 +1253,28 @@ fn test_sys_jmp() {
     arm_call(env, 1, 0);
     cpu().sig_mask = 0x10;
     check!(invoke(ssj) == STEP_OK as i32, "_sigsetjmp did not step");
-    check!(ld(env + 84, 4) == 1 && ld(env + 80, 4) == 0x10, "_sigsetjmp(env, 1) did not record the mask");
+    check!(
+        ld(env + 84, 4) == 1 && ld(env + 80, 4) == 0x10,
+        "_sigsetjmp(env, 1) did not record the mask"
+    );
     arm_call(env, 3, 0);
     cpu().sig_mask = 0;
-    check!(invoke(slj) == STEP_OK as i32 && cpu().sig_mask == 0x10 && *gpr(RAX) == 3, "_siglongjmp did not restore");
+    check!(
+        invoke(slj) == STEP_OK as i32 && cpu().sig_mask == 0x10 && *gpr(RAX) == 3,
+        "_siglongjmp did not restore"
+    );
     arm_call(env, 0, 0);
     cpu().sig_mask = 0x10;
-    check!(invoke(ssj) == STEP_OK as i32 && ld(env + 84, 4) == 0, "_sigsetjmp(env, 0) did not record zero");
+    check!(
+        invoke(ssj) == STEP_OK as i32 && ld(env + 84, 4) == 0,
+        "_sigsetjmp(env, 0) did not record zero"
+    );
     arm_call(env, 3, 0);
     cpu().sig_mask = 0x20;
-    check!(invoke(slj) == STEP_OK as i32 && cpu().sig_mask == 0x20, "_siglongjmp changed an unsaved mask");
+    check!(
+        invoke(slj) == STEP_OK as i32 && cpu().sig_mask == 0x20,
+        "_siglongjmp changed an unsaved mask"
+    );
     cpu().sig_mask = 0;
 }
 
@@ -756,12 +1290,21 @@ fn test_sys_jmp_refused() {
     let (mut outer, mut saved): (BridgeFrame, BridgeFrame) = unsafe { (core::mem::zeroed(), core::mem::zeroed()) };
     // SAFETY: as above, static strings.
     unsafe {
-        bridge_raise(&mut outer, LIB.as_ptr(), c"_qsort".as_ptr(), c"v(pLLc{i(pp)})".as_ptr(), core::ptr::null());
+        bridge_raise(
+            &mut outer,
+            LIB.as_ptr(),
+            c"_qsort".as_ptr(),
+            c"v(pLLc{i(pp)})".as_ptr(),
+            core::ptr::null(),
+        );
         bridge_guest_enter(&mut saved);
     }
     let inner = scratch() + 0x3400;
     check!(jump(sj, inner, 0), "__setjmp inside a callback did not step");
-    check!(jump(lj, inner, 5) && *gpr(RAX) == 5, "a __longjmp inside a callback to its own setjmp was not performed");
+    check!(
+        jump(lj, inner, 5) && *gpr(RAX) == 5,
+        "a __longjmp inside a callback to its own setjmp was not performed"
+    );
 
     let p = pipe();
     let mut msg = [0u8; 512];
@@ -780,20 +1323,29 @@ fn test_sys_jmp_refused() {
         libc::close(p[0]);
         (child, libc::waitpid(child, &mut status, 0), n.max(0) as usize)
     };
-    check!(child > 0 && waited == child, "the refusal child could not be waited for");
+    check!(
+        child > 0 && waited == child,
+        "the refusal child could not be waited for"
+    );
     check!(
         libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == ocerz::vdylib::BRIDGE_UNIMPL_EXIT as i32,
         "a __longjmp out of a callback ended with status {status:#x}"
     );
     let msg = String::from_utf8_lossy(&msg[..n]);
-    check!(msg.contains("__longjmp") && msg.contains("native frames of _qsort"), "the refusal reads '{msg}'");
+    check!(
+        msg.contains("__longjmp") && msg.contains("native frames of _qsort"),
+        "the refusal reads '{msg}'"
+    );
 
     // SAFETY: the frames entered above.
     unsafe {
         bridge_guest_leave(&saved);
         bridge_lower(&outer);
     }
-    check!(jump(lj, env, 9) && *gpr(RAX) == 9, "after the callback, a __longjmp outside it was not performed");
+    check!(
+        jump(lj, env, 9) && *gpr(RAX) == 9,
+        "after the callback, a __longjmp outside it was not performed"
+    );
 }
 
 fn main() {
@@ -804,7 +1356,11 @@ fn main() {
         // SAFETY: before any thread.
         unsafe { std::env::set_var("OCERZ_APIDB", apis) };
     }
-    assert_eq!(ocerz::mem::mem_init_identity(ARENA), ocerz::types::OK, "identity mem init");
+    assert_eq!(
+        ocerz::mem::mem_init_identity(ARENA),
+        ocerz::types::OK,
+        "identity mem init"
+    );
     VM.store(Box::into_raw(common::new_vm()), Relaxed);
     let at = ocerz::mem::ocerz_map_anywhere(SCRATCH_LEN, libc::PROT_READ | libc::PROT_WRITE);
     assert_ne!(at, 0, "scratch alloc failed");

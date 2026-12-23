@@ -24,13 +24,16 @@ mod common;
 use ocerz::cpu::{CF, R8, R9, R10, RAX, RDI, RDX, RSI, RSP};
 use ocerz::interp::{STEP_EXIT, STEP_FATAL, STEP_OK};
 use ocerz::mem::{
-    ARENA_HI, ARENA_LO, LOW_BASE, LOW_LIMIT, addr_readable, g2h, ld, low_fill_host_holes, map_fixed, ocerz_addr_committed,
-    ocerz_addr_prot, ocerz_map_anywhere, ocerz_st, protect, unmap,
+    ARENA_HI, ARENA_LO, LOW_BASE, LOW_LIMIT, addr_readable, g2h, ld, low_fill_host_holes, map_fixed,
+    ocerz_addr_committed, ocerz_addr_prot, ocerz_map_anywhere, ocerz_st, protect, unmap,
 };
 use ocerz::syscall::{ocerz_handle_syscall, ocerz_signal_deliver};
 use ocerz::types::{ENOMEM, OK};
 use ocerz::vm::Vm;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{
+    AtomicBool, AtomicPtr, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 static VM: AtomicPtr<Vm> = AtomicPtr::new(core::ptr::null_mut());
 static SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -169,7 +172,12 @@ const OK_STEP: i32 = STEP_OK as i32;
 /// The syscall steps with CF clear.
 fn ok(num: u64, a: &[u64]) {
     let r = call(num, a);
-    check!(r == OK_STEP && !cf(), "syscall {num:#x}: step {r}, CF {}, rax {:#x}", cf(), rax());
+    check!(
+        r == OK_STEP && !cf(),
+        "syscall {num:#x}: step {r}, CF {}, rax {:#x}",
+        cf(),
+        rax()
+    );
 }
 
 fn bsd(n: u64) -> u64 {
@@ -460,7 +468,11 @@ fn msg2(args: &[u64; 6], stack1: u64) -> bool {
 
 /// (remote | reply, voucher | id, descriptors | receive name) from a header in guest memory.
 fn header_words(gmsg: u64, id: u64, descriptors: u64, reply: u32) -> [u64; 3] {
-    [ld(gmsg + 8, 4) | u64::from(reply) << 32, ld(gmsg + 16, 4) | id << 32, descriptors | u64::from(reply) << 32]
+    [
+        ld(gmsg + 8, 4) | u64::from(reply) << 32,
+        ld(gmsg + 16, 4) | id << 32,
+        descriptors | u64::from(reply) << 32,
+    ]
 }
 
 fn raw_msg2(gmsg: u64, send_size: u64, id: u64, descriptors: u64, reply: u32) -> bool {
@@ -521,7 +533,13 @@ fn destroy_port(port: u32) {
 }
 
 /// Starts a thread that receives one request on `port` and answers with a reply of `len` bytes built by `build`.
-fn serve(port: u32, len: usize, id: i32, complex: bool, build: impl FnOnce(&mut [u8]) + Send + 'static) -> std::thread::JoinHandle<i32> {
+fn serve(
+    port: u32,
+    len: usize,
+    id: i32,
+    complex: bool,
+    build: impl FnOnce(&mut [u8]) + Send + 'static,
+) -> std::thread::JoinHandle<i32> {
     std::thread::spawn(move || {
         let mut request = [0u64; 32];
         let req = request.as_mut_ptr().cast::<mach::Header>();
@@ -603,7 +621,12 @@ fn run_received_ool_case(size: u64, expect_copy: bool, id: u64) {
                     size: size as u32,
                 };
                 // SAFETY: 16 bytes at 0x1c of the 0x2c-byte reply.
-                unsafe { r.as_mut_ptr().add(0x1c).cast::<mach::OolDescriptor>().write_unaligned(d) };
+                unsafe {
+                    r.as_mut_ptr()
+                        .add(0x1c)
+                        .cast::<mach::OolDescriptor>()
+                        .write_unaligned(d)
+                };
             });
             let mut copy = 0;
             let gmsg = scratch() + 0x5c00;
@@ -782,7 +805,15 @@ fn region(at: u64) -> Option<(i32, i32, u64, u64)> {
     let mut info = [0i32; 9];
     // SAFETY: an info buffer of that count.
     let kr = unsafe {
-        mach::mach_vm_region(task(), &mut a, &mut size, mach::REGION_BASIC_INFO_64, info.as_mut_ptr(), &mut count, &mut object)
+        mach::mach_vm_region(
+            task(),
+            &mut a,
+            &mut size,
+            mach::REGION_BASIC_INFO_64,
+            info.as_mut_ptr(),
+            &mut count,
+            &mut object,
+        )
     };
     if object != 0 {
         // SAFETY: a send right the call gave.
@@ -814,7 +845,9 @@ fn test_iokit_alias_replaces_prot_none_reservation() {
     let raw = (0x11..=0x17u64).find_map(|i| {
         let raw = i << 28;
         // VM_PROT_NONE with a maximum of VM_PROT_ALL: a reservation to take over
-        if region(raw).is_some_and(|(p, max, base, size)| base <= raw && raw + page <= base + size && p == 0 && max == 7) {
+        if region(raw)
+            .is_some_and(|(p, max, base, size)| base <= raw && raw + page <= base + size && p == 0 && max == 7)
+        {
             vm_free(raw, page);
         }
         alloc_fixed(raw, page)
@@ -886,7 +919,9 @@ fn test_mach_vm_remap_mig_relocation() {
         (source as *mut u64).write(first);
         ((source + page - 8) as *mut u64).write(last);
     }
-    let cage = [0x100_0000_0000, 0x1000_0000_0000, 0x6000_0000_0000].into_iter().find_map(|c| alloc_fixed(c, page * 5));
+    let cage = [0x100_0000_0000, 0x1000_0000_0000, 0x6000_0000_0000]
+        .into_iter()
+        .find_map(|c| alloc_fixed(c, page * 5));
     check!(cage.is_some());
     let Some(cage) = cage else {
         vm_free(source, page);
@@ -935,11 +970,17 @@ fn test_mach_vm_remap_mig_relocation() {
         check!(readable);
         if readable {
             // SAFETY: a readable page.
-            let (a, b) = unsafe { ((translated as *const u64).read(), ((translated + page - 8) as *const u64).read()) };
+            let (a, b) = unsafe {
+                (
+                    (translated as *const u64).read(),
+                    ((translated + page - 8) as *const u64).read(),
+                )
+            };
             check!(a == first);
             check!(b == last);
         }
-        let raw_has_contents = raw_readable && read_word(guest) == Some(first) && read_word(guest + page - 8) == Some(last);
+        let raw_has_contents =
+            raw_readable && read_word(guest) == Some(first) && read_word(guest + page - 8) == Some(last);
         check!(!raw_has_contents);
         if raw_has_contents {
             vm_free(guest, page);
@@ -1092,7 +1133,12 @@ fn test_sem_wait_nocancel_blocks() {
     // SAFETY: C strings and the semaphore they name.
     let sem = unsafe {
         libc::sem_unlink(name.as_ptr());
-        libc::sem_open(name.as_ptr(), libc::O_CREAT | libc::O_EXCL, 0o600 as libc::c_uint, 0 as libc::c_uint)
+        libc::sem_open(
+            name.as_ptr(),
+            libc::O_CREAT | libc::O_EXCL,
+            0o600 as libc::c_uint,
+            0 as libc::c_uint,
+        )
     };
     check!(sem != libc::SEM_FAILED);
     if sem == libc::SEM_FAILED {
@@ -1192,8 +1238,16 @@ fn test_bsdthread_terminate_unmaps_stack() {
 fn wait_status(child: i32) -> i32 {
     let mut status = 0;
     // SAFETY: a child of this process.
-    check!(child > 0 && unsafe { libc::waitpid(child, &mut status, 0) } == child, "waitpid: errno {}", errno());
-    if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 + libc::WTERMSIG(status) }
+    check!(
+        child > 0 && unsafe { libc::waitpid(child, &mut status, 0) } == child,
+        "waitpid: errno {}",
+        errno()
+    );
+    if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else {
+        128 + libc::WTERMSIG(status)
+    }
 }
 
 fn test_fork_dual_return() {
@@ -1241,10 +1295,18 @@ fn child_check() -> i32 {
     match std::env::var("OCZT_ARGV") {
         Err(_) => {
             let nano = std::env::var("MallocNanoZone").is_ok_and(|n| n == "0");
-            if nano && std::env::var_os("PATH").is_none() { 0 } else { 4 }
+            if nano && std::env::var_os("PATH").is_none() {
+                0
+            } else {
+                4
+            }
         }
         Ok(want) => {
-            if args[1..].join(&SEP.to_string()) == want { 0 } else { 3 }
+            if args[1..].join(&SEP.to_string()) == want {
+                0
+            } else {
+                3
+            }
         }
     }
 }

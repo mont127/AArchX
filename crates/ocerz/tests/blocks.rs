@@ -123,8 +123,12 @@ struct Desc {
 // SAFETY: immutable.
 unsafe impl Sync for Desc {}
 
-static NATIVE_DESC: Desc =
-    Desc { reserved: 0, size: size_of::<Blk>() as u64, signature: c"i12@?0i8".as_ptr(), layout: 0 };
+static NATIVE_DESC: Desc = Desc {
+    reserved: 0,
+    size: size_of::<Blk>() as u64,
+    signature: c"i12@?0i8".as_ptr(),
+    layout: 0,
+};
 
 unsafe extern "C" fn add_capture(b: *const Blk, x: i32) -> i32 {
     // SAFETY: the block being invoked.
@@ -138,7 +142,14 @@ unsafe extern "C" fn mul_capture(b: *const Blk, x: i32) -> i32 {
 
 /// A block literal of clang's: `invoke` over one captured int.
 fn literal(isa: u64, flags: i32, invoke: unsafe extern "C" fn(*const Blk, i32) -> i32, word: u64) -> Blk {
-    Blk { isa, flags: flags | F_SIGNATURE, reserved: 0, invoke: invoke as u64, desc: &raw const NATIVE_DESC as u64, word }
+    Blk {
+        isa,
+        flags: flags | F_SIGNATURE,
+        reserved: 0,
+        invoke: invoke as u64,
+        desc: &raw const NATIVE_DESC as u64,
+        word,
+    }
 }
 
 static VM: AtomicPtr<Vm> = AtomicPtr::new(core::ptr::null_mut());
@@ -194,7 +205,16 @@ fn put_desc(off: u64, size: u64, helpers: bool, sig: u64) -> u64 {
 
 fn fill_blk(b: *mut Blk, isa: u64, flags: i32, desc: u64, word: u64) {
     // SAFETY: a block's storage.
-    unsafe { b.write(Blk { isa, flags, reserved: 0, invoke: guest() + OFF_INVOKE, desc, word }) };
+    unsafe {
+        b.write(Blk {
+            isa,
+            flags,
+            reserved: 0,
+            invoke: guest() + OFF_INVOKE,
+            desc,
+            word,
+        })
+    };
 }
 
 fn guest_blk(off: u64, isa: u64, flags: i32, desc: u64, word: u64) -> u64 {
@@ -266,7 +286,14 @@ fn check_notation(enc: Option<&CStr>, declared: Option<&CStr>, want_rc: i32, wan
     // SAFETY: C strings or null and a buffer of its length.
     let (rc, got) = unsafe {
         let rc = block_invoke_notation(ptr(enc), ptr(declared), out.as_mut_ptr(), out.len());
-        (rc, if rc == OK { CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned() } else { "-".into() })
+        (
+            rc,
+            if rc == OK {
+                CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned()
+            } else {
+                "-".into()
+            },
+        )
     };
     check!(
         rc == want_rc && (want_rc != OK || got == want),
@@ -301,10 +328,22 @@ fn test_trampoline() {
     if t == 0 {
         return;
     }
-    check!(vdylib_trampoline(VDYLIB_TRAMP_BLOCK_INVOKE) == t, "asked twice, the block trampoline moved");
-    let (imp, f) = (vdylib_trampoline(VDYLIB_TRAMP_NATIVE_IMP), vdylib_trampoline(VDYLIB_TRAMP_NATIVE_FN));
-    check!(imp != 0 && f != 0 && imp != t && f != t && imp != f, "not three addresses: {t:#x} {imp:#x} {f:#x}");
-    check!(vdylib_trampoline(VDYLIB_TRAMP_OBJC_EH_TERMINATE + 1) == 0, "a trampoline past the table has an address");
+    check!(
+        vdylib_trampoline(VDYLIB_TRAMP_BLOCK_INVOKE) == t,
+        "asked twice, the block trampoline moved"
+    );
+    let (imp, f) = (
+        vdylib_trampoline(VDYLIB_TRAMP_NATIVE_IMP),
+        vdylib_trampoline(VDYLIB_TRAMP_NATIVE_FN),
+    );
+    check!(
+        imp != 0 && f != 0 && imp != t && f != t && imp != f,
+        "not three addresses: {t:#x} {imp:#x} {f:#x}"
+    );
+    check!(
+        vdylib_trampoline(VDYLIB_TRAMP_OBJC_EH_TERMINATE + 1) == 0,
+        "a trampoline past the table has an address"
+    );
     // SAFETY: the trampoline's 12 bytes.
     let b = unsafe { g2h(t).cast::<[u8; 12]>().read() };
     let id = u32::from_le_bytes(b[2..6].try_into().unwrap());
@@ -313,10 +352,17 @@ fn test_trampoline() {
         b[0] == 0x41 && b[1] == 0xbb && b[6] == 0xff && b[7] == 0x25,
         "the trampoline is not mov r11d, imm32 then jmp [rip+disp32]: {b:02x?}"
     );
-    check!(id == 0xfff0_0000, "the trampoline loads id {id:#x}, want the reserved ordinal's entry 0");
+    check!(
+        id == 0xfff0_0000,
+        "the trampoline loads id {id:#x}, want the reserved ordinal's entry 0"
+    );
     let slot = (t + 12).wrapping_add(i64::from(rel) as u64);
     let trap = ocerz::dyldapi::DYLDAPI_LO + ocerz::dyldapi::BRIDGE_OFF;
-    check!(ld(slot, 8) == trap, "the trampoline's slot holds {:#x}, want the bridge's trap address", ld(slot, 8));
+    check!(
+        ld(slot, 8) == trap,
+        "the trampoline's slot holds {:#x}, want the bridge's trap address",
+        ld(slot, 8)
+    );
     let name = |id: u32| {
         let (mut lib, mut sym) = (core::ptr::null(), core::ptr::null());
         // SAFETY: two writable locals; static names.
@@ -325,13 +371,22 @@ fn test_trampoline() {
                 .then(|| CStr::from_ptr(lib).to_bytes())
         }
     };
-    check!(name(id) == Some(b"ocerz"), "the reserved id is not named as ocerz's own");
+    check!(
+        name(id) == Some(b"ocerz"),
+        "the reserved id is not named as ocerz's own"
+    );
     let (mut inm, mut out) = (0, 0);
     // SAFETY: two writable locals.
     let contract = unsafe { vdylib_xmm_contract(id.into(), &mut inm, &mut out) };
-    check!(contract != 0 && inm == 0xff && out == 0x3, "xmm contract {inm:#x}/{out:#x}, want 0xff/0x3");
+    check!(
+        contract != 0 && inm == 0xff && out == 0x3,
+        "xmm contract {inm:#x}/{out:#x}, want 0xff/0x3"
+    );
     let last = 0xfff0_0000 + VDYLIB_TRAMP_OBJC_EH_TERMINATE;
-    check!(name(last) == Some(b"ocerz"), "the last reserved id is not named as ocerz's own");
+    check!(
+        name(last) == Some(b"ocerz"),
+        "the last reserved id is not named as ocerz's own"
+    );
     // SAFETY: null out-parameters.
     let past = unsafe { vdylib_export_name((last + 1).into(), core::ptr::null_mut(), core::ptr::null_mut()) };
     check!(past == 0, "a reserved id past the table is named");
@@ -341,17 +396,26 @@ fn test_passthrough() {
     let (rc, out, owned) = to_native(0, c"");
     check!(rc == OK && out == 0 && owned == 0, "a null guest block became {out:#x}");
     let (rc, out, owned) = to_guest(0, c"");
-    check!(rc == OK && out == 0 && owned == 0, "a null native block became {out:#x}");
+    check!(
+        rc == OK && out == 0 && owned == 0,
+        "a null native block became {out:#x}"
+    );
 
     let native = literal(global_isa(), F_GLOBAL, add_capture, 1);
     let n = &raw const native as u64;
     let (rc, out, owned) = to_native(n, c"");
-    check!(rc == OK && out == n && owned == 0, "a native block handed to native code became {out:#x}");
+    check!(
+        rc == OK && out == n && owned == 0,
+        "a native block handed to native code became {out:#x}"
+    );
     check!(block_is_guest(n) == 0, "a native block is taken for a guest block");
 
     let g = guest_blk(0x000, global_isa(), F_GLOBAL, put_desc(0, 40, false, 0), 1);
     let (rc, out, owned) = to_guest(g, c"");
-    check!(rc == OK && out == g && owned == 0, "a guest block handed to guest code became {out:#x}");
+    check!(
+        rc == OK && out == g && owned == 0,
+        "a guest block handed to guest code became {out:#x}"
+    );
     check!(block_is_guest(g) != 0, "a guest block is not taken for one");
 }
 
@@ -360,7 +424,10 @@ fn test_guest_global() {
     let desc = put_desc(0x040, 40, false, sig);
     let g = guest_blk(0x040, global_isa(), F_GLOBAL | F_SIGNATURE, desc, 37);
     let (rc, w, owned) = to_native(g, c"");
-    check!(rc == OK && w != 0 && w != g && owned == 0, "a guest global block gave wrapper {w:#x} owned {owned:#x}");
+    check!(
+        rc == OK && w != 0 && w != g && owned == 0,
+        "a guest global block gave wrapper {w:#x} owned {owned:#x}"
+    );
     if w == 0 {
         return;
     }
@@ -373,19 +440,35 @@ fn test_guest_global() {
         b.flags
     );
     let (rc, w2, _) = to_native(g, c"");
-    check!(rc == OK && w2 == w, "the same guest global block gave a second wrapper {w2:#x} after {w:#x}");
+    check!(
+        rc == OK && w2 == w,
+        "the same guest global block gave a second wrapper {w2:#x} after {w:#x}"
+    );
     check!(wrapper_of(w) == Some(g), "the wrapper does not name its guest block");
     check!(block_is_guest(w) == 0, "the wrapper's invoke is taken for guest code");
     let (rc, back, owned) = to_guest(w, c"");
-    check!(rc == OK && back == g && owned == 0, "the wrapper handed back became {back:#x}, want the guest block");
+    check!(
+        rc == OK && back == g && owned == 0,
+        "the wrapper handed back became {back:#x}, want the guest block"
+    );
     // SAFETY: the wrapper's descriptor.
-    check!(unsafe { *(b.desc as *const u64).add(4) } == sig, "the wrapper's descriptor does not carry the signature");
+    check!(
+        unsafe { *(b.desc as *const u64).add(4) } == sig,
+        "the wrapper's descriptor does not carry the signature"
+    );
     // SAFETY: the wrapper is a block.
     unsafe {
-        check!(_Block_copy(w as *const c_void) as u64 == w, "native _Block_copy of a global wrapper moved it");
+        check!(
+            _Block_copy(w as *const c_void) as u64 == w,
+            "native _Block_copy of a global wrapper moved it"
+        );
         _Block_release(w as *const c_void);
     }
-    check!(call_native(w, 5) == 42, "native code calling the wrapper got {}, want 37 + 5", call_native(w, 5));
+    check!(
+        call_native(w, 5) == 42,
+        "native code calling the wrapper got {}, want 37 + 5",
+        call_native(w, 5)
+    );
 }
 
 /// A native block at host address `at`.
@@ -398,11 +481,20 @@ fn test_guest_heap() {
     let sig = put_string(0x040, c"i12@?0i8");
     // SAFETY: a fresh allocation that the block runtime frees.
     let g = unsafe { libc::malloc(size_of::<Blk>()) }.cast::<Blk>();
-    fill_blk(g, malloc_isa(), F_NEEDS_FREE | F_SIGNATURE | 2, put_desc(0x080, 40, false, sig), 100);
+    fill_blk(
+        g,
+        malloc_isa(),
+        F_NEEDS_FREE | F_SIGNATURE | 2,
+        put_desc(0x080, 40, false, sig),
+        100,
+    );
     // SAFETY: in the identity arena.
     let gg = unsafe { h2g(g.cast()) };
     let (rc, w, owned) = to_native(gg, c"");
-    check!(rc == OK && w != 0 && owned == w, "a guest heap block gave wrapper {w:#x} owned {owned:#x}");
+    check!(
+        rc == OK && w != 0 && owned == w,
+        "a guest heap block gave wrapper {w:#x} owned {owned:#x}"
+    );
     if w == 0 {
         return;
     }
@@ -414,22 +506,56 @@ fn test_guest_heap() {
         b.flags
     );
     let guest_count = || refcount(g as u64);
-    check!(guest_count() == 2, "the guest block's count is {} with a wrapper holding it, want 2", guest_count());
+    check!(
+        guest_count() == 2,
+        "the guest block's count is {} with a wrapper holding it, want 2",
+        guest_count()
+    );
     let (rc, w2, owned2) = to_native(gg, c"");
-    check!(rc == OK && w2 == w && owned2 == w, "the same live heap block gave {w2:#x} after {w:#x}");
-    check!(refcount(w) == 2, "a second lookup left the wrapper's count at {}, want 2", refcount(w));
-    check!(call_native(w, 11) == 111, "native code calling the heap wrapper got {}", call_native(w, 11));
+    check!(
+        rc == OK && w2 == w && owned2 == w,
+        "the same live heap block gave {w2:#x} after {w:#x}"
+    );
+    check!(
+        refcount(w) == 2,
+        "a second lookup left the wrapper's count at {}, want 2",
+        refcount(w)
+    );
+    check!(
+        call_native(w, 11) == 111,
+        "native code calling the heap wrapper got {}",
+        call_native(w, 11)
+    );
     block_release(owned2);
     block_release(owned);
-    check!(guest_count() == 1, "with its wrapper released the guest block's count is {}, want 1", guest_count());
+    check!(
+        guest_count() == 1,
+        "with its wrapper released the guest block's count is {}, want 1",
+        guest_count()
+    );
 
     let (rc, w3, owned3) = to_native(gg, c"");
-    check!(rc == OK && w3 != 0 && owned3 == w3 && guest_count() == 2, "a new wrapper holds count {}", guest_count());
-    check!(call_native(w3, 1) == 101, "the second heap wrapper answered {}", call_native(w3, 1));
+    check!(
+        rc == OK && w3 != 0 && owned3 == w3 && guest_count() == 2,
+        "a new wrapper holds count {}",
+        guest_count()
+    );
+    check!(
+        call_native(w3, 1) == 101,
+        "the second heap wrapper answered {}",
+        call_native(w3, 1)
+    );
 
     let (rc, adopted) = result_to_guest(w3);
-    check!(rc == OK && adopted == gg, "an adopted wrapper result became {adopted:#x}, want the guest block");
-    check!(guest_count() == 2, "adopting the wrapper's reference left the guest block at {}", guest_count());
+    check!(
+        rc == OK && adopted == gg,
+        "an adopted wrapper result became {adopted:#x}, want the guest block"
+    );
+    check!(
+        guest_count() == 2,
+        "adopting the wrapper's reference left the guest block at {}",
+        guest_count()
+    );
     // SAFETY: the two references held.
     unsafe {
         _Block_release(g.cast());
@@ -456,52 +582,113 @@ fn test_guest_stack() {
     let cb = blk(c);
     let sigs = F_COPY_DISP | F_SIGNATURE;
     check!(
-        cb.isa == malloc_isa() && cb.flags & F_NEEDS_FREE != 0 && (cb.flags & F_REFCOUNT) / 2 == 1 && cb.flags & sigs == sigs,
+        cb.isa == malloc_isa()
+            && cb.flags & F_NEEDS_FREE != 0
+            && (cb.flags & F_REFCOUNT) / 2 == 1
+            && cb.flags & sigs == sigs,
         "the copy has isa {:#x} flags {:#x}",
         cb.isa,
         cb.flags
     );
-    check!(cb.word == 30 && cb.invoke == guest() + OFF_INVOKE, "the copy captured {}", cb.word);
-    check!(counter(OFF_COPIES) == copies + 1, "the guest copy helper ran {} times", counter(OFF_COPIES) - copies);
+    check!(
+        cb.word == 30 && cb.invoke == guest() + OFF_INVOKE,
+        "the copy captured {}",
+        cb.word
+    );
+    check!(
+        counter(OFF_COPIES) == copies + 1,
+        "the guest copy helper ran {} times",
+        counter(OFF_COPIES) - copies
+    );
     let sd = |i: usize| {
         // SAFETY: the shadow descriptor's words.
         unsafe { *(cb.desc as *const u64).add(i) }
     };
-    check!(cb.desc != desc && sd(1) == 40 && sd(4) == sig, "the copy's descriptor is not a shadow of the guest's");
-    check!(slot_bound(sd(2), guest() + OFF_COPY), "the shadow's copy word is not bound to the guest's copy helper");
-    check!(slot_bound(sd(3), guest() + OFF_DISPOSE), "the shadow's dispose word is not bound to the guest's dispose");
+    check!(
+        cb.desc != desc && sd(1) == 40 && sd(4) == sig,
+        "the copy's descriptor is not a shadow of the guest's"
+    );
+    check!(
+        slot_bound(sd(2), guest() + OFF_COPY),
+        "the shadow's copy word is not bound to the guest's copy helper"
+    );
+    check!(
+        slot_bound(sd(3), guest() + OFF_DISPOSE),
+        "the shadow's dispose word is not bound to the guest's dispose"
+    );
     let c2 = block_copy_guest(s);
-    check!(c2 != 0 && blk(c2).desc == cb.desc, "a second copy got a second shadow descriptor");
-    check!(block_copy_guest(c) == c && (flags_at(c) & F_REFCOUNT) / 2 == 2, "copying the heap copy did not share it");
+    check!(
+        c2 != 0 && blk(c2).desc == cb.desc,
+        "a second copy got a second shadow descriptor"
+    );
+    check!(
+        block_copy_guest(c) == c && (flags_at(c) & F_REFCOUNT) / 2 == 2,
+        "copying the heap copy did not share it"
+    );
 
     release(c);
-    check!(counter(OFF_DISPOSES) == disposes, "a release that left a reference ran the dispose helper");
+    check!(
+        counter(OFF_DISPOSES) == disposes,
+        "a release that left a reference ran the dispose helper"
+    );
     release(c);
-    check!(counter(OFF_DISPOSES) == disposes + 1, "the last release ran dispose {}", counter(OFF_DISPOSES) - disposes);
+    check!(
+        counter(OFF_DISPOSES) == disposes + 1,
+        "the last release ran dispose {}",
+        counter(OFF_DISPOSES) - disposes
+    );
     release(c2);
 
     let (copies, disposes) = (counter(OFF_COPIES), counter(OFF_DISPOSES));
     let (rc, w, owned) = to_native(s, c"");
-    check!(rc == OK && w != 0 && owned == w, "a guest stack block gave wrapper {w:#x}");
+    check!(
+        rc == OK && w != 0 && owned == w,
+        "a guest stack block gave wrapper {w:#x}"
+    );
     let inner = wrapper_of(w);
-    check!(inner.is_some_and(|i| i != s && blk(i).word == 30), "the stack block's wrapper does not hold a heap copy");
-    check!(counter(OFF_COPIES) == copies + 1, "wrapping ran the copy helper {} times", counter(OFF_COPIES) - copies);
-    check!(call_native(w, 12) == 42, "native code calling the stack block's wrapper got {}", call_native(w, 12));
+    check!(
+        inner.is_some_and(|i| i != s && blk(i).word == 30),
+        "the stack block's wrapper does not hold a heap copy"
+    );
+    check!(
+        counter(OFF_COPIES) == copies + 1,
+        "wrapping ran the copy helper {} times",
+        counter(OFF_COPIES) - copies
+    );
+    check!(
+        call_native(w, 12) == 42,
+        "native code calling the stack block's wrapper got {}",
+        call_native(w, 12)
+    );
     block_release(owned);
-    check!(counter(OFF_DISPOSES) == disposes + 1, "releasing the wrapper ran dispose {}", counter(OFF_DISPOSES) - disposes);
+    check!(
+        counter(OFF_DISPOSES) == disposes + 1,
+        "releasing the wrapper ran dispose {}",
+        counter(OFF_DISPOSES) - disposes
+    );
 }
 
 fn test_unsigned() {
     let desc = put_desc(0x180, 40, false, 0);
     let g = guest_blk(0x100, global_isa(), F_GLOBAL, desc, 8);
     let (rc, w, _) = to_native(g, c"i(i)");
-    check!(rc == OK && w != 0, "a guest block with no signature and a declared one was not wrapped");
+    check!(
+        rc == OK && w != 0,
+        "a guest block with no signature and a declared one was not wrapped"
+    );
     if w != 0 {
-        check!(call_native(w, 7) == 15, "the declared signature's wrapper answered {}", call_native(w, 7));
+        check!(
+            call_native(w, 7) == 15,
+            "the declared signature's wrapper answered {}",
+            call_native(w, 7)
+        );
     }
     let d = guest_blk(0x140, global_isa(), F_GLOBAL, desc, 8);
     let (rc, dw, _) = to_native(d, c"");
-    check!(rc == OK && dw != 0, "a guest block with no signature at all was not wrapped");
+    check!(
+        rc == OK && dw != 0,
+        "a guest block with no signature at all was not wrapped"
+    );
     if dw == 0 {
         return;
     }
@@ -539,7 +726,10 @@ fn test_native_views() {
     let heap = unsafe { _Block_copy((&raw const on_stack).cast()) };
     let n = heap as u64;
     let (rc, v, owned) = to_guest(n, c"");
-    check!(rc == OK && v != 0 && owned == v, "a native heap block gave view {v:#x} owned {owned:#x}");
+    check!(
+        rc == OK && v != 0 && owned == v,
+        "a native heap block gave view {v:#x} owned {owned:#x}"
+    );
     if v == 0 {
         return;
     }
@@ -551,48 +741,90 @@ fn test_native_views() {
         vb.word,
         vb.flags
     );
-    check!(refcount(n) == 2, "the native block's count is {} with a view holding it", refcount(n));
+    check!(
+        refcount(n) == 2,
+        "the native block's count is {} with a view holding it",
+        refcount(n)
+    );
     let (rc, v2, owned2) = to_guest(n, c"");
-    check!(rc == OK && v2 == v && owned2 == v, "the same live native block gave view {v2:#x} after {v:#x}");
+    check!(
+        rc == OK && v2 == v && owned2 == v,
+        "the same live native block gave view {v2:#x} after {v:#x}"
+    );
     let mut inner = 0;
     // SAFETY: a view and a writable local.
     let named = unsafe { block_guest_view(v, &mut inner) };
     check!(named != 0 && inner == n, "the view does not name its native block");
     let (rc, back, owned_back) = to_native(v, c"");
-    check!(rc == OK && back == n && owned_back == 0, "the view handed back to native code became {back:#x}");
-    check!(call_guest(v, 6) == 42, "guest code calling the view got {}, want 6 * 7", call_guest(v, 6));
+    check!(
+        rc == OK && back == n && owned_back == 0,
+        "the view handed back to native code became {back:#x}"
+    );
+    check!(
+        call_guest(v, 6) == 42,
+        "guest code calling the view got {}, want 6 * 7",
+        call_guest(v, 6)
+    );
     block_release(owned2);
     block_release(owned);
-    check!(refcount(n) == 1, "with its view released the native block's count is {}", refcount(n));
+    check!(
+        refcount(n) == 1,
+        "with its view released the native block's count is {}",
+        refcount(n)
+    );
 
     // SAFETY: a heap block.
     unsafe { _Block_copy(heap) };
     let (rc, adopted) = result_to_guest(n);
-    check!(rc == OK && adopted != 0, "an adopted native result was not given a view");
-    check!(refcount(n) == 2, "adopting moved the native count to {}, want the result's own 2", refcount(n));
+    check!(
+        rc == OK && adopted != 0,
+        "an adopted native result was not given a view"
+    );
+    check!(
+        refcount(n) == 2,
+        "adopting moved the native count to {}, want the result's own 2",
+        refcount(n)
+    );
     block_release(adopted);
-    check!(refcount(n) == 1, "releasing the adopted view left the native block at {}", refcount(n));
+    check!(
+        refcount(n) == 1,
+        "releasing the adopted view left the native block at {}",
+        refcount(n)
+    );
     // SAFETY: the last reference.
     unsafe { _Block_release(heap) };
 
     let global = literal(global_isa(), F_GLOBAL, add_capture, 1);
     let g = &raw const global as u64;
     let (rc, gv, owned) = to_guest(g, c"");
-    check!(rc == OK && gv != 0 && owned == 0, "a native global block gave view {gv:#x} owned {owned:#x}");
+    check!(
+        rc == OK && gv != 0 && owned == 0,
+        "a native global block gave view {gv:#x} owned {owned:#x}"
+    );
     let (rc, gv2, _) = to_guest(g, c"");
     check!(rc == OK && gv2 == gv, "a native global block gave a second view");
     if gv != 0 {
         let answer = call_guest(gv, 41);
-        check!(blk(gv).flags & F_GLOBAL != 0 && answer == 42, "the global view is not global or answered {answer}");
+        check!(
+            blk(gv).flags & F_GLOBAL != 0 && answer == 42,
+            "the global view is not global or answered {answer}"
+        );
     }
 
     let stack = literal(stack_isa(), 0, add_capture, 3);
     let s = &raw const stack as u64;
     let (rc, sv, owned) = to_guest(s, c"");
-    check!(rc == OK && sv != 0 && owned == sv, "a native stack block gave view {sv:#x}");
+    check!(
+        rc == OK && sv != 0 && owned == sv,
+        "a native stack block gave view {sv:#x}"
+    );
     if sv != 0 {
         check!(blk(sv).word != s, "a native stack block's view holds the stack block");
-        check!(call_guest(sv, 4) == 7, "guest code calling the stack block's view got {}", call_guest(sv, 4));
+        check!(
+            call_guest(sv, 4) == 7,
+            "guest code calling the stack block's view got {}",
+            call_guest(sv, 4)
+        );
         block_release(owned);
     }
 }
@@ -624,12 +856,18 @@ fn test_specials() {
     let rc = unsafe { block_special_copy(vm(), &mut *cpu) };
     let c = cpu.gpr[RAX as usize];
     check!(
-        rc == STEP_OK as i32 && c != 0 && c != s && cpu.rip == RET_ADDR
+        rc == STEP_OK as i32
+            && c != 0
+            && c != s
+            && cpu.rip == RET_ADDR
             && cpu.gpr[RSP as usize] == guest() + OFF_STACK + 8,
         "_Block_copy of a guest stack block: rc {rc} rax {c:#x} rip {:#x}",
         cpu.rip
     );
-    check!(counter(OFF_COPIES) == copies + 1 && c != 0 && blk(c).word == 9, "_Block_copy did not run the copy helper");
+    check!(
+        counter(OFF_COPIES) == copies + 1 && c != 0 && blk(c).word == 9,
+        "_Block_copy did not run the copy helper"
+    );
     let release = |g: u64| {
         // SAFETY: a heap copy.
         unsafe { _Block_release(g2h(g).cast_const()) }
@@ -657,7 +895,14 @@ fn test_specials() {
     };
     let byref = guest() + OFF_BLOCKS + 0x900;
     let br = words(byref);
-    br.copy_from_slice(&[0, byref, F_COPY_DISP as u64 | 48 << 32, guest() + OFF_KEEP, guest() + OFF_DESTROY, 0x1234]);
+    br.copy_from_slice(&[
+        0,
+        byref,
+        F_COPY_DISP as u64 | 48 << 32,
+        guest() + OFF_KEEP,
+        guest() + OFF_DESTROY,
+        0x1234,
+    ]);
     let (keeps, destroys) = (counter(OFF_KEEPS), counter(OFF_DESTROYS));
     prime_cpu(&mut cpu, dst, byref, 8);
     assign(&mut cpu);
@@ -678,7 +923,11 @@ fn test_specials() {
         "the heap __block variable has flags {:#x}, want NEEDS_FREE and a count of 2",
         flags()
     );
-    check!(hw(5) == 0x1234 && counter(OFF_KEEPS) == keeps + 1, "keep ran {}", counter(OFF_KEEPS) - keeps);
+    check!(
+        hw(5) == 0x1234 && counter(OFF_KEEPS) == keeps + 1,
+        "keep ran {}",
+        counter(OFF_KEEPS) - keeps
+    );
     check!(
         slot_bound(hw(3), guest() + OFF_KEEP) && slot_bound(hw(4), guest() + OFF_DESTROY),
         "the heap __block variable's helpers are not slots bound to the guest's"
@@ -686,12 +935,21 @@ fn test_specials() {
     ocerz_st(dst, 8, 0);
     prime_cpu(&mut cpu, dst, byref, 8);
     assign(&mut cpu);
-    check!(ld(dst, 8) == h && flags() & F_REFCOUNT == 6, "a second assign gave {:#x} flags {:#x}", ld(dst, 8), flags());
+    check!(
+        ld(dst, 8) == h && flags() & F_REFCOUNT == 6,
+        "a second assign gave {:#x} flags {:#x}",
+        ld(dst, 8),
+        flags()
+    );
     dispose(byref);
     dispose(byref);
     check!(counter(OFF_DESTROYS) == destroys, "destroy ran before the last dispose");
     dispose(byref);
-    check!(counter(OFF_DESTROYS) == destroys + 1, "the last dispose ran destroy {}", counter(OFF_DESTROYS) - destroys);
+    check!(
+        counter(OFF_DESTROYS) == destroys + 1,
+        "the last dispose ran destroy {}",
+        counter(OFF_DESTROYS) - destroys
+    );
 
     let plain = guest() + OFF_BLOCKS + 0xa00;
     for (i, v) in [0, plain, 32 << 32, 0x5678].into_iter().enumerate() {
@@ -710,7 +968,11 @@ fn test_specials() {
 
 fn main() {
     common::require_no_arm_exec();
-    assert_eq!(ocerz::mem::mem_init_identity(ARENA), ocerz::types::OK, "identity mem init");
+    assert_eq!(
+        ocerz::mem::mem_init_identity(ARENA),
+        ocerz::types::OK,
+        "identity mem init"
+    );
     let at = ocerz::mem::ocerz_map_anywhere(GUEST_SPAN, libc::PROT_READ | libc::PROT_WRITE);
     assert_ne!(at, 0, "guest page alloc failed");
     GUEST.store(at, Relaxed);
@@ -725,7 +987,10 @@ fn main() {
     std::thread::spawn(|| {
         // SAFETY: the harness VM.
         let cpu = unsafe { ocerz::vm::thread_attach(vm()) };
-        check!(!cpu.is_null(), "attaching a created thread to the test's VM returned null");
+        check!(
+            !cpu.is_null(),
+            "attaching a created thread to the test's VM returned null"
+        );
         if cpu.is_null() {
             return;
         }

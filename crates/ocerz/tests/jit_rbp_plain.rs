@@ -21,7 +21,10 @@ const STACK_TOP: u64 = CODE_BASE + 0x7e00;
 
 /// The ordered accesses among the words the block at `rip` translated to since `from`.
 fn ordered_since(vm: &mut Vm, from: *const u32, rip: u64) -> usize {
-    common::block_words(vm, from, rip).iter().filter(|w| common::is_ordered(w.1)).count()
+    common::block_words(vm, from, rip)
+        .iter()
+        .filter(|w| common::is_ordered(w.1))
+        .count()
 }
 
 fn put_block(rip: u64, code: &[u8]) {
@@ -58,16 +61,29 @@ fn frame_locals_stay_plain() {
     let gpr = |vm: &Vm, r: u32| vm.cpu.gpr[r as usize];
     let mark = common::code_range(&mut vm).1;
     assert!(run(&mut vm, A_RIP), "block A did not run to its end");
-    assert!(ld(FRAME - 8, 8) == 0x4242 && gpr(&vm, RCX) == 0x1616, "block A computed wrong");
-    assert_eq!(ordered_since(&mut vm, mark, A_RIP), 0, "block A, a frame's locals, has ordered accesses");
+    assert!(
+        ld(FRAME - 8, 8) == 0x4242 && gpr(&vm, RCX) == 0x1616,
+        "block A computed wrong"
+    );
+    assert_eq!(
+        ordered_since(&mut vm, mark, A_RIP),
+        0,
+        "block A, a frame's locals, has ordered accesses"
+    );
 
     let mark = common::code_range(&mut vm).1;
     assert!(run(&mut vm, B_RIP) && gpr(&vm, RDX) == 0x2020, "block B computed wrong");
-    assert!(ordered_since(&mut vm, mark, B_RIP) >= 1, "block B, [rbp+16], has no ordered access");
+    assert!(
+        ordered_since(&mut vm, mark, B_RIP) >= 1,
+        "block B, [rbp+16], has no ordered access"
+    );
 
     let mark = common::code_range(&mut vm).1;
     assert!(run(&mut vm, C_RIP) && gpr(&vm, R8) == 0x2424, "block C computed wrong");
-    assert!(ordered_since(&mut vm, mark, C_RIP) >= 1, "block C, [rbp+rbx-24], has no ordered access");
+    assert!(
+        ordered_since(&mut vm, mark, C_RIP) >= 1,
+        "block C, [rbp+rbx-24], has no ordered access"
+    );
     // SAFETY: the VM's JIT, no longer run.
     unsafe { jit_destroy(vm.jit) };
 }

@@ -98,9 +98,8 @@ fn steam() -> MutexGuard<'static, Steam> {
 
 /// OCERZ_M32LOG=steam.
 fn steam_log() -> bool {
-    static ON: LazyLock<bool> = LazyLock::new(|| {
-        getenv(c"OCERZ_M32LOG").is_some_and(|v| v.to_bytes().windows(5).any(|w| w == b"steam"))
-    });
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| getenv(c"OCERZ_M32LOG").is_some_and(|v| v.to_bytes().windows(5).any(|w| w == b"steam")));
     *ON
 }
 
@@ -110,14 +109,18 @@ fn leaked(s: &str) -> *mut c_char {
 
 /// The slot of one `m` line: `(index, slot)`.
 fn method_line(f: &[&str]) -> Option<(usize, Slot)> {
-    let [_, k, name, gnote, hnote, rest @ ..] = f else { return None };
+    let [_, k, name, gnote, hnote, rest @ ..] = f else {
+        return None;
+    };
     let k = k.parse().ok()?;
     let flags = rest.first().map_or(&b""[..], |e| e.as_bytes());
     let flag = flags.first().copied().unwrap_or(0);
     let (mut rsize, mut rclass, mut bad) = (0, 0, false);
     if flag == b'R' {
         let digits = flags[1..].iter().take_while(|c| c.is_ascii_digit()).count();
-        let size = std::str::from_utf8(&flags[1..1 + digits]).ok().and_then(|d| d.parse::<usize>().ok());
+        let size = std::str::from_utf8(&flags[1..1 + digits])
+            .ok()
+            .and_then(|d| d.parse::<usize>().ok());
         match (size, flags.get(1 + digits)) {
             (Some(n @ 1..=64), Some(&c)) => (rsize, rclass) = (n, c),
             _ => bad = true,
@@ -133,14 +136,34 @@ fn method_line(f: &[&str]) -> Option<(usize, Slot)> {
     ex.hnote = leaked(hnote);
     // SAFETY: a C string leaked above.
     let name = unsafe { CStr::from_ptr(name_ptr) };
-    Some((k, Slot { name, flag, bad, ex: Box::into_raw(ex), rsize, rclass }))
+    Some((
+        k,
+        Slot {
+            name,
+            flag,
+            bad,
+            ex: Box::into_raw(ex),
+            rsize,
+            rclass,
+        },
+    ))
 }
 
 fn bad_line(f: &[&str]) -> Option<(usize, Slot)> {
     let [_, k, name, ..] = f else { return None };
     // SAFETY: a C string leaked here.
     let name = unsafe { CStr::from_ptr(leaked(name)) };
-    Some((k.parse().ok()?, Slot { name, flag: 0, bad: true, ex: core::ptr::null_mut(), rsize: 0, rclass: 0 }))
+    Some((
+        k.parse().ok()?,
+        Slot {
+            name,
+            flag: 0,
+            bad: true,
+            ex: core::ptr::null_mut(),
+            rsize: 0,
+            rclass: 0,
+        },
+    ))
 }
 
 /// Reads runtime/apis32's steam.api, once.
@@ -153,7 +176,10 @@ fn load_db(s: &mut Steam) {
     let dir = if dir.is_empty() { &b"."[..] } else { dir };
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(dir)).join("steam.api");
     let Ok(text) = std::fs::read(&path) else {
-        diag!("ocerz: m32: no Steam interface database at {} (make steam32)", path.display());
+        diag!(
+            "ocerz: m32: no Steam interface database at {} (make steam32)",
+            path.display()
+        );
         return;
     };
     let mut warned = None;
@@ -163,7 +189,11 @@ fn load_db(s: &mut Steam) {
             && let Some(version) = f.get(1)
         {
             let sdk = f.get(3).copied().unwrap_or("").to_string();
-            s.ifaces.push(Iface { version: (*version).to_string(), sdk, slots: Vec::new() });
+            s.ifaces.push(Iface {
+                version: (*version).to_string(),
+                sdk,
+                slots: Vec::new(),
+            });
             continue;
         }
         let parsed = if line.starts_with("m ") {
@@ -222,7 +252,10 @@ m32_handlers! {
 
 /// The guest offset of the last pointer argument in a notation: an I method's version string.
 fn last_ptr_arg(gnote: &[u8]) -> u32 {
-    let args = gnote.iter().position(|&c| c == b'(').map_or(&b""[..], |i| &gnote[i + 1..]);
+    let args = gnote
+        .iter()
+        .position(|&c| c == b'(')
+        .map_or(&b""[..], |i| &gnote[i + 1..]);
     let (mut off, mut at) = (4, 0);
     for &c in args.iter().take_while(|&&c| c != b')') {
         if c == b'p' || c == b's' {
@@ -322,7 +355,10 @@ unsafe fn record_call(cpu: *mut Cpu) -> i32 {
         let mut ok = !host_fn.is_null();
         if let Some((.., ex, _)) = slot.filter(|_| ok) {
             let gnote = cstr_bytes((*ex).gnote);
-            let args = gnote.iter().position(|&c| c == b'(').map_or(&b""[..], |i| &gnote[i + 1..]);
+            let args = gnote
+                .iter()
+                .position(|&c| c == b'(')
+                .map_or(&b""[..], |i| &gnote[i + 1..]);
             for (nx, &c) in args.iter().take_while(|&&c| c != b')').enumerate() {
                 if nx == 8 {
                     ok = false;
@@ -352,7 +388,11 @@ unsafe fn record_call(cpu: *mut Cpu) -> i32 {
         }
         if ok {
             let mut exception = core::ptr::null_mut();
-            let x8 = if size > 16 { res.as_mut_ptr().cast() } else { core::ptr::null_mut() };
+            let x8 = if size > 16 {
+                res.as_mut_ptr().cast()
+            } else {
+                core::ptr::null_mut()
+            };
             crate::m32_catch::m32_call_native_catching(
                 host_fn,
                 x.as_ptr(),
@@ -439,7 +479,9 @@ unsafe fn vtable_for(s: &mut Steam, hostvt: *const *mut c_void, i: usize) -> u32
                     } else {
                         special(&slot.name.to_string_lossy(), Some(sp_flagged))
                     };
-                    s.flagged.entry(trap - crate::dyldapi::DYLDAPI_LO as u32).or_insert((i, k));
+                    s.flagged
+                        .entry(trap - crate::dyldapi::DYLDAPI_LO as u32)
+                        .or_insert((i, k));
                     trap
                 } else {
                     m32_export_hostfn(host, (*slot.ex).gnote, (*slot.ex).hnote)
@@ -448,7 +490,11 @@ unsafe fn vtable_for(s: &mut Steam, hostvt: *const *mut c_void, i: usize) -> u32
         };
         m32_wr(gvt + 4 * k as u32, trap);
     }
-    s.vtables.push(Vtable { iface: i, hostvt: hostvt as usize, gvt });
+    s.vtables.push(Vtable {
+        iface: i,
+        hostvt: hostvt as usize,
+        gvt,
+    });
     gvt
 }
 
@@ -471,7 +517,9 @@ unsafe fn proxy_for(host: *mut c_void, version: &str) -> u32 {
         return p.guest;
     }
     // SAFETY: a C++ object's first word is its vtable.
-    let gvt = found.map_or(0, |i| unsafe { vtable_for(&mut s, host.cast::<*const *mut c_void>().read(), i) });
+    let gvt = found.map_or(0, |i| unsafe {
+        vtable_for(&mut s, host.cast::<*const *mut c_void>().read(), i)
+    });
     let mut g = 0;
     if let Some(i) = found.filter(|_| gvt != 0) {
         g = m32_static_alloc(8, 4);
@@ -479,7 +527,11 @@ unsafe fn proxy_for(host: *mut c_void, version: &str) -> u32 {
             m32_wr(g, gvt);
             // SAFETY: the host object the proxy stands for.
             unsafe { m32_alias(g, host) };
-            s.proxies.push(Proxy { host: host as usize, iface: i, guest: g });
+            s.proxies.push(Proxy {
+                host: host as usize,
+                iface: i,
+                guest: g,
+            });
         }
     }
     let sdk = found.map(|i| s.ifaces[i].sdk.clone());
@@ -496,7 +548,9 @@ unsafe fn proxy_for(host: *mut c_void, version: &str) -> u32 {
     }
     // which SDK era the game's client is
     if let Some(sdk) = sdk.filter(|_| g != 0 && steam_log() && version.starts_with("SteamClient")) {
-        diag!("ocerz: m32: steam: {version} as {sdk} declares it; callbacks are copied as SDK 1.23 and later lay them out");
+        diag!(
+            "ocerz: m32: steam: {version} as {sdk} declares it; callbacks are copied as SDK 1.23 and later lay them out"
+        );
     }
     g
 }
@@ -602,7 +656,10 @@ pub unsafe fn m32_steam_dlopen(path: *const c_char) -> u32 {
     if CLIENT.load(Acquire) == 0 {
         // SAFETY: dlerror's string, when there is one.
         let why = unsafe { cstr_bytes(libc::dlerror()) };
-        diag!("ocerz: m32: steam: cannot open {shown}: {}", String::from_utf8_lossy(why));
+        diag!(
+            "ocerz: m32: steam: cannot open {shown}: {}",
+            String::from_utf8_lossy(why)
+        );
         return 0;
     }
     if steam_log() {
@@ -622,7 +679,13 @@ pub unsafe fn m32_steam_dlsym(handle: u32, sym: *const c_char) -> u32 {
     }
     // SAFETY: per the contract.
     let sym = unsafe { cstr_bytes(sym) };
-    let breakpad = |name: &'static CStr| (name, Some(Some(sp_nothing as unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32)), c"");
+    let breakpad = |name: &'static CStr| {
+        (
+            name,
+            Some(Some(sp_nothing as unsafe extern "C" fn(*mut Vm, *mut Cpu) -> i32)),
+            c"",
+        )
+    };
     let table: [(&CStr, Option<M32Special>, &CStr); 10] = [
         (c"_CreateInterface", Some(Some(sp_create_interface)), c""),
         (c"_Steam_BGetCallback", Some(Some(sp_bget_callback)), c""),
@@ -645,7 +708,9 @@ pub unsafe fn m32_steam_dlsym(handle: u32, sym: *const c_char) -> u32 {
         static MADE: LazyLock<Mutex<HashMap<&'static [u8], u32>>> = LazyLock::new(Mutex::default);
         let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: a static C string.
-        return *made.entry(name.to_bytes()).or_insert_with(|| unsafe { m32_export_special(name.as_ptr(), f) });
+        return *made
+            .entry(name.to_bytes())
+            .or_insert_with(|| unsafe { m32_export_special(name.as_ptr(), f) });
     }
     let bare = CString::new(&name.to_bytes()[1..]).unwrap_or_default();
     let host = client_symbol(&bare);

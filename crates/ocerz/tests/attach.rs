@@ -107,14 +107,31 @@ fn span_usable(hi: u64, span: u64, need_write: bool) -> bool {
 
 fn check_personality(at: &str, cpu: *mut Cpu) -> Seen {
     // SAFETY: the attached thread's own cpu.
-    let Some(c) = (unsafe { cpu.as_ref() }) else { return Seen::default() };
+    let Some(c) = (unsafe { cpu.as_ref() }) else {
+        return Seen::default();
+    };
     let (rsp, gs) = (c.gpr[RSP as usize], c.gs_base);
-    let seen = Seen { cpu: cpu as usize, rsp, gs, port: own_port(), attached: true };
-    check!(c.vm == vm().cast(), "{at}: the personality's vm is not the VM attach was handed");
-    check!(rsp != 0, "{at}: the personality's RSP is zero, so it has no guest stack");
+    let seen = Seen {
+        cpu: cpu as usize,
+        rsp,
+        gs,
+        port: own_port(),
+        attached: true,
+    };
+    check!(
+        c.vm == vm().cast(),
+        "{at}: the personality's vm is not the VM attach was handed"
+    );
+    check!(
+        rsp != 0,
+        "{at}: the personality's RSP is zero, so it has no guest stack"
+    );
     check!(rsp & 15 == 0, "{at}: RSP {rsp:#x} is not on a 16-byte boundary");
     let stack_ok = rsp != 0 && span_usable(rsp, STACK_SPAN, true);
-    check!(stack_ok, "{at}: the guest stack below RSP {rsp:#x} is not all readable and writable");
+    check!(
+        stack_ok,
+        "{at}: the guest stack below RSP {rsp:#x} is not all readable and writable"
+    );
     if stack_ok {
         ocerz_st(rsp - 8, 8, PATTERN);
         ocerz_st(rsp - STACK_SPAN, 8, !PATTERN);
@@ -126,9 +143,15 @@ fn check_personality(at: &str, cpu: *mut Cpu) -> Seen {
     check!(gs != 0, "{at}: gs_base is zero, so it has no guest thread block");
     check!(gs & 7 == 0, "{at}: gs_base {gs:#x} is not on an 8-byte boundary");
     let gs_ok = gs != 0 && (0..GS_SLOTS).all(|i| addr_readable(gs + 8 * i) != 0 && addr_readable(gs + 8 * i + 7) != 0);
-    check!(gs_ok, "{at}: the thread block at gs_base {gs:#x} is not readable guest memory");
+    check!(
+        gs_ok,
+        "{at}: the thread block at gs_base {gs:#x} is not readable guest memory"
+    );
     let reg = registered_with_rsp(own_port(), rsp);
-    check!(reg == 1, "{at}: the port's registered cpu gave {reg} (-1 none, 0 another RSP)");
+    check!(
+        reg == 1,
+        "{at}: the port's registered cpu gave {reg} (-1 none, 0 another RSP)"
+    );
     seen
 }
 
@@ -158,16 +181,27 @@ fn null_here(at: &'static str) {
 
 fn stray_detach_here(at: &str) {
     thread_detach();
-    check!(current_is_null(), "{at}: detaching a thread that never attached gave it a cpu");
+    check!(
+        current_is_null(),
+        "{at}: detaching a thread that never attached gave it a cpu"
+    );
     thread_detach();
     check!(current_is_null(), "{at}: a second detach gave it a cpu");
 }
 
 fn test_single() {
     // SAFETY: the VM, between threads.
-    let plain = || unsafe { ((*vm()).jit_plain_mem.load(Relaxed), (*vm()).jit_ordered_required.load(Relaxed)) };
+    let plain = || unsafe {
+        (
+            (*vm()).jit_plain_mem.load(Relaxed),
+            (*vm()).jit_ordered_required.load(Relaxed),
+        )
+    };
     let before = plain();
-    check!(before == (1, 0), "before the first attach {before:?}, want (1, 0), so the retire proves nothing");
+    check!(
+        before == (1, 0),
+        "before the first attach {before:?}, want (1, 0), so the retire proves nothing"
+    );
     let attached = run_thread(|| {
         check!(current_is_null(), "a new thread already has a cpu before attaching");
         let a = attach(vm());
@@ -177,12 +211,18 @@ fn test_single() {
         }
         let b = attach(vm());
         check!(a == b, "a second attach gave {b:p}, want {a:p}");
-        check!(vm_current_cpu() == a, "after attach vm_current_cpu is not the personality");
+        check!(
+            vm_current_cpu() == a,
+            "after attach vm_current_cpu is not the personality"
+        );
         check_personality("a new thread's first attach", a);
         true
     });
     let after = plain();
-    check!(!attached || after == (0, 1), "after the first attach {after:?}, want (0, 1)");
+    check!(
+        !attached || after == (0, 1),
+        "after the first attach {after:?}, want (0, 1)"
+    );
 }
 
 fn test_racers() {
@@ -223,8 +263,16 @@ fn test_racers() {
                 continue;
             }
             check!(a.cpu != b.cpu, "threads {i} and {j}, both alive, share a cpu");
-            check!(a.rsp.abs_diff(b.rsp) >= STACK_SPAN, "threads {i} and {j}: stacks {:#x} {:#x}", a.rsp, b.rsp);
-            check!(a.gs.abs_diff(b.gs) >= 8 * GS_SLOTS, "threads {i} and {j}: thread blocks overlap");
+            check!(
+                a.rsp.abs_diff(b.rsp) >= STACK_SPAN,
+                "threads {i} and {j}: stacks {:#x} {:#x}",
+                a.rsp,
+                b.rsp
+            );
+            check!(
+                a.gs.abs_diff(b.gs) >= 8 * GS_SLOTS,
+                "threads {i} and {j}: thread blocks overlap"
+            );
         }
     }
     release.wait();
@@ -242,7 +290,10 @@ fn test_detach() {
         check_personality("before detach", a);
         thread_detach();
         check!(current_is_null(), "after detach there is still a cpu");
-        check!(registered_with_rsp(port, 0) < 0, "after detach the port {port:#x} still finds a cpu");
+        check!(
+            registered_with_rsp(port, 0) < 0,
+            "after detach the port {port:#x} still finds a cpu"
+        );
         thread_detach();
         check!(current_is_null(), "a second detach gave the thread a cpu");
         let b = attach(vm());
@@ -251,7 +302,10 @@ fn test_detach() {
             return;
         }
         check!(vm_current_cpu() == b, "after attaching again vm_current_cpu differs");
-        check!(attach(vm()) == b, "a second attach after re-attaching did not give it back");
+        check!(
+            attach(vm()) == b,
+            "a second attach after re-attaching did not give it back"
+        );
         check_personality("attached again after detach", b);
         thread_detach();
         check!(current_is_null(), "detaching the second personality left a cpu");
@@ -260,7 +314,10 @@ fn test_detach() {
         stray_detach_here("a created thread detached before it attached");
         let cpu = attach(vm());
         check!(!cpu.is_null(), "attach after a stray detach gave null");
-        check!(cpu.is_null() || vm_current_cpu() == cpu, "attach after a stray detach: vm_current_cpu differs");
+        check!(
+            cpu.is_null() || vm_current_cpu() == cpu,
+            "attach after a stray detach: vm_current_cpu differs"
+        );
         check_personality("attach after a stray detach", cpu);
     });
 }
@@ -272,7 +329,10 @@ fn exit_thread() -> (u32, bool) {
 fn test_exit() {
     let (port, attached) = run_thread(exit_thread);
     check!(attached, "attach on a thread about to exit gave null");
-    check!(!attached || registered_with_rsp(port, 0) < 0, "a joined thread's port {port:#x} still finds a cpu");
+    check!(
+        !attached || registered_with_rsp(port, 0) < 0,
+        "a joined thread's port {port:#x} still finds a cpu"
+    );
 
     let (mut refused, mut first_refused, mut lingering) = (0, None, 0);
     for i in 0..CHURN {
@@ -284,8 +344,14 @@ fn test_exit() {
             lingering += 1;
         }
     }
-    check!(refused == 0, "{refused} of {CHURN} exiting threads got null, the first at {first_refused:?}");
-    check!(lingering == 0, "{lingering} of {CHURN} joined threads were still registered");
+    check!(
+        refused == 0,
+        "{refused} of {CHURN} exiting threads got null, the first at {first_refused:?}"
+    );
+    check!(
+        lingering == 0,
+        "{lingering} of {CHURN} joined threads were still registered"
+    );
     run_thread(|| {
         let cpu = attach(vm());
         check!(!cpu.is_null(), "after {CHURN} threads exited, attach gave null");
@@ -298,7 +364,11 @@ fn test_exit() {
 fn main() {
     common::require_no_arm_exec();
     test_before_vm();
-    assert_eq!(ocerz::mem::mem_init_identity(ARENA), ocerz::types::OK, "identity mem init");
+    assert_eq!(
+        ocerz::mem::mem_init_identity(ARENA),
+        ocerz::types::OK,
+        "identity mem init"
+    );
     let vm_box = common::new_vm();
     vm_box.jit_plain_mem.store(1, Relaxed);
     VM.store(Box::into_raw(vm_box), Relaxed);

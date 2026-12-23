@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask lives in the workspace").to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives in the workspace")
+        .to_path_buf()
 }
 
 fn run(cmd: &mut Command) -> bool {
@@ -48,7 +51,9 @@ fn build() -> bool {
 }
 
 fn unit() -> bool {
-    run(cargo().args(["test", "-p", "ocerz", "--tests"]).env("OCERZ_NO_ARM_EXEC", "1"))
+    run(cargo()
+        .args(["test", "-p", "ocerz", "--tests"])
+        .env("OCERZ_NO_ARM_EXEC", "1"))
 }
 
 fn guest() -> bool {

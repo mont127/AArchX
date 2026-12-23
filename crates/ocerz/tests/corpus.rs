@@ -36,5 +36,10 @@ fn lengths() {
         }
     }
     assert!(count > 500, "only {count} corpus rows parsed");
-    assert!(failures.is_empty(), "{}/{count} failed:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{}/{count} failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

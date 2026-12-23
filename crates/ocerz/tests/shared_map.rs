@@ -65,7 +65,11 @@ fn mmap(vm: &mut Vm, addr: u64, len: u64, prot: i32, flags: i32, fd: i32) -> (bo
     cpu.rflags &= !CF;
     let cpu = &raw mut vm.cpu;
     // SAFETY: an initialized VM and its cpu.
-    assert_eq!(unsafe { ocerz::syscall::ocerz_handle_syscall(vm, cpu) }, STEP_OK as i32, "mmap step");
+    assert_eq!(
+        unsafe { ocerz::syscall::ocerz_handle_syscall(vm, cpu) },
+        STEP_OK as i32,
+        "mmap step"
+    );
     (vm.cpu.rflags & CF != 0, vm.cpu.gpr[RAX as usize])
 }
 
@@ -124,7 +128,10 @@ fn private_replaces_only_shared_slice(vm: &mut Vm, fd: i32) {
     ocerz_st(first + 32, 8, shared_value);
     assert_eq!(ld(alias + 32, 8), shared_value);
 
-    assert_eq!(mmap(vm, first, GP, RW, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1), (false, first));
+    assert_eq!(
+        mmap(vm, first, GP, RW, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1),
+        (false, first)
+    );
     assert_eq!(ld(first + 32, 8), 0);
     assert_eq!(ld(alias + 32, 8), shared_value);
 
@@ -146,7 +153,10 @@ fn readonly_copy_and_writable_rejection(vm: &mut Vm, fd: i32, base: u64) {
     ocerz_st(base, 8, 0x1111_1111_2222_2222);
     ocerz_st(base + 2 * GP, 8, 0x3333_3333_4444_4444);
     let target = base + GP;
-    assert_eq!(mmap(vm, target, GP, PROT_READ, MAP_FIXED | MAP_SHARED, fd), (false, target));
+    assert_eq!(
+        mmap(vm, target, GP, PROT_READ, MAP_FIXED | MAP_SHARED, fd),
+        (false, target)
+    );
     assert_eq!(ld(target, 1), 0x10);
     assert_eq!(ld(target + GP - 1, 1), 0x10);
     let survivors = || {
@@ -154,7 +164,10 @@ fn readonly_copy_and_writable_rejection(vm: &mut Vm, fd: i32, base: u64) {
         assert_eq!(ld(base + 2 * GP, 8), 0x3333_3333_4444_4444);
     };
     survivors();
-    assert!(mmap(vm, target, GP, RW, MAP_FIXED | MAP_SHARED, fd).0, "writable view must be refused");
+    assert!(
+        mmap(vm, target, GP, RW, MAP_FIXED | MAP_SHARED, fd).0,
+        "writable view must be refused"
+    );
     survivors();
 }
 
@@ -173,7 +186,10 @@ fn readonly_subpage_shared_refuses_sibling(vm: &mut Vm, fd: i32, base: u64) {
 
 fn shared_anon_stays_shared(vm: &mut Vm, base: u64) {
     assert_eq!(map_fixed(base, HP, PROT_NONE), OK);
-    assert_eq!(mmap(vm, base, GP, RW, MAP_FIXED | MAP_SHARED | MAP_ANON, -1), (false, base));
+    assert_eq!(
+        mmap(vm, base, GP, RW, MAP_FIXED | MAP_SHARED | MAP_ANON, -1),
+        (false, base)
+    );
     // SAFETY: the child only stores to the shared page and exits.
     unsafe {
         let child = libc::fork();
@@ -201,7 +217,10 @@ fn wine_kuser_padded_mapping(vm: &mut Vm) {
     assert_eq!(unsafe { libc::ftruncate(fd, GP as i64) }, 0);
     pwrite(fd, &initial.to_le_bytes(), 64);
 
-    assert_eq!(mmap(vm, kuser, GP, PROT_READ, MAP_FIXED | MAP_SHARED, fd), (false, kuser));
+    assert_eq!(
+        mmap(vm, kuser, GP, PROT_READ, MAP_FIXED | MAP_SHARED, fd),
+        (false, kuser)
+    );
     assert_eq!(ocerz_addr_prot(kuser), PROT_READ);
     assert_eq!(ld(kuser + 64, 8), initial);
     // SAFETY: a stat record, valid zeroed, of an open descriptor.
@@ -213,7 +232,10 @@ fn wine_kuser_padded_mapping(vm: &mut Vm) {
     pwrite(fd, &updated.to_le_bytes(), 64);
     assert_eq!(ld(kuser + 64, 8), updated);
 
-    assert_eq!(mmap(vm, dispatcher, GP, RW, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1), (false, dispatcher));
+    assert_eq!(
+        mmap(vm, dispatcher, GP, RW, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1),
+        (false, dispatcher)
+    );
     assert_eq!(ocerz_addr_prot(kuser), PROT_READ);
     assert_eq!(ocerz_addr_prot(dispatcher), RW);
     assert_eq!(ld(kuser + 64, 8), updated);

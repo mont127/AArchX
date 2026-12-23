@@ -268,7 +268,10 @@ fn tbd_item_list<'a>(it: &'a mut TbdItem, key: &[u8]) -> Option<&'a mut TbdList>
 
 /// Reads every document of the .tbd at `path`.  The error is `path:line: message`.
 pub fn tbd_read(path: &str) -> Result<TbdFile, String> {
-    let mut out = TbdFile { path: path.to_string(), docs: Vec::new() };
+    let mut out = TbdFile {
+        path: path.to_string(),
+        docs: Vec::new(),
+    };
     let text = std::fs::read(path).map_err(|e| {
         let _ = e;
         tbd_fail(path, 0, "cannot open")

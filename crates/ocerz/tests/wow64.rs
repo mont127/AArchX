@@ -268,7 +268,9 @@ fn mode_switches() {
     eq!("inv.dec64.len", 6, i64_.len);
     eq!("inv.dec64.riprel", 1, i64_.ops[0].riprel);
     // SAFETY: as above.
-    eq!("inv.dec64.ea", M32_CODE + 0x80 + 6 + 0x1000, unsafe { ea(&t.0.cpu, &i64_, &i64_.ops[0]) });
+    eq!("inv.dec64.ea", M32_CODE + 0x80 + 6 + 0x1000, unsafe {
+        ea(&t.0.cpu, &i64_, &i64_.ops[0])
+    });
     // SAFETY: as above.
     unsafe {
         let mut ip: X86Insn = core::mem::zeroed();
@@ -289,7 +291,10 @@ fn mode_switches() {
     eq!("inv.exec.rip", M64_CODE + 0x40, t.0.cpu.rip);
     t.check_high("inv.exec");
 
-    common::put_guest(M64_CODE + 0x40, &[0x48, 0xb8, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12]);
+    common::put_guest(
+        M64_CODE + 0x40,
+        &[0x48, 0xb8, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12],
+    );
     eq!("inv.movabs.rc", ok, t.step());
     eq!("inv.movabs.rax", 0x1234_5678_9abc_def0u64, *t.gpr(RAX));
     eq!("inv.movabs.rip", M64_CODE + 0x4a, t.0.cpu.rip);

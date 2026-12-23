@@ -24,9 +24,9 @@
 
 use crate::cpu::Cpu;
 use crate::m32::{M32SpecialEntry, m32_arg, m32_h, m32_ok, m32_rd, m32_wr};
+use crate::m32_bridge::m32_log_once;
 use crate::m32_handle::{m32_handle, m32_host, m32_is_handle};
 use crate::m32_mem::{m32_calloc, m32_free, m32_malloc, m32_static_alloc};
-use crate::m32_bridge::m32_log_once;
 use crate::m32_objcrt::{class, sel};
 use crate::types::diag_write;
 use crate::util::fn_ptr;
@@ -91,7 +91,10 @@ pub struct CgRect {
 
 impl CgRect {
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self { origin: CgPoint { x, y }, size: CgSize { width, height } }
+        Self {
+            origin: CgPoint { x, y },
+            size: CgSize { width, height },
+        }
     }
 }
 
@@ -284,7 +287,9 @@ static HOST: LazyLock<Option<Host>> = LazyLock::new(|| {
                 rgn: Regions::load(services)?,
                 release: fn_ptr(libc::dlsym(cf, c"CFRelease".as_ptr()))?,
                 content_id: *id.as_ref()?,
-                beep: (!appkit.is_null()).then(|| fn_ptr(libc::dlsym(appkit, c"NSBeep".as_ptr()))).flatten(),
+                beep: (!appkit.is_null())
+                    .then(|| fn_ptr(libc::dlsym(appkit, c"NSBeep".as_ptr())))
+                    .flatten(),
             })
         }
     };
@@ -444,7 +449,12 @@ fn port_by_pixmap(pm: u32) -> Option<usize> {
 /// A new port.
 fn port_new(h: &Host) -> &'static mut QdPort {
     let reused = ports().dead.pop();
-    let wide = QdRect { top: -32767, left: -32767, bottom: 32767, right: 32767 };
+    let wide = QdRect {
+        top: -32767,
+        left: -32767,
+        bottom: 32767,
+        right: 32767,
+    };
     // SAFETY: the region calls, on a region just made.
     let clip = unsafe {
         let clip = (h.rgn.new)();
@@ -497,7 +507,9 @@ fn port_free(h: &Host, p: &'static mut QdPort) {
 ///
 /// None beyond a guest port value.
 pub unsafe fn m32_qd_port_window(port: u32) -> *mut c_void {
-    port_of(port).filter(|p| p.window).map_or(core::ptr::null_mut(), |p| p.win)
+    port_of(port)
+        .filter(|p| p.window)
+        .map_or(core::ptr::null_mut(), |p| p.win)
 }
 
 /// A GWorld's size and pixels: 1, or 0 for another port.
@@ -506,7 +518,9 @@ pub unsafe fn m32_qd_port_window(port: u32) -> *mut c_void {
 ///
 /// Four writable words.
 pub unsafe fn m32_qd_port_pixels(port: u32, w: *mut i32, h: *mut i32, rowbytes: *mut u32, pixels: *mut u32) -> i32 {
-    let Some(p) = port_of(port).filter(|p| !p.window && !p.ctx.is_null()) else { return 0 };
+    let Some(p) = port_of(port).filter(|p| !p.window && !p.ctx.is_null()) else {
+        return 0;
+    };
     // SAFETY: per the contract.
     unsafe {
         *w = p.w;
@@ -569,7 +583,9 @@ fn write_pixmap(p: &mut QdPort, format: u32) {
 
 /// A bitmap context over pixels of w x h at a format, in guest memory (allocated when `pixels` is 0).
 fn port_pixels(h: &Host, p: &mut QdPort, w: i32, height: i32, format: u32, mut pixels: u32, mut rowbytes: u32) -> i32 {
-    let Some((info, bpp)) = cg_info(format).filter(|_| w > 0 && height > 0) else { return DEPTH_ERR };
+    let Some((info, bpp)) = cg_info(format).filter(|_| w > 0 && height > 0) else {
+        return DEPTH_ERR;
+    };
     if !p.ctx.is_null() {
         // SAFETY: the port's context.
         unsafe { (h.cg.context_release)(p.ctx) };
@@ -595,7 +611,15 @@ fn port_pixels(h: &Host, p: &mut QdPort, w: i32, height: i32, format: u32, mut p
     unsafe {
         let rgb = (h.cg.color_space)();
         let bits = if bpp == 32 { 8 } else { 5 };
-        p.ctx = (h.cg.bitmap)(m32_h(pixels), w as usize, height as usize, bits, rowbytes as usize, rgb, info);
+        p.ctx = (h.cg.bitmap)(
+            m32_h(pixels),
+            w as usize,
+            height as usize,
+            bits,
+            rowbytes as usize,
+            rgb,
+            info,
+        );
         (h.cg.color_space_release)(rgb);
     }
     write_pixmap(p, format);
@@ -612,7 +636,10 @@ fn content_bounds(h: &Host, win: P) -> Option<QdRect> {
 fn window_size(p: &mut QdPort) {
     let Some(h) = host() else { return };
     let Some(r) = content_bounds(h, p.win) else { return };
-    let (w, ht) = (i32::from(r.right) - i32::from(r.left), i32::from(r.bottom) - i32::from(r.top));
+    let (w, ht) = (
+        i32::from(r.right) - i32::from(r.left),
+        i32::from(r.bottom) - i32::from(r.top),
+    );
     if w > 0 && ht > 0 && (w != p.w || ht != p.h || p.ctx.is_null()) && port_pixels(h, p, w, ht, 32, 0, 0) == NO_ERR {
         // a window's content starts erased, white
         // SAFETY: the port's own pixels.
@@ -669,7 +696,10 @@ fn port_changed(h: &Host, p: &mut QdPort) {
             if content.is_null() {
                 return;
             }
-            static DRAW: EventTypeSpec = EventTypeSpec { class: four(b"cntl"), kind: 4 };
+            static DRAW: EventTypeSpec = EventTypeSpec {
+                class: four(b"cntl"),
+                kind: 4,
+            };
             let data = core::ptr::from_mut(p).cast();
             let target = (h.hi.control_target)(content);
             (h.hi.install_handler)(target, window_draw, 1, &DRAW, data, core::ptr::null_mut());
@@ -698,7 +728,11 @@ fn draw(p: &mut QdPort, f: impl FnOnce(&Host, &QdPort, P)) {
         let mut b = QdRect::default();
         (h.rgn.bounds)(p.clip, &mut b);
         let all = p.bounds();
-        if !((h.rgn.is_rect)(p.clip) != 0 && b.left <= p.oh && b.top <= p.ov && b.right >= all.right && b.bottom >= all.bottom)
+        if !((h.rgn.is_rect)(p.clip) != 0
+            && b.left <= p.oh
+            && b.top <= p.ov
+            && b.right >= all.right
+            && b.bottom >= all.bottom)
         {
             let shape = (h.hi.shape_with_rgn)(p.clip);
             if !shape.is_null() {
@@ -714,7 +748,12 @@ fn draw(p: &mut QdPort, f: impl FnOnce(&Host, &QdPort, P)) {
 }
 
 fn cgrect(r: QdRect) -> CgRect {
-    CgRect::new(r.left.into(), r.top.into(), (r.right - r.left).into(), (r.bottom - r.top).into())
+    CgRect::new(
+        r.left.into(),
+        r.top.into(),
+        (r.right - r.left).into(),
+        (r.bottom - r.top).into(),
+    )
 }
 
 // ---- GetPort, SetPort and the window's port ----
@@ -775,7 +814,9 @@ pub fn m32_qd_quiet(on: i32) {
 /// `window` a WindowRef or null, `cg_context` a CGContextRef or null.
 pub unsafe fn m32_qd_show_window_rect(window: *mut c_void, cg_context: *mut c_void, x: f64, y: f64, w: f64, h: f64) {
     let port = (!window.is_null()).then(|| port_by_window(window)).flatten().map(deref);
-    let (Some(host), Some(p), false) = (host(), port, cg_context.is_null()) else { return };
+    let (Some(host), Some(p), false) = (host(), port, cg_context.is_null()) else {
+        return;
+    };
     if p.ctx.is_null() {
         return;
     }
@@ -874,7 +915,9 @@ m32_handlers! {
 fn to_global(p: Option<&QdPort>) -> (i32, i32) {
     let Some(p) = p.filter(|p| p.window) else { return (0, 0) };
     let r = host().and_then(|h| content_bounds(h, p.win));
-    r.map_or((0, 0), |r| (i32::from(r.left) - i32::from(p.oh), i32::from(r.top) - i32::from(p.ov)))
+    r.map_or((0, 0), |r| {
+        (i32::from(r.left) - i32::from(p.oh), i32::from(r.top) - i32::from(p.ov))
+    })
 }
 
 /// Moves the guest Point at `g` by (dh, dv).
@@ -973,12 +1016,17 @@ m32_handlers! {
 unsafe fn new_gworld(cpu: *mut Cpu, out: u32, format: u32, bounds: u32, pixels: u32, rowbytes: u32) -> i32 {
     // SAFETY: per the contract.
     unsafe {
-        let Some(h) = host().filter(|_| out != 0 && bounds != 0) else { return m32_ok(cpu, PARAM_ERR as u32) };
+        let Some(h) = host().filter(|_| out != 0 && bounds != 0) else {
+            return m32_ok(cpu, PARAM_ERR as u32);
+        };
         let b = rd_rect(bounds);
         let p = port_new(h);
         p.oh = b.left;
         p.ov = b.top;
-        let (w, ht) = (i32::from(b.right) - i32::from(b.left), i32::from(b.bottom) - i32::from(b.top));
+        let (w, ht) = (
+            i32::from(b.right) - i32::from(b.left),
+            i32::from(b.bottom) - i32::from(b.top),
+        );
         let err = port_pixels(h, p, w, ht, format, pixels, rowbytes);
         if err != NO_ERR {
             port_free(h, p);
@@ -1265,7 +1313,9 @@ fn fill_rect(gr: u32, back: bool, invert: bool) {
 }
 
 fn fill_rgn(grgn: u32, back: bool) {
-    let Some(p) = current().filter(|_| grgn != 0) else { return };
+    let Some(p) = current().filter(|_| grgn != 0) else {
+        return;
+    };
     // SAFETY: the context `draw` prepared, the guest's region and a shape released here.
     draw(p, |host, p, c| unsafe {
         let shape = (host.hi.shape_with_rgn)(m32_host(grgn));
@@ -1353,7 +1403,9 @@ fn foreign_image(h: &Host, bm: u32) -> (P, QdRect) {
     let w = i32::from(bounds.right) - i32::from(bounds.left);
     let ht = i32::from(bounds.bottom) - i32::from(bounds.top);
     let base = m32_rd(bm + PM_BASE);
-    let Some((info, bpp)) = info.filter(|_| w > 0 && ht > 0 && base != 0) else { return none };
+    let Some((info, bpp)) = info.filter(|_| w > 0 && ht > 0 && base != 0) else {
+        return none;
+    };
     let (w, ht, rowbytes) = (w as usize, ht as usize, (rb as u16 & 0x3fff) as usize);
     let null = core::ptr::null_mut();
     // SAFETY: the guest's pixels; the color space and provider are released, the image keeps them.
@@ -1375,11 +1427,17 @@ fn copy_bits(src_bm: u32, dst_bm: u32, src_rect: u32, dst_rect: u32, mode: i16) 
     let Some(h) = host() else { return };
     let src = port_by_pixmap(src_bm);
     let Some(dst) = port_by_pixmap(dst_bm) else {
-        log_once(c"QuickDraw: CopyBits into pixels that are no port's, not drawn:", c"CopyBits");
+        log_once(
+            c"QuickDraw: CopyBits into pixels that are no port's, not drawn:",
+            c"CopyBits",
+        );
         return;
     };
     if mode != 0 && mode != 64 {
-        log_once(c"QuickDraw: CopyBits transfer modes other than srcCopy copy:", c"CopyBits");
+        log_once(
+            c"QuickDraw: CopyBits transfer modes other than srcCopy copy:",
+            c"CopyBits",
+        );
     }
     let (sr, dr) = (rd_rect(src_rect), rd_rect(dst_rect));
     let (whole, sb) = match src {
@@ -1387,13 +1445,20 @@ fn copy_bits(src_bm: u32, dst_bm: u32, src_rect: u32, dst_rect: u32, mode: i16) 
             let src = deref(src);
             sized(src);
             // SAFETY: the source port's context.
-            let img = if src.ctx.is_null() { src.ctx } else { unsafe { (h.cg.context_image)(src.ctx) } };
+            let img = if src.ctx.is_null() {
+                src.ctx
+            } else {
+                unsafe { (h.cg.context_image)(src.ctx) }
+            };
             (img, src.bounds())
         }
         None => foreign_image(h, src_bm),
     };
     if whole.is_null() {
-        log_once(c"QuickDraw: CopyBits from pixels it cannot read (a 1-bit BitMap or another depth):", c"CopyBits");
+        log_once(
+            c"QuickDraw: CopyBits from pixels it cannot read (a 1-bit BitMap or another depth):",
+            c"CopyBits",
+        );
         return;
     }
     let part_rect = CgRect::new(
@@ -1566,7 +1631,13 @@ fn arrow_bytes() -> [u8; CURSOR_BYTES] {
 
 /// GetCursor's system cursors, by id: iBeamCursor 1, crossCursor 2, plusCursor 3, watchCursor 4.
 static SYS_CURSOR: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
-const SYS_NAME: [&CStr; 5] = [c"arrowCursor", c"IBeamCursor", c"crosshairCursor", c"crosshairCursor", c"arrowCursor"];
+const SYS_NAME: [&CStr; 5] = [
+    c"arrowCursor",
+    c"IBeamCursor",
+    c"crosshairCursor",
+    c"crosshairCursor",
+    c"arrowCursor",
+];
 
 /// A cursor from a Cursor's bits: data and mask black, mask alone white, neither clear.
 fn cursor_from_bits(h: &Host, b: &[u8]) -> P {
@@ -1590,17 +1661,35 @@ fn cursor_from_bits(h: &Host, b: &[u8]) -> P {
     unsafe {
         let dp = (h.cg.provider)(null, rgba.as_ptr().cast(), rgba.len(), null);
         let rgb = (h.cg.color_space)();
-        let img = (h.cg.image)(16, 16, 8, 32, 64, rgb, 3 /* alpha last */, dp, core::ptr::null(), 0, 0);
+        let img = (h.cg.image)(
+            16,
+            16,
+            8,
+            32,
+            64,
+            rgb,
+            3, /* alpha last */
+            dp,
+            core::ptr::null(),
+            0,
+            0,
+        );
         (h.cg.color_space_release)(rgb);
         (h.cg.provider_release)(dp);
         if img.is_null() {
             return img;
         }
-        let size = CgSize { width: 16.0, height: 16.0 };
+        let size = CgSize {
+            width: 16.0,
+            height: 16.0,
+        };
         let image = send0(class(c"NSImage"), c"alloc");
         let image = m32_msg!(P, image, sel(c"initWithCGImage:size:"), img => P, size => CgSize);
         (h.cg.image_release)(img);
-        let hot = CgPoint { x: f64::from(bits[33] as i16), y: f64::from(bits[32] as i16) };
+        let hot = CgPoint {
+            x: f64::from(bits[33] as i16),
+            y: f64::from(bits[32] as i16),
+        };
         let cursor = send0(class(c"NSCursor"), c"alloc");
         m32_msg!(P, cursor, sel(c"initWithImage:hotSpot:"), image => P, hot => CgPoint)
     }
@@ -1612,7 +1701,10 @@ struct Made {
     next: usize,
 }
 
-static MADE: Mutex<Made> = Mutex::new(Made { cursors: [([0; CURSOR_BYTES], 0); 8], next: 0 });
+static MADE: Mutex<Made> = Mutex::new(Made {
+    cursors: [([0; CURSOR_BYTES], 0); 8],
+    next: 0,
+});
 
 fn set_cursor(h: &Host, c: u32) {
     for (id, cursor) in SYS_CURSOR.iter().enumerate().skip(1) {
@@ -1732,7 +1824,9 @@ fn qd_rect_of(b: CgRect) -> QdRect {
 
 fn devices() -> u32 {
     let mut first = DEVICES.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(h) = host().filter(|_| *first == 0) else { return *first };
+    let Some(h) = host().filter(|_| *first == 0) else {
+        return *first;
+    };
     let mut ids = [0u32; 16];
     let mut n = 0;
     // SAFETY: room for 16 display ids.
@@ -1796,7 +1890,9 @@ fn main_display() -> u32 {
 
 /// The display a GDHandle of ours stands for, else the main one.
 fn display_of(gdh: u32) -> u32 {
-    device_list().find(|&d| d == gdh).map_or_else(main_display, |d| m32_rd(m32_rd(d) + GDEVICE_BYTES))
+    device_list()
+        .find(|&d| d == gdh)
+        .map_or_else(main_display, |d| m32_rd(m32_rd(d) + GDEVICE_BYTES))
 }
 
 /// GetAvailableWindowPositioningBounds(GDHandle, Rect *): the display less its menu bar and Dock, in global

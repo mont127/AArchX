@@ -46,7 +46,9 @@ impl Checks {
     fn expect(&mut self, what: &str, got: u64, want: u64, a: usize, b: usize, c: usize) {
         self.count += 1;
         if got != want && self.fails.len() < 20 {
-            self.fails.push(format!("{what}({a},{b},{c}) answered {got:#x}, the host answers {want:#x}"));
+            self.fails.push(format!(
+                "{what}({a},{b},{c}) answered {got:#x}, the host answers {want:#x}"
+            ));
         }
     }
 
@@ -58,7 +60,8 @@ impl Checks {
             let declined = ocerz_leaf_declined;
             self.count += 1;
             if declined != 0 && self.fails.len() < 20 {
-                self.fails.push(format!("a routine left {declined} where it says whether it declined"));
+                self.fails
+                    .push(format!("a routine left {declined} where it says whether it declined"));
             }
             got
         }
@@ -69,8 +72,18 @@ fn edge_region() -> *mut u8 {
     let prot = libc::PROT_READ | libc::PROT_WRITE;
     // SAFETY: a fresh anonymous mapping.
     unsafe {
-        let p = libc::mmap(core::ptr::null_mut(), SPAN + PAGE, prot, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0);
-        assert!(p != libc::MAP_FAILED && libc::mprotect(p.add(SPAN), PAGE, libc::PROT_NONE) == 0, "guarded region");
+        let p = libc::mmap(
+            core::ptr::null_mut(),
+            SPAN + PAGE,
+            prot,
+            libc::MAP_PRIVATE | libc::MAP_ANON,
+            -1,
+            0,
+        );
+        assert!(
+            p != libc::MAP_FAILED && libc::mprotect(p.add(SPAN), PAGE, libc::PROT_NONE) == 0,
+            "guarded region"
+        );
         core::ptr::write_bytes(p.cast::<u8>(), 0x5a, SPAN);
         p.cast()
     }
@@ -120,7 +133,14 @@ unsafe fn check_lengths(k: &mut Checks, ra: *mut u8) {
                         core::ptr::write_bytes(t, b'x', lim as usize);
                     }
                     let got = k.run(ocerz_leaf_strnlen, addr(t), lim, 0);
-                    k.expect("strnlen", got, libc::strnlen(t.cast(), lim as usize) as u64, tail, len, i);
+                    k.expect(
+                        "strnlen",
+                        got,
+                        libc::strnlen(t.cast(), lim as usize) as u64,
+                        tail,
+                        len,
+                        i,
+                    );
                     if t != s {
                         fill_text(s, len, tail + len);
                     }
@@ -238,7 +258,12 @@ unsafe fn check_moves(k: &mut Checks, ra: *mut u8, rb: *mut u8) {
                 for sa in (0..16).step_by(if len < 80 { 1 } else { 5 }) {
                     let (mut mine, mut host, from) = (arena(len), arena(len), arena(len + 91));
                     let dst = mine.as_mut_ptr().add(64 + da);
-                    let got = k.run(ocerz_leaf_memmove, addr(dst), addr(from.as_ptr().add(32 + sa)), len as u64);
+                    let got = k.run(
+                        ocerz_leaf_memmove,
+                        addr(dst),
+                        addr(from.as_ptr().add(32 + sa)),
+                        len as u64,
+                    );
                     host[64 + da..64 + da + len].copy_from_slice(&from[32 + sa..32 + sa + len]);
                     k.expect("memmove result", got, addr(dst), len, da, sa);
                     k.expect("memmove bytes", differ(&mine, &host), 0, len, da, sa);
@@ -257,11 +282,25 @@ unsafe fn check_moves(k: &mut Checks, ra: *mut u8, rb: *mut u8) {
                 let base = mine.as_mut_ptr();
                 ocerz_leaf_call(ocerz_leaf_memmove, addr(base.add(dst)), addr(base.add(src)), len as u64);
                 let declined = ocerz_leaf_declined;
-                k.expect("memmove declining", declined, overlapping.into(), len, (dist + 100) as usize, 0);
+                k.expect(
+                    "memmove declining",
+                    declined,
+                    overlapping.into(),
+                    len,
+                    (dist + 100) as usize,
+                    0,
+                );
                 if !overlapping {
                     host.copy_within(src..src + len, dst);
                 }
-                k.expect("memmove near itself", differ(&mine, &host), 0, len, (dist + 100) as usize, 0);
+                k.expect(
+                    "memmove near itself",
+                    differ(&mine, &host),
+                    0,
+                    len,
+                    (dist + 100) as usize,
+                    0,
+                );
             }
             len += if len < 140 { 1 } else { 7 };
         }
@@ -290,7 +329,10 @@ unsafe fn check_moves(k: &mut Checks, ra: *mut u8, rb: *mut u8) {
                 let same = core::slice::from_raw_parts(d, len) == core::slice::from_raw_parts(f, len);
                 k.expect("memmove at a page end", (!same).into(), 0, len, tail, 0);
                 k.run(ocerz_leaf_memset, addr(d), 0xa5, len as u64);
-                let bad = core::slice::from_raw_parts(d, len).iter().filter(|&&b| b != 0xa5).count();
+                let bad = core::slice::from_raw_parts(d, len)
+                    .iter()
+                    .filter(|&&b| b != 0xa5)
+                    .count();
                 k.expect("memset at a page end", bad as u64, 0, len, tail, 0);
             }
             len += 1 + len / 40;
@@ -301,7 +343,10 @@ unsafe fn check_moves(k: &mut Checks, ra: *mut u8, rb: *mut u8) {
 #[test]
 fn against_the_host() {
     let (ra, rb) = (edge_region(), edge_region());
-    let mut k = Checks { fails: Vec::new(), count: 0 };
+    let mut k = Checks {
+        fails: Vec::new(),
+        count: 0,
+    };
     // SAFETY: the guarded regions just mapped.
     unsafe {
         check_lengths(&mut k, ra);
@@ -309,6 +354,11 @@ fn against_the_host() {
         check_compare(&mut k, ra, rb);
         check_moves(&mut k, ra, rb);
     }
-    assert!(k.fails.is_empty(), "{} checks, failures:\n{}", k.count, k.fails.join("\n"));
+    assert!(
+        k.fails.is_empty(),
+        "{} checks, failures:\n{}",
+        k.count,
+        k.fails.join("\n")
+    );
     println!("{} checks passed", k.count);
 }

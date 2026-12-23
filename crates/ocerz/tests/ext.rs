@@ -5,10 +5,10 @@ mod common;
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering::Relaxed};
 use ocerz::cpu::Cpu;
 use ocerz::decode::{X86Insn, X86Operand};
-use ocerz::vm::Vm;
 use ocerz::interp_ext::interp_ext;
-use ocerz::types::Vec128;
 use ocerz::mem::{ld, ocerz_st as st};
+use ocerz::types::Vec128;
+use ocerz::vm::Vm;
 use std::sync::Mutex;
 const RAX: usize = ocerz::cpu::RAX as usize;
 const RBX: usize = ocerz::cpu::RBX as usize;
@@ -16,8 +16,13 @@ const RCX: usize = ocerz::cpu::RCX as usize;
 const RDX: usize = ocerz::cpu::RDX as usize;
 const RSI: usize = ocerz::cpu::RSI as usize;
 const RDI: usize = ocerz::cpu::RDI as usize;
-use ocerz::cpu::{CF, PF, ZF, SF, OF, DF};
-use ocerz::decode::{OPK_IMM, OPK_MEM, OPK_REG, OPK_ST, OP_BSF, OP_BSR, OP_BT, OP_BTC, OP_BTR, OP_BTS, OP_CMPS, OP_CPUID, OP_FADDP, OP_FCOMI, OP_FILD, OP_FISTP, OP_FLD, OP_FLD1, OP_FLDPI, OP_FNINIT, OP_FNSTSW, OP_FSQRT, OP_FSTP, OP_FXRSTOR, OP_FXSAVE, OP_LODS, OP_LZCNT, OP_MOVS, OP_POPCNT, OP_RDTSC, OP_RDTSCP, OP_SCAS, OP_STOS, OP_TZCNT, OP_XGETBV, REP_REP, REP_REPNE};
+use ocerz::cpu::{CF, DF, OF, PF, SF, ZF};
+use ocerz::decode::{
+    OP_BSF, OP_BSR, OP_BT, OP_BTC, OP_BTR, OP_BTS, OP_CMPS, OP_CPUID, OP_FADDP, OP_FCOMI, OP_FILD, OP_FISTP, OP_FLD,
+    OP_FLD1, OP_FLDPI, OP_FNINIT, OP_FNSTSW, OP_FSQRT, OP_FSTP, OP_FXRSTOR, OP_FXSAVE, OP_LODS, OP_LZCNT, OP_MOVS,
+    OP_POPCNT, OP_RDTSC, OP_RDTSCP, OP_SCAS, OP_STOS, OP_TZCNT, OP_XGETBV, OPK_IMM, OPK_MEM, OPK_REG, OPK_ST, REP_REP,
+    REP_REPNE,
+};
 const STEP_OK: i32 = ocerz::interp::STEP_OK as i32;
 
 static SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -33,14 +38,22 @@ macro_rules! check {
     ($c:expr) => {{
         CHECKS.fetch_add(1, Relaxed);
         if !($c) {
-            FAILS.lock().unwrap().push(format!("{}:{}: {}", file!(), line!(), stringify!($c)));
+            FAILS
+                .lock()
+                .unwrap()
+                .push(format!("{}:{}: {}", file!(), line!(), stringify!($c)));
         }
     }};
 }
 
 fn report() {
     let fails = FAILS.lock().unwrap();
-    assert!(fails.is_empty(), "{} checks, failures:\n{}", CHECKS.load(Relaxed), fails.join("\n"));
+    assert!(
+        fails.is_empty(),
+        "{} checks, failures:\n{}",
+        CHECKS.load(Relaxed),
+        fails.join("\n")
+    );
 }
 
 /// The VM and CPU the harness runs on.
@@ -126,12 +139,12 @@ fn x87_push_helper(v: f64) {
 }
 
 fn test_strings() {
-
-    
     let mut src: u64 = scratch();
     let mut dst: u64 = scratch() + 0x100;
 
-    for i in (0..8) { st(src + i, 1, (((0x10 + i)) as u64)); }
+    for i in (0..8) {
+        st(src + i, 1, ((0x10 + i) as u64));
+    }
 
     setup();
     cpu().rflags &= !DF;
@@ -145,7 +158,11 @@ fn test_strings() {
     check!(cpu().gpr[RSI] == src + 8);
     check!(cpu().gpr[RDI] == dst + 8);
     let mut ok: i32 = 1;
-    for i in (0..8) { if ld(dst + i, 1) != (((0x10 + i)) as u64) { ok = 0; } }
+    for i in (0..8) {
+        if ld(dst + i, 1) != ((0x10 + i) as u64) {
+            ok = 0;
+        }
+    }
     check!(ok != 0);
 
     setup();
@@ -159,7 +176,11 @@ fn test_strings() {
     check!(cpu().gpr[RSI] == src - 1);
     check!(cpu().gpr[RDI] == dst + 0x80 - 1);
     ok = 1;
-    for i in (0..8) { if ld(dst + 0x80 + i, 1) != (((0x10 + i)) as u64) { ok = 0; } }
+    for i in (0..8) {
+        if ld(dst + 0x80 + i, 1) != ((0x10 + i) as u64) {
+            ok = 0;
+        }
+    }
     check!(ok != 0);
 
     setup();
@@ -175,7 +196,9 @@ fn test_strings() {
     check!(ld(dst + 0x200, 8) == 0xdeadbeefcafef00d);
     check!(ld(dst + 0x200 + 24, 8) == 0xdeadbeefcafef00d);
 
-    for i in (0..8) { st(src + 0x40 + i, 1, (((if i == 5  {  0x99  } else {  0x11 })) as u64)); }
+    for i in (0..8) {
+        st(src + 0x40 + i, 1, ((if i == 5 { 0x99 } else { 0x11 }) as u64));
+    }
     setup();
     cpu().rflags &= !DF;
     cpu().gpr[RDI] = src + 0x40;
@@ -188,7 +211,9 @@ fn test_strings() {
     check!(cpu().gpr[RCX] == 2);
     check!(cpu().gpr[RDI] == src + 0x40 + 6);
 
-    for i in (0..8) { st(src + 0x60 + i, 1, 0x22); }
+    for i in (0..8) {
+        st(src + 0x60 + i, 1, 0x22);
+    }
     setup();
     cpu().rflags &= !DF;
     cpu().gpr[RDI] = src + 0x60;
@@ -231,11 +256,8 @@ fn test_strings() {
     check!(ext(&lods) == STEP_OK);
     check!((cpu().gpr[RAX] & 0xff) == 0x10);
     check!(cpu().gpr[RSI] == src + 1);
-
 }
 fn test_bits() {
-
-
     setup();
     cpu().gpr[RAX] = ((1) as u64) << 40;
     let mut bt = mk(OP_BT, 8);
@@ -275,8 +297,10 @@ fn test_bits() {
     check!(cpu().gpr[RBX] == 0xf7);
 
     let mut base: u64 = scratch() + 0x400;
-    for i in (0..64) { st(base + i, 1, 0); }
-    st(base + 16, 1, (((1 << 3)) as u64));
+    for i in (0..64) {
+        st(base + i, 1, 0);
+    }
+    st(base + 16, 1, ((1 << 3) as u64));
 
     setup();
     cpu().gpr[RDX] = 16 * 8 + 3;
@@ -296,11 +320,11 @@ fn test_bits() {
     btsm.ops[1] = reg_op(RDX, 4);
     check!(ext(&btsm) == STEP_OK);
     check!((cpu().rflags & CF) == 0);
-    check!(ld(base + 40, 1) == (((1 << 5)) as u64));
+    check!(ld(base + 40, 1) == ((1 << 5) as u64));
 
-    st(base - 8, 1, (((1 << 2)) as u64));
+    st(base - 8, 1, ((1 << 2) as u64));
     setup();
-    cpu().gpr[RDX] = (((((-8 * 8 + 2)) as i64)) as u64);
+    cpu().gpr[RDX] = (((-8 * 8 + 2) as i64) as u64);
     let mut btneg = mk(OP_BT, 4);
     btneg.nops = 2;
     btneg.ops[0] = mem_abs(base, 4);
@@ -340,11 +364,8 @@ fn test_bits() {
     check!(ext(&btc) == STEP_OK);
     check!((cpu().rflags & CF) != 0);
     check!(cpu().gpr[RAX] == 0);
-
 }
 fn test_scans() {
-
-
     setup();
     cpu().gpr[RAX] = 0x1234;
     cpu().gpr[RBX] = 0xabc0;
@@ -453,11 +474,8 @@ fn test_scans() {
     check!(ext(&lz) == STEP_OK);
     check!(cpu().gpr[RAX] == 32);
     check!((cpu().rflags & CF) != 0);
-
 }
 fn test_cpuid_rdtsc() {
-
-
     setup();
     cpu().gpr[RAX] = 0;
     let mut cid = mk(OP_CPUID, 4);
@@ -477,7 +495,7 @@ fn test_cpuid_rdtsc() {
 
     let mut brand = [0 as u8; 49];
     brand.fill(0);
-    for leaf in (0x80000002..=0x80000004) { 
+    for leaf in (0x80000002..=0x80000004) {
         setup();
         cpu().gpr[RAX] = leaf;
         cid = mk(OP_CPUID, 4);
@@ -491,7 +509,7 @@ fn test_cpuid_rdtsc() {
         brand[(idx * 16 + 4) as usize..][..4].copy_from_slice(&w1.to_le_bytes());
         brand[(idx * 16 + 8) as usize..][..4].copy_from_slice(&w2.to_le_bytes());
         brand[(idx * 16 + 12) as usize..][..4].copy_from_slice(&w3.to_le_bytes());
-     }
+    }
     check!(brand.starts_with(b"Ocerz x86_64 Emulated CPU\0"));
 
     setup();
@@ -511,18 +529,17 @@ fn test_cpuid_rdtsc() {
     cpu().gpr[RAX] = 2;
     cid = mk(OP_CPUID, 4);
     check!(ext(&cid) == STEP_OK);
-    check!(cpu().gpr[RAX] == 0 && cpu().gpr[RBX] == 0 &&
-          cpu().gpr[RCX] == 0 && cpu().gpr[RDX] == 0);
+    check!(cpu().gpr[RAX] == 0 && cpu().gpr[RBX] == 0 && cpu().gpr[RCX] == 0 && cpu().gpr[RDX] == 0);
 
     setup();
     let mut ts = mk(OP_RDTSC, 8);
     check!(ext(&ts) == STEP_OK);
-    let mut t1: u64 = (((((cpu().gpr[RDX]) as u32)) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
+    let mut t1: u64 = ((((cpu().gpr[RDX]) as u32) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
     check!((cpu().gpr[RDX] >> 32) == 0);
     check!((cpu().gpr[RAX] >> 32) == 0);
     let mut tsp = mk(OP_RDTSCP, 8);
     check!(ext(&tsp) == STEP_OK);
-    let mut t2: u64 = (((((cpu().gpr[RDX]) as u32)) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
+    let mut t2: u64 = ((((cpu().gpr[RDX]) as u32) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
     check!(t2 >= t1);
     check!(cpu().gpr[RCX] == 0);
 
@@ -546,49 +563,45 @@ fn test_cpuid_rdtsc() {
     cid = mk(OP_CPUID, 4);
     check!(ext(&cid) == STEP_OK);
     check!(cpu().gpr[RAX] == 0x100 && cpu().gpr[RBX] == 0x240);
-
 }
 fn test_fxsave_xmm() {
-
-    
     let mut m: u64 = scratch() + 0x1000;
 
     setup();
-    for i in (0..16) { 
+    for i in (0..16) {
         cpu().xmm.0[i].lo = 0x1111111100000000 + ((i) as u64);
         cpu().xmm.0[i].hi = 0x2222222200000000 + ((i) as u64);
-     }
+    }
     cpu().mxcsr = 0x1f80;
-    for off in (0..512).step_by(8) { st(m + off, 8, 0xAAAAAAAAAAAAAAAA); }
+    for off in (0..512).step_by(8) {
+        st(m + off, 8, 0xAAAAAAAAAAAAAAAA);
+    }
 
     let mut fxs = mk(OP_FXSAVE, 8);
     fxs.nops = 1;
     fxs.ops[0] = mem_abs(m, 8);
     check!(ext(&fxs) == STEP_OK);
-    for i in (0..16) { 
+    for i in (0..16) {
         check!(ld(m + 160 + ((i) as u64) * 16 + 0, 8) == cpu().xmm.0[i].lo);
         check!(ld(m + 160 + ((i) as u64) * 16 + 8, 8) == cpu().xmm.0[i].hi);
-     }
+    }
     check!(ld(m + 24, 4) == 0x1f80);
     check!(ld(m + 28, 4) == 0x0000ffff);
 
-    for i in (0..16) { 
+    for i in (0..16) {
         cpu().xmm.0[i].lo = 0;
         cpu().xmm.0[i].hi = 0;
-     }
+    }
     let mut fxr = mk(OP_FXRSTOR, 8);
     fxr.nops = 1;
     fxr.ops[0] = mem_abs(m, 8);
     check!(ext(&fxr) == STEP_OK);
-    for i in (0..16) { 
+    for i in (0..16) {
         check!(cpu().xmm.0[i].lo == 0x1111111100000000 + ((i) as u64));
         check!(cpu().xmm.0[i].hi == 0x2222222200000000 + ((i) as u64));
-     }
-
+    }
 }
 fn test_x87() {
-
-    
     let mut m: u64 = scratch() + 0x800;
 
     setup();
@@ -623,7 +636,7 @@ fn test_x87() {
     check!(cpu().fpr[usize::from(cpu().ftop)] == 42.0);
 
     setup();
-    st(m, 8, ((((-1234i64) as i64)) as u64));
+    st(m, 8, (((-1234i64) as i64) as u64));
     let mut fild = mk(OP_FILD, 8);
     fild.nops = 1;
     fild.ops[0] = mem_abs(m, 8);
@@ -631,7 +644,7 @@ fn test_x87() {
     check!(cpu().fpr[usize::from(cpu().ftop)] == -1234.0);
 
     setup();
-    cpu().fcw = ((((cpu().fcw & !0x0c00) | 0x0c00)) as u16);
+    cpu().fcw = (((cpu().fcw & !0x0c00) | 0x0c00) as u16);
     x87_push_helper(2.7);
     let mut fistp = mk(OP_FISTP, 4);
     fistp.nops = 1;
@@ -640,7 +653,7 @@ fn test_x87() {
     check!(((ld(m, 4)) as i32) == 2);
 
     setup();
-    cpu().fcw = (((cpu().fcw & !0x0c00)) as u16);
+    cpu().fcw = ((cpu().fcw & !0x0c00) as u16);
     x87_push_helper(2.7);
     fistp = mk(OP_FISTP, 4);
     fistp.nops = 1;
@@ -734,7 +747,6 @@ fn test_x87() {
     fnstsw.ops[0] = reg_op(RAX, 2);
     check!(ext(&fnstsw) == STEP_OK);
     check!(((cpu().gpr[RAX] >> 11) & 7) == u64::from(cpu().ftop));
-
 }
 
 #[test]
@@ -743,7 +755,14 @@ fn instructions() {
     let len = 0x20000;
     // SAFETY: a fresh anonymous mapping used as the guest's scratch.
     let host = unsafe {
-        libc::mmap(core::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0)
+        libc::mmap(
+            core::ptr::null_mut(),
+            len,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON,
+            -1,
+            0,
+        )
     };
     assert!(host != libc::MAP_FAILED, "scratch map");
     SCRATCH.store(0x1000, Relaxed);

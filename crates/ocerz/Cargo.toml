@@ -19,10 +19,12 @@ path = "src/lib.rs"
 [[bin]]
 name = "ocerz"
 path = "src/main.rs"
+test = false
 
 [[bin]]
 name = "ocerz-umbrella"
 path = "src/bin/ocerz-umbrella.rs"
+test = false
 
 [features]
 default = []
@@ -81,4 +83,8 @@ harness = false
 
 [[test]]
 name = "abi"
+harness = false
+
+[[test]]
+name = "m32"
 harness = false

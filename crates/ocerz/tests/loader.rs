@@ -54,7 +54,15 @@ fn fat_wrapper(thin: &[u8]) -> Vec<u8> {
     let slice_off = 0x1000usize;
     let mut b = Vec::new();
     // fat_header and one fat_arch, big-endian: cafebabe, 1, x86_64, subtype, offset, size, align
-    for w in [0xcafe_babeu32, 1, 0x0100_0007, 3, slice_off as u32, thin.len() as u32, 12] {
+    for w in [
+        0xcafe_babeu32,
+        1,
+        0x0100_0007,
+        3,
+        slice_off as u32,
+        thin.len() as u32,
+        12,
+    ] {
         b.extend_from_slice(&w.to_be_bytes());
     }
     b.resize(slice_off, 0);
@@ -78,7 +86,11 @@ fn verify_loaded(img: &Image, entry: u64, tag: &str) {
     assert_eq!(img.vmaddr_lo, TEXT_VMADDR, "[{tag}] vmaddr_lo");
     assert_eq!(img.vmaddr_hi, TEXT_VMADDR + TEXT_VMSIZE, "[{tag}] vmaddr_hi");
     assert_eq!(img.slide, 0, "[{tag}] slide");
-    assert_eq!(ld(TEXT_VMADDR, 4), u64::from(MH_MAGIC_64), "[{tag}] mapped header magic");
+    assert_eq!(
+        ld(TEXT_VMADDR, 4),
+        u64::from(MH_MAGIC_64),
+        "[{tag}] mapped header magic"
+    );
     let mapped: Vec<u8> = (0..CODE.len() as u64).map(|i| ld(entry + i, 1) as u8).collect();
     assert_eq!(mapped, CODE, "[{tag}] mapped code bytes");
 }
@@ -119,7 +131,10 @@ fn check(path: &std::path::Path, entry: u64, tag: &str) {
     let argv = ["/tmp/prog", "a", "bb"];
     let envp = ["X=1"];
     let owned = |v: &[&str]| -> Vec<*mut c_char> {
-        let mut p: Vec<*mut c_char> = v.iter().map(|s| std::ffi::CString::new(*s).unwrap().into_raw()).collect();
+        let mut p: Vec<*mut c_char> = v
+            .iter()
+            .map(|s| std::ffi::CString::new(*s).unwrap().into_raw())
+            .collect();
         p.push(core::ptr::null_mut());
         p
     };
