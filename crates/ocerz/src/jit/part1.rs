@@ -7166,7 +7166,7 @@ pub(super) unsafe fn emit_shift(b: *mut A64Buf, insn: *const X86Insn, need: u64)
 }
 
 pub(super) fn imul_inline_enabled() -> i32 {
-    cached!(i32, i32::from(!env_set!(c"OCERZ_NO_INLINE_IMUL")))
+    cached!(i32, i32::from(!crate::util::env_on(c"OCERZ_NO_INLINE_IMUL")))
 }
 
 /// An imul source, sign-extended to 64 bits, into `dst`.

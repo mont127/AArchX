@@ -2049,7 +2049,7 @@ pub(super) unsafe fn native_foundation_overlay_resolve(
         {
             return 0;
         }
-        if !cached!(bool, env_set!(c"OCERZ_SWIFT_FOUNDATION_OVERLAY")) {
+        if !cached!(bool, crate::util::env_on(c"OCERZ_SWIFT_FOUNDATION_OVERLAY")) {
             return 0;
         }
         *found = 0;
@@ -2612,7 +2612,7 @@ pub(super) unsafe fn native_check_report(path: *const c_char) -> i32 {
         }
         let images = G_DIMGS_N.load(Relaxed) + 1;
         let mut out = String::new();
-        if env_set!(c"OCERZ_CHECK_ALL") {
+        if crate::util::env_on(c"OCERZ_CHECK_ALL") {
             for c in checks {
                 out += &format!(
                     "{}\t{}\t{}\t{}\t{}\n",

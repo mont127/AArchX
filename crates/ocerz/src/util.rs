@@ -91,6 +91,11 @@ pub fn getenv(name: &core::ffi::CStr) -> Option<&'static core::ffi::CStr> {
     }
 }
 
+/// Whether a switch is on: set, and neither empty nor `0`.
+pub fn env_on(name: &core::ffi::CStr) -> bool {
+    getenv(name).is_some_and(|v| !v.is_empty() && v != c"0")
+}
+
 /// The usual test for a numeric switch: set, and not 0 as atoi(3) reads it.
 pub fn env_flag(name: &core::ffi::CStr) -> bool {
     env_int(name).is_some_and(|v| v != 0)

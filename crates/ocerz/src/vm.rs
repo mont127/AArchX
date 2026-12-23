@@ -4594,7 +4594,7 @@ pub unsafe fn vm_run_cpu(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
 extern "C" fn test_async_stop(p: *mut c_void) -> *mut c_void {
     let vm = p.cast::<Vm>();
     let thresh = env_u64(c"OCERZ_TEST_ASYNC_STOP_ICOUNT").unwrap_or(500_000);
-    // SAFETY: the process VM; its counters are read as C read them.
+    // SAFETY: the process VM; its counters are read as they stand.
     unsafe {
         while atomic_i32(&raw mut (*vm).exited).load(Relaxed) == 0
             && atomic_u64(&raw mut (*vm).insn_count).load(Relaxed) < thresh
