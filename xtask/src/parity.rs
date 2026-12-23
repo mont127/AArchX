@@ -1,11 +1,11 @@
 //! `cargo xtask parity <C tree>`: what the C AArchX has that the Rust one lost.
 //!
 //! It reads both sources as text and asks three things: every C function another file could call has a Rust one of
-//! the same name (or the one crates/ocerz/port-map.tsv gives), every `OCERZ_*` name in a C string is in a Rust
+//! the same name (its case and underscores aside), every `OCERZ_*` name in a C string is in a Rust
 //! string, and so is every piece of every message between its conversions.  What is missing on purpose is in
 //! `EXPECTED`, with the reason.  Text is all it compares: that the two behave alike is for the gates.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -166,6 +166,11 @@ fn raw(c: &[u8], i: usize) -> Option<(usize, usize, usize)> {
     Some((from, from + n, from + n + end.len()))
 }
 
+/// A name as both trees would write it: msgSendSuper is msg_send_super.
+fn plain(name: &str) -> String {
+    name.replace('_', "").to_lowercase()
+}
+
 fn word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
@@ -317,19 +322,11 @@ pub fn parity(root: &Path, c_tree: &Path) -> bool {
         read(&if rust { text } else { text.replace("\\\n", " ") }, rust)
     };
 
-    let map = fs::read_to_string(root.join("crates/ocerz/port-map.tsv")).unwrap_or_default();
-    let renamed: BTreeMap<&str, &str> = map
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            Some((f.next()?, f.next()?.rsplit("::").next()?))
-        })
-        .collect();
     let (mut functions, mut names, mut messages) = (BTreeSet::new(), BTreeSet::new(), String::new());
     for f in &rust_files {
         let t = load(f, true);
         // a macro makes some of them, so any use of the name will do: without the function it would not compile
-        functions.extend(t.code.split(|c| !word(c)).filter(|w| !w.is_empty()).map(String::from));
+        functions.extend(t.code.split(|c| !word(c)).filter(|w| !w.is_empty()).map(plain));
         for s in &t.strings {
             names.extend(words(s, "OCERZ_").map(String::from));
             // as a format, and as it stands: a signature's braces are no placeholders
@@ -351,8 +348,7 @@ pub fn parity(root: &Path, c_tree: &Path) -> bool {
             let short = |p| name.strip_prefix(p).unwrap_or(&name);
             let there = [&name, short("ocerz_"), short("m32_"), short("m32_objc_")]
                 .iter()
-                .any(|n| functions.contains(*n))
-                || renamed.get(name.as_str()).is_some_and(|n| functions.contains(*n));
+                .any(|n| functions.contains(&plain(n)));
             if !there {
                 lost.push(("function".into(), file.clone(), name));
             }
