@@ -50,3 +50,7 @@ harness = false
 [[test]]
 name = "attach"
 harness = false
+
+[[test]]
+name = "blocks"
+harness = false
