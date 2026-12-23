@@ -1,86 +1,86 @@
-# Rust port against the C tree
+# Rust against C
 
-Measured on the unfinished `rust-rewrite` branch against `main` (95aec7dc), same Mac (M2, macOS 27), same day.
-What is not ported yet is listed in `CLAUDE.md`.
+AArchX was C until December 2026. This compares the last C version (`95aec7dc`) with the Rust port, on an M5 with macOS
+27.2.1. `cargo xtask parity <C tree>` and `cargo xtask compare <C tree>` repeat the comparison.
 
 ## Tests
 
 | Gate | C | Rust |
 |---|---|---|
-| Unit harnesses | 32 | all ported, passing |
-| `test_m32` (M5, macOS 27.2.1) | 773 checks, 551 in `carbon` mode, 0 failed | the same |
-| `sdkgen`, 202 libraries and 32 for i386 | | output byte-identical |
-| `run_app_tests.sh` | 47/0 | 47/0 |
-| `run_m32_tests.sh` | 76 pass, 0 fail, 4 skip | 76 pass, 0 fail, 4 skip |
-| `run_guest_tests.sh` | 150/150 | 150/150 |
-| `run_native_tests.sh` | 115/0 | 115/0 |
-| `run_dynamic_tests.sh` | 587 pass, 8 fail | 587 pass, the same 8 fail |
+| Unit harnesses | 32 | 32, all passing |
+| 32-bit harness | 773 checks, 551 in `carbon` mode | the same, 0 failed |
+| Guest programs, interpreter and JIT | 150 / 150 each | 150 / 150 each |
+| Interpreter against JIT | 111 / 0 | 111 / 0; i386 112 / 0 |
+| Dynamic | 593 pass, 2 fail | 593 pass, the same 2 fail |
+| Native | 115 / 0 | 115 / 0 |
+| Native frameworks, formats, C++ | 72, 6 and 14 pass, 0 fail | the same |
+| Native Swift, Swift overlays, cache Swift | 12, 15 and 11 pass, 0 fail | the same |
+| 32-bit programs | 81 pass, 1 skipped | 81 pass, 1 skipped |
+| AArchX.app | 47 / 0 | 47 / 0 |
+| Dynamic under `-fex` | 486 pass, 109 fail | 488 pass, 107 fail: one test, in both modes, depends on timing |
+| Native under `-fex` | 110 pass, 5 fail | the same tests |
 
-Not run: native cxx, swift and swift-overlay suites (their runtimes need downloads), `-fex`.
+The two dynamic failures are `dtest_jcc_gap_low` with and without the JIT: on macOS 27.2.1 it counts 59 faults, not 60.
+
+`sdkgen` writes byte-identical databases for all 202 native libraries and the 32 i386 ones.
+
+## The code the JIT makes
+
+`OCERZ_JITDIS` dumps every block. Over the 111 guest programs (7,391 blocks), `ls`, `perl` and `xbench` (15,130) and the
+ordered-memory programs (671), both JITs make the same instructions once addresses are left out. In 32-bit code one thing
+differs on purpose: a leaf called in place has xmm0 to xmm7 saved around it, because Rust cannot be told to keep a
+function off those registers.
 
 ## Speed
 
-Wall-clock seconds, median of 7 interleaved runs (15 for `hello`), translation cache off.
-`jtab` and `fpvec` were measured again with 60 runs: the first pass had put them at 0.84 and 1.11, which was noise
-from other work on the machine.
+Wall-clock seconds, median of 3 interleaved runs (15 for `hello`), translation cache off.
 
 | workload | C (s) | Rust (s) | Rust/C | Rosetta (s) | C and Rust output |
 |---|---|---|---|---|---|
-| xbench icall 50000000 | 0.474 | 0.457 | 0.96 | 0.490 | same |
-| xbench jtab 50000000 (60 runs) | 0.462 | 0.462 | 1.00 | 0.517 | same |
-| xbench depchain 100000000 | 0.265 | 0.264 | 1.00 | 0.305 | same |
-| xbench brmiss 50000000 | 0.386 | 0.387 | 1.00 | 0.458 | same |
-| xbench memcpy 9419374 | 0.443 | 0.407 | 0.92 | 0.435 | same |
-| xbench str 57327629 | 0.501 | 0.502 | 1.00 | 0.500 | same |
-| xbench hash 69779 | 0.505 | 0.499 | 0.99 | 0.494 | same |
-| xbench idiv 250000000 | 0.440 | 0.438 | 1.00 | 0.434 | same |
-| xbench fpsse 110048531 | 0.413 | 0.414 | 1.00 | 0.500 | same |
-| xbench fpvec 488508 (60 runs) | 0.497 | 0.497 | 1.00 | 0.512 | same |
-| xbench chase 107695501 | 0.522 | 0.503 | 0.96 | 0.503 | same |
-| xbench qsort 143 | 0.500 | 0.499 | 1.00 | 0.499 | same |
-| xbench leafcall 115176611 | 0.253 | 0.253 | 1.00 | 0.493 | same |
-| xbench mixed 312576 | 0.478 | 0.478 | 1.00 | 0.466 | same |
-| xbench vm 500000 | 0.319 | 0.318 | 1.00 | 0.315 | same |
-| xbench x87 20000 | 0.070 | 0.070 | 0.99 | 1.399 | same |
-| xbench x87pc24 20000 | 0.106 | 0.106 | 1.00 | 1.431 | same |
-| hello (startup) | 0.003 | 0.003 | 1.05 | 0.002 | same |
+| xbench icall 50000000 | 0.389 | 0.389 | 1.00 | 0.394 | same |
+| xbench jtab 50000000 | 0.399 | 0.401 | 1.00 | 0.448 | same |
+| xbench depchain 100000000 | 0.206 | 0.206 | 1.00 | 0.229 | same |
+| xbench brmiss 50000000 | 0.323 | 0.323 | 1.00 | 0.329 | same |
+| xbench memcpy 9419374 | 0.304 | 0.302 | 0.99 | 0.301 | same |
+| xbench str 57327629 | 0.386 | 0.392 | 1.02 | 0.381 | same |
+| xbench hash 69779 | 0.391 | 0.390 | 1.00 | 0.391 | same |
+| xbench idiv 250000000 | 0.300 | 0.300 | 1.00 | 0.304 | same |
+| xbench fpsse 110048531 | 0.268 | 0.269 | 1.00 | 0.314 | same |
+| xbench fpvec 488508 | 0.254 | 0.254 | 1.00 | 0.308 | same |
+| xbench chase 107695501 | 0.273 | 0.273 | 1.00 | 0.271 | same |
+| xbench qsort 143 | 0.407 | 0.407 | 1.00 | 0.410 | same |
+| xbench leafcall 115176611 | 0.176 | 0.176 | 1.00 | 0.351 | same |
+| xbench mixed 312576 | 0.269 | 0.269 | 1.00 | 0.331 | same |
+| xbench vm 500000 | 0.210 | 0.210 | 1.00 | 0.242 | same |
+| xbench x87 20000 | 0.057 | 0.057 | 1.00 | 0.961 | same |
+| xbench x87pc24 20000 | 0.079 | 0.078 | 1.00 | 0.961 | same |
+| hello (startup) | 0.002 | 0.002 | 1.06 | 0.003 | same |
 
-The Rust build keeps the C build's speed. Both engines spend their time in the code they generate, so the language of
-the translator shows little.
+The time goes into the code the JIT makes, so the translator's language shows little.
 
 ## Memory
 
-Peak memory in MB, median of 7 runs from `/usr/bin/time -l`, translation cache off. "Footprint" is macOS's peak
-memory footprint; "resident" is the maximum resident set size, which also counts shared pages.
+Peak memory in MB, median of 3 runs of `/usr/bin/time -l`. "Footprint" is macOS's peak memory footprint; "resident" also
+counts shared pages. Rosetta's figures leave out the translation macOS does in a daemon.
 
 | workload | C footprint | Rust footprint | Rosetta footprint | C resident | Rust resident | Rosetta resident |
 |---|---|---|---|---|---|---|
-| hello, static | 4.8 | 4.5 | 0.3 | 6.1 | 6.2 | 0.3 |
-| xbench hash (small heap) | 7.0 | 6.7 | 0.3 | 8.4 | 8.5 | 0.3 |
-| xbench chase (pointer chasing) | 8.0 | 7.6 | 0.8 | 9.3 | 9.5 | 0.8 |
-| xbench vm (mmap churn) | 7.9 | 7.5 | 0.3 | 9.1 | 9.3 | 0.5 |
-| xbench mixed | 7.9 | 7.6 | 0.3 | 9.2 | 9.5 | 0.3 |
-| xbench jtab | 6.7 | 6.3 | 0.3 | 7.9 | 8.1 | 0.5 |
-| xbench_dyn hash, dynamically linked | 29.1 | 28.7 | 2.3 | 34.9 | 35.4 | 3.1 |
-| /bin/ls, system x86_64 binary | 32.0 | 31.7 | 2.4 | 38.2 | 38.7 | 3.2 |
-| perl -e 1 | 40.1 | 39.7 | 2.9 | 49.1 | 49.5 | 4.7 |
-| perl, 200k-entry hash | 91.9 | 92.0 | 43.6 | 100.8 | 101.7 | 45.6 |
-
-C and Rust use the same memory: the footprints are within 0.5 MB of each other (Rust the lower), and Rust's
-resident size is up to 0.9 MB higher. The output matched on every row. Rosetta's figures leave out the
-translation work macOS does in its own daemon, so they are not a like-for-like total.
+| hello, static | 4.9 | 4.5 | 0.3 | 6.4 | 6.5 | 0.3 |
+| xbench hash | 7.2 | 6.8 | 0.3 | 8.7 | 8.8 | 0.3 |
+| xbench chase | 8.0 | 7.7 | 0.8 | 9.6 | 9.8 | 0.8 |
+| xbench vm | 8.0 | 7.6 | 0.3 | 9.4 | 9.7 | 0.5 |
+| xbench mixed | 8.0 | 7.7 | 0.3 | 9.6 | 9.8 | 0.3 |
+| xbench_dyn hash, dynamically linked | 29.2 | 28.6 | 2.5 | 35.2 | 35.3 | 3.2 |
+| /bin/ls, a system program | 32.4 | 31.9 | 2.6 | 38.8 | 39.0 | 3.3 |
 
 ## Size and build
 
 | | C | Rust |
 |---|---|---|
-| `ocerz` binary | 3.5 MB (3.0 MB stripped) | 6.9 MB (5.6 MB stripped) |
-| Clean build of the translator | 6 s (`make -j8`) | 58 s (release: fat LTO, one codegen unit) |
-| Translator source, lines | 135,668 (`src`, `include`) | 191,969 (`crates/ocerz/src`, rustfmt-formatted) |
-| `unsafe` blocks, all crates | n/a | about 5,000 |
-| Third-party code | vendored dlmalloc | `libc`, `mach2`, `objc2`, `block2`, `dlmalloc` |
+| `ocerz` | 3.5 MB (3.0 MB stripped) | 6.7 MB (5.4 MB stripped) |
+| Clean build of the translator | 6 s (`make -j8`) | about 40 s (release: fat LTO, one codegen unit) |
+| Translator source, lines | 135,668 | 187,138 |
+| `unsafe` | n/a | 3,073 of 6,563 functions, 4,947 blocks |
 
-## One behaviour difference in the build
-
-The release profile uses `panic = "unwind"`, because a native exception has to unwind through Rust frames. A Rust
-panic still aborts, through a panic hook installed by `ocerz`'s entry point.
+The release profile unwinds on a panic, because a native exception has to unwind through Rust frames. A Rust panic still
+ends the process, through a hook `ocerz` installs as it starts.

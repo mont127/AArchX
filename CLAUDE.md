@@ -74,5 +74,5 @@ Ask before running what downloads: `guest-cxx`, `guest-swift`, `steam32`, `tools
 - 60 of the 202 coverage baselines under `tools/sdkgen/baseline` predate the macOS 27.2 SDK.
 - `-fex` passes 488 of the 595 dynamic tests and 110 of the 115 native ones, the same ones as the C version did. In
   about one run in sixty it lets two threads see a store late (`dtso_narrow`).
-- Not run since the port: the native C++, Swift and Swift overlay suites, whose runtimes are downloads, and `steamgen` on
-  Valve's own headers.
+- The Swift suites skip without `cargo xtask guest-swift` and `guest-swift-overlays`, so run them where that runtime is.
+- `steamgen` has not been run on Valve's own headers since the port (a 50 MB download).
