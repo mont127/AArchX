@@ -709,6 +709,7 @@ fn libraries() {
     check!(library("").is_none(), "the empty install name loaded");
     // SAFETY: null is refused.
     check!(
+        // SAFETY: as the function asks: null where it is allowed, and otherwise live test data.
         unsafe { apidb_library(core::ptr::null()) }.is_null(),
         "no install name loaded"
     );

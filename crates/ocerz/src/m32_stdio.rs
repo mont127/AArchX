@@ -796,7 +796,7 @@ fn static_code(code: &[u8]) -> u32 {
     g
 }
 
-/// push ebp; mov ebp,esp; and esp,-16; sub esp,16; copy three args; [esp]=zone; call [zone+off]; leave; ret
+/// push ebp; mov ebp,esp; and esp,-16; sub esp,16; copy three args; `[esp]`=zone; call `[zone+off]`; leave; ret
 fn zone_thunk(off: u32) -> u32 {
     let cell = &G_THUNK[off as usize / 4];
     if cell.load(Acquire) != 0 {
@@ -1145,7 +1145,7 @@ m32_handlers! {
         let log = cached!(bool, crate::util::getenv(c"OCERZ_M32LOG")
             .is_some_and(|v| v.to_bytes().windows(8).any(|w| w == b"memalign")));
         let calls = CALLS.fetch_add(1, Relaxed) + 1;
-        if log && (g == 0 || calls % 100_000 == 0) {
+        if log && (g == 0 || calls.is_multiple_of(100_000)) {
             let fails = FAILS.load(Relaxed) + u64::from(g == 0);
             diag!("ocerz: m32: posix_memalign #{calls} align {align:#x} size {size:#x} -> {g:#x} (failed {fails})\n");
         }

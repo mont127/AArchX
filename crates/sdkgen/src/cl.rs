@@ -19,6 +19,7 @@
 //! that libclang exposes no other way.
 
 #![allow(non_snake_case)] // libclang's own names
+#![allow(clippy::not_unsafe_ptr_arg_deref)] // handles only libclang makes, which only it looks into
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::path::Path;

@@ -77,8 +77,8 @@
 //! the edge _write would swallow a lookup of _writev, consume six characters
 //! and dead-end on a childless node.  Children of a node are therefore keyed by
 //! distinct first characters, a shared prefix becomes an edge of its own, and a
-//! symbol that is a proper prefix of another - _read inside _readv and _readdir
-//! - becomes an interior node that also carries a terminal.  An edge is a span
+//! symbol that is a proper prefix of another - _read inside _readv and _readdir -
+//! becomes an interior node that also carries a terminal.  An edge is a span
 //! of the name it came from rather than a copy, so no name is too long to be an
 //! edge, and a trie over n names has at most 2n + 1 nodes, which is what is
 //! allocated for it.
@@ -180,7 +180,7 @@
 //! side writes.  _environ is what native getenv, setenv and execvp walk, and it
 //! points at the host's environment, not at the one on the guest's initial
 //! stack.  ___progname is what native getprogname, err and warn print, and ocerz
-//! points it at the last component of the guest's argv[0] before the guest runs,
+//! points it at the last component of the guest's `argv[0]` before the guest runs,
 //! as it does NXArgv and NXArgc (bridge.c).  ___stdoutp and ___stderrp are the
 //! streams native printf, puts
 //! and perror write through; a program that assigns stdout expects printf to
@@ -504,6 +504,7 @@ unsafe fn vd_gss_write_oid(to: u64, host: *const u8) {
     };
     // SAFETY: the address is only converted.
     let g = if elements != 0 {
+        // SAFETY: the address is one of the image's own.
         unsafe { crate::mem::h2g(elements as *const c_void) }
     } else {
         0
@@ -1134,10 +1135,10 @@ fn vd_keep_image(lib: &VdLib, image: &[u8], var_addr: &[u64], outv: &[KeptOut], 
         .mode(0o644)
         .open(&tmp)
         .map(|mut f| std::io::Write::write_all(&mut f, &out).is_ok());
-    if let Ok(wrote) = wrote {
-        if !wrote || std::fs::rename(&tmp, &name).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+    if let Ok(wrote) = wrote
+        && (!wrote || std::fs::rename(&tmp, &name).is_err())
+    {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 

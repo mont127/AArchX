@@ -271,15 +271,15 @@ unsafe fn ready(img: *mut M32Image) -> bool {
         // SAFETY: per the contract.
         let why = unsafe { check(img) };
         state().checked = if why.is_err() { Checked::Off } else { Checked::Ready };
-        if let Err(why) = why {
-            if why != "OCERZ_NO_M32_APPLE_FSTREAM" {
-                // SAFETY: the image's path.
-                let path = unsafe { cstr_bytes((*img).path.as_ptr()) };
-                diag!(
-                    "ocerz: m32: {}: file streams keep GCC's layout ({why})\n",
-                    String::from_utf8_lossy(path)
-                );
-            }
+        if let Err(why) = why
+            && why != "OCERZ_NO_M32_APPLE_FSTREAM"
+        {
+            // SAFETY: the image's path.
+            let path = unsafe { cstr_bytes((*img).path.as_ptr()) };
+            diag!(
+                "ocerz: m32: {}: file streams keep GCC's layout ({why})\n",
+                String::from_utf8_lossy(path)
+            );
         }
     }
     state().checked == Checked::Ready

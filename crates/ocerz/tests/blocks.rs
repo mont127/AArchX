@@ -146,7 +146,7 @@ fn literal(isa: u64, flags: i32, invoke: unsafe extern "C" fn(*const Blk, i32) -
         isa,
         flags: flags | F_SIGNATURE,
         reserved: 0,
-        invoke: invoke as u64,
+        invoke: invoke as *const () as u64,
         desc: &raw const NATIVE_DESC as u64,
         word,
     }
@@ -453,6 +453,7 @@ fn test_guest_global() {
     );
     // SAFETY: the wrapper's descriptor.
     check!(
+        // SAFETY: as the function asks: null where it is allowed, and otherwise live test data.
         unsafe { *(b.desc as *const u64).add(4) } == sig,
         "the wrapper's descriptor does not carry the signature"
     );

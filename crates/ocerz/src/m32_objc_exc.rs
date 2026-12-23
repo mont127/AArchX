@@ -2,7 +2,7 @@
 //!
 //! The fragile runtime's @try is setjmp-based: objc_exception_try_enter(data) registers the frame, the compiler
 //! calls _setjmp(data->buf), and objc_exception_throw longjmps to the innermost frame with the exception in
-//! data->pointers[0] (struct _objc_exception_data { int buf[18]; void *pointers[4]; }).  The frames are a
+//! `data->pointers[0]` (`struct _objc_exception_data { int buf[18]; void *pointers[4]; }`).  The frames are a
 //! per-thread list here; the guest's _setjmp/_longjmp are m32's own (src/m32_libsystem.c), so a throw restores
 //! guest registers only.  A host NSException stopped at a crossing (src/m32_catch.m) is thrown the same way.
 

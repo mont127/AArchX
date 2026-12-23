@@ -5,7 +5,6 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 #[allow(unused_imports)]
-#[allow(unused_imports)]
 use core::sync::atomic::{
     AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
     AtomicUsize,
@@ -155,14 +154,12 @@ pub fn bundle_plist(dir: &[u8], key: &str, n: usize) -> Option<Vec<u8>> {
     buf.truncate((1 << 20) - 1);
     // The C searches a NUL-terminated copy, so the XML scan stops at the first NUL.
     let text = &buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())];
-    if let Some(k) = find(text, tag.as_bytes()) {
-        if let Some(v) = find(&text[k..], b"<string>").map(|v| k + v) {
-            if let Some(e) = find(&text[v..], b"</string>").map(|e| v + e) {
-                if e - v - 8 < n {
-                    return Some(text[v + 8..e].to_vec());
-                }
-            }
-        }
+    if let Some(k) = find(text, tag.as_bytes())
+        && let Some(v) = find(&text[k..], b"<string>").map(|v| k + v)
+        && let Some(e) = find(&text[v..], b"</string>").map(|e| v + e)
+        && e - v - 8 < n
+    {
+        return Some(text[v + 8..e].to_vec());
     }
     bplist_string(&buf, key.as_bytes(), n)
 }

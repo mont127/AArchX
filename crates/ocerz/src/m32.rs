@@ -259,6 +259,7 @@ pub unsafe fn m32_str<'a>(g: u32) -> &'a [u8] {
     if g == 0 {
         &[]
     } else {
+        // SAFETY: a NUL-terminated string, not null.
         unsafe { cstr_bytes(m32_h(g).cast()) }
     }
 }
@@ -277,6 +278,7 @@ macro_rules! m32_handlers {
     ($($(#[$m:meta])* fn $name:ident($vm:ident, $cpu:ident) $body:block)*) => {$(
         $(#[$m])*
         unsafe extern "C" fn $name($vm: *mut $crate::vm::Vm, $cpu: *mut $crate::cpu::Cpu) -> i32 {
+            #[allow(unused_unsafe, clippy::macro_metavars_in_unsafe)] // a body is written as the unsafe code it is
             // SAFETY: the trap's contract: `cpu` is at an i386 call's entry.
             unsafe { $body }
         }

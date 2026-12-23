@@ -119,8 +119,8 @@ pub(super) fn low_guard_fast_ok() -> i32 {
 /// strip is the host's own, and a thread's stack sits wholly on one side: so while rsp is below 12 GB every stack
 /// slot is rsp + low_base, and otherwise rsp itself.  x0, the guest-base register of the other layouts, holds that
 /// delta here, and a push, a pop, a call, a ret or an rsp-relative operand adds it where the fast guard spent a
-/// shift, a compare, a branch and an orr.  The delta is computed without the flags, which may be live: (rsp >> 32)
-/// - 3 is negative below 12 GB, its sign spread over the word masks low_base.  It is computed when a body is
+/// shift, a compare, a branch and an orr.  The delta is computed without the flags, which may be live: (rsp >> 32) -
+/// 3 is negative below 12 GB, its sign spread over the word masks low_base.  It is computed when a body is
 /// entered from the dispatcher, after every call-out (which clobbers x0) and before a chain, and before the next
 /// instruction once an instruction other than push, pop, call or ret has written rsp.
 /// OCERZ_NO_LOW_STACK_DELTA=1 keeps the guard on stack slots; OCERZ_LOWSTACK_CHECK=1 checks x0 before every
@@ -4367,7 +4367,7 @@ pub(super) unsafe fn nzcv_regen_recipes(
             OP_CMP => JFF_CMP_OPS,
             OP_SUB => JFF_SUB_RESULT_SRC,
             _ => JFF_ADD_RESULT_SRC,
-        } as u8;
+        };
         let gap_load = |m: i32| nzcv_gap_load(insns.add(m as usize)) != 0;
         for m in k + 1..ci {
             let rc = &*recipes.add(m as usize);
@@ -8601,7 +8601,7 @@ unsafe fn emit_commpage_rebase(b: *mut A64Buf, addr_reg: i32) {
         .wrapping_sub(crate::mem::GUEST_BASE.load(Relaxed));
     // SAFETY: per the contract.
     unsafe {
-        tc_imm64(b, JTU, TCR_COMMPAGE as i32, 0, delta);
+        tc_imm64(b, JTU, TCR_COMMPAGE, 0, delta);
         a64_add_reg(b, 1, addr_reg, addr_reg, JTU, 0);
     }
 }
@@ -8695,7 +8695,7 @@ unsafe fn emit_disp_addr(b: *mut A64Buf, rd: i32, ra: i32, disp: i32) {
     unsafe {
         if disp > 0 && disp <= 4095 {
             a64_add_imm(b, 1, rd, ra, disp as u32);
-        } else if disp < 0 && disp >= -4095 {
+        } else if (-4095..0).contains(&disp) {
             a64_sub_imm(b, 1, rd, ra, (-disp) as u32);
         } else {
             emit_far_addr(b, rd, ra, disp);
@@ -8881,7 +8881,7 @@ unsafe fn emit_disp64_addr(b: *mut A64Buf, rd: i32, rn: i32, disp: i64) {
     unsafe {
         if disp > 0 && disp <= 4095 {
             a64_add_imm(b, 1, rd, rn, disp as u32);
-        } else if disp < 0 && disp >= -4095 {
+        } else if (-4095..0).contains(&disp) {
             a64_sub_imm(b, 1, rd, rn, (-disp) as u32);
         } else {
             a64_mov_imm64(b, JTU, disp as u64);
@@ -8908,7 +8908,7 @@ unsafe fn emit_rip_const(b: *mut A64Buf, c: u64) {
             lit.site = a64_label(b);
             lit.retaddr = c;
             lit.kind = 1;
-            lit.tcr = if img { TCR_IMG as i32 } else { 0 };
+            lit.tcr = if img { TCR_IMG } else { 0 };
             lit.rt = JTA;
             G_N_RASLIT.store(n + 1, Relaxed);
             a64_emit32(b, 0x5800_0000 | JTA as u32);
@@ -10055,6 +10055,7 @@ fn fpb2_debug_stop(block_rip: u64, j: usize) -> bool {
     let &(rip, max, lo, hi) = DBG.get_or_init(|| {
         // SAFETY: strtoull reads the NUL-terminated strings getenv returned.
         let num = |name: &core::ffi::CStr| {
+            // SAFETY: an environment value is a NUL-terminated string.
             getenv(name).map(|v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) })
         };
         (

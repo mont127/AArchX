@@ -188,26 +188,26 @@ fn instructions() {
     reset32();
     cpu().gpr[RAX] = 0xffffffff;
     common_emit(M32_CODE, &[0xb4, 0xab]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("high8.write_rax", 0xffffabff, cpu().gpr[RAX]);
 
     cpu().gpr[RBX] = 0x11223344;
     common_emit(M32_CODE, &[0x88, 0xe3]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("high8.read_rbx", 0x112233ab, cpu().gpr[RBX]);
 
     common_emit(M32_CODE, &[0x8a, 0xc4]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("high8.al_from_ah", 0xffffabab, cpu().gpr[RAX]);
 
     reset32();
     cpu().gpr[RAX] = 0xdeadbeef;
     common_emit(M32_CODE, &[0x50]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("push32.esp", M32_STACK - 4, cpu().gpr[RSP]);
     eu!("push32.slot", 0xdeadbeef, ld(M32_STACK - 4, 4));
     common_emit(M32_CODE, &[0x59]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("pop32.ecx", 0xdeadbeef, cpu().gpr[RCX]);
     eu!("pop32.esp", M32_STACK, cpu().gpr[RSP]);
 
@@ -219,19 +219,19 @@ fn instructions() {
     eu!("call32.esp", M32_STACK - 4, cpu().gpr[RSP]);
     eu!("call32.ret", M32_CODE + 5, ld(M32_STACK - 4, 4));
     common_emit(M32_CODE + 5, &[0xc3]);
-    rc = interp();
+    interp();
     eu!("ret32.rip", M32_CODE + 5, cpu().rip);
     eu!("ret32.esp", M32_STACK, cpu().gpr[RSP]);
 
     reset32();
     cpu().rflags |= CF | ZF;
     common_emit(M32_CODE, &[0x9c]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("pushfd.esp", M32_STACK - 4, cpu().gpr[RSP]);
     ef!("pushfd.cf_in_slot", 1, ld(M32_STACK - 4, 4) & CF);
-    cpu().rflags &= !((CF | ZF) as u64);
+    cpu().rflags &= !(CF | ZF);
     common_emit(M32_CODE, &[0x9d]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("popfd.esp", M32_STACK, cpu().gpr[RSP]);
     ef!("popfd.cf", 1, cf());
     ef!("popfd.zf", 1, zf());
@@ -240,7 +240,7 @@ fn instructions() {
     cpu().gpr[RBP] = M32_STACK - 0x40;
     st(M32_STACK - 0x40, 4, 0xcafe0000);
     common_emit(M32_CODE, &[0xc9]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("leave32.esp", M32_STACK - 0x3c, cpu().gpr[RSP]);
     eu!("leave32.ebp", 0xcafe0000, cpu().gpr[RBP]);
 
@@ -337,7 +337,7 @@ fn instructions() {
     eu!("pushds.slot", 0x2b, ld(M32_STACK - 4, 4));
     cpu().seg_sel[SREG_DS] = 0;
     common_emit(M32_CODE, &[0x1f]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("popds.sel", 0x2b, cpu().seg_sel[SREG_DS]);
     eu!("popds.esp", M32_STACK, cpu().gpr[RSP]);
 
@@ -364,7 +364,7 @@ fn instructions() {
     reset32();
     cpu().gpr[RBP] = M32_DATA;
     common_emit(M32_CODE, &[0xc5, 0x45, 0x08]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("lds.eax", 0x11223344, cpu().gpr[RAX]);
     eu!("lds.ds", 0x0033, cpu().seg_sel[SREG_DS]);
 
@@ -412,7 +412,7 @@ fn instructions() {
     eu!("espwrap.slot", 0x1234abcd, ld(0xfffffffc, 4));
 
     common_emit(M32_CODE, &[0x5b]);
-    rc = step_at(M32_CODE);
+    step_at(M32_CODE);
     eu!("espwrap.pop_ebx", 0x1234abcd, cpu().gpr[RBX]);
     eu!("espwrap.pop_esp", 0, cpu().gpr[RSP]);
 
@@ -457,7 +457,7 @@ fn instructions() {
     cpu().gpr[RSP] = M32_STACK;
     cpu().gpr[RAX] = 0x1122334455667788;
     common_emit(M64_CODE, &[0x50]);
-    rc = step_at(M64_CODE);
+    step_at(M64_CODE);
     eu!("long.push_rsp", M32_STACK - 8, cpu().gpr[RSP]);
     eu!("long.push_slot", 0x1122334455667788, ld(M32_STACK - 8, 8));
 

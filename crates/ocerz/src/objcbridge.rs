@@ -75,9 +75,9 @@
 //! it INTEGER and arm64 sees a composite with no floating-point member, so it
 //! becomes as many integers of its own alignment as fill its size, inside
 //! braces where it is an argument or a result and among the enclosing
-//! structure's members where it is one.  Chromium's -[WebMenuRunner
-//! selectedMenuItemIndex] answers a std::optional<int>, {optional<int>=(?=ci)B},
-//! which became {ib}, and an Electron app stopped as a <select> opened.  A union
+//! structure's members where it is one.  Chromium's `-[WebMenuRunner
+//! selectedMenuItemIndex]` answers a `std::optional<int>`, `{optional<int>=(?=ci)B}`,
+//! which became {ib}, and an Electron app stopped as a `<select>` opened.  A union
 //! with a float or a double in it, a
 //! bitfield, a long double, a complex number, a 128-bit integer, an unknown type,
 //! a structure whose members the encoding omits, void where a value belongs, more
@@ -88,7 +88,7 @@
 //! A bitfield's width is all an encoding gives, not the type it is declared
 //! with, so in general its storage cannot be laid out from it.  The exception is
 //! a structure g_ob_bitfield_structs names, whose header fixes the layout on both
-//! architectures: NSDecimal, {?=b8b4b1b1b18[8S]}, is five unsigned int bitfields
+//! architectures: NSDecimal, `{?=b8b4b1b1b18[8S]}`, is five unsigned int bitfields
 //! that fill exactly one 32-bit word followed by eight unsigned shorts, twenty
 //! bytes aligned to four on x86_64 and arm64 alike, so it becomes {uHHHHHHHH}.
 //! Swift's Decimal is NSDecimal, and its overlay makes and reads NSDecimalNumber
@@ -271,7 +271,7 @@
 //! exception raised where nothing guards it.  ocerz_objcbridge_install_uncaught puts ocerz's handler there,
 //! once, when a guest that links libobjc is loaded: it prints the exception's name
 //! and reason and the innermost crossing, which for a send is the selector, as
-//! "ocerz: bridge: uncaught Objective-C exception <name>: <reason> during <sym>",
+//! "ocerz: bridge: uncaught Objective-C exception `<name>`: `<reason>` during `<sym>`",
 //! then calls the handler it displaced, CoreFoundation's, which prints the usual
 //! termination message and the NSSetUncaughtExceptionHandler handler, and returns
 //! to the runtime, which aborts as it would natively.  A guest's own
@@ -3251,15 +3251,14 @@ unsafe fn ob_send_via(
         };
         let f = if imp.is_null() { ob_need(host) } else { imp };
         let recv: *mut c_void;
-        let cls: *mut c_void;
 
         let outer = raise(OBJC_LIBOBJC, export.as_ptr(), core::ptr::null(), f);
-        if kind == ObKind::Plain {
+        let cls: *mut c_void = if kind == ObKind::Plain {
             recv = hptr(first);
             if !recv.is_null() {
                 crate::objcclass::objcbridge_ensure_object(recv);
             }
-            cls = if recv.is_null() { recv } else { ob_object_getclass(recv) };
+            if recv.is_null() { recv } else { ob_object_getclass(recv) }
         } else {
             if first == 0 {
                 stop!("{} was handed a null struct objc_super", shown());
@@ -3272,17 +3271,17 @@ unsafe fn ob_send_via(
             if kind == ObKind::Super2 && !c.is_null() {
                 c = ob_superclass(c);
             }
-            cls = c;
-        }
+            c
+        };
 
         if recv.is_null() {
             let mut size = 0;
-            if stret && !cls.is_null() {
-                if let Some(send) = ob_method(cls, sel) {
-                    if send.shape.sig.ret as u8 == b'{' {
-                        size = u64::from(send.shape.sig.ret_struct.size);
-                    }
-                }
+            if stret
+                && !cls.is_null()
+                && let Some(send) = ob_method(cls, sel)
+                && send.shape.sig.ret as u8 == b'{'
+            {
+                size = u64::from(send.shape.sig.ret_struct.size);
             }
             lower(&outer);
             return ob_nil(vm, cpu, stret, size);
@@ -3354,26 +3353,28 @@ unsafe fn ob_send_via(
             }
         }
 
-        if !fast.is_null() && (*fast).stret == i32::from(stret) && !ob_logging() {
-            if let Some(known) = (*fast).send {
-                let selname = (*fast).selname;
-                lower(&outer);
-                let outer = raise(OBJC_LIBOBJC, selname, known.shape.notation.as_ptr(), f);
-                let g = ObGuarded {
-                    cpu,
-                    sig: &known.shape.sig,
-                    f,
-                    slots: core::ptr::null(),
-                    nslots: 0,
-                    what: selname,
-                };
-                let called = ob_call_guarded(g);
-                lower(&outer);
-                return match called {
-                    Ok(()) => ob_settle(vm, cpu),
-                    Err(raised) => ob_eh_throw(vm, cpu, raised, true),
-                };
-            }
+        if !fast.is_null()
+            && (*fast).stret == i32::from(stret)
+            && !ob_logging()
+            && let Some(known) = (*fast).send
+        {
+            let selname = (*fast).selname;
+            lower(&outer);
+            let outer = raise(OBJC_LIBOBJC, selname, known.shape.notation.as_ptr(), f);
+            let g = ObGuarded {
+                cpu,
+                sig: &known.shape.sig,
+                f,
+                slots: core::ptr::null(),
+                nslots: 0,
+                what: selname,
+            };
+            let called = ob_call_guarded(g);
+            lower(&outer);
+            return match called {
+                Ok(()) => ob_settle(vm, cpu),
+                Err(raised) => ob_eh_throw(vm, cpu, raised, true),
+            };
         }
 
         let looked = ob_method(cls, sel);
@@ -3523,21 +3524,20 @@ unsafe fn ob_send_via(
         } else {
             core::ptr::null_mut()
         };
-        if let Some(entry) = looked {
-            if !fast.is_null()
-                && !(*fast).cls.is_null()
-                && !replaced
-                && variadic.is_none()
-                && send.fnptrs == 0
-                && !answers_imp
-                && !bundle_lookup
-                && !ob_logging()
-            {
-                (*fast).send = Some(entry);
-                (*fast).selname = selname;
-                (*fast).stret = stret.into();
-                (*fast).plain = !stret && nslots == 0 && crate::abi::abi_register_only(sig) != 0;
-            }
+        if let Some(entry) = looked
+            && !fast.is_null()
+            && !(*fast).cls.is_null()
+            && !replaced
+            && variadic.is_none()
+            && send.fnptrs == 0
+            && !answers_imp
+            && !bundle_lookup
+            && !ob_logging()
+        {
+            (*fast).send = Some(entry);
+            (*fast).selname = selname;
+            (*fast).stret = stret.into();
+            (*fast).plain = !stret && nslots == 0 && crate::abi::abi_register_only(sig) != 0;
         }
         let g = ObGuarded {
             cpu,

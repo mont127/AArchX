@@ -1354,13 +1354,13 @@ unsafe fn cix_str_hash(s: *const c_char) -> u32 {
     // SAFETY: per the contract.
     let b = unsafe { core::ffi::CStr::from_ptr(s) }.to_bytes();
     let mut h = 0x9E37_79B9_7F4A_7C15u64 ^ b.len() as u64;
-    let mut chunks = b.chunks_exact(8);
-    for w in chunks.by_ref() {
-        h = (h ^ u64::from_le_bytes(w.try_into().unwrap_or_default())).wrapping_mul(0xff51_afd7_ed55_8ccd);
+    let (words, rest) = b.as_chunks();
+    for w in words {
+        h = (h ^ u64::from_le_bytes(*w)).wrapping_mul(0xff51_afd7_ed55_8ccd);
         h ^= h >> 32;
     }
     let mut t = [0u8; 8];
-    t[..chunks.remainder().len()].copy_from_slice(chunks.remainder());
+    t[..rest.len()].copy_from_slice(rest);
     h = (h ^ u64::from_le_bytes(t)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
     (h ^ (h >> 29)) as u32
 }
@@ -2459,8 +2459,8 @@ impl Default for WeakBloomHead {
 /// Port of C `weakbloom_sum` (src/cache.c:1593).
 fn weakbloom_sum(bloom: &[u8]) -> u64 {
     let mut h = 0x6a09_e667_f3bc_c909u64;
-    for w in bloom[..(NAMEBLOOM_BITS / 8) as usize].chunks_exact(8) {
-        h = (h ^ u64::from_ne_bytes(w.try_into().unwrap_or_default())).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for w in bloom[..(NAMEBLOOM_BITS / 8) as usize].as_chunks().0 {
+        h = (h ^ u64::from_ne_bytes(*w)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         h ^= h >> 29;
     }
     h

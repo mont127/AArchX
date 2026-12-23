@@ -1,6 +1,6 @@
 //! i386 imports the JIT calls straight from an import stub's block (src/jit.c emit_bridge_fastcall32), with no
 //! crossing: the small libc functions Batman: Arkham Asylum's threads call millions of times a second
-//! (pthread_[gs]etspecific, wcscmp, memcpy, memcmp, strlen, bzero, the clock), the CGL context calls Feral's
+//! (`pthread_[gs]etspecific`, wcscmp, memcpy, memcmp, strlen, bzero, the clock), the CGL context calls Feral's
 //! IndirectX wraps every OpenGL call in and Valve's ToGL asks before them, and OpenGL functions that take only integers, booleans and pointers.
 //!
 //! This file is built with -mgeneral-regs-only (Makefile): the guest's xmm registers stay pinned in vector registers
@@ -86,13 +86,12 @@ extern "C" fn leaf_setspecific(key: u32, v: u32) -> u64 {
 }
 
 unsafe extern "C" {
-    fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
+    safe fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
     fn __tolower(c: c_int) -> c_int;
 }
 
 extern "C" fn leaf_now() -> u64 {
-    // SAFETY: a clock that always exists.
-    unsafe { clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) }
+    clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW)
 }
 
 extern "C" fn leaf_tolower(c: u32) -> u64 {

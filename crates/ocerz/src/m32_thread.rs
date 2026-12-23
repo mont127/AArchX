@@ -445,8 +445,8 @@ pub unsafe fn m32_tlv_register(img: *mut M32Image) {
             }
             tlv.push(TlvImage {
                 start: if lo < hi { lo } else { 0 },
-                size: if lo < hi { hi - lo } else { 0 },
-                init_size: if init_hi > lo { init_hi - lo } else { 0 },
+                size: hi.saturating_sub(lo),
+                init_size: init_hi.saturating_sub(lo),
             });
             tlv.len() as u32 - 1
         };

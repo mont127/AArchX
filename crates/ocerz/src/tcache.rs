@@ -3,7 +3,7 @@
 //! ocerz/tcache.h states the interface; what follows is how records are kept.
 //!
 //! ---- where ----
-//! Records live in tc-<fingerprint> under $HOME/Library/Caches/ocerz, or under
+//! Records live in `tc-<fingerprint>` under $HOME/Library/Caches/ocerz, or under
 //! OCERZ_TCACHE_DIR when that is set.  The fingerprint is a hash of everything
 //! that changes what a translation looks like without changing the guest bytes
 //! it came from: this ocerz binary's LC_UUID, the memory mode and the host
@@ -20,7 +20,7 @@
 //!
 //! ---- one index, many data files ----
 //! The directory holds one index, shared by every process that uses it, and
-//! one data file per process that has written anything, d-<n>.td.  The index
+//! one data file per process that has written anything, `d-<n>.td`.  The index
 //! is a header and an open-addressed table of (key, location) slots that every
 //! process maps shared and changes with atomic operations alone: a location
 //! names a data file and an offset in it, and a key is claimed with a
@@ -664,7 +664,7 @@ fn fingerprint() -> u64 {
             }
             e = e.add(1);
         }
-        kv.sort_unstable_by(|a, b| a.cmp(b));
+        kv.sort_unstable();
         for s in kv {
             h = fnv(h, s.as_ptr().cast(), s.len());
         }
@@ -1048,7 +1048,7 @@ pub fn tcache_native() -> i32 {
 }
 
 /// Port of C `ocerz_tcache_side_dir` (src/tcache.c:628): a directory of the store's that another part of ocerz
-/// keeps its own files in: <store>/<sub>, made, with the store itself, when make is set.  0 when the
+/// keeps its own files in: `<store>/<sub>`, made, with the store itself, when make is set.  0 when the
 /// translation cache is off.
 ///
 /// # Safety
@@ -1348,7 +1348,7 @@ unsafe fn unpack(z: *const TcStored, r: *mut TcRecHead, scratch: *mut u8) -> i32
         if got != zr.raw as usize {
             return 0;
         }
-        (*r).magic = TC_REC_MAGIC as u32;
+        (*r).magic = TC_REC_MAGIC;
         (*r).size = (size_of::<TcRecHead>() + zr.raw as usize) as u32;
         (*r).key = zr.key;
         (*r).sum = zr.sum;
@@ -1741,7 +1741,7 @@ unsafe fn warm_at(mp: *mut *mut TcFile, nm: *mut u64, no: u64, off: u64) -> *con
 /// C `static int g_warm_keys` (src/tcache.c:1062).
 static G_WARM_KEYS: AtomicI32 = AtomicI32::new(0);
 
-/// Port of C `profile_keys_name` (src/tcache.c:1065): <profile>.keys beside <profile>.rips: every record a launch
+/// Port of C `profile_keys_name` (src/tcache.c:1065): `<profile>.keys` beside `<profile>.rips`: every record a launch
 /// loaded or kept, by key, in order.
 ///
 /// # Safety
@@ -1752,7 +1752,7 @@ unsafe fn profile_keys_name(out: *mut c_char, n: usize, rips: *const c_char) {
     unsafe { profile_sibling(out, n, rips, b".keys") }
 }
 
-/// Port of C `profile_lazy_name` (src/tcache.c:1077): <profile>.lazy: the shared cache's slid pages a launch
+/// Port of C `profile_lazy_name` (src/tcache.c:1077): `<profile>.lazy`: the shared cache's slid pages a launch
 /// filled in.
 ///
 /// # Safety
@@ -2193,6 +2193,7 @@ unsafe fn take_buffer() -> *mut u8 {
     };
     // SAFETY: malloc(3).
     if b.is_null() {
+        // SAFETY: malloc(3) has no preconditions.
         unsafe { libc::malloc(TC_BUF_BYTES as usize).cast() }
     } else {
         b
@@ -2259,6 +2260,7 @@ unsafe fn profile_path(out: *mut c_char, n: usize, leaf: *const c_char) -> i32 {
     let leaf = if leaf.is_null() {
         None
     } else {
+        // SAFETY: a NUL-terminated string, not null.
         Some(unsafe { crate::util::cs(leaf) })
     };
     match profile_path_string(leaf.as_deref()) {
@@ -2287,7 +2289,7 @@ unsafe fn profile_rips_name(out: *mut c_char, n: usize, ident: u64, uuid: *const
     }
 }
 
-/// Port of C `profile_ord_name` (src/tcache.c:1420): <profile>.ord beside <profile>.rips: the program needs
+/// Port of C `profile_ord_name` (src/tcache.c:1420): `<profile>.ord` beside `<profile>.rips`: the program needs
 /// ordered memory early.
 ///
 /// # Safety
@@ -3062,7 +3064,7 @@ unsafe fn prof_prog_cmp(pa: *const c_void, pb: *const c_void) -> i32 {
 }
 
 /// Port of C `ocerz_tcache_profile_programs` (src/tcache.c:1863): every program with a profile (its .path),
-/// "<ident> <path>" a line, newest first; malloc'd, or null.
+/// "`<ident>` `<path>`" a line, newest first; malloc'd, or null.
 ///
 /// # Safety
 ///
@@ -3109,7 +3111,7 @@ pub unsafe fn tcache_profile_programs() -> *mut c_char {
     if v.is_empty() {
         return core::ptr::null_mut();
     }
-    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.sort_by_key(|e| core::cmp::Reverse(e.1));
     let out: String = v.iter().map(|(i, _, p)| format!("{i:016x} {p}\n")).collect();
     // SAFETY: a malloc'd copy for the caller.
     unsafe { libc::strdup(to_cstring(out.as_bytes()).as_ptr()) }
@@ -3271,7 +3273,7 @@ pub unsafe fn tcache_put(rec: *const TcRecHead) {
     unsafe {
         if rec.is_null()
             || u64::from((*rec).size) > TC_REC_MAX
-            || (*rec).size % 8 != 0
+            || !(*rec).size.is_multiple_of(8)
             || ((*rec).size as usize) < size_of::<TcRecHead>()
         {
             return;
@@ -3327,9 +3329,11 @@ pub fn tcache_flush() {
         libc::clock_gettime(libc::CLOCK_REALTIME, &raw mut until);
         until.tv_sec += 3;
         let _q = locked(&G_QLOCK);
-        while (G_QN.load(Relaxed) != 0 || G_BUSY.load(Relaxed) != 0)
-            && libc::pthread_cond_timedwait(G_QDONE.get(), G_QLOCK.get(), &raw const until) == 0
-        {}
+        while G_QN.load(Relaxed) != 0 || G_BUSY.load(Relaxed) != 0 {
+            if libc::pthread_cond_timedwait(G_QDONE.get(), G_QLOCK.get(), &raw const until) != 0 {
+                break;
+            }
+        }
     }
 }
 

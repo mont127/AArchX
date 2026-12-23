@@ -67,7 +67,7 @@
 //! is UNSAFE and only for measuring what the order is worth on a Mac without
 //! the entitlement: translated code then counts on an order the processor does
 //! not keep, and a threaded program can compute wrong results.
-//! OCERZ_PRETEND_HW_TSO_REFUSE=<n> with it refuses the n-th thread to ask, the
+//! `OCERZ_PRETEND_HW_TSO_REFUSE=<n>` with it refuses the n-th thread to ask, the
 //! main thread being the first, which is how the tests reach the path of a
 //! thread refused while others run.
 //!

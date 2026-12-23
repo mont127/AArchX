@@ -225,10 +225,10 @@ fn build_index(img: &M32Image) -> Vec<Fde> {
             // an FDE: its CIE is id bytes back from this field
             let c = (p + 4).wrapping_sub(id);
             let mut q = p + 8;
-            if c != cie_at {
-                if let Some(parsed) = parse_cie(c) {
-                    (cie, cie_at) = (parsed, c);
-                }
+            if c != cie_at
+                && let Some(parsed) = parse_cie(c)
+            {
+                (cie, cie_at) = (parsed, c);
             }
             if c == cie_at {
                 let start = enc_ptr(&mut q, cie.renc);

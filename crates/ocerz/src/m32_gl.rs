@@ -2,7 +2,7 @@
 //!
 //! glMapBuffer hands back driver memory far outside the guest's 4 GB window, so a guest could never write its vertices
 //! there (handed a handle instead, the writes went nowhere and every 3D draw came out empty).  A mapping gets a shadow
-//! in the guest heap instead: flushed ranges (glFlushMappedBufferRange[APPLE]) are copied out as they are flushed, and
+//! in the guest heap instead: flushed ranges (`glFlushMappedBufferRange[APPLE]`) are copied out as they are flushed, and
 //! at unmap the whole shadow is copied out unless the guest flushed ranges itself (it is then in explicit-flush mode and
 //! has said what it wrote).  A shadow is kept per (share group, buffer) for the next mapping.
 //!
@@ -213,6 +213,7 @@ pub fn m32_gl_ptr(kind: i32, g: u32) -> u64 {
     if buffer != 0 {
         g.into()
     } else {
+        // SAFETY: any guest word may be asked for.
         unsafe { m32_host(g) as u64 }
     }
 }
@@ -339,16 +340,16 @@ impl Shadows {
                 }
             }
         }
-        if found.is_none() {
-            if let Some(i) = spare {
-                m32_free(self.all[i].guest);
-                self.all[i] = Shadow {
-                    group,
-                    buffer,
-                    ..Shadow::default()
-                };
-                found = Some(i);
-            }
+        if found.is_none()
+            && let Some(i) = spare
+        {
+            m32_free(self.all[i].guest);
+            self.all[i] = Shadow {
+                group,
+                buffer,
+                ..Shadow::default()
+            };
+            found = Some(i);
         }
         let at = found?;
         let s = &mut self.all[at];
@@ -427,11 +428,12 @@ fn hptr(g: u32) -> P {
     if g == 0 {
         core::ptr::null_mut()
     } else {
+        // SAFETY: any guest word may be asked for.
         unsafe { m32_host(g) }
     }
 }
 
-/// glFlushMappedBufferRange[APPLE](target, offset, size): the offset is within the mapped range.
+/// `glFlushMappedBufferRange[APPLE](target, offset, size)`: the offset is within the mapped range.
 ///
 /// # Safety
 ///

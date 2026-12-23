@@ -66,6 +66,7 @@ fn mmap(vm: &mut Vm, addr: u64, len: u64, prot: i32, flags: i32, fd: i32) -> (bo
     let cpu = &raw mut vm.cpu;
     // SAFETY: an initialized VM and its cpu.
     assert_eq!(
+        // SAFETY: as the function asks: null where it is allowed, and otherwise live test data.
         unsafe { ocerz::syscall::ocerz_handle_syscall(vm, cpu) },
         STEP_OK as i32,
         "mmap step"

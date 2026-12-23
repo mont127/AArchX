@@ -89,6 +89,7 @@ fn dyld_fd() -> c_int {
     let got = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, dir.as_mut_ptr(), dir.len()) };
     // SAFETY: confstr leaves a C string.
     let dir = if got != 0 {
+        // SAFETY: a NUL-terminated string, not null.
         unsafe { cstr_bytes(dir.as_ptr()) }
     } else {
         b"/tmp/"

@@ -1596,15 +1596,15 @@ pub(super) unsafe fn emit_sse_fparith(
         let dr = u32::from(d.reg);
         let sr = u32::from(s.reg);
         let dst_pinned = xmm_is_pinned(dr) != 0;
-        let vb;
-        if u32::from(s.kind) == OPK_XMM && xmm_is_pinned(sr) != 0 {
-            vb = if packed { xmm_vreg(sr) } else { l0_src2(b, sr, dbl) };
+
+        let vb = if u32::from(s.kind) == OPK_XMM && xmm_is_pinned(sr) != 0 {
+            if packed { xmm_vreg(sr) } else { l0_src2(b, sr, dbl) }
         } else {
             if emit_sse_src(b, insn, s, if packed { 16 } else { esz }, VX1, exit_sites, n_exits) == 0 {
                 return 0;
             }
-            vb = VX1;
-        }
+            VX1
+        };
         if packed {
             l0_drop_for_packed(b, dr, s);
         }
@@ -1642,13 +1642,13 @@ pub(super) unsafe fn emit_sse_fparith(
             }
             return 1;
         }
-        let va;
-        if dst_pinned {
-            va = if packed { xmm_vreg(dr) } else { l0_src2(b, dr, dbl) };
+
+        let va = if dst_pinned {
+            if packed { xmm_vreg(dr) } else { l0_src2(b, dr, dbl) }
         } else {
             emit_xmm_ld(b, VX0, dr);
-            va = VX0;
-        }
+            VX0
+        };
         if kind == FpOp::Max || kind == FpOp::Min {
             if packed {
                 if kind == FpOp::Max {
@@ -2871,18 +2871,18 @@ pub(super) unsafe fn emit_sse_ptest(
                 return 0;
             }
         }
-        let vb;
-        if wide && s_mem {
+
+        let vb = if wide && s_mem {
             if emit_vex_mem_addr(b, insn, s, exit_sites, n_exits) == 0 {
                 return 0;
             }
             emit_vex_mem_acc(b, VX1, 0, 0);
             emit_vex_mem_acc(b, VX3, 16, 0);
             emit_vex_mem_done(b);
-            vb = VX1;
+            VX1
         } else {
-            vb = emit_sse_src_reg(b, insn, s, 16, VX1, exit_sites, n_exits);
-        }
+            emit_sse_src_reg(b, insn, s, 16, VX1, exit_sites, n_exits)
+        };
         if vb < 0 {
             return 0;
         }
@@ -5039,13 +5039,13 @@ pub(super) unsafe fn emit_sse_pmovx(
         let Some((from, steps, srcw)) = pmovx_shape(op) else {
             return 0;
         };
-        let vsrc;
-        if u32::from(s.kind) == OPK_XMM {
+
+        let vsrc = if u32::from(s.kind) == OPK_XMM {
             let sr = u32::from(s.reg);
             if xmm_is_pinned(sr) == 0 {
                 return 0;
             }
-            vsrc = xmm_vreg(sr);
+            xmm_vreg(sr)
         } else if u32::from(s.kind) == OPK_MEM {
             if srcw == 2 {
                 if emit_mem_load_any(b, insn, s, 2, JT0) == 0 {
@@ -5060,10 +5060,10 @@ pub(super) unsafe fn emit_sse_pmovx(
                 emit_sse_mem_ld(b, srcw, VX1);
                 patch_guard_skip(skip, a64_label(b));
             }
-            vsrc = VX1;
+            VX1
         } else {
             return 0;
-        }
+        };
         let vd = xmm_vreg(dr);
         let (mut cur, mut e) = (vsrc, from);
         for _ in 0..steps {
@@ -7212,7 +7212,7 @@ pub(super) unsafe fn rmw_src_to(b: *mut A64Buf, s: *const X86Operand, size: i32,
     unsafe {
         let op = &*s;
         if u32::from(op.kind) == crate::decode::OPK_IMM {
-            let mut v = crate::flags::sext(op.imm as u64, i32::from(op.size)) as u64;
+            let mut v = crate::flags::sext(op.imm, i32::from(op.size)) as u64;
             if size < 8 {
                 v &= (1u64 << (size * 8)) - 1;
             }
@@ -7388,7 +7388,7 @@ pub(super) unsafe fn emit_rmw_mem(
             let sd = disp as i32;
             if sd > 0 && sd <= 4095 {
                 a64_add_imm(b, 1, JTA, ra, sd as u32);
-            } else if sd < 0 && sd >= -4095 {
+            } else if (-4095..0).contains(&sd) {
                 a64_sub_imm(b, 1, JTA, ra, sd.unsigned_abs());
             } else {
                 a64_mov_imm64(b, JTU, i64::from(sd) as u64);
@@ -7572,10 +7572,10 @@ pub(super) unsafe fn emit_rmw_mem(
                 _ => {}
             }
         }
-        if op == OP_XCHG || op == OP_XADD {
-            if let Some(r) = r {
-                rmw_write_reg(b, r, size, JT0);
-            }
+        if (op == OP_XCHG || op == OP_XADD)
+            && let Some(r) = r
+        {
+            rmw_write_reg(b, r, size, JT0);
         }
         if G_NZCV_WANT.load(Relaxed) != 0 && is_cmp && size >= 4 {
             if op == OP_CMP {
@@ -7751,7 +7751,7 @@ pub(super) unsafe fn emit_cmpxchg16b(
         if rsp_is_ptr() != 0 && u32::from(m.index) == RSP {
             return 0;
         }
-        let zf = ZF as u64;
+        let zf = ZF;
         let live = G_CUR_LIVE_AFTER.load(Relaxed);
         let zf_lazy = !env_set!(c"OCERZ_NO_CAS16_LAZY_ZF") && live & (JIT_ARITH_FLAGS & !zf) == 0;
         if !zf_lazy {
@@ -9200,7 +9200,7 @@ unsafe fn emit_cvt_to_int(b: *mut A64Buf, insn: *const X86Insn, exit_sites: *mut
             a64_frint_s(b, dbl, 4, VX0, vs);
             vs = VX0;
         }
-        if G_N_NANOOL.load(Relaxed) as u64 + 1 <= NANOOL_MAX {
+        if (G_N_NANOOL.load(Relaxed) as u64) < NANOOL_MAX {
             a64_fcvtzs(b, i32::from(size64), dbl, rd, vs);
             if !reuse {
                 a64_fcmp(b, dbl, vs, vs);
@@ -9806,7 +9806,7 @@ pub(super) const X87_MXCSR_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, mxc
 /// C `offsetof(OcerzCPU, jit_x87_top0)`.
 pub(super) const X87_TOP0_OFF: u32 = core::mem::offset_of!(crate::cpu::Cpu, jit_x87_top0) as u32;
 
-/// The offset of fpr[p].
+/// The offset of `fpr[p]`.
 const fn x87_fpr_at(p: i32) -> u32 {
     X87_FPR_OFF + 8 * p as u32
 }

@@ -578,7 +578,7 @@ pub fn test_fonts() {
         "ATSUCreateAndCopyStyle",
         call(c"_ATSUCreateAndCopyStyle", &[style, cp]) == 0 && m32_rd(cp) != 0 && m32_rd(cp) != m32_rd(st),
     );
-    put(DATA + 0xf80, [b'H', b'e', b'l', b'l', b'o'].map(u16::from));
+    put(DATA + 0xf80, b"Hello".map(u16::from));
     m32_wr(DATA + 0xf90, 5);
     m32_wr(DATA + 0xf94, m32_rd(cp));
     call(

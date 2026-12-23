@@ -8,8 +8,8 @@
 //! sees rdx = 0 there, and leaving rdx alone was silently kinder.  Rosetta also
 //! returns from a trap with a fixed arithmetic-flag pattern whatever the caller
 //! had (probed 2026-09-03): unix success PF|AF, unix error CF|ZF|PF, mach traps
-//! AF.  Only CF is architecturally meaningful - the libSystem stubs branch on it
-//! - but the rest is matched so a program that reads them sees what it sees on
+//! AF.  Only CF is architecturally meaningful - the libSystem stubs branch on it -
+//! but the rest is matched so a program that reads them sees what it sees on
 //! Rosetta.  Machdep (class 3) calls are the exception: they return through rax
 //! alone, leaving rdx and the flags untouched, because Wine's syscall dispatcher
 //! keeps its frame pointer in rdx across thread_set_tsd_base and applying the
@@ -130,8 +130,8 @@
 //! helper comes up in the same universe as its parent.
 //!
 //! A new thread's cpu is a copy of its creator's taken inside the creator's
-//! syscall, so nothing about the creator's own wait or suspension may come along
-//! - a creator suspended by the GC at that moment would hand the child
+//! syscall, so nothing about the creator's own wait or suspension may come along -
+//! a creator suspended by the GC at that moment would hand the child
 //! suspend_count 1 and the child would park at its first safe point with nobody
 //! left to resume it.  The signal mask, by contrast, is inherited as POSIX
 //! requires.  bsdthread_create blocks until the kernel port is in the pthread
@@ -285,7 +285,7 @@
 //! call is recognised by that shape alone: IOKit will not name the class behind
 //! a connection port.  The host address is right even for memory the guest only
 //! sees through an alias of a host region, since an alias shares the pages it
-//! shows.  OCERZ_NO_GPU_NOCOPY_XLATE=1 turns it off; OCERZ_MSGNEEDLE=<value>
+//! shows.  OCERZ_NO_GPU_NOCOPY_XLATE=1 turns it off; `OCERZ_MSGNEEDLE=<value>`
 //! reports every outgoing message that carries a given 64-bit value, which is
 //! how this one was found.
 //!
@@ -299,7 +299,7 @@
 //! OCERZ_IOKITERR=1 prints every io_connect_method call that comes back with
 //! kIOReturnVMError or kIOReturnBadArgument - selector, struct input and the
 //! out-of-line buffers - which is what names the field a translation missed.
-//! OCERZ_IOKITSEL=<selector> prints every call with that selector the same way,
+//! `OCERZ_IOKITSEL=<selector>` prints every call with that selector the same way,
 //! successful or not, with the scalar inputs, the first words of the reply and
 //! the guest rip; OCERZ_IOKITSEL=all prints every call.  With either knob a
 //! call whose message itself fails is printed with the mach_msg error.
@@ -377,7 +377,7 @@
 //! and the first words a read, write or writev moved, which for a Wine client
 //! are its server request and reply headers - and SIGINFO prints them under the
 //! thread's Windows stack; a signal delivery goes into the same ring as a
-//! negative number.  OCERZ_SYSRING=<power of two> also keeps one ring of that
+//! negative number.  `OCERZ_SYSRING=<power of two>` also keeps one ring of that
 //! many entries for the whole process, each tagged with the low bits of its
 //! host thread id, printed at the end of the dump.  Put on the wineserver with
 //! OCERZ_EXE_ENV it shows every request, reply and wakeup the server moved, and

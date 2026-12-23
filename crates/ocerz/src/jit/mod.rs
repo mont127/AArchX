@@ -27,7 +27,7 @@
 //! OCERZ_RSP_VALUE restores the old value-keeping class 3.  A read-modify-write
 //! on an rsp-relative operand takes its address the same way.  It used to go to
 //! the interpreter, which in MSVC-built code - locals addressed off rsp, and
-//! lock or [rsp], 0 as the memory barrier - made add, cmp and or on memory the
+//! lock or `[rsp]`, 0 as the memory barrier - made add, cmp and or on memory the
 //! hottest interpreted forms on R.E.P.O.'s main thread.
 //!
 //! ---- addressing ----
@@ -182,7 +182,7 @@
 //! memory for 15% of its samples, and the same rule held back bsf/bsr, the wide
 //! and three-operand multiplies, pmovzx from a word, pextr to memory and the
 //! BMI sources.  gs- and fs-relative operands are formed in that mode too, with
-//! Wine's gs:[0x58] redirect reading the TEB pointer at gs:[0x30] through the
+//! Wine's `gs:[0x58]` redirect reading the TEB pointer at `gs:[0x30]` through the
 //! same translation (OCERZ_NO_LOW_SEG restores the interpreter for them).
 //!
 //! That translation sits in front of every guest memory access in the Wine
@@ -803,8 +803,8 @@
 //!
 //! An fs- or gs-relative operand adds the segment base to the wrapped address
 //! without wrapping the sum, as ocerz_ea does, and then takes the same guard and
-//! translation as any other operand.  32-bit Windows code reads fs:[0] for every
-//! SEH frame it pushes and pops and fs:[0x18] and fs:[0x2c] for the TEB and its
+//! translation as any other operand.  32-bit Windows code reads `fs:[0]` for every
+//! SEH frame it pushes and pops and `fs:[0x18]` and `fs:[0x2c]` for the TEB and its
 //! TLS slots, and each of those was a slow call.  push and pop with a memory
 //! operand are translated too, since `push dword fs:[0]` opens every frame.
 //!

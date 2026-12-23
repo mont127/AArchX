@@ -1,7 +1,7 @@
 //! i386 guest blocks and host blocks (include/ocerz/m32_objc.h).
 //!
-//! An i386 block is {isa, flags, reserved, invoke, descriptor}; its descriptor {reserved, size, [copy, dispose],
-//! [signature]}.  A guest block crossing to the host becomes a global host block (never copied or freed by the host)
+//! An i386 block is `{isa, flags, reserved, invoke, descriptor}`; its descriptor `{reserved, size, [copy, dispose],
+//! [signature]}`.  A guest block crossing to the host becomes a global host block (never copied or freed by the host)
 //! whose invoke is a callback slot into the guest invoke, aliased to the guest block so the invoke's first argument
 //! converts back to it.  A guest stack block is first copied to the guest heap, as Block_copy would, because the host
 //! may run it after the frame that made it is gone (dispatch_async).  _Block_copy and friends run here on the i386

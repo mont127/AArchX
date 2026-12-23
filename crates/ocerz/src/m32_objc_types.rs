@@ -431,6 +431,7 @@ pub unsafe fn guest_encoding(host_cls: *mut c_void, sel: *const c_char, is_class
     // SAFETY: a cached selector name is one of these.
     if hit.cls == host_cls as usize
         && hit.is_class == is_class
+        // SAFETY: a cached selector is one the runtime keeps.
         && (hit.sel == sel || unsafe { cstr_bytes(hit.sel) } == name)
     {
         T_VARIADIC.set(hit.variadic);

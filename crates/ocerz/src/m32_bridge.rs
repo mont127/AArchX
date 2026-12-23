@@ -645,7 +645,7 @@ pub unsafe fn m32_trap(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     }
 }
 
-/// Whether OCERZ_M32_CALLLOG=<name part>[|<part>...] names this import.
+/// Whether `OCERZ_M32_CALLLOG=<name part>[|<part>...]` names this import.
 fn calllog_hit(name: &[u8]) -> bool {
     static PARTS: LazyLock<Vec<&'static [u8]>> = LazyLock::new(|| {
         getenv(c"OCERZ_M32_CALLLOG").map_or(Vec::new(), |v| v.to_bytes().split(|&c| c == b'|').collect())
@@ -656,7 +656,7 @@ fn calllog_hit(name: &[u8]) -> bool {
         .any(|p| !p.is_empty() && name.windows(p.len()).any(|w| w == p))
 }
 
-/// OCERZ_M32_CALLLOG_DESC=<k>: argument k (0-based) described by CF - name only CF-object arguments.
+/// `OCERZ_M32_CALLLOG_DESC=<k>`: argument k (0-based) described by CF - name only CF-object arguments.
 ///
 /// # Safety
 ///

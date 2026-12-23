@@ -1180,11 +1180,10 @@ zone_fn! {
     }
     fn brz_reinit_lock(g) {
         let (z, s) = brz(g);
-        if s.version >= 9 {
-            if let Some(f) = s.introspect.as_ref().and_then(|i| i.reinit_lock) {
+        if s.version >= 9
+            && let Some(f) = s.introspect.as_ref().and_then(|i| i.reinit_lock) {
                 f(z);
             }
-        }
     }
 }
 
@@ -2244,7 +2243,7 @@ const BR_IOV_MAX: i64 = 1024;
 unsafe extern "C" {
     fn __ulock_wait(operation: u32, addr: *mut c_void, value: u64, timeout_us: u32) -> i32;
     fn __ulock_wait2(operation: u32, addr: *mut c_void, value: u64, timeout_ns: u64, value2: u64) -> i32;
-    fn clock_gettime_nsec_np(clock_id: libc::clockid_t) -> u64;
+    safe fn clock_gettime_nsec_np(clock_id: libc::clockid_t) -> u64;
     fn bzero(s: *mut c_void, n: usize);
 }
 
@@ -3454,7 +3453,7 @@ kind_handlers!(br_cf_calendar_at: br_cf_calendar_compose = 0, br_cf_calendar_dec
 /// The handlers' contract.
 unsafe fn br_cf_calendar_at(vm: *mut Vm, cpu: *mut Cpu, which: usize) -> i32 {
     // SAFETY: per the contract.
-    unsafe { br_cf_calendar(vm, cpu, which, [b'i', b'p', b'i', b'p'][which]) }
+    unsafe { br_cf_calendar(vm, cpu, which, b"ipip"[which]) }
 }
 
 /// What an op of a variadic setter takes: the classes of its arguments (`c` a function that crosses as a native
@@ -3468,7 +3467,7 @@ type OpArgs = Option<(&'static str, Option<&'static CStr>)>;
 fn br_sqlite_config_args(op: i32) -> OpArgs {
     Some(match op {
         1 | 2 | 3 | 14 | 15 => ("", None),
-        6 | 7 | 8 => ("pii", None),
+        6..=8 => ("pii", None),
         9 | 17 | 20 | 23 | 26 | 27 | 28 => ("i", None),
         13 => ("ii", None),
         16 => ("cp", Some(c"v(pip)")),
@@ -3601,10 +3600,11 @@ unsafe fn br_op_variadic(
         let mut used = 0;
         for c in classes.bytes() {
             let mut w = va_next(&mut n.va, cpu, if c == b'c' { b'p' } else { c });
-            if let (b'c', Some(callback)) = (c, callback) {
-                if w != 0 && crate::abi::abi_callback_convert(w, callback.as_ptr(), &raw mut w) != OK {
-                    unimplemented(format_args!("_{shown} op {op} could not bind guest function {}", Hx(w)));
-                }
+            if let (b'c', Some(callback)) = (c, callback)
+                && w != 0
+                && crate::abi::abi_callback_convert(w, callback.as_ptr(), &raw mut w) != OK
+            {
+                unimplemented(format_args!("_{shown} op {op} could not bind guest function {}", Hx(w)));
             }
             slots[used] = match c {
                 b'p' | b'c' => opt(w) as u64,
@@ -3660,6 +3660,7 @@ unsafe fn bind_words(name: &CStr, at: u64, notations: &[Option<&CStr>], out: &mu
             // SAFETY: a C string and a local.
             if v != 0
                 && crate::abi::abi_is_guest_code(v) != 0
+                // SAFETY: a NUL-terminated notation and a live variable.
                 && unsafe { crate::abi::abi_callback_convert(v, notation.as_ptr(), &raw mut v) } != OK
             {
                 unimplemented(format_args!(
@@ -4244,10 +4245,10 @@ unsafe extern "C" fn br_au_factory(desc: *const c_void) -> *mut c_void {
     let mut slot = au.interface_of(interface as usize);
     // SAFETY: the interface the factory just returned.
     unsafe {
-        if let Some(k) = slot {
-            if !au_interface_ours(k, words) {
-                au.interfaces[k] = NO_INTERFACE; // another interface at that address
-            }
+        if let Some(k) = slot
+            && !au_interface_ours(k, words)
+        {
+            au.interfaces[k] = NO_INTERFACE; // another interface at that address
         }
         slot = slot.or_else(|| au.interfaces.iter().position(|i| !i.used));
         if slot.is_none() {
@@ -6003,6 +6004,7 @@ pub fn bridge_report() {
     let declared: usize = br_libs()
         // SAFETY: a parsed library.
         .map(|l| {
+            // SAFETY: the table of a library in the static list.
             unsafe { entries(l.api) }
                 .iter()
                 .filter(|e| matches!(e.kind, ApiKind::Fn | ApiKind::Special))

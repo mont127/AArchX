@@ -758,7 +758,7 @@ unsafe fn st0_to_int(cpu: *mut Cpu, rc: i32, out: *mut i64, inexact: *mut i32) -
             return 0;
         }
         let r = if rc == 3 { v.trunc() } else { round_rc(cpu, v) };
-        if !(r >= -9223372036854775808.0 && r < 9223372036854775808.0) {
+        if !(-9223372036854775808.0..9223372036854775808.0).contains(&r) {
             return 0;
         }
         *inexact = (r != v) as i32;
@@ -1241,13 +1241,7 @@ unsafe fn fscale(cpu: *mut Cpu) {
                 }
             }
         } else {
-            let mut t = n.trunc();
-            if t > 100000.0 {
-                t = 100000.0;
-            }
-            if t < -100000.0 {
-                t = -100000.0;
-            }
+            let t = n.trunc().clamp(-100000.0, 100000.0);
             let e = env_enter(cpu);
             let vr = vol(ldexp(x, t as i32));
             env_leave(cpu, e, X87_OE | X87_UE | X87_PE);
@@ -1264,7 +1258,7 @@ unsafe fn transcendental(cpu: *mut Cpu, op: i32) -> i32 {
         match op as u32 {
             OP_F2XM1 => {
                 let e = env_enter(cpu);
-                let r = vol(expm1(vol(x) * 0.69314718055994530942));
+                let r = vol(expm1(vol(x) * core::f64::consts::LN_2));
                 env_leave(cpu, e, X87_UE | X87_PE);
                 set_st(cpu, 0, if r.is_nan() { nan1(x) } else { r });
                 STEP_OK_I
@@ -1275,7 +1269,7 @@ unsafe fn transcendental(cpu: *mut Cpu, op: i32) -> i32 {
                 let l = if op as u32 == OP_FYL2X {
                     log2(vol(x))
                 } else {
-                    log1p(vol(x)) * 1.44269504088896340736
+                    log1p(vol(x)) * core::f64::consts::LOG2_E
                 };
                 let vr = vol(vol(y) * l);
                 env_leave(cpu, e, X87_IE | X87_ZE | X87_OE | X87_UE | X87_PE);

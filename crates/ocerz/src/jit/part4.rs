@@ -1412,7 +1412,7 @@ pub(super) unsafe fn emit_cmp_test_jcc(
         let mut tb_ok = false;
         if test_bit >= 0 {
             let reach = loop_entry.offset_from(a64_label(b));
-            tb_ok = reach >= -(1 << 13) && reach < (1 << 13);
+            tb_ok = (-(1 << 13)..(1 << 13)).contains(&reach);
             if !tb_ok && a64_try_ands_imm(b, test_sf, JT2, test_rn, rec.test_mask) == 0 {
                 a64_mov_imm64(b, JT1, rec.test_mask);
                 a64_ands_reg(b, test_sf, JT2, test_rn, JT1, 0);
@@ -4450,7 +4450,7 @@ pub(super) unsafe fn emit_bridge_fastcall32_body(
 
 /// Port of C `emit_known_call` (src/jit.c:21465).
 ///
-/// A call through a rip-relative slot, a Windows import, call [`__imp_x`], goes where the slot pointed when the block
+/// A call through a rip-relative slot, a Windows import, call `[__imp_x]`, goes where the slot pointed when the block
 /// was translated nearly every time, as a jump through one does ([`emit_indirect_jmp`]).  The target it loads is
 /// compared with that value, and when they agree the call is the direct one [`emit_call_ret`] makes: the shadow pair,
 /// the push, a bl the callee's body is chained to, and the return landing on the word after it.  Only a slot that has
@@ -5310,12 +5310,12 @@ pub(super) unsafe fn chain_cond_short(cond_site: *mut u32, dst: *mut c_void) {
         let w = *cond_site;
         let off = dst.cast::<u32>().offset_from(cond_site);
         let nw = if w & 0xff00_0010 == 0x5400_0000 || w & 0x7e00_0000 == 0x3400_0000 {
-            if off < -(1 << 18) || off >= (1 << 18) {
+            if !(-(1 << 18)..(1 << 18)).contains(&off) {
                 return;
             }
             (w & !(0x7ffff << 5)) | ((off as u32 & 0x7ffff) << 5)
         } else if w & 0x7e00_0000 == 0x3600_0000 {
-            if off < -(1 << 13) || off >= (1 << 13) {
+            if !(-(1 << 13)..(1 << 13)).contains(&off) {
                 return;
             }
             (w & !(0x3fff << 5)) | ((off as u32 & 0x3fff) << 5)

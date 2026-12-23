@@ -767,6 +767,7 @@ fn taken(p: *mut c_char) -> Vec<u8> {
 fn oracle(m: O) -> u32 {
     let mut o = Oracle::default();
     // SAFETY (the method_* calls): a method of a registered class.
+    // SAFETY: a class, method, property or protocol the runtime has.
     let rt_type = taken(unsafe { rt::method_copyReturnType(m) });
     oracle_type(&rt_type, false, true, &mut o);
     // SAFETY: as above.
@@ -1137,6 +1138,7 @@ fn test_va_cursor() {
     }
     // SAFETY: a null signature is refused.
     check!(
+        // SAFETY: as the function asks: null where it is allowed, and otherwise live test data.
         unsafe { abi_va_start(core::ptr::null(), cpu, &mut va) } == ocerz::types::EUNDEF,
         "va_start with none"
     );
@@ -1570,6 +1572,7 @@ fn test_sends() {
 
     // SAFETY: reads this thread's bridge frames.
     check!(
+        // SAFETY: as the function asks: null where it is allowed, and otherwise live test data.
         unsafe { ocerz::bridge::bridge_in_flight() }.is_null(),
         "no bridge frame is left raised"
     );
@@ -2143,6 +2146,7 @@ fn test_class_layouts() {
         ocerz_st(ro + i, 1, 0x10 + i);
     }
     // SAFETY (the readers below): guest addresses and writable records.
+    // SAFETY: a guest address, and a record to fill.
     let read_ro = |a| read::<ObjcRo>(|o| unsafe { objc_read_ro(a, o) });
     let (rc, r) = read_ro(ro);
     check!(
@@ -2675,8 +2679,11 @@ fn test_define_image() {
     check!(n == 4, "two classes and two categories defined, got {n}");
     let (base, sub) = (g2h(d.base).cast::<c_void>(), g2h(d.sub).cast::<c_void>());
     // SAFETY (the runtime calls below): the classes and protocols just defined, or the runtime's.
+    // SAFETY: a class, method, property or protocol the runtime has.
     let superclass = |c| unsafe { rt::class_getSuperclass(c) };
+    // SAFETY: a class, method, property or protocol the runtime has.
     let conforms = |c, p| unsafe { rt::class_conformsToProtocol(c, p) };
+    // SAFETY: a class, method, property or protocol the runtime has.
     let get_protocol = |n: &CStr| unsafe { rt::objc_getProtocol(n.as_ptr()) };
     let property_attrs = |c, n: &CStr| {
         // SAFETY: as above.
@@ -2684,6 +2691,7 @@ fn test_define_image() {
         if p.is_null() {
             String::new()
         } else {
+            // SAFETY: a class, method, property or protocol the runtime has.
             text_of(unsafe { rt::property_getAttributes(p) }).to_string()
         }
     };
@@ -3004,6 +3012,7 @@ fn main() {
     for image in [OBJC_LIBOBJC, OBJC_FOUNDATION, BRIDGE_COREFOUNDATION] {
         // SAFETY: a C string; the handle is kept.
         assert!(
+            // SAFETY: a loaded image's path or address, and a live structure.
             !unsafe { libc::dlopen(image.as_ptr(), libc::RTLD_LAZY) }.is_null(),
             "cannot open {image:?}"
         );

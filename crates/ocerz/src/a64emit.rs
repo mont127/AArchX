@@ -1675,12 +1675,12 @@ pub unsafe fn a64_patch_tbz(at: *mut u32, target: *mut u32) {
     unsafe {
         let mut target = target;
         let far = target.offset_from(at);
-        if !(-(1isize << 13)..=(1isize << 13) - 1).contains(&far) {
-            if let Some(f) = *A64_TBZ_ISLAND.get() {
-                let island = f(at, target);
-                if !island.is_null() {
-                    target = island;
-                }
+        if !(-(1isize << 13)..=(1isize << 13) - 1).contains(&far)
+            && let Some(f) = *A64_TBZ_ISLAND.get()
+        {
+            let island = f(at, target);
+            if !island.is_null() {
+                target = island;
             }
         }
         let off = target.offset_from(at) as i32;
@@ -1699,13 +1699,13 @@ pub unsafe fn a64_try_patch_tbz(at: *mut u32, target: *mut u32) -> i32 {
     unsafe {
         let mut target = target;
         let mut off = target.offset_from(at);
-        if !(-(1isize << 13)..=(1isize << 13) - 1).contains(&off) {
-            if let Some(f) = *A64_TBZ_ISLAND.get() {
-                let island = f(at, target);
-                if !island.is_null() {
-                    target = island;
-                    off = target.offset_from(at);
-                }
+        if !(-(1isize << 13)..=(1isize << 13) - 1).contains(&off)
+            && let Some(f) = *A64_TBZ_ISLAND.get()
+        {
+            let island = f(at, target);
+            if !island.is_null() {
+                target = island;
+                off = target.offset_from(at);
             }
         }
         if !(-(1isize << 13)..=(1isize << 13) - 1).contains(&off) {
@@ -4271,7 +4271,7 @@ pub unsafe fn a64_v_movi_s_lsl24(b: *mut A64Buf, vd: i32, imm8: u32) {
     unsafe {
         a64_emit32(
             b,
-            0x4f006400u32 | ((((imm8 >> 5) & 7) as u32) << 16) | (((imm8 & 31) as u32) << 5) | ((vd & 31) as u32),
+            0x4f006400u32 | (((imm8 >> 5) & 7) << 16) | ((imm8 & 31) << 5) | ((vd & 31) as u32),
         );
     }
 }

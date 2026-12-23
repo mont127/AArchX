@@ -217,7 +217,7 @@ pub fn pinned_page(gaddr: u64) -> i32 {
 #[inline(always)]
 pub fn g2h(gaddr: u64) -> *mut c_void {
     let cp = COMMPAGE.load(Relaxed);
-    if !cp.is_null() && gaddr >= COMMPAGE_LO && gaddr < COMMPAGE_HI {
+    if !cp.is_null() && (COMMPAGE_LO..COMMPAGE_HI).contains(&gaddr) {
         return cp.wrapping_add((gaddr - COMMPAGE_LO) as usize).cast();
     }
     let low_base = LOW_BASE.load(Relaxed);
@@ -241,7 +241,6 @@ pub fn g2h(gaddr: u64) -> *mut c_void {
 ///
 /// Pure address arithmetic; unsafe only because dereferencing the result is.
 #[unsafe(no_mangle)]
-#[inline(always)]
 pub unsafe extern "C" fn ocerz_g2h(gaddr: u64) -> *mut c_void {
     g2h(gaddr)
 }
@@ -347,7 +346,6 @@ pub fn ld(gaddr: u64, size: i32) -> u64 {
 
 /// Port of C `ocerz_st` (include/ocerz/mem.h).
 #[unsafe(no_mangle)]
-#[inline(always)]
 pub extern "C" fn ocerz_st(gaddr: u64, size: i32, v: u64) {
     use crate::vm::{WATCH_ADDR, WATCH_LEN, WATCH_SHADOW, WATCH_VAL, watch_hit};
     let wa = WATCH_ADDR.load(Relaxed);
@@ -650,7 +648,7 @@ impl Default for MemOwner {
 
 /// C `MemRegion` (mem.c:239).
 ///
-/// The arrays are `calloc`ed by [`region_add`] for `[glo, ghi)` and never freed or moved; a region, once
+/// The arrays are `calloc`ed by `region_add` for `[glo, ghi)` and never freed or moved; a region, once
 /// published, is only read through shared references, and its arrays are changed under `map_lock` (or by the
 /// atomics the C used).
 #[repr(C)]
@@ -874,6 +872,7 @@ impl MemRegion {
     }
 
     /// The `slots` array as a mutable slice over `[i0, i0 + n)`; callers hold `map_lock`.
+    #[allow(clippy::mut_from_ref)] // the region is shared, and the lock makes the borrow unique
     fn slots_mut(&self, i0: usize, n: usize) -> &mut [u32] {
         // SAFETY: `slots` has one word per guest page of the region, `[i0, i0 + n)` lies inside it, and writers
         // are serialised by `map_lock`.  Concurrent lock-free readers use atomic loads of single words, which is
@@ -1188,7 +1187,7 @@ const PIN_MAX: usize = 256;
 
 /// C `static struct { uint64_t lo, hi; } g_pin[PIN_MAX]` (src/mem.c:571).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct GPinT {
     pub lo: u64,
     pub hi: u64,
@@ -1200,12 +1199,6 @@ const _: () = {
     assert!(core::mem::size_of::<GPinT>() == 16);
     assert!(core::mem::align_of::<GPinT>() == 8);
 };
-
-impl Default for GPinT {
-    fn default() -> Self {
-        GPinT { lo: 0, hi: 0 }
-    }
-}
 
 static G_PIN: RacyCell<[GPinT; PIN_MAX]> = RacyCell::new([GPinT { lo: 0, hi: 0 }; PIN_MAX]);
 
@@ -2581,7 +2574,7 @@ fn find_anywhere_locked(glen: u64, align: u64) -> u64 {
 fn reserve_host_fixed(base: u64, size: u64) -> u64 {
     let mut addr = base;
     // SAFETY: a fixed allocation at an address the kernel refuses if anything is mapped there.
-    let kr = unsafe { mach::mach_vm_allocate(libc::mach_task_self(), &mut addr, size, mach::VM_FLAGS_FIXED) };
+    let kr = unsafe { mach::mach_vm_allocate(mach2::traps::mach_task_self(), &mut addr, size, mach::VM_FLAGS_FIXED) };
     if kr != 0 {
         static RLOG: AtomicI32 = AtomicI32::new(-1);
         static RN: AtomicU64 = AtomicU64::new(0);
@@ -2605,7 +2598,7 @@ fn reserve_host_fixed(base: u64, size: u64) -> u64 {
     // SAFETY: `addr` is the range just allocated.
     if unsafe { libc::mprotect(addr as usize as *mut c_void, size as usize, libc::PROT_NONE) } != 0 {
         // SAFETY: undoes the allocation above.
-        unsafe { mach::mach_vm_deallocate(libc::mach_task_self(), addr, size) };
+        unsafe { mach::mach_vm_deallocate(mach2::traps::mach_task_self(), addr, size) };
         return 0;
     }
     addr
@@ -2621,7 +2614,7 @@ fn region_recurse(addr: &mut u64, depth: u32) -> Option<(u64, i32)> {
     // SAFETY: `info` has room for the 12 words of a vm_region_submap_short_info_data_64_t.
     let kr = unsafe {
         mach::mach_vm_region_recurse(
-            libc::mach_task_self(),
+            mach2::traps::mach_task_self(),
             addr,
             &mut size,
             &mut depth,
@@ -2706,12 +2699,12 @@ fn remap_into_shadow(lo: u64, hi: u64) -> (i32, u64) {
     // SAFETY: remaps host memory over the shadow window, which this module reserved for exactly that.
     let kr = unsafe {
         mach::mach_vm_remap(
-            libc::mach_task_self(),
+            mach2::traps::mach_task_self(),
             &mut dst,
             hi - lo,
             0,
             mach::VM_FLAGS_FIXED | mach::VM_FLAGS_OVERWRITE,
-            libc::mach_task_self(),
+            mach2::traps::mach_task_self(),
             lo,
             0,
             &mut cur,
@@ -3024,7 +3017,7 @@ pub fn mem_register_range(glo: u64, ghi: u64) -> i32 {
     let ok = region_add(lo, hi).is_some();
     if !ok {
         // SAFETY: undoes the reservation made above.
-        unsafe { mach::mach_vm_deallocate(libc::mach_task_self(), lo, hi - lo) };
+        unsafe { mach::mach_vm_deallocate(mach2::traps::mach_task_self(), lo, hi - lo) };
     }
     map_lock_release();
     if ok {
@@ -3081,11 +3074,11 @@ pub unsafe fn guest_vm_region(addr: *mut u64, size: *mut u64, prot: *mut u32, ma
             query = cls.ghi;
             continue;
         }
-        if let Some(nx) = next {
-            if query < nx.glo {
-                query = nx.glo;
-                continue;
-            }
+        if let Some(nx) = next
+            && query < nx.glo
+        {
+            query = nx.glo;
+            continue;
         }
         break;
     }
@@ -3205,6 +3198,7 @@ fn map_shared_overlay(gaddr: u64, len: u64, prot: i32, fd: i32, off: u64, padded
             || fd_flags < 0
             || (fd_flags & libc::O_ACCMODE) == libc::O_RDONLY
             || map_off > i64::MAX as u64 - map_len
+            // SAFETY: an open descriptor and a live structure.
             || unsafe { libc::fstat(fd, &mut st) } != 0
             || st.st_size < 0
         {
@@ -3915,7 +3909,7 @@ pub unsafe fn host_region_prot(gaddr: u64, base: *mut u64, size: *mut u64) -> u3
     // SAFETY: `info` has room for the 9 words of a vm_region_basic_info_data_64_t.
     let kr = unsafe {
         mach::mach_vm_region(
-            libc::mach_task_self(),
+            mach2::traps::mach_task_self(),
             &mut a,
             &mut sz,
             mach::VM_REGION_BASIC_INFO_64,

@@ -67,7 +67,6 @@ struct Seen {
     cpu: usize,
     rsp: u64,
     gs: u64,
-    port: u32,
     attached: bool,
 }
 
@@ -115,7 +114,6 @@ fn check_personality(at: &str, cpu: *mut Cpu) -> Seen {
         cpu: cpu as usize,
         rsp,
         gs,
-        port: own_port(),
         attached: true,
     };
     check!(

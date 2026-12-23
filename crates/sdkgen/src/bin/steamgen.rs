@@ -1,6 +1,8 @@
 //! steamgen -- the Steamworks interface database m32's Steam bridge reads (src/m32_steam.c).
 //!
-//!   steamgen --sdk <macOS SDK> --out <file> <steamworks_sdk_<ver> dir>...
+//! ```text
+//! steamgen --sdk <macOS SDK> --out <file> <steamworks_sdk_<ver> dir>...
+//! ```
 //!
 //! A 32-bit Mac game's libsteam_api asks Steam's client for interfaces by version string (SteamUser018, ...) and
 //! calls their virtual methods.  There is no 32-bit client any more, so m32 hands the game objects whose vtables
@@ -12,9 +14,11 @@
 //! STEAMCONTROLLER_INTERFACE_VERSION for an empty placeholder class in 1.24-1.26.  A longer list that is not the
 //! shorter one with methods appended is reported:
 //!
-//!   iface <version string> <class> <sdk dir name>
-//!   m <slot> <method> <i386 notation> <arm64 notation> [I|S]
-//!   bad <slot> <method> <reason>
+//! ```text
+//! iface <version string> <class> <sdk dir name>
+//! m <slot> <method> <i386 notation> <arm64 notation> [I|S]
+//! bad <slot> <method> <reason>
+//! ```
 //!
 //! Notations are m32's (src/m32_cross.c): a result class, then the argument classes in parentheses, `this` first.
 //! Itanium vtables list virtual methods in declaration order, a virtual destructor taking two slots.  CSteamID and

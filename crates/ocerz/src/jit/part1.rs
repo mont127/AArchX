@@ -1444,7 +1444,7 @@ pub(super) unsafe fn emit_const_lit(b: *mut A64Buf, rd: i32, v: u64) {
         l.site = a64_label(b);
         l.retaddr = v;
         l.kind = 1;
-        l.tcr = if img { TCR_IMG as i32 } else { 0 };
+        l.tcr = if img { TCR_IMG } else { 0 };
         l.rt = rd;
         G_N_RASLIT.store(n + 1, Relaxed);
         a64_emit32(b, 0x5800_0000 | (rd & 31) as u32);
@@ -1514,7 +1514,7 @@ pub(super) unsafe fn tc_note(at: *const u32, kind: i32, form: i32, arg: u64) {
         return;
     }
     let n = G_TC_NREL.load(Relaxed);
-    if n as usize >= TC_RELOC_MAX as usize {
+    if n as usize >= TC_RELOC_MAX {
         G_TC_BAD.store(1, Relaxed);
         return;
     }
@@ -1556,7 +1556,7 @@ pub(super) unsafe extern "C" fn tc_img_imm(b: *mut A64Buf, rd: i32, value: u64) 
     unsafe {
         tc_note(
             (*b).p,
-            TCR_IMG as i32,
+            TCR_IMG,
             0,
             value.wrapping_sub(crate::a64emit::A64_RELOC_LO.load(Relaxed)),
         );
@@ -1666,7 +1666,7 @@ pub(super) unsafe fn jit_decode(pc: u64, out: *mut X86Insn, mode32: i32) -> i32 
                 bytes[nbytes as usize..(nbytes + len) as usize].copy_from_slice(src);
                 dlog[last as usize].len += len;
                 G_TC_NBYTES.store(nbytes + len, Relaxed);
-            } else if (ndlog as usize) < TC_DLOG_MAX as usize && nbytes + len <= TC_DBYTES_MAX as u32 {
+            } else if (ndlog as usize) < TC_DLOG_MAX && nbytes + len <= TC_DBYTES_MAX as u32 {
                 dlog[ndlog as usize] = GTcDlogT { pc, at: nbytes, len };
                 bytes[nbytes as usize..(nbytes + len) as usize].copy_from_slice(src);
                 G_TC_NDLOG.store(ndlog + 1, Relaxed);
@@ -2024,7 +2024,7 @@ pub(super) unsafe extern "C" fn split_island(at: *mut u32, target: *mut u32) -> 
     let island = floor.wrapping_sub(1);
     // SAFETY: both are in the window being filled.
     let (near, far) = unsafe { (island.offset_from(at), target.offset_from(island)) };
-    if near > (1 << 13) - 1 || far < -(1 << 25) || far > (1 << 25) - 1 {
+    if near > (1 << 13) - 1 || !(-(1 << 25)..=(1 << 25) - 1).contains(&far) {
         return null;
     }
     // SAFETY: the island is a word of the window, writable while translating.
@@ -2753,7 +2753,7 @@ pub(super) fn jl_wait() {
         }
         if log {
             let w = crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW) - t0;
-            if w > 3_000_000_000 && s % 2000 == 0 {
+            if w > 3_000_000_000 && s.is_multiple_of(2000) {
                 // SAFETY: a C string literal.
                 unsafe { jl_dump(c"WAIT".as_ptr(), w) };
             }
@@ -3256,7 +3256,11 @@ pub(super) unsafe fn llh_slot_ex(insn: *const X86Insn, op: *const X86Operand, lo
     let k = (op as usize).wrapping_sub(unsafe { (&raw const (*insn).ops) } as usize);
     // SAFETY: per the contract.
     let ops_size = unsafe { size_of_val(&(*insn).ops) };
-    if i >= G_LLH_NINSN.load(Relaxed) as usize * isz || i % isz != 0 || k >= ops_size || k % osz != 0 {
+    if i >= G_LLH_NINSN.load(Relaxed) as usize * isz
+        || !i.is_multiple_of(isz)
+        || k >= ops_size
+        || !k.is_multiple_of(osz)
+    {
         return -1;
     }
     let (i, k) = (i / isz, k / osz);
@@ -3355,10 +3359,10 @@ pub(super) fn hoist_reg_for(base: u32) -> i32 {
         return JMEMBASE;
     }
     if G_MEM_HOIST_GREG2.load(Relaxed) >= 0 && b == G_MEM_HOIST_GREG2.load(Relaxed) {
-        return JMEMBASE2 as i32;
+        return JMEMBASE2;
     }
     if G_MEM_HOIST_GREG3.load(Relaxed) >= 0 && b == G_MEM_HOIST_GREG3.load(Relaxed) {
-        return JMEMBASE3 as i32;
+        return JMEMBASE3;
     }
     if crate::mem::GUEST_BASE.load(Relaxed) == 0
         && pin_slot(base) >= 0
@@ -4118,7 +4122,7 @@ pub(super) unsafe fn jit_exec_one_local(vm: *mut Vm, cpu: *mut Cpu, insn: *const
             | u64::from(i.opsize) << 32;
         for k in 0..usize::from(i.nops).min(3) {
             if u32::from(i.ops[k].kind) == OPK_IMM {
-                form |= (i.ops[k].imm as u64 & 0xff) << 40 | 1 << 48;
+                form |= (i.ops[k].imm & 0xff) << 40 | 1 << 48;
             }
         }
         if u32::from(i.op) == OP_SYSCALL {
@@ -4226,7 +4230,7 @@ pub(super) fn hash_key(key: u64) -> u32 {
     k ^= k >> 33;
     k = k.wrapping_mul(0xff51_afd7_ed55_8ccd);
     k ^= k >> 29;
-    (k & JIT_HASH_MASK as u64) as u32
+    (k & JIT_HASH_MASK) as u32
 }
 
 /// Port of C `cache_lookup_k` (src/jit.c:2692).
@@ -4260,7 +4264,7 @@ pub(super) unsafe fn cache_lookup(jit: *mut Jit, rip: u64, mode32: i32) -> *mut 
     if !b.is_null() {
         return b;
     }
-    if env_set!(c"OCERZ_WILDLOG") && (rip >= 0x8000_0000_0000 || rip < 0x10000) {
+    if env_set!(c"OCERZ_WILDLOG") && !(0x10000..0x8000_0000_0000).contains(&rip) {
         const RN: [&str; 16] = [
             "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14",
             "r15",
@@ -5939,7 +5943,7 @@ pub(super) unsafe fn emit_materialize(b: *mut A64Buf) {
         }
         a64_mov_reg(b, 1, 0, 20);
         let f = crate::flags::ocerz_flags_materialize as unsafe extern "C" fn(*mut Cpu);
-        tc_imm64(b, 16, TCR_SYM as i32, TCS_FLAGS_MATERIALIZE as u64, f as usize as u64);
+        tc_imm64(b, 16, TCR_SYM, TCS_FLAGS_MATERIALIZE, f as usize as u64);
         a64_blr(b, 16);
         G_CALLOUT_SEQ.fetch_add(1, Relaxed);
         for v in (4..16).step_by(2).rev() {

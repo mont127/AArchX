@@ -21,8 +21,8 @@
 //!
 //! CRC-32C is done bitwise: correctness over speed, since the JIT does not
 //! translate it and hashing loops run interpreted anyway.  CPUID reports SSE3,
-//! SSSE3, CX16, SSE4.1, SSE4.2 and POPCNT, all of which are implemented in full
-//! - and Steam's bootstrapper refuses to start the client on a CPU without
+//! SSSE3, CX16, SSE4.1, SSE4.2 and POPCNT, all of which are implemented in full -
+//! and Steam's bootstrapper refuses to start the client on a CPU without
 //! SSE4.2.
 
 #[allow(unused_imports)]
@@ -457,7 +457,7 @@ fn bmi_pdep(v: u64, mut mask: u64) -> u64 {
     let mut bit = 1u64;
     while mask != 0 {
         if v & bit != 0 {
-            r |= mask & mask.wrapping_neg();
+            r |= mask.isolate_lowest_one();
         }
         mask &= mask - 1;
         bit <<= 1;
@@ -506,7 +506,7 @@ unsafe fn ext_bmi(cpu: *mut Cpu, insn: *const X86Insn) -> i32 {
                 cf = a == 0;
             }
             OP_BLSI => {
-                r = a & a.wrapping_neg();
+                r = a.isolate_lowest_one();
                 cf = a != 0;
             }
             OP_BZHI => {

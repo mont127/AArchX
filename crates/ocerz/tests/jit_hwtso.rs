@@ -84,6 +84,7 @@ fn three_memory_models() {
     common::put_rel32(A_RIP + a.len() as u64, 0xe9, DONE_RIP);
     let mut vm = common::jit_vm(true);
     // SAFETY (all below): the VM's JIT.
+    // SAFETY: the VM's own JIT.
     let blocks = |vm: &Vm| unsafe { jit_blocks(vm.jit) };
 
     let mark = common::code_range(&mut vm).1;

@@ -155,6 +155,7 @@ fn z_out(g: u32, h: &ZStream) {
     let msg = if h.msg.is_null() {
         0
     } else {
+        // SAFETY: zlib's message is a static string.
         unsafe { crate::m32_handle::m32_cstring(h.msg) }
     };
     m32_wr(g + 24, msg);

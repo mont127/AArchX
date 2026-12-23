@@ -907,6 +907,7 @@ pub unsafe fn dyld_path_containing(addr: u64) -> *const c_char {
         // SAFETY: a live image.
         if d.is_virtual == 0
             && d.path[0] == b'/' as c_char
+            // SAFETY: `d` is an entry of the image table.
             && unsafe { dimg_segments_overlap(d, addr, addr + 1, 0) } != 0
         {
             return d.path.as_ptr();
@@ -1678,11 +1679,11 @@ pub(super) unsafe fn trie_walk(w: *mut TrieWalk, off: u64, len: usize, depth: i3
             }
             (*w).name[len] = 0;
             (*w).count += 1;
-            if let Some(visit) = (*w).visit {
-                if visit((*w).ctx, (*w).name.as_ptr(), value, flags) != 0 {
-                    (*w).stopped = 1;
-                    return 0;
-                }
+            if let Some(visit) = (*w).visit
+                && visit((*w).ctx, (*w).name.as_ptr(), value, flags) != 0
+            {
+                (*w).stopped = 1;
+                return 0;
             }
         }
         p = after;
@@ -2392,7 +2393,7 @@ pub(super) unsafe fn native_missing_stub(name: *const c_char, lib: *const c_char
 
 /// Port of C `native_ivar_offset` (src/dyld.c:2075).
 ///
-/// An _OBJC_IVAR_$_<class>.<ivar> import is the offset a guest subclass reads a superclass's field at, which the
+/// An `_OBJC_IVAR_$_<class>.<ivar>` import is the offset a guest subclass reads a superclass's field at, which the
 /// databases omit (tools/sdkgen, objc-ivar).  In native mode the object is the native class's, so the offset is the
 /// native runtime's, ivar_getOffset, in a cell of its own: x86_64 reads the variable as 64 bits where arm64 declares it
 /// 32, so the host's own symbol would give the guest the next variable's bits as well.  VLC's interface reads
@@ -4591,6 +4592,7 @@ pub(super) unsafe fn dylib_lc_is_weak(lc: *const u8) -> i32 {
 pub(super) unsafe fn scan_needed(cache: *mut Cache, mh: u64) -> i32 {
     // SAFETY: per the contract.
     if cached!(bool, getenv(c"OCERZ_SCAN_ALL_USES").is_some())
+        // SAFETY: the process's cache, not null.
         || unsafe { crate::cache::cache_has_image(cache, mh) } == 0
     {
         return 1;
@@ -4822,7 +4824,7 @@ pub(super) unsafe fn tlv_find_sections(mh: u64, ts: *mut TlvSections) -> i32 {
             descs: vars_addr.wrapping_add(slide),
             descs_size: if vars_addr != 0 { vars_size } else { 0 },
             tmpl: tmpl_lo.wrapping_add(slide),
-            block_size: if tmpl_hi > tmpl_lo { tmpl_hi - tmpl_lo } else { 0 },
+            block_size: tmpl_hi.saturating_sub(tmpl_lo),
             has_data: i32::from(data_lo != u64::MAX),
         });
     }
@@ -5171,10 +5173,10 @@ pub(super) unsafe fn run_image_inits(vm: *mut Vm, mh: u64, ia: *const u64, stack
     unsafe {
         let h = crate::mem::g2h(mh).cast::<u8>().cast_const();
         let slide = image_slide_d(mh) as u64;
-        if let Some(e) = getenv(c"OCERZ_INITSCAN") {
-            if e.to_bytes().first() == Some(&b'*') || libc::strtoull(e.as_ptr(), core::ptr::null_mut(), 0) == mh {
-                init_scan_dump(h, mh);
-            }
+        if let Some(e) = getenv(c"OCERZ_INITSCAN")
+            && (e.to_bytes().first() == Some(&b'*') || libc::strtoull(e.as_ptr(), core::ptr::null_mut(), 0) == mh)
+        {
+            init_scan_dump(h, mh);
         }
         let initlog = getenv(c"OCERZ_INITLOG").is_some();
         // Runs `func`; false once the guest has exited.
@@ -5416,10 +5418,10 @@ pub(super) unsafe fn init_collect(cache: *mut Cache, mh: u64, list: *mut u64, n:
         }
         (*G_INIT_BEING.get())[idx as usize] = 1;
         for (_, lc) in load_commands(h) {
-            if dylib_lc_is_init_dep(lc) != 0 {
-                if let Some(path) = dylib_path(lc) {
-                    init_collect(cache, dep_mh(cache, path), list, n, cap);
-                }
+            if dylib_lc_is_init_dep(lc) != 0
+                && let Some(path) = dylib_path(lc)
+            {
+                init_collect(cache, dep_mh(cache, path), list, n, cap);
             }
         }
         if *n < cap {
@@ -5604,10 +5606,10 @@ pub(super) unsafe fn run_init_phase(
         if trace {
             diag!("INITTRACE enter mh={} force={}\n", Hx(mh), G_INIT_FORCE.load(Relaxed));
         }
-        if let Some(cf) = getenv(c"OCERZ_CFDUMP") {
-            if mh == libc::strtoull(cf.as_ptr(), core::ptr::null_mut(), 0) {
-                init_cf_dump(h, mh);
-            }
+        if let Some(cf) = getenv(c"OCERZ_CFDUMP")
+            && mh == libc::strtoull(cf.as_ptr(), core::ptr::null_mut(), 0)
+        {
+            init_cf_dump(h, mh);
         }
         let text = |p: *const c_char| String::from_utf8_lossy(cstr_bytes(p));
         for (_, lc) in load_commands(h) {

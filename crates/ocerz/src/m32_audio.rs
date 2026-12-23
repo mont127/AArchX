@@ -328,10 +328,10 @@ unsafe fn modern_desc(desc: u32) -> Option<[u32; 5]> {
         return None;
     }
     let mut out: [u32; 5] = core::array::from_fn(|i| m32_rd(desc + 4 * i as u32));
-    if out[0] == four(b"aunt") {
-        if let Some(&(_, kind)) = KINDS.iter().find(|k| k.0 == out[1]) {
-            (out[0], out[1], out[2]) = (kind, out[2], four(b"appl"));
-        }
+    if out[0] == four(b"aunt")
+        && let Some(&(_, kind)) = KINDS.iter().find(|k| k.0 == out[1])
+    {
+        (out[0], out[1], out[2]) = (kind, out[2], four(b"appl"));
     }
     Some(out)
 }

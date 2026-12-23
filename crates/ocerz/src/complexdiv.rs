@@ -64,7 +64,7 @@ impl Default for CFloat {
 
 unsafe extern "C" {
     fn logb(x: f64) -> f64;
-    fn scalbn(x: f64, n: i32) -> f64;
+    safe fn scalbn(x: f64, n: i32) -> f64;
 }
 
 /// Port of C `__divdc3` (src/complexdiv.c:15).
@@ -76,17 +76,12 @@ pub extern "C" fn __divdc3(a: f64, b: f64, c: f64, d: f64) -> CDouble {
     let logbw = unsafe { logb(c.abs().max(d.abs())) };
     if logbw.is_finite() {
         ilogbw = logbw as i32;
-        // SAFETY: as above.
-        unsafe {
-            c = scalbn(c, -ilogbw);
-            d = scalbn(d, -ilogbw);
-        }
+        c = scalbn(c, -ilogbw);
+        d = scalbn(d, -ilogbw);
     }
     let denom = c * c + d * d;
-    // SAFETY: as above.
-    let mut x = unsafe { scalbn((a * c + b * d) / denom, -ilogbw) };
-    // SAFETY: as above.
-    let mut y = unsafe { scalbn((b * c - a * d) / denom, -ilogbw) };
+    let mut x = scalbn((a * c + b * d) / denom, -ilogbw);
+    let mut y = scalbn((b * c - a * d) / denom, -ilogbw);
     if x.is_nan() && y.is_nan() {
         if denom == 0.0 && (!a.is_nan() || !b.is_nan()) {
             x = f64::INFINITY.copysign(c) * a;

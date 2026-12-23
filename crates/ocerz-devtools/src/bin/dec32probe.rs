@@ -5,11 +5,13 @@
 //! tools/dec32-oracle.py) the same byte strings and compares field by field.
 //! Native arm64.
 //!
-//!   dec32probe                    -- decode stdin lines in 32-bit mode
-//!   dec32probe 64                 -- ... in 64-bit mode (A/B on shared paths)
-//!   dec32probe sweep <M> <out>    -- exhaustive 2^24 length sweep, one byte
-//!                                   per three-byte opening (0 == decode
-//!                                   error), for dec32-oracle.py's sweep suite
+//! ```text
+//! dec32probe                    -- decode stdin lines in 32-bit mode
+//! dec32probe 64                 -- ... in 64-bit mode (A/B on shared paths)
+//! dec32probe sweep <M> <out>    -- exhaustive 2^24 length sweep, one byte
+//!                                 per three-byte opening (0 == decode
+//!                                 error), for dec32-oracle.py's sweep suite
+//! ```
 //!
 //! Each stdin line is whitespace-separated hex bytes; output is one line per
 //! input line, either "ERR rc=N" or a canonical field dump.  Inputs are padded

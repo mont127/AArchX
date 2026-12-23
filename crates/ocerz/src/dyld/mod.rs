@@ -204,7 +204,7 @@
 //! ---- the executable's own identity ----
 //! The main-executable path is realpath()'d so the guest always sees an
 //! ABSOLUTE exec path - it feeds executable_path=, the DynFrame exec_path and
-//! the host path used for matching.  Real macOS always resolves argv[0] to
+//! the host path used for matching.  Real macOS always resolves `argv[0]` to
 //! absolute, and without it a `./prog` launch gave a relative
 //! _dyld_get_image_name(0) and _NSGetExecutablePath: Steam's tier1 built
 //! "/../Steam.AppBundle/..." out of one and V_RemoveDotSlashes asserted.
@@ -545,7 +545,7 @@
 //! loaded never wins.  ocerz searched every cache image, and a library that
 //! carries its own copy of a C++ template bound it to Apple's copy instead.
 //! DXMT's winemetal.so statically links its own LLVM, and its 4481 weak binds
-//! include llvm::AnalysisManager<Module>::getResultImpl, which Apple's libLLVM in
+//! include `llvm::AnalysisManager<Module>::getResultImpl`, which Apple's libLLVM in
 //! GPUCompiler.framework also exports; DXMT's shader compiler then ran Apple's
 //! LLVM on its own LLVM's objects, read a garbage pointer, failed every shader,
 //! and Metal aborted on the nil function it was handed (R.E.P.O., 2026-10-03).

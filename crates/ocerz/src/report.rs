@@ -1,4 +1,4 @@
-//! ocerz -report [flags] program [args...]: a field report a tester can send (include/ocerz/report.h).
+//! ocerz -report `[flags]` program `[args...]`: a field report a tester can send (include/ocerz/report.h).
 //!
 //! A tester's log used to be whatever the terminal kept, from a command line built for that one bug, and it said
 //! nothing about the Mac, the AArchX build or the program.  The report gathers that once and the same way for
@@ -16,8 +16,8 @@
 //!
 //! The run's standard error is shown on the terminal as it comes and kept; its standard output, the program's own,
 //! is the terminal's and is not kept.  Ctrl-C ends the program, not the report.  Everything written is anonymized:
-//! the home directory reads ~, any /Users/<name> /Users/<user>, the user's login and full name <user> and <name>,
-//! and the computer's name <host>.  The file goes to the Desktop (OCERZ_REPORT_DIR names another directory), and
+//! the home directory reads ~, any `/Users/<name>` `/Users/<user>`, the user's login and full name `<user>` and `<name>`,
+//! and the computer's name `<host>`.  The file goes to the Desktop (OCERZ_REPORT_DIR names another directory), and
 //! the last lines say where it is.
 
 use crate::prelude::*;
@@ -139,16 +139,12 @@ fn anon(a: &Anon, out: &mut Buf, s: &[u8]) {
         {
             bput(out, b"<name>");
             i += k;
-        } else if {
-            k = word_at(s, i, &a.user);
-            k != 0
-        } {
+        } else if let n @ 1.. = word_at(s, i, &a.user) {
+            k = n;
             bput(out, b"<user>");
             i += k;
-        } else if {
-            k = word_at(s, i, &a.host);
-            k != 0
-        } {
+        } else if let n @ 1.. = word_at(s, i, &a.host) {
+            k = n;
             bput(out, b"<host>");
             i += k;
         } else {
@@ -662,7 +658,7 @@ fn real_path(p: &[u8]) -> Option<Vec<u8>> {
         .map(|p| p.into_os_string().into_encoded_bytes())
 }
 
-/// Port of C `ocerz_report_main` (src/report.c:516): ocerz -report [flags] program [args...].
+/// Port of C `ocerz_report_main` (src/report.c:516): ocerz -report `[flags]` program `[args...]`.
 ///
 /// # Safety
 ///

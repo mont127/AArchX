@@ -12,15 +12,17 @@
 //! (opening widths, tails, EIP) are printed by `i386diff params` so python
 //! reconstructs byte-for-byte the same probes from a single source of truth.
 //!
-//!   i386diff params              -- sweep parameters, key=value, for python
-//!   i386diff names               -- "<id> <name>" for every operation
-//!   i386diff sweep 32 <out.bin>  -- sweep in 32-bit mode, write records
-//!                                   (trailing "quick" = 2-byte openings only)
-//!   i386diff sweep 64 <out.bin>  -- ditto in 64-bit mode (oracle calibration)
-//!   i386diff probe <index>       -- print the 16 probe bytes for one index
-//!   i386diff line 32 <index>     -- decode one probe, human readable
-//!   i386diff bytes 32 <hex...>   -- decode an ad-hoc byte string
-//!   i386diff selftest            -- the documented 32-bit oracle answers
+//! ```text
+//! i386diff params              -- sweep parameters, key=value, for python
+//! i386diff names               -- "<id> <name>" for every operation
+//! i386diff sweep 32 <out.bin>  -- sweep in 32-bit mode, write records
+//!                                 (trailing "quick" = 2-byte openings only)
+//! i386diff sweep 64 <out.bin>  -- ditto in 64-bit mode (oracle calibration)
+//! i386diff probe <index>       -- print the 16 probe bytes for one index
+//! i386diff line 32 <index>     -- decode one probe, human readable
+//! i386diff bytes 32 <hex...>   -- decode an ad-hoc byte string
+//! i386diff selftest            -- the documented 32-bit oracle answers
+//! ```
 
 use std::ffi::{CStr, c_char};
 use std::process::ExitCode;
@@ -142,7 +144,7 @@ fn show(code: &[u8; PROBE_LEN], ip: u64, mode32: bool) {
 fn hex_bytes(s: &str) -> Option<[u8; PROBE_LEN]> {
     let digits: Vec<u8> = s.chars().filter_map(|c| c.to_digit(16)).map(|d| d as u8).collect();
     let mut code = [NOP; PROBE_LEN];
-    let pairs = digits.chunks_exact(2).map(|d| d[0] << 4 | d[1]);
+    let pairs = digits.as_chunks::<2>().0.iter().map(|d| d[0] << 4 | d[1]);
     let n = code.iter_mut().zip(pairs).map(|(c, b)| *c = b).count();
     (n > 0).then_some(code)
 }

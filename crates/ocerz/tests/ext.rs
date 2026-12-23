@@ -7,7 +7,6 @@ use ocerz::cpu::Cpu;
 use ocerz::decode::{X86Insn, X86Operand};
 use ocerz::interp_ext::interp_ext;
 use ocerz::mem::{ld, ocerz_st as st};
-use ocerz::types::Vec128;
 use ocerz::vm::Vm;
 use std::sync::Mutex;
 const RAX: usize = ocerz::cpu::RAX as usize;
@@ -37,7 +36,8 @@ fn scratch() -> u64 {
 macro_rules! check {
     ($c:expr) => {{
         CHECKS.fetch_add(1, Relaxed);
-        if !($c) {
+        let ok: bool = $c;
+        if !ok {
             FAILS
                 .lock()
                 .unwrap()
@@ -139,11 +139,11 @@ fn x87_push_helper(v: f64) {
 }
 
 fn test_strings() {
-    let mut src: u64 = scratch();
-    let mut dst: u64 = scratch() + 0x100;
+    let src: u64 = scratch();
+    let dst: u64 = scratch() + 0x100;
 
-    for i in (0..8) {
-        st(src + i, 1, ((0x10 + i) as u64));
+    for i in 0..8 {
+        st(src + i, 1, 0x10 + i);
     }
 
     setup();
@@ -158,8 +158,8 @@ fn test_strings() {
     check!(cpu().gpr[RSI] == src + 8);
     check!(cpu().gpr[RDI] == dst + 8);
     let mut ok: i32 = 1;
-    for i in (0..8) {
-        if ld(dst + i, 1) != ((0x10 + i) as u64) {
+    for i in 0..8 {
+        if ld(dst + i, 1) != (0x10 + i) {
             ok = 0;
         }
     }
@@ -176,8 +176,8 @@ fn test_strings() {
     check!(cpu().gpr[RSI] == src - 1);
     check!(cpu().gpr[RDI] == dst + 0x80 - 1);
     ok = 1;
-    for i in (0..8) {
-        if ld(dst + 0x80 + i, 1) != ((0x10 + i) as u64) {
+    for i in 0..8 {
+        if ld(dst + 0x80 + i, 1) != (0x10 + i) {
             ok = 0;
         }
     }
@@ -196,8 +196,8 @@ fn test_strings() {
     check!(ld(dst + 0x200, 8) == 0xdeadbeefcafef00d);
     check!(ld(dst + 0x200 + 24, 8) == 0xdeadbeefcafef00d);
 
-    for i in (0..8) {
-        st(src + 0x40 + i, 1, ((if i == 5 { 0x99 } else { 0x11 }) as u64));
+    for i in 0..8 {
+        st(src + 0x40 + i, 1, (if i == 5 { 0x99 } else { 0x11 }) as u64);
     }
     setup();
     cpu().rflags &= !DF;
@@ -211,7 +211,7 @@ fn test_strings() {
     check!(cpu().gpr[RCX] == 2);
     check!(cpu().gpr[RDI] == src + 0x40 + 6);
 
-    for i in (0..8) {
+    for i in 0..8 {
         st(src + 0x60 + i, 1, 0x22);
     }
     setup();
@@ -252,14 +252,14 @@ fn test_strings() {
     cpu().rflags &= !DF;
     cpu().gpr[RSI] = src;
     cpu().gpr[RAX] = 0;
-    let mut lods = mk(OP_LODS, 1);
+    let lods = mk(OP_LODS, 1);
     check!(ext(&lods) == STEP_OK);
     check!((cpu().gpr[RAX] & 0xff) == 0x10);
     check!(cpu().gpr[RSI] == src + 1);
 }
 fn test_bits() {
     setup();
-    cpu().gpr[RAX] = ((1) as u64) << 40;
+    cpu().gpr[RAX] = 1_u64 << 40;
     let mut bt = mk(OP_BT, 8);
     bt.nops = 2;
     bt.ops[0] = reg_op(RAX, 8);
@@ -268,7 +268,7 @@ fn test_bits() {
     check!((cpu().rflags & CF) != 0);
 
     setup();
-    cpu().gpr[RAX] = ((1) as u64) << 40;
+    cpu().gpr[RAX] = 1_u64 << 40;
     bt = mk(OP_BT, 8);
     bt.nops = 2;
     bt.ops[0] = reg_op(RAX, 8);
@@ -284,7 +284,7 @@ fn test_bits() {
     bts.ops[1] = imm_op(70, 1);
     check!(ext(&bts) == STEP_OK);
     check!((cpu().rflags & CF) == 0);
-    check!(cpu().gpr[RAX] == (((1) as u64) << (70 & 63)));
+    check!(cpu().gpr[RAX] == (1_u64 << (70 & 63)));
 
     setup();
     cpu().gpr[RBX] = 0xff;
@@ -296,11 +296,11 @@ fn test_bits() {
     check!((cpu().rflags & CF) != 0);
     check!(cpu().gpr[RBX] == 0xf7);
 
-    let mut base: u64 = scratch() + 0x400;
-    for i in (0..64) {
+    let base: u64 = scratch() + 0x400;
+    for i in 0..64 {
         st(base + i, 1, 0);
     }
-    st(base + 16, 1, ((1 << 3) as u64));
+    st(base + 16, 1, (1 << 3) as u64);
 
     setup();
     cpu().gpr[RDX] = 16 * 8 + 3;
@@ -322,9 +322,9 @@ fn test_bits() {
     check!((cpu().rflags & CF) == 0);
     check!(ld(base + 40, 1) == ((1 << 5) as u64));
 
-    st(base - 8, 1, ((1 << 2) as u64));
+    st(base - 8, 1, (1 << 2) as u64);
     setup();
-    cpu().gpr[RDX] = (((-8 * 8 + 2) as i64) as u64);
+    cpu().gpr[RDX] = ((-8 * 8 + 2) as i64) as u64;
     let mut btneg = mk(OP_BT, 4);
     btneg.nops = 2;
     btneg.ops[0] = mem_abs(base, 4);
@@ -493,19 +493,19 @@ fn test_cpuid_rdtsc() {
     check!(((cpu().gpr[RCX]) as u32) == 0x00982201);
     check!(((cpu().gpr[RDX]) as u32) == 0x078bfbff);
 
-    let mut brand = [0 as u8; 49];
+    let mut brand = [0_u8; 49];
     brand.fill(0);
-    for leaf in (0x80000002..=0x80000004) {
+    for leaf in 0x80000002..=0x80000004 {
         setup();
         cpu().gpr[RAX] = leaf;
         cid = mk(OP_CPUID, 4);
         check!(ext(&cid) == STEP_OK);
         let idx = (leaf - 0x80000002) as u32;
-        let mut w0: u32 = ((cpu().gpr[RAX]) as u32);
-        let mut w1: u32 = ((cpu().gpr[RBX]) as u32);
-        let mut w2: u32 = ((cpu().gpr[RCX]) as u32);
-        let mut w3: u32 = ((cpu().gpr[RDX]) as u32);
-        brand[(idx * 16 + 0) as usize..][..4].copy_from_slice(&w0.to_le_bytes());
+        let w0: u32 = (cpu().gpr[RAX]) as u32;
+        let w1: u32 = (cpu().gpr[RBX]) as u32;
+        let w2: u32 = (cpu().gpr[RCX]) as u32;
+        let w3: u32 = (cpu().gpr[RDX]) as u32;
+        brand[(idx * 16) as usize..][..4].copy_from_slice(&w0.to_le_bytes());
         brand[(idx * 16 + 4) as usize..][..4].copy_from_slice(&w1.to_le_bytes());
         brand[(idx * 16 + 8) as usize..][..4].copy_from_slice(&w2.to_le_bytes());
         brand[(idx * 16 + 12) as usize..][..4].copy_from_slice(&w3.to_le_bytes());
@@ -532,20 +532,20 @@ fn test_cpuid_rdtsc() {
     check!(cpu().gpr[RAX] == 0 && cpu().gpr[RBX] == 0 && cpu().gpr[RCX] == 0 && cpu().gpr[RDX] == 0);
 
     setup();
-    let mut ts = mk(OP_RDTSC, 8);
+    let ts = mk(OP_RDTSC, 8);
     check!(ext(&ts) == STEP_OK);
-    let mut t1: u64 = ((((cpu().gpr[RDX]) as u32) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
+    let t1: u64 = ((((cpu().gpr[RDX]) as u32) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
     check!((cpu().gpr[RDX] >> 32) == 0);
     check!((cpu().gpr[RAX] >> 32) == 0);
-    let mut tsp = mk(OP_RDTSCP, 8);
+    let tsp = mk(OP_RDTSCP, 8);
     check!(ext(&tsp) == STEP_OK);
-    let mut t2: u64 = ((((cpu().gpr[RDX]) as u32) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
+    let t2: u64 = ((((cpu().gpr[RDX]) as u32) as u64) << 32) | u64::from((cpu().gpr[RAX]) as u32);
     check!(t2 >= t1);
     check!(cpu().gpr[RCX] == 0);
 
     setup();
     cpu().gpr[RCX] = 0;
-    let mut xg = mk(OP_XGETBV, 4);
+    let xg = mk(OP_XGETBV, 4);
     check!(ext(&xg) == STEP_OK);
     check!(cpu().gpr[RAX] == 7);
     check!(cpu().gpr[RDX] == 0);
@@ -565,10 +565,10 @@ fn test_cpuid_rdtsc() {
     check!(cpu().gpr[RAX] == 0x100 && cpu().gpr[RBX] == 0x240);
 }
 fn test_fxsave_xmm() {
-    let mut m: u64 = scratch() + 0x1000;
+    let m: u64 = scratch() + 0x1000;
 
     setup();
-    for i in (0..16) {
+    for i in 0..16 {
         cpu().xmm.0[i].lo = 0x1111111100000000 + ((i) as u64);
         cpu().xmm.0[i].hi = 0x2222222200000000 + ((i) as u64);
     }
@@ -581,14 +581,14 @@ fn test_fxsave_xmm() {
     fxs.nops = 1;
     fxs.ops[0] = mem_abs(m, 8);
     check!(ext(&fxs) == STEP_OK);
-    for i in (0..16) {
-        check!(ld(m + 160 + ((i) as u64) * 16 + 0, 8) == cpu().xmm.0[i].lo);
+    for i in 0..16 {
+        check!(ld(m + 160 + ((i) as u64) * 16, 8) == cpu().xmm.0[i].lo);
         check!(ld(m + 160 + ((i) as u64) * 16 + 8, 8) == cpu().xmm.0[i].hi);
     }
     check!(ld(m + 24, 4) == 0x1f80);
     check!(ld(m + 28, 4) == 0x0000ffff);
 
-    for i in (0..16) {
+    for i in 0..16 {
         cpu().xmm.0[i].lo = 0;
         cpu().xmm.0[i].hi = 0;
     }
@@ -596,20 +596,20 @@ fn test_fxsave_xmm() {
     fxr.nops = 1;
     fxr.ops[0] = mem_abs(m, 8);
     check!(ext(&fxr) == STEP_OK);
-    for i in (0..16) {
+    for i in 0..16 {
         check!(cpu().xmm.0[i].lo == 0x1111111100000000 + ((i) as u64));
         check!(cpu().xmm.0[i].hi == 0x2222222200000000 + ((i) as u64));
     }
 }
 fn test_x87() {
-    let mut m: u64 = scratch() + 0x800;
+    let m: u64 = scratch() + 0x800;
 
     setup();
-    let mut fld1 = mk(OP_FLD1, 8);
+    let fld1 = mk(OP_FLD1, 8);
     check!(ext(&fld1) == STEP_OK);
     check!(cpu().fpr[usize::from(cpu().ftop)] == 1.0);
 
-    let mut fldpi = mk(OP_FLDPI, 8);
+    let fldpi = mk(OP_FLDPI, 8);
     check!(ext(&fldpi) == STEP_OK);
     check!((cpu().fpr[usize::from(cpu().ftop)] - core::f64::consts::PI).abs() < 1e-12);
 
@@ -622,9 +622,9 @@ fn test_x87() {
     fstp.nops = 1;
     fstp.ops[0] = mem_abs(m, 8);
     check!(ext(&fstp) == STEP_OK);
-    let mut back: f64;
-    let mut bits: u64 = ld(m, 8);
-    back = f64::from_bits(bits);
+
+    let bits: u64 = ld(m, 8);
+    let back: f64 = f64::from_bits(bits);
     check!((back - (1.0 + core::f64::consts::PI)).abs() < 1e-12);
 
     setup();
@@ -636,7 +636,7 @@ fn test_x87() {
     check!(cpu().fpr[usize::from(cpu().ftop)] == 42.0);
 
     setup();
-    st(m, 8, (((-1234i64) as i64) as u64));
+    st(m, 8, (-1234i64) as u64);
     let mut fild = mk(OP_FILD, 8);
     fild.nops = 1;
     fild.ops[0] = mem_abs(m, 8);
@@ -644,7 +644,7 @@ fn test_x87() {
     check!(cpu().fpr[usize::from(cpu().ftop)] == -1234.0);
 
     setup();
-    cpu().fcw = (((cpu().fcw & !0x0c00) | 0x0c00) as u16);
+    cpu().fcw = (cpu().fcw & !0x0c00) | 0x0c00;
     x87_push_helper(2.7);
     let mut fistp = mk(OP_FISTP, 4);
     fistp.nops = 1;
@@ -653,7 +653,7 @@ fn test_x87() {
     check!(((ld(m, 4)) as i32) == 2);
 
     setup();
-    cpu().fcw = ((cpu().fcw & !0x0c00) as u16);
+    cpu().fcw = cpu().fcw & !0x0c00;
     x87_push_helper(2.7);
     fistp = mk(OP_FISTP, 4);
     fistp.nops = 1;
@@ -729,12 +729,12 @@ fn test_x87() {
 
     setup();
     x87_push_helper(9.0);
-    let mut fsqrt = mk(OP_FSQRT, 8);
+    let fsqrt = mk(OP_FSQRT, 8);
     check!(ext(&fsqrt) == STEP_OK);
     check!(cpu().fpr[usize::from(cpu().ftop)] == 3.0);
 
     setup();
-    let mut fninit = mk(OP_FNINIT, 8);
+    let fninit = mk(OP_FNINIT, 8);
     check!(ext(&fninit) == STEP_OK);
     check!(cpu().fcw == 0x037f);
     check!(cpu().fsw == 0);

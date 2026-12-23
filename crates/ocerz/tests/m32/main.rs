@@ -5,7 +5,11 @@
 //! QuickDraw's GWorlds and drawing are checked pixel by pixel in their guest memory.
 //!
 //! `carbon` as the argument runs the tests that need a window server session and `runtime/apis32` instead.
-#![allow(clippy::missing_safety_doc, clippy::undocumented_unsafe_blocks)]
+#![allow(
+    clippy::missing_safety_doc,
+    clippy::undocumented_unsafe_blocks,
+    clippy::not_unsafe_ptr_arg_deref
+)]
 
 #[path = "../common/mod.rs"]
 mod common;

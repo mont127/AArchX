@@ -352,6 +352,7 @@ impl Cache {
     }
 
     /// The load commands of the image whose header is at `mh`: (header, commands).
+    #[allow(clippy::type_complexity)]
     fn commands(&self, mh: u64) -> Option<(&'static [u8], Vec<(u32, &'static [u8])>)> {
         let h = self.view(mh, 32)?;
         let (ncmds, size) = (rd32(h, 16), rd32(h, 20));
@@ -657,10 +658,10 @@ fn open_cache() -> Option<Cache> {
         c.dylibs_trie = c.view(taddr, tsize).unwrap_or(&[]);
     }
     let objc_opt = rd64(hdr, 0x1d0);
-    if objc_opt != 0 {
-        if let Some(oo) = c.view(base + objc_opt, 0x38) {
-            c.selector_base = base + rd64(oo, 0x30);
-        }
+    if objc_opt != 0
+        && let Some(oo) = c.view(base + objc_opt, 0x38)
+    {
+        c.selector_base = base + rd64(oo, 0x30);
     }
     c.read_patch_table();
     ocerz_log!(
@@ -1066,6 +1067,7 @@ pub fn cacheguest_map_image(image: i32) -> i32 {
         // SAFETY: a static C string.
         ocerz_log!(
             "cacheguest: mapped {} at {}\n",
+            // SAFETY: the image's path, NUL-terminated.
             unsafe { crate::util::cs(im.path.as_ptr()) },
             Hx(im.mh)
         );
@@ -1291,15 +1293,15 @@ fn each_use(c: &Cache, exporter: usize, mut visit: impl FnMut(&CStr, u64, u64, b
                 continue;
             };
             for l in loc..(loc + nloc).min(pt.locations_n) {
-                if let Some(le) = c.view(pt.locations + l * 8, 8) {
-                    if visit(
+                if let Some(le) = c.view(pt.locations + l * 8, 8)
+                    && visit(
                         name,
                         client_mh.wrapping_add(rd32(le, 0).into()),
                         addend(rd32(le, 4)),
                         false,
-                    ) {
-                        return None;
-                    }
+                    )
+                {
+                    return None;
                 }
             }
         }
@@ -1365,17 +1367,18 @@ pub unsafe fn cacheguest_describe(at: u64, buf: *mut c_char, n: usize) -> *const
         Some((c, im)) => {
             let mut best: Option<(&CStr, u64)> = None;
             let index = c.image_at_unslid(addr) as u64;
-            if let Some(pt) = c.patches.filter(|_| G_CG_PATCHES.load(Acquire)) {
-                if let Some(t) = c.view(pt.table + index * 16, 16) {
-                    let (ex, nex) = (u64::from(rd32(t, 8)), u64::from(rd32(t, 12)));
-                    for k in ex..ex + nex {
-                        let (name, imp) = export_name(c, &pt, k);
-                        let found = im.mh + u64::from(imp);
-                        if let Some(name) = name {
-                            if found <= addr && best.is_none_or(|(_, b)| found > b) {
-                                best = Some((name, found));
-                            }
-                        }
+            if let Some(pt) = c.patches.filter(|_| G_CG_PATCHES.load(Acquire))
+                && let Some(t) = c.view(pt.table + index * 16, 16)
+            {
+                let (ex, nex) = (u64::from(rd32(t, 8)), u64::from(rd32(t, 12)));
+                for k in ex..ex + nex {
+                    let (name, imp) = export_name(c, &pt, k);
+                    let found = im.mh + u64::from(imp);
+                    if let Some(name) = name
+                        && found <= addr
+                        && best.is_none_or(|(_, b)| found > b)
+                    {
+                        best = Some((name, found));
                     }
                 }
             }
@@ -1564,14 +1567,14 @@ fn trie_aliases(
             let imported = until_nul(t.get(p..).unwrap_or(&[]));
             if !imported.is_empty() && imported != name.as_slice() && ordinal >= 1 && ordinal <= deps.len() {
                 let target = c.find(deps[ordinal - 1]);
-                if target >= 0 {
-                    if let Ok(alias) = CString::new(name.clone()) {
-                        out.push(CgAlias {
-                            image: target,
-                            name: imported.to_vec(),
-                            alias,
-                        });
-                    }
+                if target >= 0
+                    && let Ok(alias) = CString::new(name.clone())
+                {
+                    out.push(CgAlias {
+                        image: target,
+                        name: imported.to_vec(),
+                        alias,
+                    });
                 }
             }
         }

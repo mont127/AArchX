@@ -156,9 +156,13 @@ fn tbd_unquote(mut s: &[u8]) -> String {
         let mut d = Vec::with_capacity(len);
         let mut i = 1;
         while i + 1 < len {
-            if q == b'\'' && s[i] == b'\'' && i + 2 < len && s[i + 1] == b'\'' {
-                i += 1;
-            } else if q == b'"' && s[i] == b'\\' && i + 2 < len {
+            // the first of two single quotes, or the backslash of an escape
+            let escape = if q == b'"' {
+                s[i] == b'\\'
+            } else {
+                s[i] == b'\'' && s[i + 1] == b'\''
+            };
+            if escape && i + 2 < len {
                 i += 1;
             }
             d.push(s[i]);

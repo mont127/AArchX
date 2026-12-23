@@ -1540,7 +1540,6 @@ pub(super) fn x86_sysctl_value(idx: i32) -> u64 {
     unsafe {
         let ent = &(*G_X86_SYSCTL.get())[idx as usize];
         if let Some(f) = *crate::vm::ENGINE_CPUID.get() {
-            let f: unsafe extern "C" fn(u32, u32, *mut u32) = core::mem::transmute(f);
             for b in BITS.iter() {
                 if libc::strcmp(b.0.as_ptr(), ent.name) == 0 {
                     let mut r = [0u32; 4];
@@ -1819,7 +1818,7 @@ pub(super) unsafe fn sys_mac_syscall(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -
     let mut ns = 0usize;
     if a[2] != 0 {
         let sp = (*cpu).gpr[crate::cpu::RSP as usize];
-        let lo = if sp > 0x10000 { sp - 0x10000 } else { 0 };
+        let lo = sp.saturating_sub(0x10000);
         let hi = sp.wrapping_add(0x100000);
         static OFF: AtomicI32 = AtomicI32::new(-1);
         let mut off = OFF.load(Ordering::Relaxed);
@@ -2005,6 +2004,7 @@ pub(super) unsafe fn wl_dqdump(tag: *const c_char, id: u64, cpun: u32, kp: u32) 
     // SAFETY: per the contract.
     let mut s = format!(
         "ocerz: DQ {:<6} id={} cpu#{} kport={} |",
+        // SAFETY: a NUL-terminated string, not null.
         unsafe { cs(tag) },
         Hx(id),
         cpun,
@@ -3795,7 +3795,7 @@ pub(super) unsafe fn spawn_workloop_worker(
     use crate::cpu::{R8, R9, RCX, RDI, RDX, RSI, RSP};
     use crate::mem::{ld, ocerz_st as st};
     let stride = kev_stride();
-    let nchanges = nchanges.min(16).max(0) as u64;
+    let nchanges = nchanges.clamp(0, 16) as u64;
     let is_wl = |i: u64| ld(changelist + i * stride + 8, 2) as i16 as i64 == EVFILT_WORKLOOP;
     if !(0..nchanges).any(is_wl) {
         return -1;
@@ -3928,6 +3928,7 @@ pub(super) unsafe fn shadow_scan(tag: *const c_char, id: u64, gaddr: u64, len: u
                 "ocerz: SHADOWLEAK[{}] {} id={} off={} addr={} val={} guest={}\n",
                 // SAFETY: getpid(2); per the contract.
                 unsafe { libc::getpid() },
+                // SAFETY: a NUL-terminated string, not null.
                 unsafe { cs(tag) },
                 id,
                 Hx(off),
@@ -4707,6 +4708,7 @@ pub(super) fn peer_g2h(ga: u64) -> u64 {
     let (low, top) = *BASES.get_or_init(|| {
         // SAFETY: strtoull(3) of NUL-terminated strings.
         let p = |n: &core::ffi::CStr| {
+            // SAFETY: an environment value is a NUL-terminated string.
             getenv(n).map_or(0, |v| unsafe { libc::strtoull(v.as_ptr(), core::ptr::null_mut(), 0) })
         };
         (p(c"OCERZ_LOWBASE"), p(c"OCERZ_TOPBASE"))
@@ -4791,6 +4793,7 @@ pub(super) unsafe fn xlate_gpu_nocopy_buffer(gmsg: u64, send_size: u32, saved: *
         // SAFETY: getpid(2).
         diag!(
             "ocerz: GPU-NOCOPY[{}] buffer {}+{} -> host {}\n",
+            // SAFETY: getpid(2) has no preconditions.
             unsafe { libc::getpid() },
             Hx(a0),
             Hx(len),
@@ -4891,7 +4894,7 @@ pub(super) unsafe fn send_xlate_descriptors(
             let align = if mask != 0 { mask + 1 } else { 0x4000 }.max(0x4000);
             let rsz = (size + 0x3fff) & !0x3fff;
             let g = crate::mem::map_anywhere_aligned(rsz, libc::PROT_READ | libc::PROT_WRITE, align);
-            if g != 0 && g >= LOW_LIMIT && g < TOP_LO && g2h_u64(g) == g {
+            if g != 0 && (LOW_LIMIT..TOP_LO).contains(&g) && g2h_u64(g) == g {
                 st(gmsg + 0x30, 8, g);
                 st(gmsg + 0x48, 4, u64::from((flags & !0x1) | 0x4000));
                 if env_set!(c"OCERZ_MIGTRACE") {
@@ -5520,7 +5523,7 @@ pub(super) extern "C" fn hostwq_workloop_cb(workloop_id: *mut u64, events: *mut 
         if env_set!(c"OCERZ_SPINLOG") {
             static DISP: AtomicU64 = AtomicU64::new(0);
             let d = DISP.fetch_add(1, Ordering::SeqCst) + 1;
-            if d % 5000 == 0 {
+            if d.is_multiple_of(5000) {
                 let ne = if nevents.is_null() { 0 } else { *nevents };
                 let ev: *const u8 = if events.is_null() {
                     core::ptr::null()
@@ -5687,11 +5690,13 @@ pub(super) unsafe fn sys_kevent_id(vm: *mut Vm, cpu: *mut Cpu, a: &[u64; 8]) -> 
         if getenv_set(c"OCERZ_KEVENT_WORKER") {
             let changelist = a[1];
             let nchanges = a[2] as i32;
-            if nchanges > 0 && changelist != 0 && G_WQ_RUNNING.load(Ordering::SeqCst) == 0 && wl_try_acquire(a[0]) != 0
+            if nchanges > 0
+                && changelist != 0
+                && G_WQ_RUNNING.load(Ordering::SeqCst) == 0
+                && wl_try_acquire(a[0]) != 0
+                && spawn_workloop_worker(vm, cpu, a[0], changelist, nchanges) != 0
             {
-                if spawn_workloop_worker(vm, cpu, a[0], changelist, nchanges) != 0 {
-                    wl_release(a[0]);
-                }
+                wl_release(a[0]);
             }
         }
         if env_set!(c"OCERZ_MACHMSG") {
@@ -5928,7 +5933,9 @@ pub unsafe fn pe_stack_dump(cpu: *mut Cpu, tag: *const c_char) {
     // SAFETY: per the contract.
     let mut line = format!(
         "ocerz: {}[{}] cpu#{} wtid={}",
+        // SAFETY: a NUL-terminated string, not null.
         unsafe { cs(tag) },
+        // SAFETY: getpid(2) has no preconditions.
         unsafe { libc::getpid() },
         c.cpu_number as u32,
         Hx(wtid)
@@ -6437,7 +6444,7 @@ pub(super) unsafe fn guest_sigaltstack_apply(cpu: *mut Cpu, ss: u64, oss: u64) -
                 c.sig_altstack_sp = 0;
                 c.sig_altstack_size = 0;
             } else {
-                if ld(ss + 8, 8) < u64::from(DARWIN_MINSIGSTKSZ) {
+                if ld(ss + 8, 8) < DARWIN_MINSIGSTKSZ {
                     return libc::ENOMEM;
                 }
                 c.sig_altstack_sp = ld(ss, 8);

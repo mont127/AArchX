@@ -1,7 +1,9 @@
 //! Draws AArchX.app's icon into an .iconset directory for iconutil: "AX" in the system font's black compressed cut, on
 //! a near-black tile laid out on the standard macOS icon grid (an 824-point tile in a 1024-point canvas).
 //!
-//!   aarchx-icon <dir>.iconset
+//! ```text
+//! aarchx-icon <dir>.iconset
+//! ```
 
 use std::path::Path;
 use std::process::ExitCode;

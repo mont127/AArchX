@@ -645,8 +645,8 @@ m32_handlers! {
         );
         let scheme = host_of(m32_arg(cpu, 0));
         let mut app = core::ptr::null_mut();
-        if let (Some(format), Some(url_with_string), Some(app_for_url), Some(release), Some(cfstr)) = fns {
-            if !scheme.is_null() {
+        if let (Some(format), Some(url_with_string), Some(app_for_url), Some(release), Some(cfstr)) = fns
+            && !scheme.is_null() {
                 let null = core::ptr::null_mut;
                 let fmt = cfstr(null(), c"%@:".as_ptr(), 0x0800_0100);
                 let s = if fmt.is_null() { fmt } else { format(null(), null(), fmt, scheme) };
@@ -660,7 +660,6 @@ m32_handlers! {
                     }
                 }
             }
-        }
         if m32_arg(cpu, 1) != 0 {
             m32_wr(m32_arg(cpu, 1), handle_of(app));
         }

@@ -148,7 +148,7 @@ fn decode_logical_imm_word(sf: i32, word: u32) -> u64 {
     let immr = word >> 16 & 0x3f;
     let imms = word >> 10 & 0x3f;
     let marker = n << 6 | (!imms & 0x3f);
-    let len = (1..=6).filter(|&bit| marker & (1 << bit) != 0).last().unwrap_or(0);
+    let len = (1..=6).rfind(|&bit| marker & (1 << bit) != 0).unwrap_or(0);
     let esize = 1u32 << len;
     let levels = esize - 1;
     let mut value = ror_element(low_mask((imms & levels) + 1), immr & levels, esize);
@@ -653,7 +653,7 @@ unsafe fn b_ccmp_reg_else(b: *mut A64Buf) {
 unsafe fn b_caspal(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_PAIR).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_PAIR).cast::<u64>()) as u64);
         a64_mov_reg(b, 1, 4, 0);
         a64_mov_reg(b, 1, 5, 1);
         a64_mov_imm64(b, 6, 0x11);
@@ -697,7 +697,7 @@ unsafe fn b_adcs(b: *mut A64Buf) {
 unsafe fn b_ldrsw(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 0, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 0, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 4, 1, 0, 0);
         a64_ldrsw(b, 0, 0, 0);
         a64_ret(b);
@@ -706,7 +706,7 @@ unsafe fn b_ldrsw(b: *mut A64Buf) {
 unsafe fn b_ldsb(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 0, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 0, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 1, 1, 0, 0);
         a64_ldrsb(b, 1, 0, 0, 0);
         a64_ret(b);
@@ -715,7 +715,7 @@ unsafe fn b_ldsb(b: *mut A64Buf) {
 unsafe fn b_ldrh(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 0, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 0, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 2, 1, 0, 2);
         a64_ldr(b, 2, 0, 0, 2);
         a64_ret(b);
@@ -724,7 +724,7 @@ unsafe fn b_ldrh(b: *mut A64Buf) {
 unsafe fn b_ldr_regoff(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 8, 1, 2, 8 * 5);
         a64_mov_imm64(b, 3, 5);
         a64_ldr_regoff(b, 8, 0, 2, 3, 1);
@@ -734,7 +734,7 @@ unsafe fn b_ldr_regoff(b: *mut A64Buf) {
 unsafe fn b_str_regoff(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_mov_imm64(b, 3, 5);
         a64_str_regoff(b, 8, 0, 2, 3, 1);
         a64_ldr(b, 8, 0, 2, 8 * 5);
@@ -758,7 +758,7 @@ unsafe fn b_add_ext_uxtw_sh3(b: *mut A64Buf) {
 unsafe fn b_ldr_regoff_uxtw(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 8, 1, 2, 8 * 5);
         a64_mov_imm64(b, 3, 0xdead000000000028);
         a64_ldr_regoff_uxtw(b, 8, 0, 2, 3);
@@ -768,7 +768,7 @@ unsafe fn b_ldr_regoff_uxtw(b: *mut A64Buf) {
 unsafe fn b_ldr4_regoff_uxtw(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 8, 1, 2, 8 * 5);
         a64_mov_imm64(b, 3, 0xdead000000000028);
         a64_ldr_regoff_uxtw(b, 4, 0, 2, 3);
@@ -778,7 +778,7 @@ unsafe fn b_ldr4_regoff_uxtw(b: *mut A64Buf) {
 unsafe fn b_str_regoff_uxtw(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_mov_imm64(b, 3, 0xdead000000000030);
         a64_str_regoff_uxtw(b, 8, 0, 2, 3);
         a64_ldr(b, 8, 0, 2, 8 * 6);
@@ -788,7 +788,7 @@ unsafe fn b_str_regoff_uxtw(b: *mut A64Buf) {
 unsafe fn b_str4_regoff_uxtw(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_mov_imm64(b, 1, 0);
         a64_str(b, 8, 1, 2, 8 * 6);
         a64_mov_imm64(b, 3, 0xdead000000000030);
@@ -800,7 +800,7 @@ unsafe fn b_str4_regoff_uxtw(b: *mut A64Buf) {
 unsafe fn b_ldrsw_off(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 4, 1, 2, 8 * 5);
         a64_ldrsw(b, 0, 2, 8 * 5);
         a64_ret(b);
@@ -809,7 +809,7 @@ unsafe fn b_ldrsw_off(b: *mut A64Buf) {
 unsafe fn b_ldrsb_off(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 1, 1, 2, 8 * 5);
         a64_ldrsb(b, 1, 0, 2, 8 * 5);
         a64_ret(b);
@@ -818,7 +818,7 @@ unsafe fn b_ldrsb_off(b: *mut A64Buf) {
 unsafe fn b_ldrsh_off(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 2, 1, 2, 8 * 5);
         a64_ldrsh(b, 1, 0, 2, 8 * 5);
         a64_ret(b);
@@ -884,7 +884,7 @@ unsafe fn b_parity_fold(b: *mut A64Buf) {
 unsafe fn b_str8_off(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_str(b, 8, 1, 2, 8 * 5);
         a64_ldr(b, 8, 0, 2, 8 * 5);
         a64_ret(b);
@@ -893,7 +893,7 @@ unsafe fn b_str8_off(b: *mut A64Buf) {
 unsafe fn b_str4_zx(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
-        a64_mov_imm64(b, 2, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 2, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_mov_imm64(b, 1, 0);
         a64_str(b, 8, 1, 2, 0);
         a64_add_reg(b, 0, 1, 0, A64_ZR as i32, 0);
@@ -919,7 +919,7 @@ unsafe fn b_stp_ldp_off_x20(b: *mut A64Buf) {
     // SAFETY: `b` is the harness buffer.
     unsafe {
         a64_stp_pre(b, 20, 21, 31, -16);
-        a64_mov_imm64(b, 20, (((&raw mut G_SCRATCH).cast::<u64>()) as u64));
+        a64_mov_imm64(b, 20, ((&raw mut G_SCRATCH).cast::<u64>()) as u64);
         a64_stp_off(b, 0, 1, 20, 16);
         a64_ldp_off(b, 2, 3, 20, 16);
         a64_ldp_post(b, 20, 21, 31, 16);
@@ -1069,10 +1069,10 @@ fn encodings() {
     assert!(run2(b_andsimm_z, 0x101, 0) == 0, "ands immediate clears Z");
     assert!(run2(b_lslv, 1, 4) == 16, "lslv");
     assert!(run2(b_lsrv, 0x100, 4) == 0x10, "lsrv");
-    assert!(run2(b_asrv, ((-16i64) as u64), 2) == ((-4i64) as u64), "asrv");
+    assert!(run2(b_asrv, (-16i64) as u64, 2) == ((-4i64) as u64), "asrv");
     assert!(run2(b_lslimm, 1, 0) == 16, "lsl_imm");
     assert!(run2(b_lsrimm, 0x100, 0) == 0x10, "lsr_imm");
-    assert!(run2(b_asrimm, ((-256i64) as u64), 0) == ((-16i64) as u64), "asr_imm");
+    assert!(run2(b_asrimm, (-256i64) as u64, 0) == ((-16i64) as u64), "asr_imm");
     assert!(run2(b_uxtb, 0x1234, 0) == 0x34, "uxtb");
     assert!(run2(b_uxth, 0x123456, 0) == 0x3456, "uxth");
     assert!(run2(b_sxtb, 0x80, 0) == ((-128i64) as u64), "sxtb");
@@ -1086,7 +1086,7 @@ fn encodings() {
     assert!(run2(b_bfi, 0x00, 0xaa) == 0xaa00, "bfi inserts byte");
     assert!(run2(b_mul, 6, 7) == 42, "mul");
     assert!(run2(b_umulh, 0xffffffffffffffff, 2) == 1, "umulh");
-    assert!(run2(b_smulh, ((-1i64) as u64), 2) == ((-1i64) as u64), "smulh");
+    assert!(run2(b_smulh, (-1i64) as u64, 2) == ((-1i64) as u64), "smulh");
     assert!(run2(b_csel, 3, 9) == 3, "csel LT picks rn");
     assert!(run2(b_csinc_t, 3, 9) == 3, "csinc LT picks rn");
     assert!(run2(b_csinc_f, 3, 9) == 10, "csinc GE fails to rm + 1");

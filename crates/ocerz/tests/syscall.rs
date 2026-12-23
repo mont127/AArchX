@@ -85,6 +85,13 @@ mod mach {
         pub size: u32,
     }
 
+    /// `mach_timespec_t`.
+    #[repr(C)]
+    pub struct Wait {
+        pub sec: u32,
+        pub nsec: i32,
+    }
+
     unsafe extern "C" {
         pub static mach_task_self_: u32;
         pub static NDR_record: [u8; 8];
@@ -111,7 +118,7 @@ mod mach {
         pub fn task_info(task: u32, flavor: u32, info: *mut u64, count: *mut u32) -> i32;
         pub fn semaphore_create(task: u32, sem: *mut u32, policy: i32, value: i32) -> i32;
         pub fn semaphore_destroy(task: u32, sem: u32) -> i32;
-        pub fn semaphore_timedwait(sem: u32, wait: [u32; 2]) -> i32;
+        pub fn semaphore_timedwait(sem: u32, wait: Wait) -> i32;
         pub fn _NSGetExecutablePath(buf: *mut u8, size: *mut u32) -> i32;
     }
 }
@@ -857,7 +864,7 @@ fn test_iokit_alias_replaces_prot_none_reservation() {
     let (raw_marker, guest_marker) = (0x0123_4567_89ab_cdef_u64, 0xfedc_ba98_7654_3210_u64);
     // SAFETY: the page just allocated.
     unsafe {
-        core::ptr::copy_nonoverlapping(b"bplist00\0".as_ptr(), raw as *mut u8, 9);
+        core::ptr::copy_nonoverlapping(c"bplist00".as_ptr().cast(), raw as *mut u8, 9);
         ((raw + 0x100) as *mut u64).write(raw_marker);
     }
     check!(map_fixed(raw, page, libc::PROT_NONE) == OK);
@@ -1217,7 +1224,7 @@ fn test_bsdthread_terminate_signals_semaphore() {
     check!(cpu().terminated == 1);
     // SAFETY: the semaphore made above.
     unsafe {
-        check!(mach::semaphore_timedwait(sem, [0, 0]) == 0);
+        check!(mach::semaphore_timedwait(sem, mach::Wait { sec: 0, nsec: 0 }) == 0);
         cpu().terminated = 0;
         mach::semaphore_destroy(task(), sem);
     }
@@ -1239,6 +1246,7 @@ fn wait_status(child: i32) -> i32 {
     let mut status = 0;
     // SAFETY: a child of this process.
     check!(
+        // SAFETY: live descriptors, buffers and variables.
         child > 0 && unsafe { libc::waitpid(child, &mut status, 0) } == child,
         "waitpid: errno {}",
         errno()

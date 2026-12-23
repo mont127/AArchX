@@ -37,6 +37,7 @@ fn region(from: u64) -> (i32, u64, u64, u32) {
 fn pwrite(fd: i32, v: u64, at: u64) {
     // SAFETY: 8 readable bytes.
     assert_eq!(
+        // SAFETY: live descriptors, buffers and variables.
         unsafe { libc::pwrite(fd, (&raw const v).cast(), 8, at as i64) },
         8,
         "pwrite"
@@ -47,6 +48,7 @@ fn pread(fd: i32, at: u64) -> u64 {
     let mut v = u64::MAX;
     // SAFETY: 8 writable bytes.
     assert_eq!(
+        // SAFETY: live descriptors, buffers and variables.
         unsafe { libc::pread(fd, (&raw mut v).cast(), 8, at as i64) },
         8,
         "pread"

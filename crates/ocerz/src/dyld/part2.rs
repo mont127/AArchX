@@ -485,7 +485,7 @@ pub(super) unsafe fn native_guest_root(
         let mut exe = [0 as c_char; libc::PATH_MAX as usize];
         let mut size = exe.len() as u32;
         if n < libc::PATH_MAX as usize
-            || libc::_NSGetExecutablePath(exe.as_mut_ptr(), &raw mut size) != 0
+            || crate::util::_NSGetExecutablePath(exe.as_mut_ptr(), &raw mut size) != 0
             || libc::realpath(exe.as_ptr(), buf).is_null()
         {
             return none;
@@ -1522,7 +1522,7 @@ pub(super) unsafe fn dlopen_load_image(cache: *mut Cache, install_path: *const c
 ///
 /// A system framework path with no file behind it, such as OpenGL.framework/Libraries/libGL.dylib (SDL's GL load) or
 /// CoreFoundation.framework/CoreFoundation (Cuphead's Rewired), is matched against the API databases' install names
-/// with any ".framework/Versions/<x>/" segment taken out of both, so it does not depend on the symlinks that make those
+/// with any "`.framework/Versions/<x>/`" segment taken out of both, so it does not depend on the symlinks that make those
 /// names the Versions/A library being there to follow.
 ///
 /// # Safety
@@ -2589,7 +2589,7 @@ pub(super) unsafe fn ndl_image(index: u32, out: *mut NdlImage) -> i32 {
             };
             return 1;
         }
-        if index - 1 >= ndl_pub() as u32 {
+        if index > ndl_pub() as u32 {
             return 0;
         }
         let d = G_DIMGS.get().cast::<DynImage>().add(index as usize - 1);
@@ -2798,6 +2798,7 @@ pub(super) fn ndl_segs_find(addr: u64) -> u32 {
     let list: &[NdlSeg] = if segs.n == 0 {
         &[]
     } else {
+        // SAFETY: the count is the table's own.
         unsafe { core::slice::from_raw_parts(segs.v, segs.n as usize) }
     };
     let lo = list.partition_point(|s| s.lo <= addr);
@@ -4075,10 +4076,10 @@ pub(super) unsafe fn ndl_try_dirs(list: *const c_char, leaf: *const c_char, t: *
     unsafe {
         let leaf = cstr_bytes(leaf);
         for dir in cstr_bytes(list).split(|&c| c == b':').filter(|d| !d.is_empty()) {
-            if let Some(cand) = joined_path(dir, leaf) {
-                if ndl_try(cand.as_ptr(), t) != 0 {
-                    return 1;
-                }
+            if let Some(cand) = joined_path(dir, leaf)
+                && ndl_try(cand.as_ptr(), t) != 0
+            {
+                return 1;
             }
         }
     }
@@ -4321,7 +4322,7 @@ pub(super) unsafe fn ndl_call_add(vm: *mut Vm, fn_: u64, mh: u64, slide: i64, st
 ///
 /// # Safety
 ///
-/// As [`ndl_call_add`].
+/// As `ndl_call_add`.
 pub unsafe fn dyld_native_add_image_func(vm: *mut Vm, func: u64, stack_top: u64) -> i32 {
     // SAFETY: per the contract.
     unsafe {
@@ -4335,7 +4336,7 @@ pub unsafe fn dyld_native_add_image_func(vm: *mut Vm, func: u64, stack_top: u64)
 ///
 /// # Safety
 ///
-/// As [`ndl_call_add`].
+/// As `ndl_call_add`.
 pub unsafe fn dyld_native_objc_load_func(vm: *mut Vm, func: u64, stack_top: u64) -> i32 {
     // SAFETY: per the contract.
     unsafe {
@@ -4411,7 +4412,7 @@ pub(super) static G_NDL_OBJC2_CAP: AtomicI32 = AtomicI32::new(0);
 ///
 /// # Safety
 ///
-/// As [`ndl_call_add`].
+/// As `ndl_call_add`.
 pub unsafe fn dyld_native_objc_load_func2(vm: *mut Vm, func: u64, stack_top: u64) -> i32 {
     // SAFETY: per the contract.
     unsafe {
@@ -4609,7 +4610,7 @@ pub(super) unsafe fn ndl_dlopen_locked(
 ///
 /// # Safety
 ///
-/// As [`ndl_dlopen_locked`], without the lock.
+/// As `ndl_dlopen_locked`, without the lock.
 pub unsafe fn dyld_native_dlopen(vm: *mut Vm, path: *const c_char, mode: i32, caller: u64, stack_top: u64) -> u64 {
     let log = getenv(c"OCERZ_DLOPENLOG").is_some();
     let shown = || {
@@ -5353,7 +5354,9 @@ pub(super) unsafe fn aot_image(d: *const DynImage, seed: *mut AotVec, rng: *mut 
             while a + 8 <= hi {
                 let v = crate::mem::ld(a, 8);
                 if ranges
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .any(|r| v.wrapping_sub(r[0]) < r[1].wrapping_sub(r[0]))
                 {
                     aot_push(seed, v);
@@ -5489,7 +5492,7 @@ pub(super) unsafe fn aot_profile(cache: *mut Cache, pseed: *mut AotVec, dropped:
             }
             last = k;
         }
-        let mut ranges: Vec<[u64; 2]> = aot_slice(rp).chunks_exact(2).map(|r| [r[0], r[1]]).collect();
+        let mut ranges: Vec<[u64; 2]> = aot_slice(rp).as_chunks().0.to_vec();
         ranges.sort_unstable_by_key(|r| r[0]);
         let mut i = 0;
         while i < n {
@@ -5959,10 +5962,8 @@ pub unsafe fn dyld_run(
                 Err(code) => return code,
             };
         }
-        if native {
-            if let Err(code) = run_native_initializers(vm, img, &fr) {
-                return code;
-            }
+        if native && let Err(code) = run_native_initializers(vm, img, &fr) {
+            return code;
         }
 
         ocerz_log!(
@@ -6409,7 +6410,7 @@ fn dlerror_clear() {
     }
 }
 
-/// `path` without its ".framework/Versions/<x>/" segments.
+/// `path` without its "`.framework/Versions/<x>/`" segments.
 fn framework_unversioned(mut path: &[u8]) -> Vec<u8> {
     const VERSIONS: &[u8] = b".framework/Versions/";
     let mut out = Vec::with_capacity(path.len());

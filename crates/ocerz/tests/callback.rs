@@ -1023,6 +1023,7 @@ const ST_CASES: [StCase; 34] = [
     StCase { sig: "{dddddddddddddddd}({dddddddddddddddd})", call: scall_33, ret: b'{', ret_type: ST_ODDDDDDDDDDDDDDDDC, args: b"{", types: &[ST_ODDDDDDDDDDDDDDDDC] },
 ];
 #[rustfmt::skip]
+#[allow(clippy::type_complexity)] // one table's rows
 const ACCEPT: [(&CStr, u8, &str, &[(usize, &str)]); 10] = [
     (c"v(pLLc{i(pp)})", b'v', "pLLc", &[(3, "i(pp)")]),
     (c"p(ppLLc{i(pp)})", b'p', "ppLLc", &[(4, "i(pp)")]),
@@ -1095,7 +1096,7 @@ fn bank_hi() -> usize {
 }
 
 fn slot_of(addr: usize) -> Option<u32> {
-    if addr < bank_lo() || addr >= bank_hi() || (addr - bank_lo()) % BANK_STRIDE != 0 {
+    if addr < bank_lo() || addr >= bank_hi() || !(addr - bank_lo()).is_multiple_of(BANK_STRIDE) {
         return None;
     }
     let slot = (addr - bank_lo()) / BANK_STRIDE;

@@ -79,6 +79,7 @@ pub fn code_range(vm: &mut Vm) -> (*const u32, *const u32) {
     let (mut lo, mut hi) = (core::ptr::null(), core::ptr::null());
     // SAFETY: a VM with a JIT.
     assert_ne!(
+        // SAFETY: the VM's own JIT.
         unsafe { ocerz::jit::jit_code_range(vm, &mut lo, &mut hi) },
         0,
         "no code range"

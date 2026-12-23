@@ -5,8 +5,8 @@
 //! registers with thread_get_state and scans its stack.  Handed to the host
 //! kernel, thread_suspend froze the ocerz thread wherever it happened to be:
 //! Safari's main thread stopped inside the translator holding jit_lock and
-//! every other cpu, the collector included, then blocked on that lock for good
-//! - and an x86 thread_get_state on an arm64 thread fails outright anyway.  So
+//! every other cpu, the collector included, then blocked on that lock for good -
+//! and an x86 thread_get_state on an arm64 thread fails outright anyway.  So
 //! a suspend of a thread running guest code reports done only once the target
 //! holds no ocerz lock: parked at a safe point, inside a raw host wait, or
 //! stopped by the kernel with its pc in a translated block, where the pinned
@@ -150,7 +150,7 @@
 //! tells a signal that was blocked or went to the wrong thread from one that
 //! arrived where it should and was lost afterwards.
 //!
-//! OCERZ_GUESTPROF=<usec> starts a sampler thread with the first registered
+//! `OCERZ_GUESTPROF=<usec>` starts a sampler thread with the first registered
 //! cpu.  At a jittered interval around that it suspends each guest thread the
 //! kernel reports running, reads its host pc, and attributes to that place the
 //! CPU time the thread used since the sampler last looked at it, not a count of
@@ -817,6 +817,7 @@ fn gp_report(secs: f64) {
     let hn = gp_top(gh_key, gh_cnt, &mut host);
     let mut agg: Vec<(*const c_void, String, u64)> = Vec::new();
     for h in &host[..hn] {
+        // SAFETY: the C structure is plain data, for which all zero bytes are a value.
         let mut di: libc::Dl_info = unsafe { core::mem::zeroed() };
         let (mut sym, mut name) = (core::ptr::null::<c_void>(), "?".to_string());
         // SAFETY: dladdr(3) of an address into a live record.
@@ -1180,6 +1181,7 @@ extern "C" fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
     let mut scan_at = 0u64;
     let (mut round, mut slow, mut idle_streak) = (0u32, 1u64, 0u32);
     let (mut fed, mut cold) = (0u64, 0u64);
+    // SAFETY: an environment value is a NUL-terminated string.
     let log = getenv(c"OCERZ_TIER_LOG").map_or(0, |l| unsafe { libc::atoi(l.as_ptr()) });
     let (mut said_at, mut said_groups, mut rounds, mut empty, mut outside, mut idle) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
@@ -1191,6 +1193,7 @@ extern "C" fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
     if let Some(fv) = getenv(c"OCERZ_TIER_START_FILE") {
         // SAFETY: access(2) of a NUL-terminated path; usleep(3).
         while unsafe { libc::access(fv.as_ptr(), libc::F_OK) } != 0 {
+            // SAFETY: usleep(3) has no preconditions.
             unsafe { libc::usleep(200_000) };
         }
     }
@@ -1243,6 +1246,7 @@ extern "C" fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
         // SAFETY: plain reads of process-wide settings and the VM.
         if unsafe { ENGINE_RUN.read() }.is_some()
             || crate::m32::M32_ACTIVE.load(Relaxed) != 0
+            // SAFETY: the VM is the process's, not null.
             || unsafe { (*vm).jit_enabled } == 0
         {
             return core::ptr::null_mut(); // another engine, an i386 program, the interpreter: nothing to lay out
@@ -1267,6 +1271,7 @@ extern "C" fn tier_sampler_main(arg: *mut c_void) -> *mut c_void {
             }
             // SAFETY: under G_CPUS_LOCK, so the registered cpus stay alive.
             let (c, th) = unsafe { ((*G_CPUS.get())[i], (*G_CPU_THREADS.get())[i]) };
+            // SAFETY: a cpu of the table, which outlives this call.
             if c.is_null() || unsafe { (*c).vm } != vm {
                 continue;
             }
@@ -1398,7 +1403,9 @@ unsafe fn tier_start(vm: *mut Vm) {
     if G_TIER_STARTED.load(Relaxed) != 0
         || TIER_FORKED.load(Relaxed) != 0
         || vm.is_null()
+        // SAFETY: the VM is the process's, not null.
         || unsafe { (*vm).jit_enabled } == 0
+        // SAFETY: set once, at startup.
         || unsafe { ENGINE_RUN.read() }.is_some()
         || crate::m32::M32_ACTIVE.load(Relaxed) != 0
         || crate::jit::jit_tier_on() == 0
@@ -1489,6 +1496,7 @@ pub fn vm_guest_tsd_for_host(host_tsd: u64) -> u64 {
     let cur = G_CUR_CPU.get();
     // SAFETY: the current cpu belongs to this thread.
     if !cur.is_null() && unsafe { (*cur).host_tsd } == host_tsd {
+        // SAFETY: a cpu of the table, which outlives this call.
         return cpu_guest_tsd(unsafe { &*cur });
     }
     let _g = locked(&G_CPUS_LOCK);
@@ -1496,7 +1504,9 @@ pub fn vm_guest_tsd_for_host(host_tsd: u64) -> u64 {
     let cpus = unsafe { &*G_CPUS.get() };
     cpus[..G_CPUS_N.load(Relaxed) as usize]
         .iter()
+        // SAFETY: a cpu of the table, which outlives this call.
         .find(|&&c| unsafe { (*c).host_tsd } == host_tsd)
+        // SAFETY: a cpu of the table, which outlives this call.
         .map_or(0, |&c| cpu_guest_tsd(unsafe { &*c }))
 }
 
@@ -1507,6 +1517,7 @@ fn cpu_by_kport_locked(port: u32) -> *mut Cpu {
     cpus[..G_CPUS_N.load(Relaxed) as usize]
         .iter()
         .copied()
+        // SAFETY: a cpu of the table, which outlives this call.
         .find(|&c| unsafe { (*c).host_kport } == port)
         .unwrap_or(core::ptr::null_mut())
 }
@@ -1673,6 +1684,7 @@ static G_MALLOC_RANGE_ONCE: crate::util::RacyCell<libc::pthread_once_t> =
 
 /// Port of C `susp_malloc_range` (src/vm.c:1211): the text of the library malloc lives in.
 fn susp_malloc_range() {
+    // SAFETY: the C structure is plain data, for which all zero bytes are a value.
     let mut di: libc::Dl_info = unsafe { core::mem::zeroed() };
     // SAFETY: dladdr(3) of a libSystem function; the image header it names is mapped for the process.
     unsafe {
@@ -2070,10 +2082,10 @@ impl Default for GRecovRingT {
 thread_local! {
     /// C `static __thread g_recov_ring` (src/vm.c:1449).  A `Cell`: a signal handler may note an entry while the
     /// thread is inside another.
-    static G_RECOV_RING: core::cell::Cell<GRecovRingT> = core::cell::Cell::new(GRecovRingT {
+    static G_RECOV_RING: core::cell::Cell<GRecovRingT> = const { core::cell::Cell::new(GRecovRingT {
         n: 0,
         e: [GRecovRingTE { kind: 0, rip: 0, icount: 0 }; 16],
-    });
+    }) };
 }
 
 /// C `g_recov_names` (src/vm.c:1450).
@@ -3271,6 +3283,7 @@ extern "C" fn threaddump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mu
                 if e.cpu.is_null() {
                     -1
                 } else {
+                    // SAFETY: a cpu of the table, which outlives this call.
                     unsafe { (*e.cpu).cpu_number }
                 },
                 e.pid_from
@@ -3295,6 +3308,7 @@ extern "C" fn portdump_handler(_sig: i32, _si: *mut libc::siginfo_t, _ctx: *mut 
     // SAFETY: a Mach query of this task; the arrays are freed at the end.
     let task = unsafe { mach2::traps::mach_task_self() };
     let pkr =
+        // SAFETY: live variables for the answers.
         unsafe { crate::machx::mach_port_names(task, &raw mut names, &raw mut ncnt, &raw mut types, &raw mut tcnt) };
     if pkr != libc::KERN_SUCCESS {
         diag!("ocerz: PORTDUMP[{}] mach_port_names failed kr={}\n", pid, pkr);
@@ -3855,6 +3869,7 @@ unsafe fn vm_call_core(
     let prev_kport = if prev_cpu.is_null() {
         0
     } else {
+        // SAFETY: a cpu of the table, which outlives this call.
         unsafe { (*prev_cpu).host_kport }
     };
     // SAFETY: per the contract.
@@ -4612,6 +4627,7 @@ extern "C" fn unstick_thread(_arg: *mut c_void) -> *mut c_void {
                     s.push_str(&format!(
                         "  {} {}\n",
                         k,
+                        // SAFETY: the ring has `m` + 1 entries.
                         Hx(unsafe { *c.btrace.add((bn.wrapping_sub(k) & m) as usize) })
                     ));
                 }
@@ -4801,6 +4817,7 @@ fn strtoul0(s: &core::ffi::CStr) -> u64 {
 /// The user and system time a thread has used, in microseconds, and whether it is running; `None` when the
 /// kernel does not answer.
 fn thread_cpu_us(port: u32) -> Option<(u64, bool)> {
+    // SAFETY: the C structure is plain data, for which all zero bytes are a value.
     let mut bi: libc::thread_basic_info = unsafe { core::mem::zeroed() };
     let mut bc = libc::THREAD_BASIC_INFO_COUNT;
     // SAFETY: thread_info(THREAD_BASIC_INFO) into a correctly sized record.
@@ -5169,11 +5186,12 @@ fn base_name(p: &[u8]) -> &[u8] {
 /// # Safety
 ///
 /// `p` must be null or NUL-terminated.
-unsafe fn cbytes<'a>(p: *const c_char, or: &'a [u8]) -> &'a [u8] {
+unsafe fn cbytes(p: *const c_char, or: &[u8]) -> &[u8] {
     // SAFETY: per the contract.
     if p.is_null() {
         or
     } else {
+        // SAFETY: a NUL-terminated string, not null.
         unsafe { core::ffi::CStr::from_ptr(p) }.to_bytes()
     }
 }
@@ -5497,10 +5515,13 @@ unsafe fn crash_handler_inner(sig: i32, si: *mut libc::siginfo_t, ctx: *mut c_vo
             }
         }
 
-        if CRASH_DEPTH.get() == 0 && !cur.is_null() && have_recover && host_in_guest_space(si_addr) != 0 {
-            if guest_fault(sig, si_addr, ctx, cur, gvm) {
-                return;
-            }
+        if CRASH_DEPTH.get() == 0
+            && !cur.is_null()
+            && have_recover
+            && host_in_guest_space(si_addr) != 0
+            && guest_fault(sig, si_addr, ctx, cur, gvm)
+        {
+            return;
         }
 
         if !cur.is_null() && have_recover && CRASH_DEPTH.get() == 0 && host_in_guest_space(si_addr) == 0 {
@@ -5671,6 +5692,7 @@ fn sigtrace_log(c: &Cpu, delivered: bool, gaddr: u64, fault_rip: u64, gs: u64, c
     t.s(b" ->tramp=").x(if delivered { c.rip } else { 0 });
     // SAFETY: the process VM lives for the process.
     t.s(b" icount=")
+        // SAFETY: not null, as just tested; a count read as it stands.
         .x(if vm.is_null() { 0 } else { unsafe { (*vm).insn_count } })
         .s(b"\n")
         .write2();
@@ -6694,7 +6716,7 @@ unsafe fn guest_crash_report(sig: i32, si: *mut libc::siginfo_t, c: &Cpu) {
             let base = rbp.wrapping_sub(0x80).wrapping_add(row * 0x10);
             let mut p = SigBuf::<640>::new();
             p.s(b"  [rbp").s(if base >= rbp { b"+" } else { b"-" });
-            p.x(if base >= rbp { base - rbp } else { rbp - base }).s(b"]:");
+            p.x(base.abs_diff(rbp)).s(b"]:");
             for col in 0..2 {
                 p.s(b" ").x(ld(base + col * 8, 8));
             }
@@ -6909,6 +6931,7 @@ fn call_fatal(vm: &Vm, local: &Cpu, func: u64) {
         let mut b = 0u64;
         // SAFETY: a lookup in the guest's image list; the name is NUL-terminated.
         let n = unsafe { crate::dyld::dyld_name_for_addr(a, &raw mut b) };
+        // SAFETY: not null, and an image's own symbol name.
         (!n.is_null()).then(|| (String::from_utf8_lossy(unsafe { cbytes(n, b"") }).into_owned(), b))
     };
     if let Some((n, b)) = name_at(local.rip) {

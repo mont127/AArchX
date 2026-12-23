@@ -146,10 +146,10 @@ fn guest_cstring(s: *const c_char) -> u32 {
 
 fn sel_intern(name: &[u8], candidate: u32) -> u32 {
     let mut t = g();
-    if let Some(&v) = t.sel_by_name.get(name) {
-        if gstr(v) == name {
-            return v;
-        }
+    if let Some(&v) = t.sel_by_name.get(name)
+        && gstr(v) == name
+    {
+        return v;
     }
     let name_c = cstring_of(name);
     let v = if candidate != 0 {
@@ -250,10 +250,10 @@ fn proxy_for(h: Obj) -> u32 {
 }
 
 fn class_by_name(name: &[u8]) -> u32 {
-    if let Some(&v) = g().class_by_name.get(name) {
-        if cname(v) == name {
-            return v;
-        }
+    if let Some(&v) = g().class_by_name.get(name)
+        && cname(v) == name
+    {
+        return v;
     }
     // SAFETY: a C string.
     let hc = unsafe { objc_getClass(cstring_of(name).as_ptr()) };
@@ -556,17 +556,18 @@ unsafe fn add_host_methods(target: Obj, lookup_super: Obj, list: u32) {
             };
             // overriding the host's: an NSError ** or an NSRangePointer the host hands it reaches it as a guest copy
             // (src/m32_callback.rs)
-            if !own && gt.contains(&b'^') {
-                if let Some((a, b)) = notation_pointers(name, gt, ht, 512, 512) {
-                    (gn, hn) = (a, b);
-                }
+            if !own
+                && gt.contains(&b'^')
+                && let Some((a, b)) = notation_pointers(name, gt, ht, 512, 512)
+            {
+                (gn, hn) = (a, b);
             }
             let paren = |s: &[u8]| s.iter().position(|&c| c == b'(').map(|at| s.len() - at);
-            if let (Some(a), Some(b)) = (paren(&gn), paren(&hn)) {
-                if a != b {
-                    let why = [name, b" guest ", gt, b" host ", ht].concat();
-                    log_once("guest and host encodings disagree:", &why);
-                }
+            if let (Some(a), Some(b)) = (paren(&gn), paren(&hn))
+                && a != b
+            {
+                let why = [name, b" guest ", gt, b" host ", ht].concat();
+                log_once("guest and host encodings disagree:", &why);
             }
             let (gn, hn) = (cstring_of(&gn), cstring_of(&hn));
             let h = crate::m32_callback::m32_callback(imp, gn.as_ptr(), hn.as_ptr());
@@ -1409,10 +1410,10 @@ fn send_export(name: &[u8], genc: &[u8], henc: &[u8], sup: bool, main: bool) -> 
     let (Some(mut gn), Some(mut hn)) = notes else {
         return core::ptr::null_mut();
     };
-    if genc.contains(&b'^') {
-        if let Some((a, b)) = notation_pointers(name, genc, henc, 1024, 1024) {
-            (gn, hn) = (a, b);
-        }
+    if genc.contains(&b'^')
+        && let Some((a, b)) = notation_pointers(name, genc, henc, 1024, 1024)
+    {
+        (gn, hn) = (a, b);
     }
     let t = match tag {
         1 => Some(0),
@@ -1423,10 +1424,10 @@ fn send_export(name: &[u8], genc: &[u8], henc: &[u8], sup: bool, main: bool) -> 
             .map(|p| p + 3),
         _ => None,
     };
-    if let Some(c) = t.and_then(|t| gn.get_mut(t)) {
-        if *c == b'i' || *c == b'u' {
-            *c = b'G';
-        }
+    if let Some(c) = t.and_then(|t| gn.get_mut(t))
+        && (*c == b'i' || *c == b'u')
+    {
+        *c = b'G';
     }
     let host_fn = match (main, sup) {
         (true, true) => main_send_super as *mut c_void,
@@ -1470,8 +1471,8 @@ fn esp_of(cpu: *const Cpu) -> u32 {
     unsafe { (*cpu).gpr[RSP as usize] as u32 }
 }
 
-/// countByEnumeratingWithState:objects:count: with the i386 NSFastEnumerationState {state, itemsPtr, mutationsPtr,
-/// extra[5]} (32 bytes) standing for the host's 64-byte one, kept per guest state until the enumeration restarts.
+/// countByEnumeratingWithState:objects:count: with the i386 NSFastEnumerationState `{state, itemsPtr, mutationsPtr,
+/// extra[5]}` (32 bytes) standing for the host's 64-byte one, kept per guest state until the enumeration restarts.
 #[derive(Default)]
 struct FastEnum {
     guest: u32,
@@ -1670,17 +1671,15 @@ unsafe fn send_variadic(cpu: *mut Cpu, this: Obj, super_cls: Obj, hs: Obj, e: *m
         };
         x[1] = hs as u64;
         ap += 8;
-        let mut nx = 2;
         let mut last = 0;
-        for i in 2..gs.nargs as usize {
-            if nx >= 8 {
-                break;
-            }
+        // the message's own arguments, as many as x2 to x7 take
+        let named = 2..(gs.nargs as usize).clamp(2, 8);
+        let nx = named.end;
+        for i in named {
             let (raw, next) = guest_word(ap, gs.arg[i].size);
             ap = next;
             last = m32_scalar_in(gs.arg[i].cls, hsig.arg[i].cls, raw, name, i as i32);
-            x[nx] = last;
-            nx += 1;
+            x[i] = last;
         }
         let ns = if format {
             // the format is the last named argument
@@ -1901,10 +1900,10 @@ fn name_flags(name: &[u8]) -> u32 {
 fn send_sel(gsel: u32) -> (Obj, u32) {
     let _big = Big::lock();
     let hs = sel_host_locked(gsel);
-    if !hs.is_null() {
-        if let Some(&f) = g().sel_flags.get(&(hs as usize)) {
-            return (hs, f);
-        }
+    if !hs.is_null()
+        && let Some(&f) = g().sel_flags.get(&(hs as usize))
+    {
+        return (hs, f);
     }
     // SAFETY: a selector's name.
     let f = name_flags(unsafe { cstr_bytes(sel_getName(hs)) });
@@ -1943,7 +1942,7 @@ unsafe fn rects_being_drawn(cpu: *mut Cpu, this: Obj, super_cls: Obj, hs: Obj, n
             m32_msg_super!((), &mut sup, hs, &mut r => *mut *const [f64; 4], &mut n => *mut i64);
         }
     }
-    if r.is_null() || n < 0 || n > 1 << 20 {
+    if r.is_null() || !(0..=1 << 20).contains(&n) {
         n = 0;
     }
     let (mut buf, mut cap) = BUF.get();
@@ -2285,7 +2284,7 @@ unsafe fn describe(a: u32) -> String {
     }
 }
 
-/// OCERZ_M32_SENDLOG=<selector part>[|<part>...]: the matching host sends, their first argument words and their result,
+/// `OCERZ_M32_SENDLOG=<selector part>[|<part>...]`: the matching host sends, their first argument words and their result,
 /// then every message the objects they return receive (who retains and releases them).
 ///
 /// # Safety

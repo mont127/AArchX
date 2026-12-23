@@ -1161,7 +1161,7 @@ impl Gen {
         let form = self.rndn(4);
         let ext = if call { 2 } else { 4 };
         let slot = MID + 4 * self.rndn(0xf0);
-        let (mut t1, mut t2, mut d_at, mut base_at, mut jat) = (0, 0, 0, 0, 0);
+        let (mut t1, mut t2, mut d_at, mut base_at) = (0, 0, 0, 0);
         let (mut p1, mut p2) = (0, 0);
         let save = self.avoid.replace(1);
         if form == 3 {
@@ -1178,7 +1178,7 @@ impl Gen {
         self.ed(self.rndi(2, 6) as u32);
         if call {
             self.eb(0xeb);
-            jat = self.len();
+            let jat = self.len();
             self.eb(0);
             p1 = self.len();
             self.blob(self.rndi(1, 2));
@@ -1227,7 +1227,7 @@ impl Gen {
             p1 = self.len();
             self.blob(self.rndi(1, 2));
             self.eb(0xeb);
-            jat = self.len();
+            let jat = self.len();
             self.eb(0);
             p2 = self.len();
             self.blob(self.rndi(1, 2));
@@ -1538,13 +1538,7 @@ impl Gen {
                 p16();
                 self.eb(a + u32::from(!sz8));
                 let r = self.rany();
-                let rm = if sz8 {
-                    self.rany()
-                } else if a == 0x38 || a == 0x84 {
-                    self.rany()
-                } else {
-                    d
-                };
+                let rm = if sz8 || a == 0x38 || a == 0x84 { self.rany() } else { d };
                 self.eb(0xc0 | (r << 3) | rm);
             }
             2 => {
@@ -1715,7 +1709,7 @@ impl Gen {
         }
     }
 
-    /// add, adc and sbb into memory, as i386 code adds 64-bit values (add [m], lo; adc [m+4], hi): the JIT translates an
+    /// add, adc and sbb into memory, as i386 code adds 64-bit values (add `[m]`, lo; adc `[m+4]`, hi): the JIT translates an
     /// adc or sbb into memory whose flags are dead, so half the time a cmp kills them and half the time a setc or an adc
     /// reads them (`emit_rmw_mem`).
     fn t_adcmem(&self) {

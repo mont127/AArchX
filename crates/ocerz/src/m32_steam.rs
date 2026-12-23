@@ -2,7 +2,7 @@
 //!
 //! A 32-bit Mac game ships Valve's i386 libsteam_api.dylib, which asks the running Steam where its client lives (Steam
 //! answers the processes it launched itself, so the game starts from Steam with `ocerz -native %command%` as its
-//! launch options), loads <there>/steamclient.dylib and calls CreateInterface for each interface version it was built
+//! launch options), loads `<there>/steamclient.dylib` and calls CreateInterface for each interface version it was built
 //! with.  Valve has shipped no i386 steamclient since 2019: the one there is x86_64 and arm64 only.  So when an i386
 //! program dlopens a steamclient.dylib without an i386 slice, m32 opens the host's own (its arm64 slice) and hands
 //! the program a handle whose dlsym answers the client's exports itself.  Nothing of Valve's is shipped: the game talks
@@ -268,6 +268,8 @@ fn last_ptr_arg(gnote: &[u8]) -> u32 {
 
 /// A C string Steam returns, copied into guest memory once per host string and content; game threads call in at once.
 fn guest_string(host: *const c_char) -> u32 {
+    // by the host string's address: what it held, and where the guest's copy is
+    #[allow(clippy::type_complexity)]
     static STRINGS: LazyLock<Mutex<HashMap<usize, (Vec<u8>, u32)>>> = LazyLock::new(Mutex::default);
     if host.is_null() {
         return 0;
@@ -323,7 +325,7 @@ m32_handlers! {
         rc
     }
 
-    /// A method returning a record by value (flag R<size><class>).  i386 code gets one of 1, 2, 4 or 8 bytes back in
+    /// A method returning a record by value (flag `R<size><class>`).  i386 code gets one of 1, 2, 4 or 8 bytes back in
     /// eax:edx; a larger one it hands a pointer for ahead of `this`, which the method fills, returns in eax and pops.
     /// arm64 returns one of up to 16 bytes in x0 and x1, or in s0-s3 or d0-d3 when its fields are all floats or doubles
     /// (class f or d), and a larger one through x8.  Steam Input's GetDigitalActionData and GetAnalogActionData are such

@@ -1288,7 +1288,7 @@ fn fake_host_value(k: usize) -> u64 {
 }
 
 fn fake_misses(k: usize) -> bool {
-    k % 3 == 0
+    k.is_multiple_of(3)
 }
 
 fn native_index(install: *const c_char, sym: *const c_char) -> Option<usize> {

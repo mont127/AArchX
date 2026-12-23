@@ -284,7 +284,7 @@ unsafe fn stat_common(cpu: *mut Cpu, which: StatOf, inode64: bool) -> i32 {
 
 /// struct statfs: $INODE64's fixed-size layout is the host's (2168 bytes). The legacy one is 272 bytes: f_otype and
 /// f_oflags shorts, seven longs from f_bsize @4, f_fsid @32, f_owner @40, f_type short @46, f_flags @48,
-/// f_fstypename[15] @60, f_mntonname[90] @75, f_mntfromname[90] @165.
+/// `f_fstypename[15]` @60, `f_mntonname[90]` @75, `f_mntfromname[90]` @165.
 ///
 /// # Safety
 ///
@@ -1052,8 +1052,8 @@ pub unsafe fn m32_sigreturn(_vm: *mut Vm, cpu: *mut Cpu) -> i32 {
 
 // ---- what libSystem exports as data ----
 
-/// _DefaultRuneLocale as i386 lays it out: magic[8], encoding[32], two function pointers, invalid_rune, then
-/// runetype/maplower/mapupper[256] at 0x34/0x434/0x834 (what inline ctype macros read), the rest empty.
+/// _DefaultRuneLocale as i386 lays it out: `magic[8]`, `encoding[32]`, two function pointers, invalid_rune, then
+/// `runetype/maplower/mapupper[256]` at 0x34/0x434/0x834 (what inline ctype macros read), the rest empty.
 fn rune_locale() -> u32 {
     unsafe extern "C" {
         static _DefaultRuneLocale: u8;
@@ -1253,7 +1253,7 @@ fn now_ns() -> u64 {
     crate::util::clock_gettime_nsec_np(libc::CLOCK_UPTIME_RAW)
 }
 
-/// bootstrap_look_up and bootstrap_check_in take the service as a name_t, a char[128] typedef the generator cannot
+/// bootstrap_look_up and bootstrap_check_in take the service as a name_t, a `char[128]` typedef the generator cannot
 /// describe: the name is a C string in the window, and the port comes back as a 32-bit name in both modes, written only
 /// on success as the host does.  Steam's libsteam_api finds the running client through
 /// bootstrap_look_up("com.valvesoftware.steam.ipctool").
@@ -2722,7 +2722,7 @@ m32_handlers! {
         static N: AtomicU64 = AtomicU64::new(0);
         if cached!(bool, m32log("vmregion")) {
             let n = N.fetch_add(1, Relaxed) + 1;
-            if n < 64 || n % 20000 == 0 {
+            if n < 64 || n.is_multiple_of(20000) {
                 diag!(
                     "ocerz: m32: vm_region_recurse_64 #{n} {asked:#x} -> {:#x}+{:#x} depth {depth} kr {kr} <- {:#x}\n",
                     m32_rd(ga),
@@ -3181,10 +3181,10 @@ pub unsafe fn m32_special(symbol: *const c_char) -> M32Special {
     // SAFETY: per the contract.
     let name = unsafe { cstr_bytes(symbol) };
     let mut f = find_special(name);
-    if f.is_none() {
-        if let Some(dollar) = name.iter().position(|&c| c == b'$') {
-            f = find_special(&name[..dollar]);
-        }
+    if f.is_none()
+        && let Some(dollar) = name.iter().position(|&c| c == b'$')
+    {
+        f = find_special(&name[..dollar]);
     }
     // SAFETY: per the contract.
     f.or_else(|| unsafe { crate::m32_carbon::m32_carbon_special(symbol) })

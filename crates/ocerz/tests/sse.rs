@@ -23,7 +23,7 @@ use ocerz::decode::{
     OP_PSLLDQ, OP_PSRAD, OP_PSRLDQ, OP_PSUBUSB, OP_PTEST, OP_PUNPCKLBW, OP_PXOR, OP_RCPPS, OP_ROUNDPS, OP_ROUNDSD,
     OP_SHUFPS, OP_SQRTSD, OP_UCOMISD, OP_UCOMISS, OPK_IMM, OPK_MEM, OPK_REG, OPK_XMM,
 };
-use ocerz::types::{EUNSUP, OK};
+use ocerz::types::EUNSUP;
 const STEP_OK: i32 = ocerz::interp::STEP_OK as i32;
 
 static SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -188,8 +188,8 @@ fn run(i: &X86Insn) {
 }
 
 fn test_below_sse_first() {
-    let mut ins = xi(OP_FWAIT, 0, greg(0, 8), greg(1, 8), imm(0));
-    let mut r: i32 = sse(&ins);
+    let ins = xi(OP_FWAIT, 0, greg(0, 8), greg(1, 8), imm(0));
+    let r: i32 = sse(&ins);
     check!(r == EUNSUP);
 }
 fn test_moves() {
@@ -316,7 +316,7 @@ fn test_fp_arith() {
     check!(lane_f(cpu().xmm.0[0], 0) == 0.5 && lane_f(cpu().xmm.0[0], 3) == 2.0);
 }
 fn test_minmax_nan() {
-    let mut nan: f32 = f32::NAN;
+    let nan: f32 = f32::NAN;
     reset_cpu();
     cpu().xmm.0[0] = q4f(nan, 1.0, 5.0, 2.0);
     cpu().xmm.0[1] = q4f(3.0, nan, 2.0, 5.0);
@@ -338,7 +338,7 @@ fn test_minmax_nan() {
     check!(lane_u32(cpu().xmm.0[0], 3) == 0x80000000);
 }
 fn test_cmpps() {
-    let mut nan: f32 = f32::NAN;
+    let nan: f32 = f32::NAN;
 
     reset_cpu();
     cpu().xmm.0[0] = q4f(1.0, 2.0, nan, 4.0);
@@ -387,7 +387,7 @@ fn test_cmpps() {
     check!(lane_u32(cpu().xmm.0[0], 2) == 0xffffffff);
 }
 fn test_comiss() {
-    let mut nan: f32 = f32::NAN;
+    let nan: f32 = f32::NAN;
 
     reset_cpu();
     cpu().xmm.0[0] = q4f(3.0, 0.0, 0.0, 0.0);
@@ -433,6 +433,7 @@ fn test_comiss() {
     check!((cpu().rflags & CF) == 0);
 }
 fn test_converts() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         cpu().xmm.0[1] = q4f(3.9, 0.0, 0.0, 0.0);
@@ -464,7 +465,7 @@ fn test_converts() {
         check!(cpu().gpr[RAX] == 0x8000000000000000);
 
         reset_cpu();
-        cpu().gpr[RCX] = (((-5i64) as i64) as u64);
+        cpu().gpr[RCX] = (-5i64) as u64;
         ins = xi(OP_CVTSI2SD, 2, xreg(0, 8), greg(RCX, 8), imm(0));
         run(&ins);
         check!(lane_d(cpu().xmm.0[0], 0) == -5.0);
@@ -501,6 +502,7 @@ fn test_converts() {
     }
 }
 fn test_int_arith() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         {
@@ -661,9 +663,9 @@ fn test_int_arith() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
-                a.u[i] = ((i + 10) as u8);
-                b.u[i] = ((i) as u8);
+            for i in 0..16 {
+                a.u[i] = (i + 10) as u8;
+                b.u[i] = (i) as u8;
             }
             cpu().xmm.0[0] = a.q;
             cpu().xmm.0[1] = b.q;
@@ -699,6 +701,7 @@ fn test_int_arith() {
     }
 }
 fn test_pack_shuffle() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         {
@@ -715,7 +718,7 @@ fn test_pack_shuffle() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..8) {
+            for i in 0..8 {
                 a.i[i] = 0;
                 b.i[i] = 0;
             }
@@ -750,9 +753,9 @@ fn test_pack_shuffle() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
-                a.u[i] = ((0x10 + i) as u8);
-                b.u[i] = ((0xa0 + i) as u8);
+            for i in 0..16 {
+                a.u[i] = (0x10 + i) as u8;
+                b.u[i] = (0xa0 + i) as u8;
             }
             cpu().xmm.0[0] = a.q;
             cpu().xmm.0[1] = b.q;
@@ -804,8 +807,8 @@ fn test_pack_shuffle() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
-                a.u[i] = ((0xf0 + i) as u8);
+            for i in 0..16 {
+                a.u[i] = (0xf0 + i) as u8;
                 ctl.u[i] = 0;
             }
             ctl.u[0] = 0x03;
@@ -835,9 +838,9 @@ fn test_pack_shuffle() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
-                a.u[i] = ((0x80 + i) as u8);
-                b.u[i] = ((i) as u8);
+            for i in 0..16 {
+                a.u[i] = (0x80 + i) as u8;
+                b.u[i] = (i) as u8;
             }
             cpu().xmm.0[0] = a.q;
             cpu().xmm.0[1] = b.q;
@@ -864,6 +867,7 @@ fn test_pack_shuffle() {
     }
 }
 fn test_shifts() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         {
@@ -943,9 +947,9 @@ fn test_shifts() {
 
         reset_cpu();
         {
-            let mut bb = [0 as u8; 16];
-            for i in (0..16) {
-                bb[i] = ((i + 1) as u8);
+            let mut bb = [0_u8; 16];
+            for i in 0..16 {
+                bb[i] = (i + 1) as u8;
             }
             cpu().xmm.0[0] = q16b(&bb);
         }
@@ -958,9 +962,9 @@ fn test_shifts() {
 
         reset_cpu();
         {
-            let mut bb = [0 as u8; 16];
-            for i in (0..16) {
-                bb[i] = ((i + 1) as u8);
+            let mut bb = [0_u8; 16];
+            for i in 0..16 {
+                bb[i] = (i + 1) as u8;
             }
             cpu().xmm.0[0] = q16b(&bb);
         }
@@ -980,6 +984,7 @@ fn test_shifts() {
     }
 }
 fn test_logic_pcmp() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         cpu().xmm.0[0].lo = 0xff00ff00ff00ff00;
@@ -1061,6 +1066,7 @@ fn test_logic_pcmp() {
     }
 }
 fn test_pmovmskb() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         {
@@ -1074,7 +1080,7 @@ fn test_pmovmskb() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
+            for i in 0..16 {
                 a.u[i] = match (i % 2) != 0 {
                     true => 0x80,
                     false => 0x00,
@@ -1083,12 +1089,13 @@ fn test_pmovmskb() {
             cpu().xmm.0[2] = a.q;
         }
         cpu().gpr[RDX] = !0;
-        let mut ins = xi(OP_PMOVMSKB, 2, greg(RDX, 4), xreg(2, 16), imm(0));
+        let ins = xi(OP_PMOVMSKB, 2, greg(RDX, 4), xreg(2, 16), imm(0));
         run(&ins);
         check!(cpu().gpr[RDX] == 0xAAAA);
     }
 }
 fn test_insert_extract() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         {
@@ -1102,8 +1109,8 @@ fn test_insert_extract() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
-                a.u[i] = ((0x10 + i) as u8);
+            for i in 0..16 {
+                a.u[i] = (0x10 + i) as u8;
             }
             cpu().xmm.0[1] = a.q;
         }
@@ -1164,6 +1171,7 @@ fn test_insert_extract() {
     }
 }
 fn test_ptest_blend() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         cpu().xmm.0[0].lo = 0x0f;
@@ -1210,9 +1218,9 @@ fn test_ptest_blend() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..8) {
-                a.u[i] = ((0x100 + i) as u16);
-                b.u[i] = ((0x200 + i) as u16);
+            for i in 0..8 {
+                a.u[i] = (0x100 + i) as u16;
+                b.u[i] = (0x200 + i) as u16;
             }
             cpu().xmm.0[0] = a.q;
             cpu().xmm.0[1] = b.q;
@@ -1225,6 +1233,7 @@ fn test_ptest_blend() {
     }
 }
 fn test_pmovzx_round() {
+    // SAFETY: the harness's one cpu and its scratch memory, on this thread alone.
     unsafe {
         reset_cpu();
         {
@@ -1238,8 +1247,8 @@ fn test_pmovzx_round() {
                 q: Vec128 { lo: 0, hi: 0 },
             };
 
-            for i in (0..16) {
-                a.u[i] = ((0x80 + i) as u8);
+            for i in 0..16 {
+                a.u[i] = (0x80 + i) as u8;
             }
             cpu().xmm.0[1] = a.q;
         }

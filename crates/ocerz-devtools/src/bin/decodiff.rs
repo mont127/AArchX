@@ -6,8 +6,10 @@
 //! acceptance gate for every future change to the decoder.  It is native arm64: no
 //! Rosetta, no wine, no i386 toolchain.
 //!
-//!   decodiff digest <out.bin>   -- sweep, write one u64 record hash per input
-//!   decodiff line <hexbytes>    -- print the canonical record for one input
+//! ```text
+//! decodiff digest <out.bin>   -- sweep, write one u64 record hash per input
+//! decodiff line <hexbytes>    -- print the canonical record for one input
+//! ```
 //!
 //! The sweep is exhaustive over all 2^24 three-byte openings, each followed by
 //! a fixed 13-byte tail so 16 bytes are always available (the decoder's own

@@ -1248,10 +1248,11 @@ unsafe fn oc_methods(tagged: u64, cls: *mut c_void, clsname: &str, meta: bool, m
                     types: oc_str(m.types),
                 };
                 let imp = oc_imp(&of, m.imp);
-                if let Some(load) = load.as_deref_mut() {
-                    if of.sel == load_sel && m.imp != 0 {
-                        *load = m.imp;
-                    }
+                if let Some(load) = load.as_deref_mut()
+                    && of.sel == load_sel
+                    && m.imp != 0
+                {
+                    *load = m.imp;
                 }
                 copy[at..at + 3].copy_from_slice(&[of.sel as u64, of.types as u64, imp as u64]);
                 at += 3;
@@ -1297,6 +1298,7 @@ unsafe fn oc_attrs(p: &ObjcProperty, owner: &str) -> (Vec<u8>, Vec<ObjcAttribute
     let text = if p.attributes == 0 {
         &[][..]
     } else {
+        // SAFETY: a string of the image.
         unsafe { cstr_bytes(oc_str(p.attributes)) }
     };
     let mut storage = Vec::new();
@@ -1564,6 +1566,7 @@ fn oc_ro_name(ro: u64) -> std::borrow::Cow<'static, str> {
     if name.is_null() {
         "(unnamed)".into()
     } else {
+        // SAFETY: a name in the image, not null.
         unsafe { cs(name) }
     }
 }
@@ -2081,6 +2084,7 @@ unsafe fn oc_category_class(st: &OcState, cat: &ObjcCategory, addr: u64) -> *mut
     let catname = if name.is_null() {
         "(unnamed)".into()
     } else {
+        // SAFETY: a name in the image, not null.
         unsafe { cs(name) }
     };
     if cat.cls == 0 {

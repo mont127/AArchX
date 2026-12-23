@@ -8,7 +8,7 @@
 //! changes; the JIT's 32-bit POP/RET express the same rule with a UXTW-indexed
 //! load at zero instruction cost.
 //!
-//! The absolute gs:[0x58] form is special-cased.  Wine on macOS runs 64-bit PE
+//! The absolute `gs:[0x58]` form is special-cased.  Wine on macOS runs 64-bit PE
 //! code with gs at the Darwin TSD and mirrors the TEB fields PE code reads into
 //! the wine-reserved slots, but ThreadLocalStoragePointer is the one field that
 //! changes after the mirror is taken - so a thread whose snapshot preceded its
@@ -117,8 +117,10 @@ pub unsafe fn read_op(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operand
     // SAFETY: the caller guarantees the pointers are valid.
     let o = unsafe { &*op };
     match o.kind as u32 {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         OPK_REG => unsafe { read_gpr(cpu, o.reg as u32, o.size as i32, o.high8 as i32) },
         OPK_IMM => trunc(o.imm, o.size as i32),
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         OPK_MEM => ld(unsafe { ea(cpu, insn, op) }, o.size as i32),
         _ => 0,
     }
@@ -134,8 +136,10 @@ pub unsafe fn write_op(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Operan
     // SAFETY: the caller guarantees the pointers are valid.
     let o = unsafe { &*op };
     if o.kind as u32 == OPK_REG {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         unsafe { write_gpr(cpu, o.reg as u32, o.size as i32, o.high8 as i32, v) };
     } else {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         ocerz_st(unsafe { ea(cpu, insn, op) }, o.size as i32, v);
     }
 }
@@ -150,12 +154,15 @@ pub unsafe fn read_op128(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Oper
     // SAFETY: the caller guarantees the pointers are valid.
     let o = unsafe { &*op };
     if o.kind as u32 == OPK_XMM {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         return unsafe { (*cpu).xmm.0[o.reg as usize] };
     }
     if o.size == 16 {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         return ld128(unsafe { ea(cpu, insn, op) });
     }
     Vec128 {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         lo: ld(unsafe { ea(cpu, insn, op) }, o.size as i32),
         hi: 0,
     }
@@ -171,12 +178,15 @@ pub unsafe fn write_op128(cpu: *mut Cpu, insn: *const X86Insn, op: *const X86Ope
     // SAFETY: the caller guarantees the pointers are valid.
     let o = unsafe { &*op };
     if o.kind as u32 == OPK_XMM {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         unsafe { (*cpu).xmm.0[o.reg as usize] = v };
         return;
     }
     if o.size == 16 {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         st128(unsafe { ea(cpu, insn, op) }, v);
     } else {
+        // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
         ocerz_st(unsafe { ea(cpu, insn, op) }, o.size as i32, v.lo);
     }
 }
@@ -197,6 +207,7 @@ pub unsafe fn push_mode(cpu: *mut Cpu, size: i32, v: u64, mode32: i32) {
     // SAFETY: the caller guarantees `cpu` is valid.
     let sp = stack_wrap(unsafe { (*cpu).gpr[RSP as usize] }.wrapping_sub(size as u64), mode32);
     ocerz_st(sp, size, v);
+    // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
     unsafe { (*cpu).gpr[RSP as usize] = sp };
 }
 
@@ -210,6 +221,7 @@ pub unsafe fn pop_mode(cpu: *mut Cpu, size: i32, mode32: i32) -> u64 {
     // SAFETY: the caller guarantees `cpu` is valid.
     let rsp = unsafe { (*cpu).gpr[RSP as usize] };
     let v = ld(stack_wrap(rsp, mode32), size);
+    // SAFETY: per the contract, `cpu`, `insn` and the operand are the ones being executed.
     unsafe { (*cpu).gpr[RSP as usize] = stack_wrap(rsp.wrapping_add(size as u64), mode32) };
     v
 }

@@ -5,6 +5,7 @@
 /// starts exactly as the C tree's did: no SIGPIPE disposition changed, no stack-overflow handler installed on the
 /// signals the translator itself must own.
 #[unsafe(no_mangle)]
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // the C runtime calls it
 pub extern "C" fn main(argc: i32, argv: *mut *mut core::ffi::c_char) -> i32 {
     // SAFETY: argc and argv come from the C runtime.
     unsafe { ocerz::cli::main(argc, argv) }

@@ -2027,14 +2027,13 @@ unsafe fn clshash_lookup8(k: *const u8, length: usize, level: u64) -> u64 {
     let key = unsafe { core::slice::from_raw_parts(k, length) };
     let (mut a, mut b, mut c) = (level, level, 0x9e37_79b9_7f4a_7c13u64);
     let word = |s: &[u8]| s.iter().rev().fold(0u64, |v, &x| (v << 8) | u64::from(x));
-    let mut blocks = key.chunks_exact(24);
-    for block in &mut blocks {
+    let (blocks, tail) = key.as_chunks::<24>();
+    for block in blocks {
         a = a.wrapping_add(word(&block[..8]));
         b = b.wrapping_add(word(&block[8..16]));
         c = c.wrapping_add(word(&block[16..24]));
         mix!(a, b, c);
     }
-    let tail = blocks.remainder();
     let part = |from: usize, to: usize| word(&tail[from.min(tail.len())..to.min(tail.len())]);
     c = c.wrapping_add(length as u64);
     // the last word's bytes go in above the length's low byte
@@ -2136,15 +2135,13 @@ unsafe fn selhash(s: *const c_char, n: usize) -> u64 {
     // SAFETY: per the contract.
     let s = unsafe { core::slice::from_raw_parts(s.cast::<u8>(), n) };
     let mut h = 0x9e37_79b9_7f4a_7c15u64 ^ n as u64;
-    let mut words = s.chunks_exact(8);
-    for w in &mut words {
-        let mut b = [0; 8];
-        b.copy_from_slice(w);
-        h = (h ^ u64::from_le_bytes(b)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+    let (words, rest) = s.as_chunks();
+    for w in words {
+        h = (h ^ u64::from_le_bytes(*w)).wrapping_mul(0xff51_afd7_ed55_8ccd);
         h ^= h >> 32;
     }
     let mut b = [0; 8];
-    b[..words.remainder().len()].copy_from_slice(words.remainder());
+    b[..rest.len()].copy_from_slice(rest);
     h = (h ^ u64::from_le_bytes(b)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
     h ^ (h >> 29)
 }
@@ -3240,10 +3237,11 @@ pub unsafe extern "C" fn ocerz_dyldapi_dispatch(vm: *mut Vm, cpu: *mut Cpu) -> i
                     && set_has(hash, G_CLOSURE_HASH_MASK.load(Relaxed), mh) == 0
                     && getenv(c"OCERZ_NO_LATE_CATLIST").is_none();
                 let name = KINDS.get(kind as usize);
-                if let Some(name) = name {
-                    if mh != 0 && (is_swift_kind || is_load_marker || is_late_catlist || mh < start) {
-                        addr = find_section_sz(mh, name.as_ptr(), &raw mut size);
-                    }
+                if let Some(name) = name
+                    && mh != 0
+                    && (is_swift_kind || is_load_marker || is_late_catlist || mh < start)
+                {
+                    addr = find_section_sz(mh, name.as_ptr(), &raw mut size);
                 }
                 if getenv(c"OCERZ_SECLOG").is_some() {
                     diag!(
@@ -3434,6 +3432,7 @@ unsafe fn text_or_q(p: *const c_char) -> std::borrow::Cow<'static, str> {
     if p.is_null() {
         std::borrow::Cow::Borrowed("?")
     } else {
+        // SAFETY: not null, and NUL-terminated.
         unsafe { crate::util::cs(p) }
     }
 }

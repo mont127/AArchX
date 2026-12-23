@@ -152,7 +152,7 @@
 //! execve, execv, execvp, execvP, execl, execle and execlp, and posix_spawn and
 //! posix_spawnp, start the new program the way the syscalls do in cache mode,
 //! through src/syscall.c: the program ocerz runs is ocerz itself, told with
-//! -path which image to load and handed the guest's argv whole, argv[0]
+//! -path which image to load and handed the guest's argv whole, `argv[0]`
 //! included, and a script is started as its #! line's interpreter under ocerz
 //! with the script's path after the interpreter's argument.  Its environment is
 //! the guest's with OCERZ_MODE=native added, so the child comes up in native mode
@@ -1339,21 +1339,22 @@ pub unsafe fn sys_fork(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
     // SAFETY: per the contract.
     unsafe {
         let cb = crate::bridge::bridge_callback_frame().as_ref();
-        if let Some(cb) = cb {
-            if env_set!(c"OCERZ_FORK_CALLBACK_REFUSE") && sb_translated_frame_below(vm) {
-                let by = if cb.sym.is_null() {
-                    "native code".into()
-                } else {
-                    crate::util::cs(cb.sym)
-                };
-                sb_refuse(
-                    "_fork",
-                    &format!(
-                        "was called inside a callback {by} made from translated code, and the child would return into a \
+        if let Some(cb) = cb
+            && env_set!(c"OCERZ_FORK_CALLBACK_REFUSE")
+            && sb_translated_frame_below(vm)
+        {
+            let by = if cb.sym.is_null() {
+                "native code".into()
+            } else {
+                crate::util::cs(cb.sym)
+            };
+            sb_refuse(
+                "_fork",
+                &format!(
+                    "was called inside a callback {by} made from translated code, and the child would return into a \
                          translation it does not inherit; refused"
-                    ),
-                );
-            }
+                ),
+            );
         }
         let mut pid = 0;
         let e = crate::syscall::guest_fork(vm, cpu, &raw mut pid);
@@ -1997,6 +1998,7 @@ struct SbKey {
 }
 
 impl SbKey {
+    #[allow(clippy::declare_interior_mutable_const)] // each use starts a slot of its own
     const NEW: SbKey = SbKey {
         used: AtomicBool::new(false),
         destructor: AtomicU64::new(0),
@@ -2912,10 +2914,11 @@ pub unsafe fn sys_sysctlbyname(vm: *mut Vm, cpu: *mut Cpu) -> i32 {
         let name = sb_ptr::<c_char>(sb_arg(cpu, 0));
         let (oldp, oldlenp) = (sb_arg(cpu, 1), sb_arg(cpu, 2));
         let page = !name.is_null() && matches!(cstr_bytes(name), b"hw.pagesize" | b"hw.pagesize32" | b"vm.pagesize");
-        if !page && sb_arg(cpu, 3) == 0 {
-            if let Some(step) = sb_sysctl_x86(vm, cpu, name, oldp, oldlenp) {
-                return step;
-            }
+        if !page
+            && sb_arg(cpu, 3) == 0
+            && let Some(step) = sb_sysctl_x86(vm, cpu, name, oldp, oldlenp)
+        {
+            return step;
         }
         let (newp, newlen) = (sb_ptr::<c_void>(sb_arg(cpu, 3)), sb_arg(cpu, 4) as usize);
         let f = libc::sysctlbyname as *const c_void;

@@ -12,7 +12,7 @@
 //! in full.
 //!
 //! The pcmpXstrY string units follow the architectural imm8 layout directly
-//! ([1:0] element format, [3:2] aggregation, [5:4] polarity, [6] index/mask
+//! (`[1:0]` element format, `[3:2]` aggregation, `[5:4]` polarity, `[6]` index/mask
 //! selection) rather than enumerating the named mnemonics, and the horizontal
 //! adds are summed in the pairwise order the SDM specifies.  Equal-ordered
 //! aggregation compares the needle only as far as the end of the 16-byte block,

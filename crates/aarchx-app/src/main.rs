@@ -4,7 +4,7 @@
 //! Each one runs as `ocerz [-native] [-fex] <path>` with its output in ~/Library/Logs/AArchX, and the window lists
 //! every run with how it ended.  ocerz is looked for inside the bundle, then beside it, then in ~/.aarchx and
 //! Homebrew's bin.  A Windows program runs as `ocerz <wine> <path>` with a Wine build found on the Mac, in a prefix of
-//! the app's own.  CrossOver bottles can be switched to AArchX one by one: the bottle's [Wine] BinPath, CrossOver's
+//! the app's own.  CrossOver bottles can be switched to AArchX one by one: the bottle's `[Wine]` BinPath, CrossOver's
 //! documented way to use another Wine, puts two small scripts ahead of CrossOver's own bin, and they run CrossOver's
 //! wineloader and wineserver under ocerz instead of Rosetta.  CrossOver's own files are not modified.  Those scripts,
 //! and the one put in place of each launcher of a switched bottle, find ocerz and CrossOver when they run, and every

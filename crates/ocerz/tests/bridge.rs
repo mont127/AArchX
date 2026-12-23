@@ -19,7 +19,7 @@
 
 mod common;
 
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use ocerz::bridge::*;
 use ocerz::cpu::{Cpu, DF, R8, R9, R12, R13, R14, R15, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
 use ocerz::dyld::dyld_trie_resolve;
@@ -677,6 +677,7 @@ fn test_dl_specials() {
     let mut host: libc::Dl_info = unsafe { core::mem::zeroed() };
     // SAFETY: a function address and a writable record.
     check!(
+        // SAFETY: a loaded image's path or address, and a live structure.
         unsafe { libc::dladdr(strlen, &mut host) } != 0,
         "the host's dladdr does not know strlen"
     );
@@ -860,6 +861,7 @@ fn test_sys_files() {
         "F_SETFL with a dirty upper half failed"
     );
     // SAFETY (the fcntl calls): an open descriptor.
+    // SAFETY: live descriptors, buffers and variables.
     let host_fcntl = |cmd| unsafe { libc::fcntl(fd as i32, cmd) };
     check!(
         host_fcntl(libc::F_GETFL) & libc::O_NONBLOCK != 0,
@@ -907,6 +909,7 @@ fn test_sys_files() {
     let p = pipe();
     // SAFETY: the pipe's write end.
     check!(
+        // SAFETY: live descriptors, buffers and variables.
         unsafe { libc::write(p[1], c"hello".as_ptr().cast(), 5) } == 5,
         "pipe write failed"
     );
@@ -1062,6 +1065,7 @@ fn test_sys_memory() {
     let mut host = core::ptr::null_mut();
     // SAFETY: a writable pointer.
     check!(
+        // SAFETY: live descriptors, buffers and variables.
         unsafe { libc::posix_memalign(&mut host, 0x4000, 0x4000) } == 0,
         "posix_memalign failed"
     );

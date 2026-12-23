@@ -708,16 +708,16 @@ impl AdParse {
                     ),
                 ));
             }
-            if let Some(shape) = check_shape {
-                if !self.shapes.iter().any(|s| bytes_at(s.name) == bytes_at(shape)) {
-                    return Err(Refusal(
-                        line,
-                        format!(
-                            "struct names shape {}, which no shape record declares",
-                            String::from_utf8_lossy(bytes_at(shape))
-                        ),
-                    ));
-                }
+            if let Some(shape) = check_shape
+                && !self.shapes.iter().any(|s| bytes_at(s.name) == bytes_at(shape))
+            {
+                return Err(Refusal(
+                    line,
+                    format!(
+                        "struct names shape {}, which no shape record declares",
+                        String::from_utf8_lossy(bytes_at(shape))
+                    ),
+                ));
             }
             let pointer =
                 ad_signature(e.sig).is_some_and(|sig| argpos < sig.nargs && sig.arg[argpos as usize] == b'p' as c_char);
@@ -1517,10 +1517,10 @@ fn ad_cache_save(src: &[u8], st: &std::fs::Metadata, lib: &'static ApiLibrary) {
         .mode(0o644)
         .open(&tmp)
         .map(|mut f| f.write_all(&image).is_ok());
-    if let Ok(wrote) = wrote {
-        if !wrote || std::fs::rename(&tmp, &name).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+    if let Ok(wrote) = wrote
+        && (!wrote || std::fs::rename(&tmp, &name).is_err())
+    {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -1544,9 +1544,9 @@ fn ad_cache_load(src: &[u8], st: &std::fs::Metadata) -> Option<&'static ApiLibra
         || end(h.entries_at, h.nentries, size_of::<ApiEntry>())? > h.shapes_at
         || end(h.shapes_at, h.nshapes, size_of::<ApiShape>())? > h.hash_at
         || end(h.hash_at, h.hcap, 4)? > h.total
-        || h.entries_at % 8 != 0
-        || h.shapes_at % 8 != 0
-        || h.hash_at % 4 != 0
+        || !h.entries_at.is_multiple_of(8)
+        || !h.shapes_at.is_multiple_of(8)
+        || !h.hash_at.is_multiple_of(4)
         || (h.hcap != 0 && (!h.hcap.is_power_of_two() || h.hcap <= h.nentries))
         || (h.hcap == 0 && h.nentries != 0)
     {
@@ -1751,22 +1751,22 @@ pub unsafe fn apidb_install_names(count: *mut i32) -> *mut *const c_char {
         }
         ad_locked(|| {
             ad_choose_locked();
-            if G_AD_NAMES.load(Acquire).is_null() {
-                if let Some(dir) = ad_dir() {
-                    let dir = Path::new(OsStr::from_bytes(dir.to_bytes()));
-                    let names: Vec<*const c_char> = std::fs::read_dir(dir)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .filter(|e| e.file_name().as_bytes().len() >= 5 && e.file_name().as_bytes().ends_with(b".api"))
-                        .filter_map(|e| std::fs::read(e.path()).ok())
-                        .filter_map(|text| declared_name(&text).and_then(|n| CString::new(n).ok()))
-                        .map(|n| n.into_raw().cast_const())
-                        .collect();
-                    if !names.is_empty() {
-                        G_AD_NAMES_N.store(names.len() as i32, Release);
-                        G_AD_NAMES.store(names.leak().as_mut_ptr(), Release);
-                    }
+            if G_AD_NAMES.load(Acquire).is_null()
+                && let Some(dir) = ad_dir()
+            {
+                let dir = Path::new(OsStr::from_bytes(dir.to_bytes()));
+                let names: Vec<*const c_char> = std::fs::read_dir(dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| e.file_name().as_bytes().len() >= 5 && e.file_name().as_bytes().ends_with(b".api"))
+                    .filter_map(|e| std::fs::read(e.path()).ok())
+                    .filter_map(|text| declared_name(&text).and_then(|n| CString::new(n).ok()))
+                    .map(|n| n.into_raw().cast_const())
+                    .collect();
+                if !names.is_empty() {
+                    G_AD_NAMES_N.store(names.len() as i32, Release);
+                    G_AD_NAMES.store(names.leak().as_mut_ptr(), Release);
                 }
             }
             if !count.is_null() {

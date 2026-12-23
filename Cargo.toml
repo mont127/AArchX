@@ -21,7 +21,6 @@ block2 = "0.6.2"
 clang-sys = { version = "1.9.1", features = ["runtime", "clang_18_0"] }
 dlmalloc = "0.2.14"
 cc = "1.14.0"
-bitflags = "2.13.2"
 ocerz = { path = "crates/ocerz" }
 
 [workspace.lints.rust]
@@ -41,6 +40,8 @@ cast_possible_wrap = "allow"
 # Ported C routines keep the C signatures that generated code and tests depend on.
 too_many_arguments = "allow"
 too_many_lines = "allow"
+# Its loops over registers and lanes index several arrays by one number, as the C did.
+needless_range_loop = "allow"
 
 # The C tree built with -O2 -g; the translator is a hot loop, so release is fully optimised.
 [profile.release]

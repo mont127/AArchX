@@ -160,6 +160,7 @@ unsafe fn host_array(g: u32, n: u32) -> Vec<P> {
         // SAFETY: per the contract.
         .map(|i| {
             if g != 0 {
+                // SAFETY: a word of the guest's array, which may be any handle.
                 unsafe { host_of(m32_rd(g + 4 * i)) }
             } else {
                 core::ptr::null_mut()
@@ -723,11 +724,10 @@ m32_handlers! {
         let (al, p) = (m32_arg(cpu, 0), m32_arg(cpu, 1));
         if system_allocator(al) && p != 0 && u64::from(p) < M32_HANDLE_LO {
             m32_free(p);
-        } else if p != 0 {
-            if let Some(f) = host!(cf_sym(c"CFAllocatorDeallocate"), F) {
+        } else if p != 0
+            && let Some(f) = host!(cf_sym(c"CFAllocatorDeallocate"), F) {
                 f(host_of(al), host_of(p));
             }
-        }
         m32_ok(cpu, 0)
     }
 
@@ -1075,11 +1075,10 @@ m32_handlers! {
         type F = unsafe extern "C" fn(P, Range, *mut P);
         let r = Range { loc: i64::from(m32_arg(cpu, 1) as i32), len: i64::from(m32_arg(cpu, 2) as i32) };
         let mut v = vec![core::ptr::null_mut(); r.len.max(0) as usize + 1];
-        if r.len > 0 {
-            if let Some(f) = host!(cf_sym(c"CFArrayGetValues"), F) {
+        if r.len > 0
+            && let Some(f) = host!(cf_sym(c"CFArrayGetValues"), F) {
                 f(host_of(m32_arg(cpu, 0)), r, v.as_mut_ptr());
             }
-        }
         guest_array_out(m32_arg(cpu, 3), &v, r.len);
         m32_ok(cpu, 0)
     }

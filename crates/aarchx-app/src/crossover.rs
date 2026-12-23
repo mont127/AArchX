@@ -95,8 +95,8 @@ pub fn write_crossover_shims(ocerz: &str) -> bool {
     true
 }
 
-/// The [Wine] "BinPath" line of a cxbottle.conf, as an index into its lines, or
-/// None; the second value is the index of the [Wine] header.
+/// The `[Wine]` "BinPath" line of a cxbottle.conf, as an index into its lines, or
+/// None; the second value is the index of the `[Wine]` header.
 fn binpath_line(lines: &[String]) -> (Option<usize>, Option<usize>) {
     let mut section = String::new();
     let mut found = None;
@@ -246,10 +246,10 @@ fn launcher_script(exe: &str, crossover: Option<&str>) -> String {
 }
 
 /// Points one launcher at that script, keeping its own executable beside it as
-/// <name>.cx-original, or puts the original back.  Unticking leaves a launcher
+/// `<name>.cx-original`, or puts the original back.  Unticking leaves a launcher
 /// CrossOver has written again since as CrossOver wrote it.  Ticking takes such
 /// a launcher as the original from then on: it used to find the older
-/// <name>.cx-original still beside it and refuse, so a launcher CrossOver had
+/// `<name>.cx-original` still beside it and refuse, so a launcher CrossOver had
 /// written again could never be switched again.
 fn set_launcher_aarchx(app: &str, on: bool, crossover: Option<&str>) -> bool {
     let Some(info) = plist(&join(app, "Contents/Info.plist")) else {

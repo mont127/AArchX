@@ -66,7 +66,7 @@
 //! executable is RemoteDesktopManager, so the name alone did not find it.  Steam's launch
 //! options substitute the bundle for %command%, so without this a game
 //! launched from Steam as "ocerz %command%" ended at once with "cannot read".
-//! The guest's argv[0] becomes the executable's path, as it is for a bundle
+//! The guest's `argv[0]` becomes the executable's path, as it is for a bundle
 //! started by the system.
 //!
 //! DYLD_INSERT_LIBRARIES names libraries for the guest, but the host's dyld
@@ -149,7 +149,7 @@ fn executable_path() -> Option<CString> {
     let mut buf = [0 as c_char; libc::PATH_MAX as usize];
     let mut size = buf.len() as u32;
     // SAFETY: a PATH_MAX buffer and its size.
-    let r = unsafe { libc::_NSGetExecutablePath(buf.as_mut_ptr(), &raw mut size) };
+    let r = unsafe { crate::util::_NSGetExecutablePath(buf.as_mut_ptr(), &raw mut size) };
     // SAFETY: on success `buf` holds a NUL-terminated path.
     (r == 0).then(|| unsafe { CStr::from_ptr(buf.as_ptr()) }.to_owned())
 }
@@ -261,6 +261,7 @@ fn aot_all(self_: &CStr) -> i32 {
     } else {
         // SAFETY: as above; then freed once.
         let t = unsafe { CStr::from_ptr(list) }.to_bytes().to_vec();
+        // SAFETY: the list was allocated with malloc and is not used again.
         unsafe { libc::free(list.cast()) };
         t
     };
@@ -497,7 +498,7 @@ unsafe fn mock_keychain_argv(path: &CStr, argc: &mut i32, argv: *mut *mut c_char
     // SAFETY: per the contract.
     let args = unsafe { core::slice::from_raw_parts(argv, *argc as usize) };
     for &a in &args[1..] {
-        // SAFETY: per the contract.
+        // SAFETY: an argument, NUL-terminated.
         let a = unsafe { CStr::from_ptr(a) }.to_bytes();
         if a == b"--use-mock-keychain" || a.starts_with(b"--type=crashpad-handler") {
             return argv;
@@ -611,19 +612,22 @@ unsafe fn run_launch_script(path: &CStr, argv: *mut *mut c_char, first: usize) -
         }
         v
     };
-    if !has(b"$GAME_DEBUGGER") && !has(b"${GAME_DEBUGGER") && interp.first() == Some(&b'/') && has_x86_64(&interp_c) {
-        if let Some(real) = executable_path().and_then(|s| realpath(&s)) {
-            let iarg_c = CString::new(iarg.clone()).unwrap_or_default();
-            let mut nargv: Vec<*mut c_char> = vec![real.as_ptr().cast_mut()];
-            nargv.extend_from_slice(&args[1..first]);
-            nargv.push(interp_c.as_ptr().cast_mut());
-            if !iarg.is_empty() {
-                nargv.push(iarg_c.as_ptr().cast_mut());
-            }
-            nargv.extend_from_slice(&args[first..]);
-            nargv.push(core::ptr::null_mut());
-            execv(&real, nargv.as_ptr());
+    if !has(b"$GAME_DEBUGGER")
+        && !has(b"${GAME_DEBUGGER")
+        && interp.first() == Some(&b'/')
+        && has_x86_64(&interp_c)
+        && let Some(real) = executable_path().and_then(|s| realpath(&s))
+    {
+        let iarg_c = CString::new(iarg.clone()).unwrap_or_default();
+        let mut nargv: Vec<*mut c_char> = vec![real.as_ptr().cast_mut()];
+        nargv.extend_from_slice(&args[1..first]);
+        nargv.push(interp_c.as_ptr().cast_mut());
+        if !iarg.is_empty() {
+            nargv.push(iarg_c.as_ptr().cast_mut());
         }
+        nargv.extend_from_slice(&args[first..]);
+        nargv.push(core::ptr::null_mut());
+        execv(&real, nargv.as_ptr());
     }
     if getenv(c"GAME_DEBUGGER").is_none() {
         let Some(real) = executable_path().and_then(|s| realpath(&s)) else {
@@ -669,7 +673,7 @@ fn reexec_without_host_insertion(argv: *mut *mut c_char) {
     unsetenv(c"DYLD_INSERT_LIBRARIES");
     execv(&self_, argv);
     if let Some(v) = getenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES") {
-        setenv(c"DYLD_INSERT_LIBRARIES", &v.to_owned());
+        setenv(c"DYLD_INSERT_LIBRARIES", v);
     }
     unsetenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES");
 }
@@ -679,7 +683,7 @@ fn restore_guest_insertion() {
     let Some(list) = getenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES") else {
         return;
     };
-    setenv(c"DYLD_INSERT_LIBRARIES", &list.to_owned());
+    setenv(c"DYLD_INSERT_LIBRARIES", list);
     unsetenv(c"OCERZ_GUEST_DYLD_INSERT_LIBRARIES");
 }
 
@@ -726,8 +730,10 @@ unsafe fn arg<'a>(argv: *mut *mut c_char, k: usize) -> &'a CStr {
 unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     let argc_u = argc.max(0) as usize;
     // SAFETY (whole function): `argv` holds `argc` NUL-terminated strings and a null, per the contract.
+    // SAFETY: there are at least two arguments.
     if argc >= 2 && unsafe { arg(argv, 1) } == c"-hold-cache" {
         // Before anything else: it is no launch.
+        // SAFETY: the program's own arguments.
         return unsafe { crate::cache_holder::cache_holder_main(argc, argv) };
     }
     if let Some(ef) = getenv(c"OCERZ_STDERR_FILE").filter(|e| !e.is_empty()) {
@@ -772,7 +778,9 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
         // SAFETY: getpid(2)/getppid(2).
         line.push_str(&format!(
             "ocerz: EXECSTART[{}<-{}]",
+            // SAFETY: getpid(2) has no preconditions.
             unsafe { libc::getpid() },
+            // SAFETY: getppid(2) has no preconditions.
             unsafe { libc::getppid() }
         ));
         for k in 0..argc_u {
@@ -783,6 +791,7 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
             line.push_str(&if a.is_null() {
                 "(null)".into()
             } else {
+                // SAFETY: an argument, NUL-terminated.
                 unsafe { CStr::from_ptr(a) }.to_string_lossy()
             });
         }
@@ -847,6 +856,7 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     // SAFETY: `argc >= 2`.
     if argc >= 2 && unsafe { arg(argv, 1) } == c"-report" {
         let self_ = executable_path();
+        // SAFETY: the program's own arguments.
         let sp = self_.as_ref().map_or(unsafe { *argv }.cast_const(), |s| s.as_ptr());
         // SAFETY: the report takes the remaining arguments.
         return unsafe { crate::report::report_main(sp, argc - 2, argv.add(2)) };
@@ -917,18 +927,16 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
             return 64;
         }
     }
-    if !mode_from_flag {
-        if let Some(mode_env) = getenv(c"OCERZ_MODE").filter(|m| !m.is_empty()) {
-            match mode_env.to_bytes() {
-                b"native" => MODE.store(MODE_NATIVE as i32, Relaxed),
-                b"cache" => MODE.store(MODE_CACHE as i32, Relaxed),
-                _ => {
-                    ocerz_fatal!(
-                        "unknown OCERZ_MODE value '{}', want native or cache\n",
-                        mode_env.to_string_lossy()
-                    );
-                    return 64;
-                }
+    if !mode_from_flag && let Some(mode_env) = getenv(c"OCERZ_MODE").filter(|m| !m.is_empty()) {
+        match mode_env.to_bytes() {
+            b"native" => MODE.store(MODE_NATIVE as i32, Relaxed),
+            b"cache" => MODE.store(MODE_CACHE as i32, Relaxed),
+            _ => {
+                ocerz_fatal!(
+                    "unknown OCERZ_MODE value '{}', want native or cache\n",
+                    mode_env.to_string_lossy()
+                );
+                return 64;
             }
         }
     }
@@ -943,6 +951,7 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     if !engine {
         crate::cpu::afp_enable();
     }
+    // SAFETY: the program's own arguments, which the C runtime ends with a null.
     let self_path = || executable_path().unwrap_or_else(|| unsafe { arg(argv, 0) }.to_owned());
     if aot == 3 && i >= argc_u {
         return aot_all(&self_path());
@@ -961,6 +970,7 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
         crate::cpu::hwtso_enable();
         // SAFETY: the remaining arguments.
         let images = unsafe { core::slice::from_raw_parts_mut(argv.add(i), argc_u - i) };
+        // SAFETY: the VM made above and the program's own list of images.
         return unsafe { aot_main(avm, images, aot == 2, &self_path()) };
     }
     // SAFETY: `i < argc`.
@@ -982,6 +992,7 @@ unsafe fn main_inner(argc: i32, argv: *mut *mut c_char) -> i32 {
     }
     // SAFETY: NUL-terminated paths.
     let peek = || unsafe { crate::dyld::peek_dynamic(load_path.as_ptr()) };
+    // SAFETY: a NUL-terminated path.
     let is_i386 = || unsafe { crate::m32_dyld::m32_is_i386(load_path.as_ptr()) } != 0;
     // An i386 program has no x86 shared cache to map and crosses into arm64 frameworks on every call, so it runs in
     // native mode unless asked otherwise.  Cache mode's NaN results from FPCR.AH cost it two FPCR writes per call

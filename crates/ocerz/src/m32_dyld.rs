@@ -537,11 +537,9 @@ fn parse(img: &mut M32Image) -> bool {
                 img.deps[i] = cpath(string()).into_raw();
                 img.ndeps += 1;
             }
-            LC_RPATH => {
-                if img.nrpath < M32_MAX_RPATHS as i32 {
-                    img.rpath[img.nrpath as usize] = cpath(string()).into_raw();
-                    img.nrpath += 1;
-                }
+            LC_RPATH if img.nrpath < M32_MAX_RPATHS as i32 => {
+                img.rpath[img.nrpath as usize] = cpath(string()).into_raw();
+                img.nrpath += 1;
             }
             _ => {}
         }
@@ -983,12 +981,12 @@ fn guest32_root() -> &'static [u8] {
             return env.to_vec();
         }
         let mut root = ocerz_dir().map_or(Vec::new(), |d| join(&d, b"runtime/guest32"));
-        if let Some(home) = env_bytes(c"HOME").filter(|h| !h.is_empty()) {
-            if root.is_empty() || !std::path::Path::new(OsStr::from_bytes(&root)).exists() {
-                let alt = join(home, b".aarchx/runtime/guest32");
-                if dir_exists(&alt) {
-                    root = alt;
-                }
+        if let Some(home) = env_bytes(c"HOME").filter(|h| !h.is_empty())
+            && (root.is_empty() || !std::path::Path::new(OsStr::from_bytes(&root)).exists())
+        {
+            let alt = join(home, b".aarchx/runtime/guest32");
+            if dir_exists(&alt) {
+                root = alt;
             }
         }
         root
@@ -1064,19 +1062,21 @@ fn fallback_path(name: &[u8]) -> Option<Vec<u8>> {
         if cand.starts_with(b"/usr/lib/") {
             let root = guest32_root();
             let ours = [root, &cand].concat();
-            if !root.is_empty() && file_exists(&ours) {
-                if let Some(real) = realpath(&ours) {
-                    return Some(real);
-                }
+            if !root.is_empty()
+                && file_exists(&ours)
+                && let Some(real) = realpath(&ours)
+            {
+                return Some(real);
             }
             // SAFETY: a C string.
             if !unsafe { libc::dlopen(cpath(&cand).as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) }.is_null() {
                 return Some(Vec::new()); // a system library
             }
-        } else if file_exists(&cand) && slices(&cand) & 1 != 0 {
-            if let Some(real) = realpath(&cand) {
-                return Some(real);
-            }
+        } else if file_exists(&cand)
+            && slices(&cand) & 1 != 0
+            && let Some(real) = realpath(&cand)
+        {
+            return Some(real);
         }
     }
     None
@@ -1092,10 +1092,11 @@ fn resolve_path(loader: Option<&M32Image>, name: &[u8]) -> Option<Vec<u8>> {
     if let (Some(dl), Some(leaf)) = (env_bytes(c"DYLD_LIBRARY_PATH"), leaf) {
         for d in path_list(dl) {
             let cand = join(d, leaf);
-            if file_exists(&cand) && slices(&cand) & 1 != 0 {
-                if let Some(real) = realpath(&cand) {
-                    return Some(real);
-                }
+            if file_exists(&cand)
+                && slices(&cand) & 1 != 0
+                && let Some(real) = realpath(&cand)
+            {
+                return Some(real);
             }
         }
     }
@@ -1123,10 +1124,10 @@ fn resolve_path(loader: Option<&M32Image>, name: &[u8]) -> Option<Vec<u8>> {
         return loaded.map(|i| m32_path(i).to_vec());
     } else {
         let ours = [guest32_root(), name].concat(); // our i386 runtime (libstdc++, libgcc_s)
-        if name.first() == Some(&b'/') {
-            if let Some(real) = found(&ours) {
-                return Some(real);
-            }
+        if name.first() == Some(&b'/')
+            && let Some(real) = found(&ours)
+        {
+            return Some(real);
         }
         if name.starts_with(b"/usr/lib/") || name.starts_with(b"/System/") {
             return Some(Vec::new()); // a system library: bridged
@@ -1294,11 +1295,11 @@ fn trie_lookup(img: &M32Image, name: &[u8], depth: u32) -> u32 {
             let edge = text_at(p, 0);
             p = p.get(edge.len() + 1..).unwrap_or_default();
             let child = uleb(&mut p);
-            if next.is_none() {
-                if let Some(rest) = s.strip_prefix(edge) {
-                    s = rest;
-                    next = Some(child as usize);
-                }
+            if next.is_none()
+                && let Some(rest) = s.strip_prefix(edge)
+            {
+                s = rest;
+                next = Some(child as usize);
             }
         }
         let Some(next) = next else { return 0 };
@@ -1641,7 +1642,7 @@ fn set_dlerror(before: &str, what: &[u8], after: &str) {
 }
 
 /// A system library's path as its install name, which is what the bridge knows it by: a framework's short path
-/// (X.framework/X) is a chain of symlinks to X.framework/Versions/<v>/X, and the file itself lives only in the shared
+/// (X.framework/X) is a chain of symlinks to `X.framework/Versions/<v>/X`, and the file itself lives only in the shared
 /// cache, so the links are followed one at a time instead of by realpath.
 fn install_name(path: &[u8]) -> Vec<u8> {
     let mut cur = path.to_vec();

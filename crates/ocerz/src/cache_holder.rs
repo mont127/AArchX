@@ -11,8 +11,8 @@
 //! is how the holder knows launches still come; free means none does, and the launch starts one.  The holder is
 //! never the launch's child, or a guest waiting for all its children would wait ten minutes for it: the launch
 //! spawns a first process, which forks the holder off in a session of its own and exits, and reaps that one at
-//! once.  OCERZ_NO_CACHE_HOLDER=1 starts none (the tests set it), OCERZ_CACHE_HOLDER_IDLE=<seconds> is how long
-//! a holder waits for a launch (600), OCERZ_CACHE_HOLDER_DIR=<dir> puts its lock there and not in the user's
+//! once.  OCERZ_NO_CACHE_HOLDER=1 starts none (the tests set it), `OCERZ_CACHE_HOLDER_IDLE=<seconds>` is how long
+//! a holder waits for a launch (600), `OCERZ_CACHE_HOLDER_DIR=<dir>` puts its lock there and not in the user's
 //! temporary directory.
 
 #[allow(unused_imports)]
@@ -20,9 +20,7 @@ use crate::prelude::*;
 use core::ffi::{CStr, c_char, c_void};
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
-unsafe extern "C" {
-    fn _NSGetExecutablePath(buf: *mut c_char, bufsize: *mut u32) -> i32;
-}
+unsafe extern "C" {}
 
 const HOLDER_STEM: &str = "dyld_shared_cache_x86_64";
 const HOLDER_MAX_FILES: i32 = 16;
@@ -59,7 +57,7 @@ unsafe fn holder_lock_path(uuid: *const u8, store: *const c_char, out: *mut c_ch
             tmp = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_bytes().to_vec();
         }
     }
-    if l < 2 || l > PATH_MAX {
+    if !(2..=PATH_MAX).contains(&l) {
         return 0;
     }
     let last = tmp[l - 2];
@@ -127,7 +125,7 @@ pub unsafe fn cache_holder_note(uuid: *const u8, dir: *const c_char) {
         libc::close(fd);
         let mut self_path = [0 as c_char; PATH_MAX];
         let mut sz: u32 = PATH_MAX as u32;
-        if _NSGetExecutablePath(self_path.as_mut_ptr(), &mut sz) != 0 {
+        if crate::util::_NSGetExecutablePath(self_path.as_mut_ptr(), &mut sz) != 0 {
             return;
         }
         let ie = crate::util::getenv(c"OCERZ_CACHE_HOLDER_IDLE");

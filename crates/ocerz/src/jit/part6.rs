@@ -371,7 +371,7 @@ pub(super) unsafe fn fault_recipe_rhs(cpu: *const Cpu, op: *const X86Operand, si
             return 1;
         }
         if u32::from(o.kind) == OPK_IMM {
-            *out = trunc(o.imm as u64, size);
+            *out = trunc(o.imm, size);
             return 1;
         }
     }
@@ -711,6 +711,7 @@ pub unsafe fn jit_arm_site(vm: *const Vm, host_pc: *const c_void) -> *const c_vo
     let jit = if vm.is_null() {
         core::ptr::null_mut()
     } else {
+        // SAFETY: not null, as just tested, and the caller's VM.
         unsafe { (*vm).jit }
     };
     let pc = host_pc.cast::<u32>();
@@ -853,10 +854,12 @@ pub unsafe fn jit_fault_info(vm: *const Vm, host_pc: *const c_void, out: *mut Ji
         if b.is_null() || out.is_null() {
             return 0;
         }
-        let mut info = JitFaultInfo::default();
-        info.block_rip = blk_rip(b);
-        info.host_word = pc.offset_from(blk_base(b)) as u32;
-        info.insn_index = fault_insn_index(b, pc);
+        let mut info = JitFaultInfo {
+            block_rip: blk_rip(b),
+            host_word: pc.offset_from(blk_base(b)) as u32,
+            insn_index: fault_insn_index(b, pc),
+            ..JitFaultInfo::default()
+        };
         if info.insn_index >= 0 {
             info.insn_rip = blk_insn_rip(b, info.insn_index);
         }
@@ -1206,6 +1209,7 @@ pub unsafe fn jit_blocks(jit: *const Jit) -> u64 {
     if jit.is_null() {
         0
     } else {
+        // SAFETY: not null, as just tested; counters read as they stand.
         unsafe { (*jit).blocks_translated }
     }
 }
@@ -1856,10 +1860,10 @@ pub(super) unsafe fn live_index_of(jit: *const Jit, blk: *const JitBlock) -> usi
         if idx < (*jit).n_live && live_block(jit, idx).cast_const() == blk {
             return idx;
         }
-        if cached!(bool, getenv(c"OCERZ_LIVE_SCAN").is_some()) {
-            if let Some(k) = (0..(*jit).n_live).find(|&k| live_block(jit, k).cast_const() == blk) {
-                return k;
-            }
+        if cached!(bool, getenv(c"OCERZ_LIVE_SCAN").is_some())
+            && let Some(k) = (0..(*jit).n_live).find(|&k| live_block(jit, k).cast_const() == blk)
+        {
+            return k;
         }
         (*jit).n_live
     }
@@ -3432,7 +3436,7 @@ pub(super) unsafe fn ps_report(jit: *mut Jit) {
     let mut rows: Vec<(u32, u64)> = (0..crate::decode::OP_COUNT)
         .map(|i| (i, PS_OPS[i as usize].load(Relaxed)))
         .collect();
-    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    rows.sort_by_key(|r| core::cmp::Reverse(r.1));
     let mut cum = 0;
     for (i, &(op, n)) in rows.iter().take(24).take_while(|r| r.1 != 0).enumerate() {
         cum += n;
@@ -3468,7 +3472,7 @@ pub(super) unsafe fn ps_report(jit: *mut Jit) {
     // SAFETY: a debugging table; racing counts are tolerated as in C.
     let sites = unsafe { &*PS_RETSITE.get() };
     let mut missed: Vec<(u64, u64)> = sites.iter().filter(|s| s.n != 0).map(|s| (s.n, s.rip)).collect();
-    missed.sort_by(|a, b| b.0.cmp(&a.0));
+    missed.sort_by_key(|r| core::cmp::Reverse(r.0));
     for (k, &(n, rip)) in missed.iter().take(12).enumerate() {
         diag!(
             "ocerz: PERFSTAT[{pid}]   RETMISS #{} rip={} stale={n}\n",
@@ -3589,6 +3593,7 @@ pub(super) extern "C" fn flip_report_atexit() {
     let (translated, live) = if jit.is_null() {
         (0, 0)
     } else {
+        // SAFETY: not null, as just tested; counters read as they stand.
         unsafe { ((*jit).blocks_translated, (*jit).n_live) }
     };
     diag!(
@@ -3926,7 +3931,7 @@ pub(super) unsafe fn flip_side_hit(vm: *mut Vm, jit: *mut Jit, cpu: *mut Cpu) {
             flip_retire_block(vm, jit, blk);
             return;
         }
-        if (*blk).prof.is_null() || k < 0 || k >= SIDE_MAX {
+        if (*blk).prof.is_null() || !(0..SIDE_MAX).contains(&k) {
             return;
         }
         let Some(e) = edges_of(blk).iter().position(|e| i32::from(e.side) == k + 1) else {
@@ -4071,7 +4076,7 @@ pub(super) unsafe fn trip_report(arg: *mut c_void) -> *mut c_void {
         let table = unsafe { &mut *G_TRIP_TAB.get() };
         let mut rows: Vec<(u64, u64)> = table.iter().filter(|t| t.n != 0).map(|t| (t.n, t.rip)).collect();
         let sampled: u64 = rows.iter().map(|r| r.0).sum();
-        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        rows.sort_by_key(|r| core::cmp::Reverse(r.0));
         for &(n, rip) in rows.iter().take(20) {
             let jit = G_TRIP_JIT.load(Relaxed);
             // SAFETY: the registered JIT lives as long as the process; its blocks stay allocated.
@@ -4640,7 +4645,7 @@ pub(super) unsafe fn tier_live(jit: *const Jit, b: *const JitBlock) -> i32 {
     unsafe { i32::from(!b.is_null() && (*b).code.is_some() && block_is_live(jit, b)) }
 }
 
-/// Port of C `tier_take` (src/jit.c:32533): `c` joins the group as a block of the function that began at grp[from], if
+/// Port of C `tier_take` (src/jit.c:32533): `c` joins the group as a block of the function that began at `grp[from]`, if
 /// it is one a second translation is for.
 ///
 /// # Safety
@@ -4719,7 +4724,7 @@ pub(super) unsafe fn tier_drop_covered(grp: *mut *mut JitBlock, n: *mut i32, fro
     }
 }
 
-/// Port of C `tier_function` (src/jit.c:32584): the blocks of one function, from the one at grp[from] on: what it
+/// Port of C `tier_function` (src/jit.c:32584): the blocks of one function, from the one at `grp[from]` on: what it
 /// reaches and what reaches it, but for calls.
 ///
 /// # Safety
@@ -4783,6 +4788,7 @@ pub(super) unsafe fn tier_edge_calls(b: *const JitBlock, e: i32) -> i32 {
 pub(super) unsafe fn tier_promote(vm: *mut Vm, jit: *mut Jit, x: *mut JitBlock) -> i32 {
     const MAX: usize = TIER_GROUP as usize;
     // The registers a second translation is given; only written under the JIT lock.
+    // SAFETY: the C structure is plain data, for which all zero bytes are a value.
     static SEEN_CPU: crate::util::RacyCell<Cpu> = crate::util::RacyCell::new(unsafe { core::mem::zeroed() });
     // SAFETY: per the contract.
     unsafe {
@@ -5517,6 +5523,7 @@ unsafe fn jit_of(vm: *const Vm) -> *mut Jit {
     if vm.is_null() {
         core::ptr::null_mut()
     } else {
+        // SAFETY: not null, as just tested, and the caller's VM.
         unsafe { (*vm).jit }
     }
 }
@@ -5690,7 +5697,7 @@ unsafe fn place_align_arm(jit: *mut Jit, a: &AlignAcc, site: *mut u32) -> bool {
         let mut start = (*jit).code_cur;
         let mut lim = (*jit).code_end;
         let reach = start as isize - site as isize;
-        if reach > VENEER_REACH || reach < -VENEER_REACH {
+        if !(-VENEER_REACH..=VENEER_REACH).contains(&reach) {
             let mut best_d = VENEER_REACH;
             for i in 0..(*jit).veneer_n as usize {
                 if (*jit).veneer_used[i] as usize * VENEER_BYTES + ALIGN_ARM_BYTES as usize > VENEER_POOL_BYTES {
@@ -5967,11 +5974,11 @@ unsafe fn edge_destination(b: *const JitBlock, e: &JitBlockEdges, t: *const JitB
 fn top_k<T: Copy>(items: impl Iterator<Item = (f64, T)>, k: usize) -> Vec<(f64, T)> {
     let mut top: Vec<(f64, T)> = Vec::with_capacity(k + 1);
     for (w, v) in items {
-        if w > 0.0 {
-            if let Some(at) = (0..k).find(|&j| top.get(j).is_none_or(|t| w > t.0)) {
-                top.insert(at, (w, v));
-                top.truncate(k);
-            }
+        if w > 0.0
+            && let Some(at) = (0..k).find(|&j| top.get(j).is_none_or(|t| w > t.0))
+        {
+            top.insert(at, (w, v));
+            top.truncate(k);
         }
     }
     top

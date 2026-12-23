@@ -1,4 +1,4 @@
-//! m32's i386 API database (runtime/apis32/macos/<version>/<leaf>.api, written by
+//! m32's i386 API database (`runtime/apis32/macos/<version>/<leaf>.api`, written by
 //! tools/sdkgen.sh --guest i386).  Records:
 //!
 //! ```text
@@ -67,7 +67,7 @@ fn name_of(r: &M32DbRec) -> &[u8] {
     unsafe { cstr_bytes(r.name) }
 }
 
-/// runtime/apis32/macos/<version>.
+/// `runtime/apis32/macos/<version>`.
 static G_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
     let var = |name| getenv(name).map(core::ffi::CStr::to_bytes).filter(|v| !v.is_empty());
     let root = if let Some(dir) = var(c"OCERZ_APIDB32") {

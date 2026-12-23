@@ -46,7 +46,7 @@ fn instructions() {
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
     common_emit(CODE_BASE, &[0x48, 0xb8, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12]);
-    rc = step_at(CODE_BASE);
+    step_at(CODE_BASE);
     eu!("movabs_rax.rax", 0x123456789abcdef0, cpu().gpr[RAX]);
 
     // SAFETY: the VM's cpu.
@@ -383,7 +383,7 @@ fn instructions() {
 
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RAX] = (((-3i64) as u8) as u64);
+    cpu().gpr[RAX] = ((-3i64) as u8) as u64;
     cpu().gpr[RBX] = 5;
     common_emit(CODE_BASE, &[0xf6, 0xeb]);
     step_at(CODE_BASE);
@@ -392,7 +392,7 @@ fn instructions() {
 
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RBX] = (((-3i64) as u32) as u64);
+    cpu().gpr[RBX] = ((-3i64) as u32) as u64;
     common_emit(CODE_BASE, &[0x6b, 0xc3, 0x05]);
     step_at(CODE_BASE);
     eu!("imul3.eax", ((-15i64) as u32), cpu().gpr[RAX]);
@@ -446,8 +446,8 @@ fn instructions() {
 
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RAX] = ((-10i64) as u64);
-    cpu().gpr[RDX] = ((-1i64) as u64);
+    cpu().gpr[RAX] = (-10i64) as u64;
+    cpu().gpr[RDX] = (-1i64) as u64;
     cpu().gpr[RBX] = 3;
     common_emit(CODE_BASE, &[0x48, 0xf7, 0xfb]);
     step_at(CODE_BASE);
@@ -498,7 +498,7 @@ fn instructions() {
     ef!("lahf.ah_fixed", 1, ((cpu().gpr[RAX] >> 8) >> 1) & 1);
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
-    cpu().gpr[RAX] = ((CF | ZF | FLAG_FIXED1) as u64) << 8;
+    cpu().gpr[RAX] = (CF | ZF | FLAG_FIXED1) << 8;
     common_emit(CODE_BASE, &[0x9e]);
     step_at(CODE_BASE);
     ef!("sahf.cf", 1, cf());
@@ -534,7 +534,7 @@ fn instructions() {
     // SAFETY: the VM's cpu.
     unsafe { ocerz::cpu::cpu_reset(cpu()) };
     common_emit(CODE_BASE, &[0xeb, 0x05]);
-    rc = step_at(CODE_BASE);
+    step_at(CODE_BASE);
     eu!("jmp.rip", CODE_BASE + 2 + 5, cpu().rip);
 
     // SAFETY: the VM's cpu.

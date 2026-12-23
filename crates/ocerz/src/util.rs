@@ -187,6 +187,8 @@ pub fn cond_wait_ns(c: &RacyCell<libc::pthread_cond_t>, m: &RacyCell<libc::pthre
 }
 
 unsafe extern "C" {
+    /// `_NSGetExecutablePath(3)`.
+    pub fn _NSGetExecutablePath(buf: *mut core::ffi::c_char, size: *mut u32) -> i32;
     /// `clock_gettime_nsec_np(3)`.
     pub safe fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
 }
@@ -368,9 +370,14 @@ macro_rules! host_api {
         impl $name {
             /// Every function of the table from `handle`, or `None`.
             $vis fn load(handle: *mut core::ffi::c_void) -> Option<Self> {
+                // SAFETY: a loaded library's handle and a NUL-terminated name.
+                let find = |name: &core::ffi::CStr| unsafe { libc::dlsym(handle, name.as_ptr()) };
                 Some(Self {
-                    // SAFETY: the named function has the declared prototype.
-                    $($field: unsafe { $crate::util::fn_ptr(libc::dlsym(handle, $sym.as_ptr())) }?,)*
+                    $($field: {
+                        let f = find($sym);
+                        // SAFETY: the named function has the declared prototype.
+                        unsafe { $crate::util::fn_ptr(f) }?
+                    },)*
                 })
             }
         }

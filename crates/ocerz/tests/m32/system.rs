@@ -210,10 +210,7 @@ pub fn test_game_libs() {
         };
         let next = || call(c"___srget", &[twin]);
         let read = [next(), next(), next()];
-        check(
-            "__srget reads the stream in order",
-            read == [b'a', b'b', b'c'].map(u32::from),
-        );
+        check("__srget reads the stream in order", read == b"abc".map(u32::from));
         if !f.is_null() {
             unsafe { libc::fclose(f) };
         }

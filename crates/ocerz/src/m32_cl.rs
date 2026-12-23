@@ -1554,7 +1554,7 @@ m32_handlers! {
 
     // ---- the rest ----
 
-    /// clGetExtensionFunctionAddress[ForPlatform]: a host entry point is nothing the guest can call.
+    /// `clGetExtensionFunctionAddress[ForPlatform]`: a host entry point is nothing the guest can call.
     fn sp_clGetExtensionFunctionAddress(vm, cpu) {
         m32_ok(cpu, 0)
     }

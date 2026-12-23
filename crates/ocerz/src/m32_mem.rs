@@ -226,6 +226,7 @@ pub fn m32_memalign(align: u32, n: u32) -> u32 {
 pub fn m32_msize(g: u32) -> u32 {
     // SAFETY: a pointer into a heap segment is a block the guest holds.
     if in_heap(g) {
+        // SAFETY: a block of the heap, as just tested.
         unsafe { usable_size(m32_h(g).cast()) as u32 }
     } else {
         0

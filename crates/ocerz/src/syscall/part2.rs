@@ -2022,10 +2022,8 @@ pub(super) fn proc_info_self_fixup(num: i32, orig: &[u64; 8]) {
                     set_comm_field(buf + 64, 32, base);
                 }
             }
-            13 => {
-                if size >= 64 {
-                    set_comm_field(buf + 16, 16, base);
-                }
+            13 if size >= 64 => {
+                set_comm_field(buf + 16, 16, base);
             }
             _ => {}
         }
@@ -2171,10 +2169,8 @@ pub(super) unsafe fn dispatch_bsd_at(vm: *mut Vm, cpu: *mut Cpu, num: i32, stack
             match num {
                 3 | 396 | 153 | 414 | 29 | 403 => disarm_guest_buffer(cpu, orig[1], orig[2]),
                 120 | 411 => disarm_guest_iov(cpu, orig[1], orig[2]),
-                27 | 401 => {
-                    if rd(orig[1] + 31) != 0 {
-                        disarm_guest_iov(cpu, ld(orig[1] + 16, 8), u64::from(ld(orig[1] + 24, 4) as u32));
-                    }
+                27 | 401 if rd(orig[1] + 31) != 0 => {
+                    disarm_guest_iov(cpu, ld(orig[1] + 16, 8), u64::from(ld(orig[1] + 24, 4) as u32));
                 }
                 _ => {}
             }
@@ -2183,7 +2179,7 @@ pub(super) unsafe fn dispatch_bsd_at(vm: *mut Vm, cpu: *mut Cpu, num: i32, stack
         {
             static SCPU: AtomicI64 = AtomicI64::new(i64::MIN);
             let scpu = env_long(&SCPU, c"OCERZ_STRACE_CPU", -1);
-            if i64::from(c.cpu_number as i32) == scpu {
+            if i64::from(c.cpu_number) == scpu {
                 diag!(
                     "ocerz: SC[{}] cpu#{} bsd {}({}) a0={} a1={} a2={} rip={} gs={} gs18={} ic={}\n",
                     pid,
@@ -3419,7 +3415,7 @@ pub(super) unsafe fn mig_vm_reply_relocate(
     }
     let low_base = crate::mem::LOW_BASE.load(Ordering::Relaxed) != 0;
     let identity = g2h_u64(haddr) == haddr;
-    if low_base && haddr >= LOW_LIMIT && haddr < TOP_LO && identity && crate::mem::ocerz_addr_committed(haddr) == 1 {
+    if low_base && (LOW_LIMIT..TOP_LO).contains(&haddr) && identity && crate::mem::ocerz_addr_committed(haddr) == 1 {
         return;
     }
     if preserve_address != 0 && identity {
@@ -3716,7 +3712,7 @@ pub(super) unsafe fn reply_alias_iokit(vm: *mut Vm, reply_buf: u64, recv_size: u
     let mut off = 0x20u64;
     while off + 8 <= sz && tries < 8 {
         let v = ld(reply_buf + off, 8);
-        if v < 0x100_0000 || v >= LOW_LIMIT {
+        if !(0x100_0000..LOW_LIMIT).contains(&v) {
             off += 4;
             continue;
         }
@@ -3813,6 +3809,7 @@ pub(super) unsafe fn vmmsg_trace(phase: *const c_char, msg: u64, size_limit: u32
     // SAFETY: per the contract.
     let mut s = format!(
         "ocerz: VMMSG-{}[{}] id={} bits={} size={}",
+        // SAFETY: one of the callers' literals.
         unsafe { cs(phase) },
         // SAFETY: getpid(2).
         unsafe { libc::getpid() },
@@ -4087,7 +4084,7 @@ pub(super) unsafe fn dispatch_mach(vm: *mut Vm, cpu: *mut Cpu, num: i32) -> i32 
         {
             static SCPU: AtomicI64 = AtomicI64::new(i64::MIN);
             let scpu = env_long(&SCPU, c"OCERZ_STRACE_CPU", -1);
-            if i64::from(c.cpu_number as i32) == scpu {
+            if i64::from(c.cpu_number) == scpu {
                 diag!(
                     "ocerz: SC[{}] cpu#{} mach {} rdi={} rsi={} rdx={} rip={} gs={} gs18={} ic={}\n",
                     pid,
@@ -4847,7 +4844,7 @@ pub(super) unsafe fn writetrap_check(cpu: *mut Cpu, num: i32) {
     }
 }
 
-/// Port of C `pagetrap_init` (src/syscall.c:8960): OCERZ_PAGETRAP=addr[:len] read once (a bare address names its
+/// Port of C `pagetrap_init` (src/syscall.c:8960): `OCERZ_PAGETRAP=addr[:len]` read once (a bare address names its
 /// 16 KB page).
 pub(super) fn pagetrap_init() {
     if G_PAGETRAP_LO.load(Ordering::Relaxed) != !0 {
@@ -4996,7 +4993,7 @@ pub fn bigring_dump() {
     let cap = mask + 1;
     // SAFETY: getpid(2).
     let pid = unsafe { libc::getpid() };
-    for k in (if n > cap { n - cap } else { 0 })..n {
+    for k in n.saturating_sub(cap)..n {
         // SAFETY: the ring holds `cap` entries.
         let e = unsafe { &*ring.add((k & mask) as usize) };
         diag!(
@@ -5600,7 +5597,7 @@ fn env_long(cell: &AtomicI64, name: &core::ffi::CStr, default: i64) -> i64 {
     if v != UNREAD {
         return v;
     }
-    let v = getenv(name).map_or(default, |e| crate::util::strtol0(e));
+    let v = getenv(name).map_or(default, crate::util::strtol0);
     cell.store(v, Ordering::Relaxed);
     v
 }

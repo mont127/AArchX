@@ -995,18 +995,17 @@ unsafe fn log_glnan(name: &[u8], x: &[u64; 8], caller: u32) {
 }
 
 unsafe extern "C" {
-    fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
+    safe fn clock_gettime_nsec_np(clock: libc::clockid_t) -> u64;
     fn pthread_cpu_number_np(cpu: *mut usize) -> i32;
     fn malloc_zone_from_ptr(p: *const c_void) -> *mut c_void;
 }
 
 fn now_ns(clock: libc::clockid_t) -> u64 {
-    // SAFETY: clocks that exist.
-    unsafe { clock_gettime_nsec_np(clock) }
+    clock_gettime_nsec_np(clock)
 }
 
 /// OCERZ_M32LOG=framedump: every 5 seconds, the frame CGLFlushDrawable is about to show, read back from the default
-/// framebuffer's back buffer (the viewport's extent) into $OCERZ_M32_FRAMEDIR (default /tmp)/ocerz-frame-<n>.tga, so a
+/// framebuffer's back buffer (the viewport's extent) into $OCERZ_M32_FRAMEDIR (default /tmp) as `ocerz-frame-<n>.tga`, so a
 /// frame can be looked at without screen capture.  Called before the flush, on the flushing thread with its context
 /// current.
 fn dump_frame() {
@@ -1258,7 +1257,7 @@ fn count_gl(name: *const c_char) {
     diag!("{line} cpus={} rcpu={rcpu:.2}ms\n", cpus.join(","));
 }
 
-/// OCERZ_M32LOG=calls OCERZ_M32_CFDESC=<name part>: what matching calls return, described (they must return CF
+/// `OCERZ_M32LOG=calls OCERZ_M32_CFDESC=<name part>`: what matching calls return, described (they must return CF
 /// objects: a raw pointer from another call would be taken for one).
 fn log_cfdesc(p: *mut c_void) {
     const CF: &CStr = c"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation";
@@ -1459,15 +1458,15 @@ pub unsafe fn m32_cross(_vm: *mut Vm, cpu: *mut Cpu, e: *mut M32Export) -> i32 {
         };
         let name = cstr_bytes(x.name);
         // OCERZ_M32_CALLLOG also names the notations a crossing uses
-        if let Some(part) = getenv_once() {
-            if contains(name, part) {
-                diag!(
-                    "ocerz: m32: calllog {} crosses as {} / {}\n",
-                    cs_of(x),
-                    cs(x.gnote),
-                    cs(x.hnote)
-                );
-            }
+        if let Some(part) = getenv_once()
+            && contains(name, part)
+        {
+            diag!(
+                "ocerz: m32: calllog {} crosses as {} / {}\n",
+                cs_of(x),
+                cs(x.gnote),
+                cs(x.hnote)
+            );
         }
         let mut hc = HostCall::new();
         let mut wb: Vec<Writeback> = Vec::new();

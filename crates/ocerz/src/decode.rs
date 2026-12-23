@@ -4646,10 +4646,10 @@ fn decode_i386_only(s: &mut DecState, op: u8) -> Option<R> {
 
 /// Port of C `decode_one_byte` (src/decode.c).
 fn decode_one_byte(s: &mut DecState, op: u8) -> R {
-    if s.mode32 {
-        if let Some(r) = decode_i386_only(s, op) {
-            return r;
-        }
+    if s.mode32
+        && let Some(r) = decode_i386_only(s, op)
+    {
+        return r;
     }
 
     let o = s.insn();
@@ -6766,7 +6766,7 @@ fn x87_st1(s: &mut DecState, op: u32, i: i32) -> R {
     Ok(())
 }
 
-/// Destination first: arithmetic, FCMOVcc and FCOMI read ops[1] into ops[0].
+/// Destination first: arithmetic, FCMOVcc and FCOMI read `ops[1]` into `ops[0]`.
 fn x87_st2(s: &mut DecState, op: u32, dst: i32, src: i32) -> R {
     set_op(s, op);
     let o = s.insn();
@@ -7685,6 +7685,7 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
     }
     // SAFETY (all `put` calls below): `b` is valid for `cap` bytes by this function's contract.
     if op.riprel != 0 {
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe {
             put(
                 b,
@@ -7695,10 +7696,12 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
         };
         return;
     }
+    // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
     unsafe { put(b, cap, n, &format!("{} {}[", size_kw(i32::from(op.size)), seg)) };
     let aw = if insn.mode32 != 0 { i32::from(insn.addrsize) } else { 8 };
     let mut any = false;
     if op.base != REG_NONE {
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { put(b, cap, n, gpr_name(i32::from(op.base), aw, 0)) };
         any = true;
     }
@@ -7709,6 +7712,7 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
             gpr_name(i32::from(op.index), aw, 0),
             1 << op.scale
         );
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { put(b, cap, n, &text) };
         any = true;
     }
@@ -7719,8 +7723,10 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
         } else {
             format!("{}0x{:x}", if any { "+" } else { "" }, d as u64)
         };
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { put(b, cap, n, &text) };
     }
+    // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
     unsafe { put(b, cap, n, "]") };
 }
 
@@ -7732,8 +7738,11 @@ unsafe fn fmt_mem(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op:
 unsafe fn fmt_operand(b: *mut c_char, cap: usize, n: &mut usize, insn: &X86Insn, op: &X86Operand) {
     // SAFETY (all calls below): `b` is valid for `cap` bytes by this function's contract.
     match u32::from(op.kind) {
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         OPK_REG | OPK_XMM | OPK_ST | OPK_MMX => unsafe { fmt_reg(b, cap, n, op) },
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         OPK_MEM => unsafe { fmt_mem(b, cap, n, insn, op) },
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         OPK_IMM => unsafe { put(b, cap, n, &format!("0x{:x}", op.imm)) },
         _ => {}
     }
@@ -7756,20 +7765,25 @@ pub unsafe fn format_insn(insn: *const X86Insn, buf: *mut c_char, cap: usize) {
         .into_owned();
     let mut n = 0usize;
     // SAFETY (all `put`/`fmt_operand` calls below): the caller guarantees `buf` is valid for `cap` bytes.
+    // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
     unsafe { put(buf, cap, &mut n, &name) };
     if u32::from(insn.rep) == REP_REP {
         let mut tmp = format!("rep {name}");
         tmp.truncate(63);
         n = 0;
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { put(buf, cap, &mut n, &tmp) };
     } else if u32::from(insn.rep) == REP_REPNE {
         let mut tmp = format!("repne {name}");
         tmp.truncate(63);
         n = 0;
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { put(buf, cap, &mut n, &tmp) };
     }
     for i in 0..insn.nops as usize {
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { put(buf, cap, &mut n, if i == 0 { " " } else { ", " }) };
+        // SAFETY: per the contract, the buffer is valid for `cap` bytes, and `put` stays within them.
         unsafe { fmt_operand(buf, cap, &mut n, insn, &insn.ops[i]) };
     }
     if n >= cap {

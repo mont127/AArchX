@@ -65,10 +65,10 @@ pub unsafe fn m32_host(g: u32) -> *mut c_void {
             _ => core::ptr::null_mut(),
         };
     }
-    if G_HAVE_ALIAS.load(Acquire) {
-        if let Some(&h) = lock().alias.get(&g) {
-            return h as *mut c_void;
-        }
+    if G_HAVE_ALIAS.load(Acquire)
+        && let Some(&h) = lock().alias.get(&g)
+    {
+        return h as *mut c_void;
     }
     m32_h(g)
 }
@@ -88,10 +88,10 @@ pub unsafe fn m32_handle(host: *mut c_void) -> u32 {
     }
     let key = host as usize;
     let mut st = lock();
-    if G_HAVE_ALIAS.load(Relaxed) {
-        if let Some(&g) = st.alias_rev.get(&key) {
-            return g;
-        }
+    if G_HAVE_ALIAS.load(Relaxed)
+        && let Some(&g) = st.alias_rev.get(&key)
+    {
+        return g;
     }
     let v = match st.by_host.get(&key) {
         Some(&v) => v,

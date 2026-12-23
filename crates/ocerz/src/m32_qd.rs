@@ -1448,6 +1448,7 @@ fn copy_bits(src_bm: u32, dst_bm: u32, src_rect: u32, dst_rect: u32, mode: i16) 
             let img = if src.ctx.is_null() {
                 src.ctx
             } else {
+                // SAFETY: the source's own context, not null.
                 unsafe { (h.cg.context_image)(src.ctx) }
             };
             (img, src.bounds())
@@ -1502,10 +1503,10 @@ m32_handlers! {
     /// QDBeginCGContext(CGrafPtr, CGContextRef *): the port's own context, CoreGraphics' coordinates (origin at the
     /// bottom left of the port).
     fn qd_qd_begin_cg_context(vm, cpu) {
-        let p = port_of(m32_arg(cpu, 0)).map(|p| {
+        let mut p = port_of(m32_arg(cpu, 0));
+        if let Some(p) = &mut p {
             sized(p);
-            p
-        });
+        }
         let out = m32_arg(cpu, 1);
         let (Some(h), Some(p)) = (host(), p.filter(|p| !p.ctx.is_null() && out != 0)) else {
             return m32_ok(cpu, PARAM_ERR as u32);

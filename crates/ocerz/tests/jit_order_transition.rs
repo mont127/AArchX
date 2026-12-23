@@ -81,7 +81,7 @@ fn first_shared_mapping_retires_plain_code() {
     );
     assert_eq!(ld(DATA_ADDR, 8), 20, "plain store value");
 
-    let one = 1 as *mut core::ffi::c_void;
+    let one = std::ptr::dangling_mut::<core::ffi::c_void>();
     vm.cpu.ras_top = 1;
     vm.cpu.ras[0].guest_rip = A_RIP;
     vm.cpu.ras[0].host_entry = one;

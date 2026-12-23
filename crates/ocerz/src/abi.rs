@@ -743,16 +743,16 @@ impl<'a> Parser<'a> {
             );
             return Err(ETOOLONG);
         }
-        if !nested.is_empty() {
-            if let Err(rc) = parse(nested) {
-                ocerz_log!(
-                    "abi: {} gives the block in {} the signature {}, which does not parse\n",
-                    n,
-                    what,
-                    String::from_utf8_lossy(nested)
-                );
-                return Err(rc);
-            }
+        if !nested.is_empty()
+            && let Err(rc) = parse(nested)
+        {
+            ocerz_log!(
+                "abi: {} gives the block in {} the signature {}, which does not parse\n",
+                n,
+                what,
+                String::from_utf8_lossy(nested)
+            );
+            return Err(rc);
         }
         crate::util::cbuf_set(out, nested);
         self.at += nested.len() + 2;
@@ -956,24 +956,23 @@ fn abi_struct_pointers(st: &AbiStruct, buf: &mut [u8], host: bool) {
 }
 
 fn abi_guest_read(gaddr: u64, buf: &mut [u8]) {
-    let mut chunks = buf.chunks_exact_mut(8);
+    let (words, rest) = buf.as_chunks_mut();
     let mut at = 0;
-    for c in &mut chunks {
-        c.copy_from_slice(&ld(gaddr + at, 8).to_le_bytes());
+    for w in words {
+        *w = ld(gaddr + at, 8).to_le_bytes();
         at += 8;
     }
-    for b in chunks.into_remainder() {
+    for b in rest {
         *b = ld(gaddr + at, 1) as u8;
         at += 1;
     }
 }
 
 fn abi_guest_write(gaddr: u64, buf: &[u8]) {
-    let chunks = buf.chunks_exact(8);
-    let rest = chunks.remainder();
+    let (words, rest) = buf.as_chunks();
     let mut at = 0;
-    for c in chunks {
-        ocerz_st(gaddr + at, 8, abi_word(c, 0, 8));
+    for w in words {
+        ocerz_st(gaddr + at, 8, u64::from_le_bytes(*w));
         at += 8;
     }
     for &b in rest {

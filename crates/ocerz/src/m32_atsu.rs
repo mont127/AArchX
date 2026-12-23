@@ -290,6 +290,7 @@ fn find(name: P, postscript_only: bool) -> u32 {
     let hit = same(h.ct.postscript_name) || (!postscript_only && (same(h.ct.full_name) || same(h.ct.family_name)));
     // SAFETY: a font.
     if hit {
+        // SAFETY: a font CoreText just answered.
         font_id(h, unsafe { (h.ct.postscript_name)(f.0) })
     } else {
         0

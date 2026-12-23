@@ -252,6 +252,7 @@ fn arena(seed: usize) -> [u8; ARENA] {
 unsafe fn check_moves(k: &mut Checks, ra: *mut u8, rb: *mut u8) {
     let differ = |a: &[u8], b: &[u8]| u64::from(a != b);
     // SAFETY (all below): pointers into the local arenas and the regions.
+    // SAFETY: as the function asks: null where it is allowed, and otherwise live test data.
     unsafe {
         for len in 0..=MOVE_MAX {
             for da in 0..16 {

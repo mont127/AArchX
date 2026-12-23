@@ -3997,6 +3997,7 @@ pub(super) unsafe fn tc_value(jit: *const Jit, blk: *const JitBlock, kind: i32, 
 pub(super) unsafe fn tc_imm_read(w: *const u32) -> u64 {
     // SAFETY: per the contract.
     (0..4).fold(0, |v, k| {
+        // SAFETY: the four instructions of a constant's load, all inside the block.
         v | u64::from((unsafe { *w.add(k) } >> 5) & 0xffff) << (16 * k)
     })
 }
@@ -4254,7 +4255,10 @@ pub(super) unsafe fn tc_host_const(jit: *const Jit, blk: *const JitBlock, x: u64
             return 1;
         }
     }
-    if x >= 0x1_0000_0000 && x < 0x8000_0000_0000 && self_base != 0 && image_of(p as *const c_void) == Some(self_base) {
+    if (0x1_0000_0000..0x8000_0000_0000).contains(&x)
+        && self_base != 0
+        && image_of(p as *const c_void) == Some(self_base)
+    {
         return 1;
     }
     0
@@ -6802,7 +6806,7 @@ pub(super) unsafe fn tc_ahead_end(jit: *mut Jit, sv: *const TcAheadSave) {
 /// out of translated code, no lookup, lock or find, and its exits chain as it goes in.  The same checks as a miss's
 /// load: a shared-cache record of the process's memory model, not loaded yet, nothing learned against it.  A disk
 /// image's record is loaded where its image is now (`tc_image_rec_rip`); a 32-bit one waits for the translator.
-/// OCERZ_TCACHE_AHEAD=<n> loads up to n (127), 0 none.
+/// `OCERZ_TCACHE_AHEAD=<n>` loads up to n (127), 0 none.
 ///
 /// # Safety
 ///
@@ -6867,7 +6871,7 @@ pub(super) fn tc_installer_on() -> i32 {
 /// behind perl -MPOSIX's POSIX.bundle records until the bundle's dlopen, and ruby -e 1 took 91 ms instead of 87.  It
 /// stops when the warm set is done, or after `TCI_IDLE_NS` with nothing new.  A launch whose profile names fewer than
 /// `TCI_MIN` records starts none: a thread started costs about 0.15 ms, which uname (3.3K records) and perl -e 1 (6.2K)
-/// paid and got nothing back for, where tclsh (27K) gained 4 ms.  OCERZ_TCACHE_INSTALLER_MIN=<n> moves the line.  A
+/// paid and got nothing back for, where tclsh (27K) gained 4 ms.  `OCERZ_TCACHE_INSTALLER_MIN=<n>` moves the line.  A
 /// fork child has none.  In the Wine layout too, since its processes have profiles of their own.
 /// OCERZ_NO_TCACHE_INSTALLER=1 leaves all of it to the guest's thread, as before.
 ///
@@ -7386,7 +7390,7 @@ unsafe fn low_hoist_spans(
                 }
                 let at = m.disp + if tight { stepped * (1 << bs) } else { 0 };
                 let sz = if m.size != 0 { i64::from(m.size) } else { 64 };
-                if at < -(1i64 << 30) || at > (1i64 << 30) {
+                if !(-(1i64 << 30)..=(1i64 << 30)).contains(&at) {
                     continue;
                 }
                 let r = rb as usize;
@@ -8755,11 +8759,8 @@ unsafe fn xlat_call_region(insns: &[X86Insn], mode32: i32) -> bool {
     let regflags = G_NO_REGFLAGS.load(Relaxed) == 0;
     let mut region =
         regflags && crate::mem::LOW_BASE.load(Relaxed) == 0 && mode32 == 0 && (top == OP_CALL || top == OP_RET);
-    // SAFETY: the predicates only read the JIT's tables.
-    unsafe {
-        if region && top == OP_CALL {
-            region = u32::from(term.ops[0].kind) == OPK_IMM && decoded_call_region_entry(term.ops[0].imm) != 0;
-        }
+    if region && top == OP_CALL {
+        region = u32::from(term.ops[0].kind) == OPK_IMM && decoded_call_region_entry(term.ops[0].imm) != 0;
     }
     if region {
         region = !body
@@ -8769,8 +8770,7 @@ unsafe fn xlat_call_region(insns: &[X86Insn], mode32: i32) -> bool {
     if !region && regflags && top == OP_JCC && u32::from(term.ops[0].kind) == OPK_IMM {
         let taken = term.ops[0].imm;
         let fall = term.rip + u64::from(term.len);
-        // SAFETY: as above.
-        region = unsafe { call_body_successor(taken) != 0 && call_body_successor(fall) != 0 };
+        region = call_body_successor(taken) != 0 && call_body_successor(fall) != 0;
         if region {
             region = !body.iter().any(|x| {
                 x.ops.iter().take(usize::from(x.nops)).enumerate().any(|(k, o)| {
@@ -8999,17 +8999,15 @@ unsafe fn xlat_seam_seed(jit: *mut Jit, insns: &[X86Insn], mode32: i32) -> u64 {
                     seed = 0;
                 }
             }
-            OP_RET => {
-                if ret_flags_live_at(term.rip) == 0 && mode32 == 0 {
-                    let dead = cached!(bool, getenv(c"OCERZ_RET_FLAGS_DEAD").is_some());
-                    seed = if dead {
-                        0
-                    } else if env_set!(c"OCERZ_NO_RET_RESOLVE") {
-                        ret_seam_live(insns.as_ptr(), n)
-                    } else {
-                        XLIVE_RETDEP
-                    };
-                }
+            OP_RET if ret_flags_live_at(term.rip) == 0 && mode32 == 0 => {
+                let dead = cached!(bool, getenv(c"OCERZ_RET_FLAGS_DEAD").is_some());
+                seed = if dead {
+                    0
+                } else if env_set!(c"OCERZ_NO_RET_RESOLVE") {
+                    ret_seam_live(insns.as_ptr(), n)
+                } else {
+                    XLIVE_RETDEP
+                };
             }
             _ => {}
         }
@@ -9201,10 +9199,11 @@ unsafe fn xlat_call_frames(insns: &[X86Insn]) {
                 break;
             }
         }
-        if let Some(rj) = rj {
-            if safe && delta == 0 {
-                kind[rj] = 3;
-            }
+        if let Some(rj) = rj
+            && safe
+            && delta == 0
+        {
+            kind[rj] = 3;
         }
     }
 
@@ -9268,11 +9267,12 @@ unsafe fn xlat_call_frames(insns: &[X86Insn]) {
                     break;
                 }
             }
-            if let Some(rj) = rj {
-                if ok && delta == 0 {
-                    elide[ci] = 1;
-                    pair_rj[ci] = rj as i32;
-                }
+            if let Some(rj) = rj
+                && ok
+                && delta == 0
+            {
+                elide[ci] = 1;
+                pair_rj[ci] = rj as i32;
             }
         }
     }
@@ -9646,7 +9646,7 @@ impl Xlat {
             if !place.is_null() && G_PIN_CLASS.load(Relaxed) == 3 && self.b.overflow == 0 {
                 let h = (*place).h;
                 let d = (h as isize - self.b.p as isize) / 4;
-                if d >= -(1 << 25) && d < (1 << 25) {
+                if (-(1 << 25)..(1 << 25)).contains(&d) {
                     a64_b(b, d as i32);
                     if self.b.overflow == 0 {
                         let words = self.b.p.offset_from(self.entry) as usize;
@@ -9981,13 +9981,13 @@ impl Xlat {
                 core::ptr::null_mut()
             };
             G_DEP_PLAIN_OP.store(dep_op, Relaxed);
-            if let Some((after, k, from)) = st.regen {
-                if i > after {
-                    if self.b.overflow != 0 || a64_words_keep_nzcv(from, self.b.p) == 0 {
-                        nzcv_regen_emit(b, self.insn(k), k);
-                    }
-                    st.regen = None;
+            if let Some((after, k, from)) = st.regen
+                && i > after
+            {
+                if self.b.overflow != 0 || a64_words_keep_nzcv(from, self.b.p) == 0 {
+                    nzcv_regen_emit(b, self.insn(k), k);
                 }
+                st.regen = None;
             }
             let k = i32::from((&*G_NZCV_REGEN.get())[at]);
             if k >= 0 {
@@ -10751,17 +10751,19 @@ impl Xlat {
         unsafe {
             while i < n {
                 self.insn_begin(st, i);
-                if G_N_SIDE.load(Relaxed) < SIDE_MAX && side_gap_fuse_ok(self.insns, i, n) != 0 {
-                    if let Some(next) = self.side_fused(st, i, true) {
-                        i = next;
-                        continue;
-                    }
+                if G_N_SIDE.load(Relaxed) < SIDE_MAX
+                    && side_gap_fuse_ok(self.insns, i, n) != 0
+                    && let Some(next) = self.side_fused(st, i, true)
+                {
+                    i = next;
+                    continue;
                 }
-                if G_N_SIDE.load(Relaxed) < SIDE_MAX && side_fuse_ok(self.insns, i, n) != 0 {
-                    if let Some(next) = self.side_fused(st, i, false) {
-                        i = next;
-                        continue;
-                    }
+                if G_N_SIDE.load(Relaxed) < SIDE_MAX
+                    && side_fuse_ok(self.insns, i, n) != 0
+                    && let Some(next) = self.side_fused(st, i, false)
+                {
+                    i = next;
+                    continue;
                 }
                 if i < n - 1 && u32::from((*self.insn(i)).op) == OP_JCC {
                     self.mid_jcc(st, i);
@@ -11197,7 +11199,7 @@ impl Xlat {
                     break;
                 }
                 let off = (cell.cast::<u32>() as isize - lit.site as isize) / 4;
-                if off < -(1 << 18) || off > (1 << 18) - 1 {
+                if !(-(1 << 18)..=(1 << 18) - 1).contains(&off) {
                     A64_RANGE_BAD.store(1, Relaxed);
                 }
                 let ldr = |op: u32| op | ((off as u32 & 0x7ffff) << 5) | (lit.rt & 31) as u32;
@@ -11284,7 +11286,7 @@ impl Xlat {
                     let arg = mode32 as u64 | if kbit { 2 } else { 0 };
                     tc_imm64(b, 16, TCR_DSTUB, arg, dstub as u64);
                     a64_br(b, 16);
-                } else if !share && soff >= -(1 << 25) && soff <= (1 << 25) - 1 {
+                } else if !share && (-(1 << 25)..=(1 << 25) - 1).contains(&soff) {
                     a64_b(b, soff as i32);
                 } else {
                     // position-free, so other blocks can share it
@@ -11572,6 +11574,7 @@ unsafe fn xlat_jitdis(x: &Xlat, exit_label: *const u32) {
         brief: bool,
         main_image: bool,
     }
+    #[allow(clippy::type_complexity)] // the parsed option: file, range, brief, main image only
     static DIS: std::sync::OnceLock<Option<(usize, u64, u64, bool, bool)>> = std::sync::OnceLock::new();
     let dis = DIS.get_or_init(|| {
         let path = getenv(c"OCERZ_JITDIS")?;
@@ -11688,7 +11691,7 @@ unsafe fn xlat_jitdis(x: &Xlat, exit_label: *const u32) {
             crate::decode::format_insn(x.insn(i), tb.as_mut_ptr(), tb.len());
             put(format!(
                 "  INSN {i} off={s} words={}  {}\n",
-                if e > s { e - s } else { 0 },
+                e.saturating_sub(s),
                 core::ffi::CStr::from_ptr(tb.as_ptr()).to_string_lossy()
             ));
             words(s, e);
