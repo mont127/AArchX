@@ -37,20 +37,20 @@
 # exists only in the shared cache, and native mode must take the guest
 # runtime's in its place rather than the first file it finds.
 #
-# The guest runtime comes from tools/install_guest_swift.sh (make guest-swift),
-# its C++ runtime from tools/build_guest_cxx.sh (make guest-cxx), and the suite
+# The guest runtime comes from tools/install_guest_swift.sh (cargo xtask guest-swift),
+# its C++ runtime from tools/build_guest_cxx.sh (cargo xtask guest-cxx), and the suite
 # skips without them or without a swiftc that targets both slices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 root=${OCERZ_GUEST_ROOT-"$repo/runtime/guest"}
 if [ ! -f "$root/usr/lib/swift/libswiftCore.dylib" ]; then
-    echo 'SKIP native Swift tests: run make guest-swift first'
+    echo 'SKIP native Swift tests: run cargo xtask guest-swift first'
     exit 0
 fi
 for f in usr/lib/libc++.1.dylib usr/lib/libc++abi.dylib usr/lib/libunwind.1.dylib; do
     if [ ! -f "$root/$f" ]; then
-        echo "SKIP native Swift tests: missing $root/$f (run make guest-cxx first)"
+        echo "SKIP native Swift tests: missing $root/$f (run cargo xtask guest-cxx first)"
         exit 0
     fi
 done

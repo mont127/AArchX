@@ -19,7 +19,7 @@
 # AudioComponentRegister is special in AudioToolbox and AudioUnit: its factory
 # returns a table of guest functions the generic converter cannot carry, so the
 # handler builds the host table and converts each selector's method when Lookup
-# asks for it (src/bridge.c).
+# asks for it (crates/ocerz/src/bridge.rs).
 #
 # inplace <export> <argpos> <offset> <signature> is for a structure the guest
 # owns and the native function works in, a compression stream above all: zlib
@@ -137,7 +137,7 @@
 # whenever it binds, rootless_restricted_environment, the os_variant queries,
 # _os_feature_enabled_impl and _os_feature_enabled_simple_impl, whose third
 # argument is the answer for a feature the system does not list (Apple's own
-# Swift runtime asks it, src/cacheguest.c), libdispatch's _dispatch_is_multithreaded,
+# Swift runtime asks it, crates/ocerz/src/cacheguest.rs), libdispatch's _dispatch_is_multithreaded,
 # _dispatch_is_fork_of_multithreaded_parent and dispatch_source_cancel_and_wait,
 # which sqlite3 calls, and the _qtn_file calls Apple's open-source unzip and
 # bsdtar make, are in no SDK header, so the rules can only stub them, but their
@@ -399,7 +399,7 @@
 # the __objc_personality_v0 personality routine are special: each is built
 # from runtime/guest's libc++abi the way Apple's open-source libobjc builds
 # them from the C++ runtime, and binding one loads that library
-# (src/objcbridge.c).  The legacy objc_addExceptionHandler and
+# (crates/ocerz/src/objcbridge.rs).  The legacy objc_addExceptionHandler and
 # objc_removeExceptionHandler name themselves.  objc_setUncaughtExceptionHandler
 # is special, because it hands back the handler it replaces, which the rules
 # refuse as a function pointer returned to the guest.
@@ -425,7 +425,7 @@
 # unless that variable is a data export, although no header declares it.
 # _objc_empty_vtable, which older toolchains put in the vtable word beside it,
 # exists only in x86_64 libobjc.  ocerz writes zero over that word before the
-# class is registered (src/objcclass.c), so the export only has to exist for
+# class is registered (crates/ocerz/src/objcclass.rs), so the export only has to exist for
 # the image to bind: it is a variable of eight zero bytes.
 #
 # Runtime hooks.  objc_setHook_* and _objc_setHook_* install functions the
@@ -433,29 +433,29 @@
 # installs three of them, objc_setHook_getClass, objc_setHook_getImageName and
 # objc_setHook_lazyClassNamer, and those are special: each guest hook is x86
 # code, so ocerz installs a native one that calls it and hands the guest a
-# guest function to chain to (src/objcbridge.c).  The rest stay stubs.
+# guest function to chain to (crates/ocerz/src/objcbridge.rs).  The rest stay stubs.
 # objc_addLoadImageFunc installs a function the runtime calls for every image
 # host dyld loads, none of which is a guest image, so it is special too: ocerz
 # calls the guest's function for every guest image instead, the ones loaded
-# already and each one a dlopen loads later (src/dyld.c).
+# already and each one a dlopen loads later (crates/ocerz/src/dyld).
 # objc_addLoadImageFunc2, which Apple's own Swift runtime calls instead, is
 # answered the same way, its function called with each guest image's header
 # and a handle, the header again, that _dyld_lookup_section_info, special in
 # libSystem, takes back to find one of the image's Swift or Objective-C
-# sections by kind (src/dyld.c).  objc_readClassPair and
+# sections by kind (crates/ocerz/src/dyld).  objc_readClassPair and
 # _objc_realizeClassFromSwift register a class the Swift runtime has built while
 # running, and are special so that ocerz prepares the class before the native
-# runtime reads it (src/objcbridge.c).  _objc_supportsLazyRealization, which
+# runtime reads it (crates/ocerz/src/objcbridge.rs).  _objc_supportsLazyRealization, which
 # Apple's own Swift runtime asks before it relies on the second, crosses: the
 # native runtime's answer is the one ocerz implements.  objc_getClass,
 # objc_lookUpClass, objc_getRequiredClass, objc_getMetaClass and Foundation's
 # NSClassFromString are special because a guest Swift runtime defines classes
 # the native one already has under the same names, and the native runtime
 # answers a name with the native class; the guest is answered with its own
-# class instead (src/objcclass.c).  They also keep from the guest the native
+# class instead (crates/ocerz/src/objcclass.rs).  They also keep from the guest the native
 # classes whose methods make arm64 tagged pointers on request: the Swift
 # runtime asks NSIndirectTaggedPointerString for one to bridge every string
-# literal (src/objcbridge.c, the Swift runtime).  class_setSuperclass is special
+# literal (crates/ocerz/src/objcbridge.rs, the Swift runtime).  class_setSuperclass is special
 # so that the cached message signatures are retired after the guest's runtime
 # moves its string, array, dictionary and set bases under Foundation's
 # classes.  _objc_init, _objc_map_images and _objc_load_image are dyld's own
@@ -474,7 +474,7 @@
 # objc_opt_self are special instead, so that a guest class the native runtime
 # has not seen is defined before it does, and so is objc_release, so that a
 # guest Swift object is released by the guest's own swift_release
-# (src/objcbridge.c).  _objc_rootAutorelease, which the Swift runtime's
+# (crates/ocerz/src/objcbridge.rs).  _objc_rootAutorelease, which the Swift runtime's
 # -autorelease calls, has a record of its own because no header declares it.
 # objc_retainBlock is _Block_copy by another name, and is answered with it
 # under Blocks below.
@@ -524,7 +524,7 @@
 # a CGRect and a CGAffineTransform passed by value, which System V passes in
 # memory, so it arrives in RCX, where a struct record's argument count would not
 # look.  Each handler binds the function words of a copy and crosses with the
-# copy in the guest's structure's place (src/bridge.c).
+# copy in the guest's structure's place (crates/ocerz/src/bridge.rs).
 #
 # ---- AppKit ----
 # AppKit's C functions are few, and most of them are drawing calls taking
@@ -855,9 +855,9 @@ special __dyld_lookup_section_info dyld_lookup_section_info
 # first use of a library an image links lazily.  Apple's Swift runtime in the
 # x86_64 cache links CoreFoundation, Foundation and libswiftObjectiveC that
 # way, so it is special: the library is loaded and the pointers the image's
-# LC_LAZY_LOAD_DYLIB_INFO lists are set (src/dyld.c).
+# LC_LAZY_LOAD_DYLIB_INFO lists are set (crates/ocerz/src/dyld).
 special __dyld_lazy_load dyld_lazy_load
-# Apple's own Swift runtime, the x86_64 cache's (src/cacheguest.c), asks dyld
+# Apple's own Swift runtime, the x86_64 cache's (crates/ocerz/src/cacheguest.rs), asks dyld
 # about the Swift optimizations of the cache it was built into: which version
 # of precomputed protocol conformances it has, under which alone the runtime
 # asks _dyld_find_protocol_conformance, whether an image has any, and the
@@ -938,7 +938,7 @@ special _pause$NOCANCEL pause
 # i386_set_ldt and i386_get_ldt exist only in x86_64 libSystem, so the SDK the
 # databases are read from has neither.  Wine's ntdll.so imports i386_set_ldt to
 # give its 32-bit code segments and would not load without it.  Both keep the
-# table cache mode's machdep calls 5 and 6 keep (src/syscall.c).
+# table cache mode's machdep calls 5 and 6 keep (crates/ocerz/src/syscall).
 special _i386_set_ldt i386_set_ldt
 special _i386_get_ldt i386_get_ldt
 stub _sigvec override
@@ -1140,7 +1140,7 @@ fn __CFCopySupplementalVersionDictionary _CFCopySupplementalVersionDictionary p(
 fn _NSGetSizeAndAlignment NSGetSizeAndAlignment p(ppp)
 # Private functions Apple's own Swift code calls and no header declares: the
 # Swift runtime of the x86_64 cache and Foundation's Swift half reach them
-# (src/cacheguest.c).  Each was first called from an arm64 program to see what
+# (crates/ocerz/src/cacheguest.rs).  Each was first called from an arm64 program to see what
 # it takes and answers.  _NSIsNSString takes one object,
 # _foundation_swift_nsurl_feature_enabled nothing, and
 # _CFNotificationCenterInitializeDependentNotificationIfNecessary a
@@ -1354,7 +1354,7 @@ special __NSDictionaryOfVariableBindings dictionary_of_variable_bindings
 special _NSGetUncaughtExceptionHandler NSGetUncaughtExceptionHandler
 special _NSClassFromString NSClassFromString
 # NSCreateMapTable and NSCreateHashTable take their callback structures by
-# value (src/bridge.c, br_ns_create_map_table).
+# value (crates/ocerz/src/bridge.rs, br_ns_create_map_table).
 special _NSCreateMapTable ns_create_map_table
 special _NSCreateMapTableWithZone ns_create_map_table_with_zone
 special _NSCreateHashTable ns_create_hash_table
@@ -1386,7 +1386,7 @@ stub _NSAccessibilityRaiseBadArgumentException override
 # descriptor's copy and dispose helpers, and in native mode its isa is the
 # native class, because __NSConcreteStackBlock and its siblings bind to the
 # host's own variables.  A block parameter or result of a function crosses as
-# class k, with the block type's own signature in the braces, and src/blocks.c
+# class k, with the block type's own signature in the braces, and crates/ocerz/src/blocks.rs
 # wraps the block for the other side.  The runtime functions a guest imports
 # are libclosure's, and the native ones are right for every block but one: a
 # guest stack block, whose copy helper _Block_copy would call as arm64 code, and
@@ -1515,7 +1515,7 @@ library /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
 fn _IODisplayCreateInfoDictionary IODisplayCreateInfoDictionary p(uu)
 # IOCreatePlugInInterfaceForService hands back a table of arm64 functions x86
 # code would call directly, so its handler refuses every service, and Feral's
-# HID pad scan skips the pad where a stub would end the process (src/bridge.c).
+# HID pad scan skips the pad where a stub would end the process (crates/ocerz/src/bridge.rs).
 special _IOCreatePlugInInterfaceForService io_create_plugin_interface
 
 shape SCDynamicStoreContext 0 5 - - p(p) v(p) p(p)
@@ -1694,7 +1694,7 @@ var _OBJC_EHTYPE_$_CKException 24 objc_ehtype
 # GSS and Kerberos lay their structures out under pack(2) on x86, which moves
 # a gss_OID_desc's pointer from offset eight to four.  Their descriptors, and
 # Kerberos's pointers to descriptors and descriptor sets, are variables holding
-# x86 copies of the host's (src/vdylib.c).
+# x86 copies of the host's (crates/ocerz/src/vdylib.rs).
 
 library /System/Library/Frameworks/GSS.framework/Versions/A/GSS
 
@@ -1722,7 +1722,7 @@ fn _AudioDeviceCreateIOProcIDWithBlock AudioDeviceCreateIOProcIDWithBlock i(pupk
 
 # VTDecompressionSessionCreate takes a VTDecompressionOutputCallbackRecord, a
 # callback and its refcon with no version word, so no shape describes it; its
-# handler converts a copy, which the session keeps (src/bridge.c).
+# handler converts a copy, which the session keeps (crates/ocerz/src/bridge.rs).
 
 # CVMetalTextureCache.h declares these only to Objective-C, for the Metal
 # device and texture among their arguments, and CoreVideo's database is read
@@ -1745,7 +1745,7 @@ special _VTDecompressionSessionCreate vt_decompression_session_create
 # offsets 4 and 12, which no word-based shape can name.  CoreMedia copies it:
 # tested natively, a structure rewritten right after the constructor still had
 # the first set allocate and free the block.  Its three takers have handlers
-# that bind a copy by offset (src/bridge.c).
+# that bind a copy by offset (crates/ocerz/src/bridge.rs).
 
 library /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia
 
@@ -1837,7 +1837,7 @@ fn _IsWindowVisible IsWindowVisible B(p)
 # AudioUnitSetProperty's value is bytes, and kAudioUnitProperty_SetRenderCallback
 # and kAudioOutputUnitProperty_SetInputCallback put a render callback in them,
 # which the I/O thread calls; its handler converts that function and refuses
-# the properties that carry other callbacks (src/bridge.c).
+# the properties that carry other callbacks (crates/ocerz/src/bridge.rs).
 
 library /System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
 
@@ -1860,7 +1860,7 @@ special _AudioComponentRegister audio_component_register
 # comes back in xmm0/xmm1 on x86_64 and d0/d1 on arm64, as a {dd} structure
 # does, and a _Complex float in xmm0's low half and s0/s1, as {ff} does.  The
 # arm64 libSystem exports the multiplications but not the divisions, so ocerz
-# defines those itself (src/complexdiv.c) and the libSystem lookup finds them.
+# defines those itself (crates/ocerz/src/complexdiv.rs) and the libSystem lookup finds them.
 
 library /usr/lib/libSystem.B.dylib
 

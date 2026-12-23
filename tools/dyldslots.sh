@@ -47,8 +47,8 @@ while read -r n want; do
         echo "FAIL dyldslots ($n reached ${got:-nothing}, pinned $want)"; fail=1
     fi
 done < tools/dyldslots.pinned
-a=$(grep -n '^int ocerz_dyldapi_dispatch' src/dyldapi.c | cut -d: -f1)
-handled=$(awk -v a="$a" 'NR>=a' src/dyldapi.c | grep -oE 'case 0x[0-9a-f]+' | awk '{print $2}' | sort -u)
+a=$(grep -n 'fn ocerz_dyldapi_dispatch' crates/ocerz/src/dyldapi.rs | cut -d: -f1)
+handled=$(awk -v a="$a" 'NR>=a' crates/ocerz/src/dyldapi.rs | grep -E '^ {12}0x[0-9a-f]+( \| 0x[0-9a-f]+)* =>' | sed 's/=>.*//' | grep -oE '0x[0-9a-f]+' | sort -u)
 trace=$(OCERZ_DYLDAPI_TRACE=1 ./ocerz "$tmp/probe" __dyld_image_count 2>&1)
 for off in ${(f)handled}; do
     awk -v o="$off" '$2==o{found=1} END{exit !found}' "$tmp/map" && continue

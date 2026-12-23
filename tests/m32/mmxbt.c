@@ -1,5 +1,5 @@
 /* MMX moves (movq/movd through registers and memory, emms) and bt/bts/btr/btc on registers and memory in i386
- * code, compiled by the JIT (src/jit.c emit_mmx, emit_bt) */
+ * code, compiled by the JIT (crates/ocerz/src/jit emit_mmx, emit_bt) */
 #include <stdio.h>
 
 static unsigned long long g_q[4] = { 0x0123456789abcdefull, 0, 0, 0 };

@@ -47,7 +47,7 @@ fi
 
 if [ ! -x "$OCERZ" ]; then
     echo "error: ocerz binary not found or not executable at $OCERZ" >&2
-    echo "build it first with: make ocerz" >&2
+    echo "build it first with: cargo xtask build" >&2
     exit 2
 fi
 

@@ -6,7 +6,7 @@
  * Decoder cross-validation corpus: one X() row per x86_64
  * instruction, of the form X("mnemonic", LEN, byte, byte, ...),
  * where LEN and the bytes are exactly what the host x86_64
- * assembler emitted. The consuming test (tests/unit/test_corpus.c)
+ * assembler emitted. The consuming test (crates/ocerz/tests/corpus.rs)
  * defines X and decodes each byte string, asserting that
  * ocerz_decode succeeds and reports out.len == LEN. Branch
  * displacement bytes may be assembler placeholders; only the

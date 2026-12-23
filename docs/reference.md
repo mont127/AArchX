@@ -145,7 +145,7 @@ variant):
    `Contents/MacOS/` before signing.
 5. Check: `AArchX.app/Contents/MacOS/ocerz -v <threaded program>` prints
    `hardware TSO: on`; `tests/dynamic/hw_tso.c` built for x86_64 and run with
-   `count` prints 0; then run `make check` with that ocerz. The granted path has
+   `count` prints 0; then run `cargo xtask check` with that ocerz. The granted path has
    never run on a signed build, and the same entitlement may change the
    process's page size, which ocerz assumes to be 16 KB.
 

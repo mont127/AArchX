@@ -598,7 +598,7 @@ run_golden_case() {
     done
 }
 
-# In ordered memory a load is left plain when the next load is addressed through what it loaded (src/jit.c,
+# In ordered memory a load is left plain when the next load is addressed through what it loaded (crates/ocerz/src/jit,
 # dep_plain_mark), which is sound only while that next load is an acquire.  OCERZ_DEP_PLAIN_CHECK=1 has the
 # translator look for the acquire in the code it emitted and name any plain load without one; the program runs
 # in both layouts with ordered memory from its first instruction, and must also print what it should.
@@ -1280,7 +1280,7 @@ else
     echo "FAIL ddep_order_store (stores ${dep_r1:-?} ${dep_s1:-?})"
     fail=$((fail+1))
 fi
-# sr_switch.c under the single runner (OCERZ_SINGLE_RUNNER=1, src/jit.c): the
+# sr_switch.c under the single runner (OCERZ_SINGLE_RUNNER=1, crates/ocerz/src/jit): the
 # litmus must hold, and OCERZ_SR_VERIFY's sampler must have looked while two
 # threads ran and found none of them in a plain block; the process must have
 # switched and stayed able to go plain, except after a writable shared mapping,
@@ -1328,7 +1328,7 @@ run_sr_case() {
 }
 
 run_sr_case dsr_switch
-# hw_tso.c and hardware TSO (src/cpu.c; src/jit.c, "memory ordering").  -v
+# hw_tso.c and hardware TSO (crates/ocerz/src/cpu.rs; crates/ocerz/src/jit, "memory ordering").  -v
 # names the decision once, and a multithreaded run still goes ordered and keeps
 # x86's order whatever it was: without the entitlement the kernel refuses
 # thread_set_x86_64_compat (kr=5 on macOS 27) and software keeps it.
@@ -1432,7 +1432,7 @@ run_hwtso_case() {
 }
 
 run_hwtso_case dhw_tso
-# src/syslink.c: an ocerz an import of which loads NULL (a macOS that moved it to another of libSystem's
+# crates/ocerz/src/syslink.rs: an ocerz an import of which loads NULL (a macOS that moved it to another of libSystem's
 # libraries) executes ocerz-umbrella beside its real file, found through a symbolic link, with its arguments, and
 # with none there says so and exits 127; OCERZ_TEST_SYSLINK_FALLBACK=1 takes that path with every import there.
 # The ocerz-umbrella the build makes must run as ocerz does.
@@ -1465,7 +1465,7 @@ run_syslink_case() {
     fi
 }
 
-# The cache holder (src/cache_holder.c), with its lock in a directory of the
+# The cache holder (crates/ocerz/src/cache_holder.rs), with its lock in a directory of the
 # test's own and a 3-second idle: the first launch starts one, the guest's wait
 # for all its children does not wait for it (it is nobody's child but
 # launchd's), a second launch starts none and only touches the lock, the
@@ -1683,7 +1683,7 @@ run_tcache_ord_case dtcache_ordstart
 # atoi's too, whose dep in the program (where the patched run had it) faults in
 # its deps check inside the run of loads, which must leave the JIT's pages
 # writable; most records must load without their deps check.  The installer
-# (src/jit.c) loads them while the program sleeps, so the fault is its own, and
+# (crates/ocerz/src/jit) loads them while the program sleeps, so the fault is its own, and
 # it must have loaded some: told to start for a profile this small, which by
 # itself starts none.  Whether atoi's
 # record is among the ones loaded ahead depends on what loaded before the sleep,
@@ -1736,7 +1736,7 @@ run_tcache_patch_case() {
 run_tcache_patch_case dtcache_patch
 run_tcache_case dtcache_low 'OK' -Wl,-no_pie -Wl,-pagezero_size,0x1000 -Wl,-image_base,0x200000000
 # In the Wine layout a launch's profile is its Windows program's, the first .exe on its command line
-# (src/dyld.c, launch_profile_ident): run as a.exe twice, the second launch loads a.exe's records ahead; the
+# (crates/ocerz/src/dyld, launch_profile_ident): run as a.exe twice, the second launch loads a.exe's records ahead; the
 # first launch as b.exe has a profile of its own, empty, and loads none ahead.
 wp_dir="$TMP/dtcache_wine_profile"
 mkdir -p "$wp_dir"
@@ -1861,7 +1861,7 @@ else
         fail=$((fail+1))
     fi
 fi
-# The weak-def name filter kept beside the translation store (src/cache.c),
+# The weak-def name filter kept beside the translation store (crates/ocerz/src/cache.rs),
 # three runs against one fresh store: the first must build and keep it, the
 # second must read it, and after its bytes are corrupted the third must reject
 # it and keep a good one again.  Every run must bind the library's 200
@@ -1934,7 +1934,7 @@ run_flat_case dflat_lookup 'OK'
 run_file_case dfork_keepjit tests/dynamic/fork_keepjit.c 'OK'
 # Ruby forks at every start (rbconfig.rb runs `uname -m`); kept by its fork children, the JIT failed 14 runs in 20
 # of this, the child faulting on its first translated instruction, because the forking thread came out of fork()
-# with its MAP_JIT pages writable (src/vm.c).  Each run must print hi and no child may report a [BUG].
+# with its MAP_JIT pages writable (crates/ocerz/src/vm.rs).  Each run must print hi and no child may report a [BUG].
 if [ -x /usr/bin/ruby ]; then
     rb_bad=""
     for rb_i in 1 2 3 4 5 6; do
@@ -2014,7 +2014,7 @@ run_low_golden_case dret_flags_seam_low tests/dynamic/ret_flags_seam.c tests/dyn
 run_low_golden_case dshufps_self_low tests/dynamic/shufps_self.c tests/dynamic/shufps_self.out
 run_low_golden_case dcmp_mem_setcc_low tests/dynamic/cmp_mem_setcc.c tests/dynamic/cmp_mem_setcc.out
 run_low_golden_case dleaf_low_low tests/dynamic/leaf_low.c tests/dynamic/leaf_low.out
-# An indirect transfer whose site cache misses goes on in words every such site shares (src/jit.c, ind_slow) and looks
+# An indirect transfer whose site cache misses goes on in words every such site shares (crates/ocerz/src/jit, ind_slow) and looks
 # the target up in a table every site shares (ind_wide) before it probes the block table.  ind_many makes 1.2 million
 # calls through one pointer table to 2,048 functions, each ending in a jump table and a third of them in a tail call
 # by pointer, so nearly every transfer misses its 32 entries; a wrong entry in the shared table calls the wrong
@@ -2046,7 +2046,7 @@ if [ "$kept" -ge 2 ] && [ "$kept_off" -eq 0 ]; then
 else
     echo "FAIL dind_many_shared ($kept kept lines, want one for calls and one for jumps; $kept_off with OCERZ_NO_IND_SHARE=1, want 0)"; fail=$((fail+1))
 fi
-# The hot and cold split (src/jit.c, "hot and cold"): with OCERZ_SPLIT=1 a block's body goes to a hot window and its
+# The hot and cold split (crates/ocerz/src/jit, "hot and cold"): with OCERZ_SPLIT=1 a block's body goes to a hot window and its
 # prologue, exit stubs and miss paths stay behind; with 2 the rest of a function is translated with its first block.
 # A block is then two ranges, found by an address in either: programs that fault inside translated code, rewrite it,
 # run string instructions through out-of-line arms and return through 2,048 functions run both ways again, in the
@@ -2086,7 +2086,7 @@ if [ "$said_split" -eq 1 ] && [ "$said_plain" -eq 0 ]; then
 else
     echo "FAIL dind_many_split_said ($said_split lines with OCERZ_SPLIT=2, want 1; $said_plain without, want 0)"; fail=$((fail+1))
 fi
-# The second tier (src/jit.c, "two tiers"), on unless OCERZ_TIER=0: a thread samples where the guest threads are and a
+# The second tier (crates/ocerz/src/jit, "two tiers"), on unless OCERZ_TIER=0: a thread samples where the guest threads are and a
 # function found hot has its translated blocks retired together and translated again as split blocks whose bodies
 # follow each other; OCERZ_TIER=2 also does that to every block the second time the dispatcher enters it, so that a
 # short program runs second-tier code nearly throughout.  The same programs as for the split run that way, in both
@@ -2124,7 +2124,7 @@ tier_rerun "$TMP/dsmc_chain_low/dsmc_chain_low" tests/dynamic/smc_chain.out
 tier_rerun "$TMP/dsmc_tbz_low/dsmc_tbz_low" tests/dynamic/smc_tbz.out
 tier_rerun "$TMP/dx87_arith" tests/dynamic/x87_arith.out
 # A double loop the second tier lays out again while a thread runs it: the loop's stop target has to write its lanes
-# back to the xmm registers as its own exit does (stop_flush_emit in src/jit.c), or the copy starts from the values
+# back to the xmm registers as its own exit does (stop_flush_emit in crates/ocerz/src/jit), or the copy starts from the values
 # the loop was entered with.  The sampler is fast here so that it finds the loop running; the sums are Rosetta's.
 # native mode's lazy FPCR.AH: guest NaNs are x86's everywhere, host code runs with the bit clear, libm keeps it
 if clang -arch x86_64 -O1 -o "$TMP/dnative_afp" tests/dynamic/native_afp.c 2>/dev/null; then
@@ -2297,14 +2297,14 @@ if clang -arch x86_64 -O1 -o "$TMP/dtier_fork" tests/dynamic/tier_fork.c 2>/dev/
 else
     echo "FAIL dtier_fork (build)"; fail=$((fail+1))
 fi
-# The flags a fault leaves (src/jit.c, build_fault_flag_recipes).  A handler that mends a fault and returns runs
+# The flags a fault leaves (crates/ocerz/src/jit, build_fault_flag_recipes).  A handler that mends a fault and returns runs
 # the rest of the code in a new block, which reads the flags the fault left; an instruction whose flags the block
 # never formed, a dec whose jz became a cbz on its register, left stale ones, and the branch after a faulting
 # store went the wrong way.  fault_flags sets the flags with each of eleven instructions, stores to a page that
 # is read-only the first time, and then reads and branches on them: Rosetta's flags and paths, in both layouts.
 run_golden_case dfault_flags tests/dynamic/fault_flags.c tests/dynamic/fault_flags.out
 run_low_golden_case dfault_flags_low tests/dynamic/fault_flags.c tests/dynamic/fault_flags.out
-# An orr for a guard (src/jit.c): with OCERZ_LOWSPEC=1 an access in the Wine layout is translated with the low
+# An orr for a guard (crates/ocerz/src/jit): with OCERZ_LOWSPEC=1 an access in the Wine layout is translated with the low
 # window's bit set and no test of the address, and one that meets an address above 12 GB without that bit faults
 # where nothing is mapped, which is how it is learned.  lowspec reaches a block below 12 GB, one near the top of
 # the address space and two above 12 GB that lack the bit through the same instructions, and stores to pages

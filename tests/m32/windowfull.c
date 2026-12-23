@@ -1,6 +1,6 @@
 /* A full window: mmap answers ENOMEM, and what it handed out before comes back with munmap, so filling the window a
  * second time fits as many blocks as the first (nothing mapped on the way to the failure stays behind), and the heap
- * still serves malloc afterwards. Every allocation of guest memory goes through m32_map (src/m32_mem.c). */
+ * still serves malloc afterwards. Every allocation of guest memory goes through m32_map (crates/ocerz/src/m32_mem.rs). */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>

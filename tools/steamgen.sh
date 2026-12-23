@@ -1,7 +1,7 @@
 #!/bin/bash
-# steamgen.sh -- m32's Steam interface database, runtime/apis32/macos/<SDK version>/steam.api (src/m32_steam.c).
+# steamgen.sh -- m32's Steam interface database, runtime/apis32/macos/<SDK version>/steam.api (crates/ocerz/src/m32_steam.rs).
 #
-#   tools/steamgen.sh [output-root]      (make steam32; output-root defaults to runtime/apis32)
+#   tools/steamgen.sh [output-root]      (cargo xtask steam32; output-root defaults to runtime/apis32)
 #
 # The interface classes come from the Steamworks headers of every SDK release, 0.99 to 1.65, as Valve keeps them in
 # Proton (lsteamclient/steamworks_sdk_*): fetched once at the pinned commit below into tools/sdkgen/build, a sparse

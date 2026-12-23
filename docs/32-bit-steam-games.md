@@ -27,9 +27,9 @@ games may run, stop early or misbehave; the
 ```sh
 git clone https://github.com/mont127/AArchX.git
 cd AArchX
-make -j
-make apis32                   # the 32-bit API databases; also makes the 64-bit ones (make apis)
-make steam32                  # the Steam interface database the bridge reads
+cargo xtask build
+cargo xtask apis32                   # the 32-bit API databases; also makes the 64-bit ones (cargo xtask apis)
+cargo xtask steam32                  # the Steam interface database the bridge reads
 tools/fetch_guest32_cxx.sh    # the 32-bit GNU and LLVM C++ runtimes, for games that use them (Batman, MW3)
 ```
 
@@ -110,8 +110,8 @@ exec env OCERZ_M32LOG=steam "$(dirname "$0")/ocerz" -native "$@" > "$(dirname "$
 ```
 
 - **The game quits at once.** Look at `steam32.log`. `has no` or `a superclass
-  is missing` means the API databases are missing: run `make apis32`.
-  `no Steam interface database` means `make steam32` has not been run.
+  is missing` means the API databases are missing: run `cargo xtask apis32`.
+  `no Steam interface database` means `cargo xtask steam32` has not been run.
 - **The game relaunches itself in a loop, or says Steam is not running.** It
   was started outside Steam, or Steam is not signed in.
 - **`... is not in the interface database`.** The game asks for a Steam

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Swift libraries taken from the Mac's own x86_64 shared cache in native mode
-# (OCERZ_NATIVE_CACHE_SWIFT=1, src/cacheguest.c).  Each fixture is compiled for
+# (OCERZ_NATIVE_CACHE_SWIFT=1, crates/ocerz/src/cacheguest.rs).  Each fixture is compiled for
 # x86_64 and arm64 from the same source and module name, and the x86_64 build
 # run under -native with the variable set, with the JIT and with the
 # interpreter, must print exactly what the arm64 build prints.  The guest root

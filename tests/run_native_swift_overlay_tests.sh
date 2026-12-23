@@ -27,7 +27,7 @@ root=${OCERZ_GUEST_ROOT-"$repo/runtime/guest"}
 common="usr/lib/swift/libswiftCore.dylib usr/lib/libc++.1.dylib usr/lib/libc++abi.dylib usr/lib/libunwind.1.dylib"
 for f in $common; do
     if [ ! -f "$root/$f" ]; then
-        echo "SKIP native Swift overlay tests: missing $root/$f (make guest-cxx guest-swift guest-swift-overlays)"
+        echo "SKIP native Swift overlay tests: missing $root/$f (cargo xtask guest-cxx guest-swift guest-swift-overlays)"
         exit 0
     fi
 done
@@ -71,7 +71,7 @@ for test in native_dispatch_overlay native_os_overlay native_xpc_overlay native_
         fi
     done
     if [ -n "$missing" ]; then
-        echo "SKIP native Swift overlay $test: missing $root/$missing (make guest-cxx guest-swift guest-swift-overlays)"
+        echo "SKIP native Swift overlay $test: missing $root/$missing (cargo xtask guest-cxx guest-swift guest-swift-overlays)"
         continue
     fi
     for arch in x86_64 arm64; do
@@ -129,7 +129,7 @@ for test in native_dispatch_overlay native_os_overlay native_xpc_overlay native_
     ran=1
 done
 if [ "$ran" -eq 0 ]; then
-    echo 'SKIP native Swift overlay tests: missing guest overlay libraries (make guest-cxx guest-swift guest-swift-overlays)'
+    echo 'SKIP native Swift overlay tests: missing guest overlay libraries (cargo xtask guest-cxx guest-swift guest-swift-overlays)'
     exit 0
 fi
 echo "native Swift overlay tests passed; logs: $work"

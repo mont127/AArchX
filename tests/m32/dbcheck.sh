@@ -1,5 +1,5 @@
 #!/bin/bash
-# Spot checks of m32's generated i386 database (runtime/apis32, make apis32).
+# Spot checks of m32's generated i386 database (runtime/apis32, cargo xtask apis32).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 d=runtime/apis32/macos/$(ls runtime/apis32/macos | tail -1)

@@ -5,7 +5,7 @@
 # import it).  Source: the x86_64 build of the MacPorts package tools/fetch_guest32_cxx.sh takes the i386 one of,
 # GCC 15.3's runtime for darwin_10 (GPLv3 with the GCC Runtime Library Exception), and GNU libiconv 1.19 for
 # darwin_10 (LGPL), whose libiconv* functions that libstdc++ imports and Apple's libiconv does not export; both pinned
-# by SHA-256.  They go to runtime/guest-gnu, which native mode searches after runtime/guest (src/dyld.c,
+# by SHA-256.  They go to runtime/guest-gnu, which native mode searches after runtime/guest (crates/ocerz/src/dyld,
 # native_guest_path); the directory is not tracked and no release carries it.
 set -euo pipefail
 cd "$(dirname "$0")/.."

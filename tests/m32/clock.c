@@ -1,4 +1,4 @@
-/* An Intel Mac's clocks (src/m32_libsystem.c): mach_absolute_time in nanoseconds with a 1/1 timebase, and
+/* An Intel Mac's clocks (crates/ocerz/src/m32_libsystem.rs): mach_absolute_time in nanoseconds with a 1/1 timebase, and
  * CoreServices' UpTime on the same count, so code that assumed either measures a 50 ms sleep as 50 ms. */
 #include <CoreServices/CoreServices.h>
 #include <mach/mach_time.h>

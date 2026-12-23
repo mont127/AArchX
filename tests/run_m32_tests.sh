@@ -5,7 +5,7 @@
 # ld-classic: M32_REBUILD=1 rebuilds them first (tests/m32/build.sh). The C++ programs need the guest GNU libstdc++,
 # or LLVM libc++ for those whose .link names it, that tools/fetch_guest32_cxx.sh puts in runtime/guest32, and are
 # skipped without it; steambridge needs the Steam
-# interface database make steam32 writes, and is skipped without it.
+# interface database cargo xtask steam32 writes, and is skipped without it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 if [ -n "${M32_REBUILD:-}" ] || [ ! -d tests/m32/bin ]; then
@@ -23,13 +23,13 @@ for n in "${names[@]}"; do
     fi
   fi
   if [ "$n" = steambridge ] && ! ls runtime/apis32/macos/*/steam.api >/dev/null 2>&1; then
-    echo "SKIP $n (no Steam interface database: make steam32)"; continue
+    echo "SKIP $n (no Steam interface database: cargo xtask steam32)"; continue
   fi
   out=$(cd tests/m32/bin && perl -e "alarm 60; exec @ARGV" ../../../ocerz -native "./$n" 2>"$log/m32-$n.err"; echo "exit $?")
   if [ "$out" == "$(cat tests/m32/$n.expected)" ]; then echo "PASS $n"
   else echo "FAIL $n"; diff <(echo "$out") tests/m32/$n.expected | head -20; tail -5 "$log/m32-$n.err"; fail=1; fi
 done
-# an i386 program started without -native runs in native mode all the same (src/main.c): its NaN results come from
+# an i386 program started without -native runs in native mode all the same (crates/ocerz/src/cli.rs): its NaN results come from
 # translated checks, not FPCR.AH, whose writes cost every call into the host
 if [ ${#names[@]} -eq 0 ] || [ $# -eq 0 ]; then
   vlog=$(cd tests/m32/bin && perl -e "alarm 60; exec @ARGV" ../../../ocerz -v ./ret42 2>&1 >/dev/null)
@@ -37,7 +37,7 @@ if [ ${#names[@]} -eq 0 ] || [ $# -eq 0 ]; then
     echo "PASS native-by-default"
   else echo "FAIL native-by-default"; fail=1; fi
 fi
-# A C++ program and no 32-bit runtime (src/m32_dyld.c): it stops before running, with the line that names the fetch
+# A C++ program and no 32-bit runtime (crates/ocerz/src/m32_dyld.rs): it stops before running, with the line that names the fetch
 # script, instead of running on imports that all answer 0.  And an ocerz with no runtime/guest32 beside it, as
 # AArchX.zip's app is, finds the one the installer put in ~/.aarchx.
 if { [ ${#names[@]} -eq 0 ] || [ $# -eq 0 ]; } && [ -e runtime/guest32/usr/lib/libstdc++.6.dylib ]; then

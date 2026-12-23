@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fex-build.sh -- fetch FEX-Emu, port it to macOS and build FEXCore for
-# `make FEX=<dir>`, which links it into ocerz for -fex.
+# `FEX_DIR=<dir> cargo xtask build`, which links it into ocerz for -fex.
 #
 #   tools/fex-build.sh <dir>
 #
@@ -16,7 +16,7 @@
 # MADV_ZERO as Linux's does; the guard page behind the buffer a block is
 # compiled into is a 16 KB host page, placed where the buffer's last 4 KB page
 # begins, because the compiler sizes that buffer from an estimate and counts
-# on the fault there to start over with a larger one (src/fex.cpp answers it),
+# on the fault there to start over with a larger one (crates/ocerz/src/fex.rs answers it),
 # while the 4 KB guard after a shared code buffer, which is only ever filled
 # by checked copies, is left out; and the code cache, which needs mremap,
 # refuses to run.  A signal handler can ask whether an address lies in any
@@ -61,4 +61,4 @@ if [ ! -f "$dir/build/CMakeCache.txt" ]; then
         ${SDKROOT:+-DCMAKE_OSX_SYSROOT="$SDKROOT"}
 fi
 make -C "$dir/build" -j"$(sysctl -n hw.ncpu)" FEXCore JemallocDummy
-echo "FEXCore is built; now: make FEX=$dir"
+echo "FEXCore is built; now: FEX_DIR=$dir cargo xtask build"

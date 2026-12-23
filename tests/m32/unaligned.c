@@ -1,5 +1,5 @@
 /* Memory arithmetic and compares on addresses that cross a 16-byte granule, which the JIT's ordered loads
- * and stores fault on (src/jit.c recovers by rebuilding the block with alignment guards), and plain loads and stores across one. */
+ * and stores fault on (crates/ocerz/src/jit recovers by rebuilding the block with alignment guards), and plain loads and stores across one. */
 #include <stdio.h>
 #include <string.h>
 

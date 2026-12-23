@@ -44,7 +44,7 @@ jumps to a trap address, and AArchX turns that into a call to the host's real
 arm64 function, moving arguments and results between the System V x86-64 and
 Apple arm64 calling conventions on the way. What every export's signature is
 comes from an API database under `runtime/apis`, one text file per library,
-generated from your own macOS SDK by `tools/sdkgen` when you run `make apis`.
+generated from your own macOS SDK by `tools/sdkgen` when you run `cargo xtask apis`.
 
 Crossings go both ways. Native code calls guest code through a bank of
 trampolines, so `qsort` can call an x86 comparator and Foundation can call an
@@ -69,7 +69,7 @@ registers in place, so a short `strlen` costs 2 ns rather than 17.
 **What it cannot do yet.** The system frameworks' Swift APIs, WebKit, C++
 objects shared with native arm64 C++, and exceptions crossing a bridge frame are
 the large gaps; Swift programs that stay within the standard library run on a
-guest copy of the Swift runtime (`make guest-swift`). Some
+guest copy of the Swift runtime (`cargo xtask guest-swift`). Some
 libraries still have no database. A program that needs one of those stops with a
 message naming what is missing, and exits 71 when an import cannot bind or 72
 when a bound export has no crossing. It does not run on and produce wrong

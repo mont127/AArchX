@@ -6,7 +6,7 @@
   directly; it does not run on an Intel Mac.
 - **macOS 26 or 27.** Those are the releases it is developed and tested on.
   Earlier releases are untried rather than known-broken.
-- **The Xcode Command Line Tools**, for `clang` and `make`, if you build
+- **The Xcode Command Line Tools** and [Rust](https://rustup.rs), if you build
   AArchX yourself. `xcode-select --install` installs them. The prebuilt below
   does not need them.
 - **Rosetta installed, for cache mode only.** Cache mode binds guest programs
@@ -232,17 +232,17 @@ How to get it:
 
   It does not carry the C++ and X11 libraries 32-bit games need; see
   [32-bit Mac programs](m32.md) for the two commands that fetch them.
-- **`make app`** builds it from source.
+- **`cargo xtask app`** builds it from source.
 
 ## Build
 
 ```sh
-make -j
+cargo xtask build
 ./ocerz version        # AArchX 1.0.7
 ```
 
-The build is C11 with `-arch arm64 -O2`, takes well under a minute, and has no
-dependencies outside the system toolchain.
+The build takes about a minute. Cargo fetches the toolchain `rust-toolchain.toml`
+names and the few crates `Cargo.lock` pins, the first time.
 
 ## Run something
 
@@ -272,19 +272,19 @@ the program with `-path`:
 ## Run something in native mode
 
 ```sh
-make apis
+cargo xtask apis
 ./ocerz -native ./some_x86_64_tool
 ```
 
 Native mode reads its API databases from `runtime/apis` next to the `ocerz`
 binary. They are derived from the macOS SDK, so they are not in the
-repository; `make apis` generates them from your own SDK. Run native mode from
+repository; `cargo xtask apis` generates them from your own SDK. Run native mode from
 the source tree, or keep that directory beside a copied binary. See [Modes](modes.md) for what native mode is and when to choose it.
 
 ## Check that everything works
 
 ```sh
-make check
+cargo xtask check
 ```
 
 This builds the unit and guest tests and runs every gate: the guest suite under

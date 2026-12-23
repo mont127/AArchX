@@ -1,6 +1,6 @@
-/* The Steam bridge (src/m32_steam.c) against tests/m32/steamfake/steamclient.c, an arm64 stand-in for Steam's client
+/* The Steam bridge (crates/ocerz/src/m32_steam.rs) against tests/m32/steamfake/steamclient.c, an arm64 stand-in for Steam's client
  * that tests/m32/build.sh puts beside the programs: an i386 program that dlopens a steamclient.dylib with no i386
- * slice gets the host's, and its interfaces cross by the notations in steam.api (make steam32). Plain results, a
+ * slice gets the host's, and its interfaces cross by the notations in steam.api (cargo xtask steam32). Plain results, a
  * 64-bit result and argument, a C string, output pointers, interfaces returned by an interface and by name, an unknown
  * version, one object under two versions (each gets its own vtable), the callback queue, a call result, string
  * results from two threads at once, and Steam Input's records returned by value (2 bytes in a register, 13 and 40

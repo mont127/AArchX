@@ -1,5 +1,5 @@
 /* A program that registers its own malloc zone (as Batman's tcmalloc does): malloc, calloc, free and
- * posix_memalign must reach it (src/m32_stdio.c zone thunks; the JIT points the import slots at them), posix_memalign
+ * posix_memalign must reach it (crates/ocerz/src/m32_stdio.rs zone thunks; the JIT points the import slots at them), posix_memalign
  * storing the result or answering ENOMEM or EINVAL. */
 #include <errno.h>
 #include <malloc/malloc.h>

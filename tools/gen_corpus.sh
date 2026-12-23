@@ -2,7 +2,7 @@
 # Generates the decoder cross-validation corpus using the host x86_64 assembler
 # as the length oracle: each instruction is assembled natively, and the bytes
 # and length the assembler produced become the expected answer that
-# tests/unit/test_corpus.c decodes and checks.
+# crates/ocerz/tests/corpus.rs decodes and checks.
 
 set -euo pipefail
 
@@ -633,7 +633,7 @@ emit_inc() {
     printf ' * Decoder cross-validation corpus: one X() row per x86_64\n'
     printf ' * instruction, of the form X("mnemonic", LEN, byte, byte, ...),\n'
     printf ' * where LEN and the bytes are exactly what the host x86_64\n'
-    printf ' * assembler emitted. The consuming test (tests/unit/test_corpus.c)\n'
+    printf ' * assembler emitted. The consuming test (crates/ocerz/tests/corpus.rs)\n'
     printf ' * defines X and decodes each byte string, asserting that\n'
     printf ' * ocerz_decode succeeds and reports out.len == LEN. Branch\n'
     printf ' * displacement bytes may be assembler placeholders; only the\n'

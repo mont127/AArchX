@@ -6,21 +6,21 @@ the operating system is answered by AArchX.
 
 | Component | Source | Responsibility |
 | --- | --- | --- |
-| Loader | `src/loader.c` | Mach-O parsing, mappings, the initial stack |
-| Decoder | `src/decode.c` | x86-64 and i386 into a 548-operation internal representation |
-| Interpreter | `src/interp*.c`, `src/flags.c` | reference execution and x86 flag semantics |
-| JIT | `src/jit.c`, `src/a64emit.c` | arm64 code generation, block chaining, superblocks |
-| Mini-dyld | `src/dyld.c`, `src/cache.c`, `src/dyldapi.c` | the shared cache, symbols, fixups, Objective-C, `dlopen` and `dladdr` |
-| Virtual dylibs | `src/vdylib.c` | native mode's synthesized x86_64 system images and their stubs |
-| API database | `src/apidb.c`, `runtime/apis/`, `tools/sdkgen/` | native mode's export lists and signatures, generated from the SDK |
-| Bridge | `src/bridge.c` | native mode's crossings, and which call a thread is in when it faults |
-| System bridge | `src/sysbridge.c` | the libSystem calls a generic crossing cannot make |
-| Objective-C bridge | `src/objcbridge.c`, `src/objcclass.c` | message sends both ways, and the guest's own classes |
-| ABI engine | `src/abi.c`, `src/abicall.s` | System V x86-64 to Apple arm64 in both directions |
-| Blocks | `src/blocks.c` | native mode's blocks in both directions |
-| In-place routines | `src/leaf.s` | arm64 `strlen`, `memcpy` and nine others that translated code calls with the guest's registers where they are |
-| Translation cache | `src/tcache.c` | translated blocks kept on disk and shared between processes |
-| Syscalls | `src/syscall.c` | BSD, Mach, signals, threads, and Wine's WoW64 calls |
+| Loader | `crates/ocerz/src/loader.rs` | Mach-O parsing, mappings, the initial stack |
+| Decoder | `crates/ocerz/src/decode.rs` | x86-64 and i386 into a 548-operation internal representation |
+| Interpreter | `crates/ocerz/src/interp*.rs`, `crates/ocerz/src/flags.rs` | reference execution and x86 flag semantics |
+| JIT | `crates/ocerz/src/jit`, `crates/ocerz/src/a64emit.rs` | arm64 code generation, block chaining, superblocks |
+| Mini-dyld | `crates/ocerz/src/dyld`, `crates/ocerz/src/cache.rs`, `crates/ocerz/src/dyldapi.rs` | the shared cache, symbols, fixups, Objective-C, `dlopen` and `dladdr` |
+| Virtual dylibs | `crates/ocerz/src/vdylib.rs` | native mode's synthesized x86_64 system images and their stubs |
+| API database | `crates/ocerz/src/apidb.rs`, `runtime/apis/`, `tools/sdkgen/` | native mode's export lists and signatures, generated from the SDK |
+| Bridge | `crates/ocerz/src/bridge.rs` | native mode's crossings, and which call a thread is in when it faults |
+| System bridge | `crates/ocerz/src/sysbridge.rs` | the libSystem calls a generic crossing cannot make |
+| Objective-C bridge | `crates/ocerz/src/objcbridge.rs`, `crates/ocerz/src/objcclass.rs` | message sends both ways, and the guest's own classes |
+| ABI engine | `crates/ocerz/src/abi.rs`, `crates/ocerz/src/asm/abicall.s` | System V x86-64 to Apple arm64 in both directions |
+| Blocks | `crates/ocerz/src/blocks.rs` | native mode's blocks in both directions |
+| In-place routines | `crates/ocerz/src/asm/leaf.s` | arm64 `strlen`, `memcpy` and nine others that translated code calls with the guest's registers where they are |
+| Translation cache | `crates/ocerz/src/tcache.rs` | translated blocks kept on disk and shared between processes |
+| Syscalls | `crates/ocerz/src/syscall` | BSD, Mach, signals, threads, and Wine's WoW64 calls |
 
 ## Guest memory
 
@@ -145,5 +145,5 @@ frameworks.
 ## Where to read further
 
 Every source file opens with a prose block explaining what it does and why it
-has the shape it has, including the mistakes that shaped it. `src/jit.c` and
-`src/dyld.c` are the two longest and the two most worth reading.
+has the shape it has, including the mistakes that shaped it. `crates/ocerz/src/jit` and
+`crates/ocerz/src/dyld` are the two longest and the two most worth reading.

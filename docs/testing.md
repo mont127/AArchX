@@ -1,7 +1,7 @@
 # Testing
 
 ```sh
-make check
+cargo xtask check
 ```
 
 builds the unit and guest tests and runs every gate in order. It takes roughly
@@ -9,7 +9,7 @@ half an hour and prints a count for each phase. A single phase can be run on its
 own:
 
 ```sh
-make unit
+cargo xtask unit
 bash tests/run_guest_tests.sh --no-jit
 bash tests/run_guest_tests.sh
 bash tests/run_diff_test.sh
@@ -22,8 +22,8 @@ bash tests/run_app_tests.sh
 
 ## What each phase proves
 
-**Unit harnesses.** Twenty-nine programs that link the translator's own object
-files and drive one component directly: the instruction encoder, the decoder,
+**Unit harnesses.** Thirty-two programs under `crates/ocerz/tests` that link the
+translator's own library and drive one component directly: the instruction encoder, the decoder,
 the interpreter, the ABI engine, the API database parser, the Objective-C
 bridge, the block runtime. Several are exhaustive rather than illustrative — the
 ABI engine is checked over twenty-eight thousand argument arrangements, and the
@@ -82,8 +82,8 @@ strings, arrays, sets and dictionaries the guest's Swift runtime made, which
 native Foundation must take for the `NSString`, `NSArray`, `NSSet` and
 `NSDictionary` they are, and one that bridges string literals to `NSString`,
 run twenty times because the failure it pins came at random. They need the
-guest Swift and C++ runtimes (`make guest-swift`, `make guest-cxx`), and the
-overlay suite also needs `make guest-swift-overlays`; each skips without its
+guest Swift and C++ runtimes (`cargo xtask guest-swift`, `cargo xtask guest-cxx`), and the
+overlay suite also needs `cargo xtask guest-swift-overlays`; each skips without its
 guest libraries. A third, `tests/run_native_cache_swift_tests.sh`, runs a
 CryptoKit program and the language fixtures with `OCERZ_NATIVE_CACHE_SWIFT=1`
 and no guest root, so that Apple's Swift runtime, Foundation's Swift half and
@@ -92,7 +92,7 @@ is refused as before without the variable; it skips on a Mac without that cache.
 
 **The app's CrossOver scripts.** AArchX.app writes shell scripts for a switched
 CrossOver bottle: two in front of CrossOver's `wineloader` and `wineserver`, and
-one in place of each launcher. The suite builds `app/AArchX.m` without its
+one in place of each launcher. The suite builds the app without its
 window and runs what it writes against a CrossOver and a home made in a
 temporary directory, whose programs print their own names and arguments: the
 `ocerz` a bottle runs under after AArchX was updated or moved, a launcher whose
@@ -133,7 +133,7 @@ The component suites inside the unit phase, as last counted in November 2026
 
 ## Conventions
 
-The test binaries under `tests/guest/bin` and `tests/unit/bin` are committed,
+The test binaries under `tests/guest/bin` are committed,
 not built on demand, so that a change to the translator can be compared against
 exactly the binaries the previous run used. They are refreshed by their own
 commits.

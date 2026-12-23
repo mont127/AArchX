@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-LGPL--2.1--or--later-blue.svg">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-lightgrey.svg">
-  <img alt="language" src="https://img.shields.io/badge/C-C11-orange.svg">
+  <img alt="language" src="https://img.shields.io/badge/Rust-2024-orange.svg">
   <img alt="version" src="https://img.shields.io/badge/version-1.0.7-green.svg">
 </p>
 
@@ -92,12 +92,13 @@ You need:
 
 - an Apple silicon Mac;
 - macOS 26 or 27;
-- the Xcode Command Line Tools (`xcode-select --install`);
+- the Xcode Command Line Tools (`xcode-select --install`) and
+  [Rust](https://rustup.rs);
 - Rosetta installed, for cache mode only. It is the package that ships Apple's
   x86-64 shared cache; AArchX maps that file and never runs Rosetta itself.
 
 ```sh
-make -j
+cargo xtask build
 ./ocerz version                       # AArchX 1.0.7
 ./ocerz tests/guest/bin/hello         # a test program from this repository
 ./ocerz /Applications/Some.app       # a bundle runs the executable its Info.plist names
@@ -108,11 +109,11 @@ Arguments after the program go to the program.
 Native mode reads API databases generated from your own macOS SDK:
 
 ```sh
-make apis
+cargo xtask apis
 ./ocerz -native ./some_x86_64_tool
 ```
 
-`make check` builds and runs every test gate, which takes about half an hour.
+`cargo xtask check` builds and runs every test gate, which takes about half an hour.
 [Getting started](docs/getting-started.md) has the details.
 
 ## What runs
@@ -249,8 +250,8 @@ each gate proves and lists the component suites.
 - Application compatibility is incomplete, and some system calls and framework
   behaviour are still missing.
 - Native mode runs Swift programs on a guest copy of the Swift runtime
-  (`make guest-swift`), and the Dispatch, os and XPC Swift overlays as guest code
-  (`make guest-swift-overlays`), but not yet the rest of the Swift APIs that
+  (`cargo xtask guest-swift`), and the Dispatch, os and XPC Swift overlays as guest code
+  (`cargo xtask guest-swift-overlays`), but not yet the rest of the Swift APIs that
   system frameworks export from the framework binaries themselves; it has no
   bridge for WebKit or GameKit, and stops with a named message on any call it
   cannot make.
@@ -304,7 +305,7 @@ AArchX builds on other people's work:
   Steam bridge, Left 4 Dead 2 and Call of Duty: Modern Warfare 3.
 - **LLVM**: the guest C++ runtime in `runtime/guest` is LLVM's libc++, libc++abi and libunwind, built by
   `tools/build_guest_cxx.sh` and shipped with each release under their own licenses.
-- **The Swift project**: the guest Swift runtime `make guest-swift` installs.
+- **The Swift project**: the guest Swift runtime `cargo xtask guest-swift` installs.
 - **MacPorts**: the runtimes the fetch scripts download, which no release carries:
   - GCC's libstdc++ and libgcc for 32-bit and 64-bit programs built with GCC (GPL 3 with the GCC Runtime Library
     Exception), and GNU libiconv, which the 64-bit one needs (LGPL);
@@ -319,6 +320,6 @@ AArchX builds on other people's work:
 
 AArchX is free software: you may redistribute it and modify it under the terms of the [GNU Lesser General Public License, version 2.1](LICENSE), or, at your option, any later version. Copyright (c) 2026 mont127.
 
-In one paragraph: anyone may use, build, run, study and redistribute it, and ship it beside their own software, provided the notices stay and the source of this program, including any change made to it, is offered under the same license. Running Intel software through ocerz, or launching ocerz from another program, does not make that program a derivative work; it keeps its own license. Modifying ocerz itself and distributing the result without publishing the modifications is not permitted. The name AArchX is not covered by this license: do not use it to name a modified version or to suggest endorsement. The guest C++ runtime under `runtime/guest` is LLVM's, under its own license (`LICENSE.libcxx.txt`, `LICENSE.libcxxabi.txt`, `LICENSE.libunwind.txt`), and the guest Swift runtime `make guest-swift` installs there is the Swift project's, under the Apache License 2.0 with its Runtime Library Exception (`LICENSE.swift.txt`). Earlier commits carry the license they were published with.
+In one paragraph: anyone may use, build, run, study and redistribute it, and ship it beside their own software, provided the notices stay and the source of this program, including any change made to it, is offered under the same license. Running Intel software through ocerz, or launching ocerz from another program, does not make that program a derivative work; it keeps its own license. Modifying ocerz itself and distributing the result without publishing the modifications is not permitted. The name AArchX is not covered by this license: do not use it to name a modified version or to suggest endorsement. The guest C++ runtime under `runtime/guest` is LLVM's, under its own license (`LICENSE.libcxx.txt`, `LICENSE.libcxxabi.txt`, `LICENSE.libunwind.txt`), and the guest Swift runtime `cargo xtask guest-swift` installs there is the Swift project's, under the Apache License 2.0 with its Runtime Library Exception (`LICENSE.swift.txt`). Earlier commits carry the license they were published with.
 
 Contributions are accepted under the same license.

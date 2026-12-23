@@ -1253,7 +1253,7 @@
 # that leaves the case without its host oracle.
 #
 # The sys_* cases pin the libSystem calls native mode answers with ocerz's own
-# implementations rather than a crossing (src/sysbridge.c). sys_files calls the
+# implementations rather than a crossing (crates/ocerz/src/sysbridge.rs). sys_files calls the
 # variadic file and IPC functions whose optional argument is fixed -- open,
 # openat and their $NOCANCEL forms with and without O_CREAT, fcntl across int
 # and pointer commands including the record and open-file-description locks,
@@ -1293,7 +1293,7 @@
 # ocerz: a child that came up in cache mode, or ran under Rosetta, would print
 # the same report, so the report alone could not tell.
 #
-# sys_strings is for the routines of src/leaf.s, which translated code runs in
+# sys_strings is for the routines of crates/ocerz/src/asm/leaf.s, which translated code runs in
 # place of libSystem's strlen, strnlen, strcmp, strncmp, memcmp, bcmp, strchr,
 # memchr, memcpy, memmove and memset without crossing. It is an ordinary case_sys
 # fixture, so the arm64 build, the JIT, -no-jit, where the same calls take the
@@ -1579,7 +1579,7 @@ unset CFProcessPath
 
 if [ ! -x "$OCERZ" ]; then
     echo "error: ocerz binary not found or not executable at $OCERZ" >&2
-    echo "build it first with: make ocerz" >&2
+    echo "build it first with: cargo xtask build" >&2
     exit 2
 fi
 if [ ! -x "$DYN" ] || [ ! -x "$STATIC" ]; then
@@ -13496,8 +13496,8 @@ EOC
     record "$name" "$reason" "flat imports defined by a later launch library, classic and chained, both modes"
 }
 
-# What a native launch keeps beside the translation cache's store (src/apidb.c,
-# src/vdylib.c).  A first run parses the API databases its libraries need,
+# What a native launch keeps beside the translation cache's store (crates/ocerz/src/apidb.rs,
+# crates/ocerz/src/vdylib.rs).  A first run parses the API databases its libraries need,
 # builds their images and keeps both; a second loads the parsed copies and the
 # kept images, parses and builds nothing, and still draws its own
 # ___stack_chk_guard; and once libSystem's database changes, the next run
@@ -13684,7 +13684,7 @@ exit 0" ]; then
     record "$name" "$reason" "+initialize in a fork child after a wait"
 }
 
-# ocerz -report (src/report.c): the program runs as the same command without -report would, and the report holds the
+# ocerz -report (crates/ocerz/src/report.rs): the program runs as the same command without -report would, and the report holds the
 # Mac and the program, -check's summary for an x86_64 program, how the run ended in words, ocerz's lines and the
 # program's own standard error, with the home folder read as ~ and any /Users/<name> as /Users/<user>.  The program
 # here calls a stub (exit 72) after writing its home folder and another user's to standard error.
@@ -13731,7 +13731,7 @@ EOC
 # What native mode tells a guest about the machine.  Its uname, sysctl,
 # sysctlbyname and sysctlnametomib reach the host's own functions, which
 # answered an x86 program that it ran on an arm64 Mac: uname -m printed arm64.
-# They answer what cache mode's system calls answer (src/syscall.c), so the
+# They answer what cache mode's system calls answer (crates/ocerz/src/syscall), so the
 # fixture prints the same lines in both modes, and uname -m prints x86_64.
 # hw.cachelinesize is an Intel Mac's 64 in both (tools/native-diff.py found
 # both answering the host's 128).
@@ -16288,7 +16288,7 @@ EOC
 }
 
 # A guest Swift runtime's classes answer the guest's lookups by name in place of the native Swift runtime's twins of
-# the same name (src/objcclass.c), and only those: the twin table holds only classes of images loaded from a guest
+# the same name (crates/ocerz/src/objcclass.rs), and only those: the twin table holds only classes of images loaded from a guest
 # root.  An application's own class that shares the name of a system class is the duplicate natively, where
 # objc_getClass, objc_lookUpClass and NSClassFromString all answer the system's class, and it must stay so in native
 # mode.  The fixture defines its own NSConcreteNotification, a private Foundation class; the arm64 build is the oracle.
@@ -16539,7 +16539,7 @@ EOC
     record "$name" "$reason" "400000 crossings from inside the block in Wine's layout, and the trap with the switch"
 }
 
-# The string and memory routines of src/leaf.s in the same layout.  A crossing there hands native code a pointer
+# The string and memory routines of crates/ocerz/src/asm/leaf.s in the same layout.  A crossing there hands native code a pointer
 # below 12 GB moved by the low window's base, and a fault inside it cannot be resumed: memcpy onto a read-only page
 # ended the process (BRIDGE-FAULT) where a Mac delivers SIGBUS, and every strlen crossed, 8.3 times Rosetta's time on
 # short strings.  The routines are now called in place with their pointers translated, as cache mode's are, and a
@@ -16574,7 +16574,7 @@ case_native_leaf_low() {
     elif ! cmp -s "$d/out" tests/dynamic/leaf_low.out; then
         reason="printed '$(tr '\n' ' ' < "$d/out")', not tests/dynamic/leaf_low.out"
     elif [ -n "$missing" ]; then
-        reason="the translator did not answer$missing in place in Wine's layout, so the run says nothing about src/leaf.s there"
+        reason="the translator did not answer$missing in place in Wine's layout, so the run says nothing about crates/ocerz/src/asm/leaf.s there"
     elif [ "$off" -ne 0 ]; then
         reason="OCERZ_NO_LEAF_LOW=1 still answered $off routines in place"
     fi
@@ -16854,13 +16854,13 @@ case_sys_strings_inplace() {
         fi
     done
     if [ -n "$missing" ]; then
-        reason="the translator did not answer$missing in place, so sys_strings passed on the ordinary crossing and says nothing about the routines in src/leaf.s"
+        reason="the translator did not answer$missing in place, so sys_strings passed on the ordinary crossing and says nothing about the routines in crates/ocerz/src/asm/leaf.s"
     elif [ "$CACHE_OK" -eq 1 ]; then
         run_bounded "$TMP/$name.cache.out" "$TMP/$name.cache.err" env OCERZ_TCACHE=off \
             "$OCERZ" -v -cache "$SYS_STRINGS_BIN"
         entries="$(grep '^ocerz: jit: the routine at 0x[0-9a-f]* is answered in place$' "$TMP/$name.cache.err" | sort -u | wc -l | tr -d ' ')"
         if [ "$entries" -lt 9 ]; then
-            reason="cache mode answered $entries of the nine entries behind libsystem_platform's ten routines in place, so its sys_strings run exercised Apple's x86 code and not src/leaf.s"
+            reason="cache mode answered $entries of the nine entries behind libsystem_platform's ten routines in place, so its sys_strings run exercised Apple's x86 code and not crates/ocerz/src/asm/leaf.s"
         elif ! cmp -s "$TMP/$name.cache.out" "$TMP/sys_strings.jit.out"; then
             reason="cache mode under -v printed '$(tr '\n' ' ' < "$TMP/$name.cache.out")', not what the native run printed"
         fi
@@ -17364,7 +17364,7 @@ case_native_tcache
 
 # sys_proc starts a child with an environment of its own, in which nothing says
 # no cache holder, so that child starts one as any launch would
-# (src/cache_holder.c); stop the holders this script's ocerz started.
+# (crates/ocerz/src/cache_holder.rs); stop the holders this script's ocerz started.
 self_abs="$(cd "$(dirname "$OCERZ")" && pwd)/$(basename "$OCERZ")"
 for p in $(pgrep -f -- "$self_abs -hold-cache " 2>/dev/null); do kill "$p" 2>/dev/null; done
 

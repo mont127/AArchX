@@ -1,5 +1,5 @@
 /* A stand-in for Steam's client, built for arm64 as tests/m32/bin/steamclient.dylib (tests/m32/build.sh), so the
- * i386 Steam bridge (src/m32_steam.c) can be tested without Steam: CreateInterface hands out a SteamClient017,
+ * i386 Steam bridge (crates/ocerz/src/m32_steam.rs) can be tested without Steam: CreateInterface hands out a SteamClient017,
  * which hands out a SteamUser018 and a SteamUtils007, each a C object whose first word is a table of functions in
  * the slots the Steamworks interfaces of those versions put them, `this` first as an Itanium virtual call takes
  * it.  Slots tests/m32/steambridge.c does not call answer 0.  The callback queue holds one message.

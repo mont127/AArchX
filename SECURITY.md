@@ -15,7 +15,7 @@ What does count:
 - A way for one guest process to affect another it could not affect natively,
   or to gain rights the user who ran it does not have.
 - A problem in what this repository publishes: a release binary, a build step,
-  or anything that runs on a contributor's machine during `make` or `make check`.
+  or anything that runs on a contributor's machine during `cargo xtask build` or `cargo xtask check`.
 - Memory corruption in ocerz itself that a guest program can trigger on purpose
   and that leads anywhere beyond a crash of that same program.
 

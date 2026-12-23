@@ -23,7 +23,7 @@ set -u
 cd "$(dirname "$0")/.."
 OCERZ=./ocerz
 SECS="${SECS:-20}"
-[ -x "$OCERZ" ] || { echo "build first: make -j" >&2; exit 2; }
+[ -x "$OCERZ" ] || { echo "build first: cargo xtask build" >&2; exit 2; }
 
 run_bounded() {
     local s=$1; shift
@@ -96,9 +96,9 @@ do_cli() {
     cli_one /usr/bin/sort README.md
     cli_one /usr/bin/uniq README.md
     cli_one /usr/bin/head -3 README.md
-    cli_one /usr/bin/grep -c include Makefile
+    cli_one /usr/bin/grep -c members Cargo.toml
     cli_one /usr/bin/file /bin/ls
-    cli_one /usr/bin/xxd -l 32 Makefile
+    cli_one /usr/bin/xxd -l 32 Cargo.toml
     cli_one /usr/bin/nm -gU /usr/lib/libSystem.B.dylib
     cli_one /usr/bin/openssl version
     cli_one /usr/bin/plutil -p /System/Library/CoreServices/SystemVersion.plist
