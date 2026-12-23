@@ -145,3 +145,15 @@ pub fn report(name: &str) {
 pub fn failed() -> usize {
     FAILS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
 }
+
+/// (checks, failed) so far.
+pub fn counts() -> (usize, usize) {
+    (CHECKS.load(std::sync::atomic::Ordering::Relaxed), failed())
+}
+
+/// Adds the counts a forked child reported; its failures were printed there.
+pub fn add_counts(checks: usize, failures: usize) {
+    CHECKS.fetch_add(checks, std::sync::atomic::Ordering::Relaxed);
+    let mut f = FAILS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f.extend((0..failures).map(|_| "a check failed in a child".to_string()));
+}

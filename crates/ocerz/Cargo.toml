@@ -62,3 +62,7 @@ harness = false
 [[test]]
 name = "bridge"
 harness = false
+
+[[test]]
+name = "vdylib"
+harness = false
