@@ -26,7 +26,7 @@ Cargo workspace, edition 2024, toolchain pinned in `rust-toolchain.toml` (1.100.
 | `crates/ocerz` | the translator: library, `ocerz`, `ocerz-umbrella` | ported (FEX excepted) |
 | `crates/ocerz/tests` | the C unit harnesses | ported |
 | `crates/ocerz-devtools` | `diff32`, `i386diff`, `decodiff`, `dec32probe` | only `diff32` ported |
-| `crates/sdkgen` | `sdkgen`, `steamgen` | modules ported, both programs are stubs |
+| `crates/sdkgen` | `sdkgen`, `steamgen` | ported |
 | `crates/aarchx-app` | AArchX.app | `main.rs` and `aarchx-icon.rs` are stubs |
 | `xtask` | `cargo xtask build\|unit\|guest\|check\|apis` | missing tasks, below |
 | `src/`, `include/`, `tests/unit/`, `tools/*.c`, `Makefile` | the C tree | still present, remove last |
@@ -49,8 +49,8 @@ OCERZ_NO_ARM_EXEC=1 cargo test --workspace
 cargo xtask apis
 ```
 
-`runtime/apis` and `runtime/apis32` are generated and not committed. `runtime/apis` comes from `cargo xtask apis`
-(still the C `sdkgen`, through `tools/sdkgen.sh`), `runtime/apis32` from `cargo xtask apis32`. The apidb, bridge,
+`runtime/apis` and `runtime/apis32` are generated and not committed: `cargo xtask apis` and `cargo xtask apis32` run
+`crates/sdkgen` through `tools/sdkgen.sh`, several libraries at once. The apidb, bridge,
 vdylib, syscall and similar tests need `runtime/apis`.
 
 The 32-bit gate (the databases, the harness's `carbon` half, the i386 programs):
@@ -83,24 +83,26 @@ native-framework and native-cache-swift pass there since the panic-strategy chan
 `runtime/apis/macos`: `native_kept` edits the first it finds, not the one in use. Never run here: native cxx, swift
 and swift-overlay (they need downloads), `run_app_tests.sh` (app not ported), `-fex`.
 
+`sdkgen` against the C one, macOS 27.2 SDK: the `.api`, `.objc32`, `.coverage` and `.layouts` files and every message
+are byte-identical for all 202 libraries and the 32 i386 ones, as are the errors of 38 broken configurations.
+`steamgen` matches on made-up headers; it has not been run on Valve's, which are a 50 MB download.
+
 Performance and size against C: `docs/rust-vs-c.md`.
 
 ## What is left, in order
 
-1. `sdkgen` and `steamgen` programs. Their output must match the C generator's `runtime/apis` byte for byte. Then
-   point `tools/sdkgen.sh` and `tools/steamgen.sh` at them.
-2. `aarchx-app`: write `main.rs` and `aarchx-icon.rs`. The modules beside them (`crossover`, `dispatch`, `locate`,
+1. `aarchx-app`: write `main.rs` and `aarchx-icon.rs`. The modules beside them (`crossover`, `dispatch`, `locate`,
    `macho`, `ns`, `update`) are not declared by any `mod`, so **they have never been compiled**. Then
    `tests/run_app_tests.sh`.
-3. `i386diff`, `decodiff`, `dec32probe`, and the scripts that still compile `src/decode.c`
+2. `i386diff`, `decodiff`, `dec32probe`, and the scripts that still compile `src/decode.c`
    (`tools/i386diff.sh`, `decodiff-cmp.sh`, `dec32-cmp.sh`).
-4. FEX: `crates/ocerz/src/fex.rs` is only a doc comment and `crates/ocerz/fex/shim.cpp` does not exist, so
+3. FEX: `crates/ocerz/src/fex.rs` is only a doc comment and `crates/ocerz/fex/shim.cpp` does not exist, so
    `--features fex` does not build. Plan: a thin C++ shim for FEXCore's subclassing API, everything else Rust.
-5. xtask: add `app`, `diff32`, `i386diff`, `parity` (every non-static C function has a Rust
+4. xtask: add `app`, `diff32`, `i386diff`, `parity` (every non-static C function has a Rust
    counterpart; every `OCERZ_*` name and user-visible message survives), `compare`.
-6. Delete the C tree, update README and `docs/`, make `clippy -D warnings` and `cargo doc` clean (includes the
+5. Delete the C tree, update README and `docs/`, make `clippy -D warnings` and `cargo doc` clean (includes the
    clashing `clock_gettime_nsec_np` and `scalbn` declarations and the missing `// SAFETY:` comments).
-7. Rerun every gate, update `docs/rust-vs-c.md`, then do the branch replacement and PR described above.
+6. Rerun every gate, update `docs/rust-vs-c.md`, then do the branch replacement and PR described above.
 
 ## Conventions
 

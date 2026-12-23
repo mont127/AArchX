@@ -7,6 +7,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -126,10 +127,16 @@ fn sdk_version() -> Option<String> {
 
 /// What the databases are generated from.
 fn api_inputs() -> Vec<PathBuf> {
-    let tool = root().join("tools/sdkgen");
-    let mut inputs = vec![root().join("tools/sdkgen.sh")];
-    for dir in [tool.clone(), tool.join("headers"), tool.join("own")] {
-        let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+    let root = root();
+    let mut inputs = vec![root.join("tools/sdkgen.sh")];
+    for dir in [
+        "tools/sdkgen",
+        "tools/sdkgen/headers",
+        "tools/sdkgen/own",
+        "crates/sdkgen/src",
+        "crates/sdkgen/src/bin",
+    ] {
+        let entries = std::fs::read_dir(root.join(dir)).into_iter().flatten().flatten();
         inputs.extend(entries.map(|e| e.path()).filter(|p| p.is_file()));
     }
     inputs
@@ -141,7 +148,24 @@ fn up_to_date(stamp: &Path) -> bool {
     time(stamp).is_some_and(|made| api_inputs().iter().all(|p| time(p).is_some_and(|t| t <= made)))
 }
 
-/// Generates `libs` into `dir` unless its stamp says they are current. The generator's output shows only on failure.
+/// Runs sdkgen.sh for one library, answering what it printed if it fails.
+fn sdkgen(lib: &str, before: &[&str], dir: &str) -> Result<(), String> {
+    let out = Command::new("bash")
+        .args(["tools/sdkgen.sh", "--no-baseline"])
+        .args(before)
+        .args([lib, dir])
+        .env("SDKGEN_BIN", root().join("target/release/sdkgen"))
+        .current_dir(root())
+        .output()
+        .map_err(|e| format!("cannot run sdkgen for {lib}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let printed = [out.stdout, out.stderr].concat();
+    Err(format!("{}sdkgen failed for {lib}", String::from_utf8_lossy(&printed)))
+}
+
+/// Generates `libs` into `dir`, several at once, unless its stamp says they are current.
 fn generate(dir: &str, before: &[&str], libs: &[String]) -> bool {
     let Some(version) = sdk_version() else {
         eprintln!("xtask: xcrun --show-sdk-version failed (DEVELOPER_DIR=/Library/Developer/CommandLineTools?)");
@@ -151,30 +175,28 @@ fn generate(dir: &str, before: &[&str], libs: &[String]) -> bool {
     if up_to_date(&stamp) {
         return true;
     }
-    eprintln!("xtask: generating {dir} from the macOS {version} SDK");
-    for lib in libs {
-        let mut cmd = Command::new("bash");
-        cmd.args(["tools/sdkgen.sh", "--no-baseline"])
-            .args(before)
-            .args([lib, dir]);
-        match cmd.current_dir(root()).output() {
-            Ok(out) if out.status.success() => {}
-            Ok(out) => {
-                eprint!(
-                    "{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                eprintln!("xtask: sdkgen failed for {lib}");
-                return false;
-            }
-            Err(e) => {
-                eprintln!("xtask: cannot run sdkgen for {lib}: {e}");
-                return false;
-            }
-        }
+    if !run(cargo().args(["build", "--release", "--locked", "-p", "sdkgen", "--bin", "sdkgen"])) {
+        return false;
     }
-    std::fs::write(&stamp, b"").is_ok()
+    eprintln!("xtask: generating {dir} from the macOS {version} SDK");
+    let jobs = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| {
+                while !failed.load(Relaxed)
+                    && let Some(lib) = libs.get(next.fetch_add(1, Relaxed))
+                {
+                    if let Err(e) = sdkgen(lib, before, dir) {
+                        eprintln!("xtask: {e}");
+                        failed.store(true, Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    !failed.into_inner() && std::fs::write(&stamp, b"").is_ok()
 }
 
 fn apis() -> bool {

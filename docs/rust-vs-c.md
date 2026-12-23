@@ -7,8 +7,9 @@ What is not ported yet is listed in `CLAUDE.md`.
 
 | Gate | C | Rust |
 |---|---|---|
-| Unit harnesses | 32 | 31 ported in full and passing, plus part of `test_m32` (370 of its checks) |
-| `test_m32` | 771 checks, 488 in `carbon` mode, 0 failed | 370, 0 failed; `carbon` mode not ported |
+| Unit harnesses | 32 | all ported, passing |
+| `test_m32` (M5, macOS 27.2.1) | 773 checks, 551 in `carbon` mode, 0 failed | the same |
+| `sdkgen`, 202 libraries and 32 for i386 | | output byte-identical |
 | `run_m32_tests.sh` | 76 pass, 0 fail, 4 skip | 76 pass, 0 fail, 4 skip |
 | `run_guest_tests.sh` | 150/150 | 150/150 |
 | `run_native_tests.sh` | 115/0 | 115/0 |
