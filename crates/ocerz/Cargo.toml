@@ -70,3 +70,7 @@ harness = false
 [[test]]
 name = "syscall"
 harness = false
+
+[[test]]
+name = "callback"
+harness = false
