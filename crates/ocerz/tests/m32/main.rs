@@ -4,21 +4,24 @@
 //!
 //! QuickDraw's GWorlds and drawing are checked pixel by pixel in their guest memory.
 //!
-//! Only part of the C harness is ported so far; CLAUDE.md lists what is missing, the `carbon` run included.
-// dead_code: helpers for the `carbon` run, which is not ported yet
-#![allow(dead_code, clippy::missing_safety_doc, clippy::undocumented_unsafe_blocks)]
+//! `carbon` as the argument runs the tests that need a window server session and `runtime/apis32` instead.
+#![allow(clippy::missing_safety_doc, clippy::undocumented_unsafe_blocks)]
 
 #[path = "../common/mod.rs"]
 mod common;
 
+mod carbon;
 mod graphics;
 mod objc;
+mod opencl;
+mod system;
 
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
+use std::sync::atomic::AtomicPtr;
+pub use std::sync::atomic::Ordering::Relaxed;
 
-use ocerz::cpu::{CF, Cpu, RAX, RCX, RDX, RSP};
-use ocerz::m32::{M32_HANDLE_HI, M32_HANDLE_LO, M32_WINDOW, m32_h, m32_rd, m32_wr};
+pub use ocerz::cpu::{CF, Cpu, RAX, RCX, RDX, RSP};
+pub use ocerz::m32::{M32_HANDLE_HI, M32_HANDLE_LO, M32_WINDOW, m32_h, m32_rd, m32_wr};
 use ocerz::vm::Vm;
 
 pub const STACK: u32 = 0x0080_0000;
@@ -122,6 +125,13 @@ pub fn dlopen(path: &CStr, flags: c_int) -> *mut c_void {
     unsafe { libc::dlopen(path.as_ptr(), flags) }
 }
 
+/// A host function the tests cannot do without, checked.
+pub fn host_fn<T: Copy>(name: &CStr) -> T {
+    let f = sym(libc::RTLD_DEFAULT, name);
+    check(name.to_str().unwrap_or_default(), f.is_some());
+    f.unwrap_or_else(|| panic!("no {name:?}"))
+}
+
 pub type CfStringCreate = unsafe extern "C" fn(*const c_void, *const c_char, u32) -> *mut c_void;
 pub type CfStringGet = unsafe extern "C" fn(*const c_void, *mut c_char, isize, u32) -> u8;
 
@@ -211,7 +221,7 @@ pub fn cross(lib: &CStr, symbol: &CStr, args: &[u32]) -> u32 {
     reg(RAX) as u32
 }
 
-fn realpath(p: &str) -> Option<std::path::PathBuf> {
+pub fn realpath(p: &str) -> Option<std::path::PathBuf> {
     std::fs::canonicalize(p).ok()
 }
 
@@ -220,8 +230,24 @@ fn setenv_default(name: &CStr, path: &std::path::Path, overwrite: c_int) {
     unsafe { libc::setenv(name.as_ptr(), v.as_ptr(), overwrite) };
 }
 
+/// test_posix_spawn's child: a line to a file or stdout.
+fn spawned(file: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if file == "-" {
+        writeln!(std::io::stdout(), "{text}")
+    } else {
+        writeln!(std::fs::OpenOptions::new().append(true).open(file)?, "{text}")
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let [_, mode, file, text] = args.as_slice()
+        && mode == "spawned"
+    {
+        std::process::exit(i32::from(spawned(file, text).is_err()));
+    }
+    let me = std::env::current_exe().and_then(std::fs::canonicalize).ok();
     // the harness runs from the repository's root, as `make check-m32` did
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).expect("the repository root");
     let rw = libc::PROT_READ | libc::PROT_WRITE;
@@ -249,8 +275,25 @@ fn main() {
     }
     ocerz::m32_mem::m32_heap_init();
     if args.get(1).is_some_and(|a| a == "carbon") {
-        eprintln!("test_m32: the carbon run is not ported yet (see CLAUDE.md)");
-        std::process::exit(2);
+        let Some(db) = realpath("runtime/apis32") else {
+            eprintln!("test_m32: no runtime/apis32 here (make apis32, run from the repository)");
+            std::process::exit(2);
+        };
+        setenv_default(c"OCERZ_APIDB32", &db, 0); // unless the caller named one
+        if let Some(db64) = realpath("runtime/apis") {
+            setenv_default(c"OCERZ_APIDB", &db64, 0); // the host side: frameworks the bridge opens by install name
+        }
+        carbon::test_carbon();
+        carbon::test_db_shapes();
+        objc::test_objc_pairs();
+        objc::test_objc1_strings();
+        system::test_fstreams();
+        carbon::test_display_modes();
+        carbon::test_data_provider();
+        objc::test_encoding_cache();
+        system::test_posix_spawn(me.as_deref());
+        common::report("test_m32 carbon");
+        return;
     }
     test_keymgr();
     test_dyld_func_lookup();
@@ -259,8 +302,25 @@ fn main() {
     test_raw_syscalls();
     graphics::test_quickdraw();
     graphics::test_fonts();
+    system::test_tsearch();
+    system::test_positional();
+    objc::test_map_table();
     graphics::test_font_tables();
+    system::test_s_f();
     graphics::test_cg();
+    system::test_removed_calls();
+    opencl::test_opencl();
+    objc::test_sdl_shims();
+    system::test_game_libs();
+    system::test_image_order();
+    system::test_queues();
+    system::test_gl_buffers();
+    system::test_unix_calls();
+    system::test_signals();
+    system::test_iret32();
+    system::test_thread_stacks();
+    system::test_syscall();
+    system::test_fault_handlers();
     common::report("test_m32");
 }
 

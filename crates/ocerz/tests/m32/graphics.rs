@@ -1,9 +1,8 @@
 //! QuickDraw, AGL, Carbon events, fonts and CoreGraphics.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_void};
 
-use ocerz::m32::{m32_h, m32_rd, m32_wr};
-use ocerz::m32_handle::{m32_handle, m32_host, m32_is_handle};
+use ocerz::m32_handle::{m32_handle, m32_host};
 use ocerz::m32_qd::{CgPoint, CgRect, CgSize};
 
 use crate::*;
@@ -770,12 +769,6 @@ pub fn put_cg_code() {
     put_bytes(CG_CODE, &K_CG_CODE);
 }
 
-fn host_fn<T: Copy>(name: &CStr) -> T {
-    let f = sym(libc::RTLD_DEFAULT, name);
-    check(name.to_str().unwrap_or_default(), f.is_some());
-    f.unwrap_or_else(|| panic!("no {name:?}"))
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Affine {
@@ -991,5 +984,4 @@ pub fn test_cg() {
         "a structure a guest callback returns through memory",
         r.origin.x == 1.0 && r.origin.y == 2.0 && r.size.width == 3.0 && r.size.height == 4.0,
     );
-    let _ = (m32_h(0), m32_is_handle(0) as usize, core::ptr::null::<c_char>());
 }
