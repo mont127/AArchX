@@ -1,17 +1,20 @@
 #!/bin/sh
 # decodiff-cmp.sh <pristine-tree> <patched-tree>
 #
-# Builds the harness against each tree's src/decode.o and reports every 64-bit
+# Builds each tree's decodiff (crates/ocerz-devtools) and reports every 64-bit
 # decode difference. Exit 0 iff there are none.
 #
-# ALWAYS rebuilds: a stale decode.o copied around by cp -R silently produces a
-# false "IDENTICAL", which is the worst possible failure mode for a gate.
+# Each tree is built in its own target directory, so neither can be measured
+# with the other's decoder, which would be a false "IDENTICAL".
 set -e
 A="$1"; B="$2"; W="${TMPDIR:-/tmp}/decodiff.$$"
 mkdir -p "$W"
-for T in "$A" "$B"; do (cd "$T" && touch src/decode.c && make -s src/decode.o); done
-clang -arch arm64 -O2 -I"$A/include" -o "$W/da" "$(dirname "$0")/decodiff.c" "$A/src/decode.o"
-clang -arch arm64 -O2 -I"$B/include" -o "$W/db" "$(dirname "$0")/decodiff.c" "$B/src/decode.o"
+build() { # tree, copy
+    (cd "$1" && "${CARGO:-cargo}" build --quiet --release --locked --target-dir target -p ocerz-devtools --bin decodiff)
+    cp "$1/target/release/decodiff" "$2"
+}
+build "$A" "$W/da"
+build "$B" "$W/db"
 "$W/da" digest "$W/a.bin"
 "$W/db" digest "$W/b.bin"
 if cmp -s "$W/a.bin" "$W/b.bin"; then

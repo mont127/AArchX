@@ -25,7 +25,7 @@ Cargo workspace, edition 2024, toolchain pinned in `rust-toolchain.toml` (1.100.
 |---|---|---|
 | `crates/ocerz` | the translator: library, `ocerz`, `ocerz-umbrella` | ported (FEX excepted) |
 | `crates/ocerz/tests` | the C unit harnesses | ported |
-| `crates/ocerz-devtools` | `diff32`, `i386diff`, `decodiff`, `dec32probe` | only `diff32` ported |
+| `crates/ocerz-devtools` | `diff32`, `i386diff`, `decodiff`, `dec32probe` | ported |
 | `crates/sdkgen` | `sdkgen`, `steamgen` | ported |
 | `crates/aarchx-app` | AArchX.app and its icon | ported |
 | `xtask` | `cargo xtask build\|unit\|guest\|check\|apis` | missing tasks, below |
@@ -96,15 +96,13 @@ Performance and size against C: `docs/rust-vs-c.md`.
 
 ## What is left, in order
 
-1. `i386diff`, `decodiff`, `dec32probe`, and the scripts that still compile `src/decode.c`
-   (`tools/i386diff.sh`, `decodiff-cmp.sh`, `dec32-cmp.sh`).
-2. FEX: `crates/ocerz/src/fex.rs` is only a doc comment and `crates/ocerz/fex/shim.cpp` does not exist, so
+1. FEX: `crates/ocerz/src/fex.rs` is only a doc comment and `crates/ocerz/fex/shim.cpp` does not exist, so
    `--features fex` does not build. Plan: a thin C++ shim for FEXCore's subclassing API, everything else Rust.
-3. xtask: add `diff32`, `i386diff`, `parity` (every non-static C function has a Rust
+2. xtask: add `diff32`, `i386diff`, `parity` (every non-static C function has a Rust
    counterpart; every `OCERZ_*` name and user-visible message survives), `compare`.
-4. Delete the C tree, update README and `docs/`, make `clippy -D warnings` and `cargo doc` clean (includes the
+3. Delete the C tree, update README and `docs/`, make `clippy -D warnings` and `cargo doc` clean (includes the
    clashing `clock_gettime_nsec_np` and `scalbn` declarations and the missing `// SAFETY:` comments).
-5. Rerun every gate, update `docs/rust-vs-c.md`, then do the branch replacement and PR described above.
+4. Rerun every gate, update `docs/rust-vs-c.md`, then do the branch replacement and PR described above.
 
 ## Conventions
 
