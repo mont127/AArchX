@@ -33,7 +33,7 @@ static int insn_touches_memory(const X86Insn *insn)
     case OCERZ_OP_NOP:
         return 0;
     case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_PUSHF: case OCERZ_OP_POPF:
-    case OCERZ_OP_CALL: case OCERZ_OP_RET: case OCERZ_OP_LEAVE:
+    case OCERZ_OP_CALL: case OCERZ_OP_RET: case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE:
     case OCERZ_OP_MOVS: case OCERZ_OP_STOS: case OCERZ_OP_LODS:
     case OCERZ_OP_SCAS: case OCERZ_OP_CMPS:
         return 1;
@@ -78,7 +78,7 @@ static void flags_defuse(const X86Insn *insn, uint64_t *def, uint64_t *use,
     case OCERZ_OP_BSWAP:
     case OCERZ_OP_NOT:
     case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_CALL: case OCERZ_OP_RET:
-    case OCERZ_OP_LEAVE: case OCERZ_OP_XCHG: case OCERZ_OP_CBW: case OCERZ_OP_CWD:
+    case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE: case OCERZ_OP_XCHG: case OCERZ_OP_CBW: case OCERZ_OP_CWD:
     case OCERZ_OP_MOVS: case OCERZ_OP_STOS: case OCERZ_OP_LODS:
     case OCERZ_OP_CLD: case OCERZ_OP_STD:
     case OCERZ_OP_CPUID: case OCERZ_OP_RDTSC: case OCERZ_OP_RDTSCP:

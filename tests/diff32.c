@@ -2323,6 +2323,12 @@ static void h_enter_leave(Gen *g)
     eb(g, 0x55);
     eb(g, 0x89); eb(g, 0xe5);
     eb(g, 0xc9);
+    static const uint8_t level[] = { 0, 1, 2, 3 };
+    for (int i = 0; i < 4; i++) {
+        eb(g, 0xc8); eb(g, 0x18); eb(g, 0x00); eb(g, level[i]);
+        eb(g, 0x89); eb(g, 0x45); eb(g, 0xe8);
+        eb(g, 0xc9);
+    }
 }
 
 static void h_xchg_lock(Gen *g)

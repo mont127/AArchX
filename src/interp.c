@@ -822,6 +822,24 @@ static int op_stack(OcerzVM *vm, OcerzCPU *cpu, const X86Insn *insn)
         cpu->rflags = (cpu->rflags & ~m) | (ah & m);
         return OCERZ_STEP_OK;
     }
+    /* rsp and rbp move only once every slot is written, so a fault leaves the instruction to run again whole */
+    case OCERZ_OP_ENTER: {
+        int m32 = insn->mode32, size = insn->opsize;
+        unsigned level = (unsigned)insn->ops[1].imm;
+        uint64_t sp = ocerz_stack_wrap(cpu->gpr[OCERZ_RSP] - (uint64_t)size, m32);
+        uint64_t bp = m32 ? (uint32_t)cpu->gpr[OCERZ_RBP] : cpu->gpr[OCERZ_RBP];
+        ocerz_st(sp, size, bp);
+        uint64_t frame = sp;
+        for (unsigned i = 1; i <= level; i++) {
+            bp = ocerz_stack_wrap(bp - (uint64_t)size, m32);
+            uint64_t v = i < level ? ocerz_ld(bp, size) : frame;
+            sp = ocerz_stack_wrap(sp - (uint64_t)size, m32);
+            ocerz_st(sp, size, v);
+        }
+        cpu->gpr[OCERZ_RBP] = frame;
+        cpu->gpr[OCERZ_RSP] = ocerz_stack_wrap(sp - (uint64_t)insn->ops[0].imm, m32);
+        return OCERZ_STEP_OK;
+    }
     case OCERZ_OP_LEAVE: {
         int m32 = insn->mode32;
         int size = insn->opsize ? insn->opsize : 8;
@@ -1761,6 +1779,7 @@ int ocerz_interp_exec(struct OcerzVM *vm, OcerzCPU *cpu, const X86Insn * restric
     case OCERZ_OP_POPF:
     case OCERZ_OP_LAHF:
     case OCERZ_OP_SAHF:
+    case OCERZ_OP_ENTER:
     case OCERZ_OP_LEAVE:
         return op_stack(vm, cpu, insnp);
 

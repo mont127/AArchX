@@ -230,6 +230,9 @@ static const Case cases[] = {
     { .name = "retf imm16", .bytes = B(0xca, 0x08, 0x00), .nbytes = 3, .avail = 8,
       .chk = CHK_RET | CHK_OP | CHK_LEN | CHK_NOPS | CHK_O0_IMM, .ret = OCERZ_OK, .len = 3,
       .op = OCERZ_OP_RETF, .nops = 1, .o0_imm = 8 },
+    { .name = "enter 0x1234, 3 (level 35)", .bytes = B(0xc8, 0x34, 0x12, 0x23), .nbytes = 4, .avail = 8,
+      .chk = CHK_RET | CHK_LEN | CHK_OP | CHK_NOPS | CHK_OPSIZE | CHK_O1_IMM, .ret = OCERZ_OK, .len = 4,
+      .op = OCERZ_OP_ENTER, .nops = 2, .opsize = 8, .o1_imm = 3 },
     { .name = "leave", .bytes = B(0xc9), .nbytes = 1, .avail = 8,
       .chk = CHK_RET | CHK_OP, .ret = OCERZ_OK, .op = OCERZ_OP_LEAVE },
 

@@ -1753,6 +1753,20 @@ static int decode_one_byte(DecState *s, uint8_t op)
         place_rm(s, &m, &s->out->ops[0], size, 1);
         return read_imm_sized(s, &s->out->ops[1], size);
     }
+    case 0xc8: {
+        uint8_t level;
+        set_op(s, OCERZ_OP_ENTER);
+        s->out->opsize = s->has_66 ? 2 : s->mode32 ? 4 : 8;
+        s->out->nops = 2;
+        e = read_imm16(s, &s->out->ops[0]);
+        if (e)
+            return e;
+        e = fetch8(s, &level);
+        if (e)
+            return e;
+        set_imm(&s->out->ops[1], level & 31, 1);
+        return OCERZ_OK;
+    }
     case 0xc9:
         set_op(s, OCERZ_OP_LEAVE);
         s->out->opsize = (uint8_t)opsize_stack_implicit(s);
@@ -3834,6 +3848,7 @@ static void init_op_names(void)
     op_names[OCERZ_OP_RETF] = "retf";
     op_names[OCERZ_OP_MOVSEG] = "mov_sreg";
     op_names[OCERZ_OP_MOVFROMSEG] = "mov_from_sreg";
+    op_names[OCERZ_OP_ENTER] = "enter";
     op_names[OCERZ_OP_LEAVE] = "leave";
     op_names[OCERZ_OP_INT3] = "int3";
     op_names[OCERZ_OP_INT] = "int";

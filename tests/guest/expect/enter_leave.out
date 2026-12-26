@@ -1,0 +1,14 @@
+enter 0,0 0xc5458262e9cec569
+enter 32,0 0x7d6fd01c4a78a569
+enter 4095,0 0x5cab0ca573b97669
+enter 4096,0 0xda6c5f133ebec569
+enter 9000,0 0xd9bf664c5c701d69
+enter 16,1 0x22e7375f1dfa094e
+enter 16,2 0xd65cb003371085f5
+enter 48,3 0xa4df2cd0206949ba
+enter 8,34 0xe8521c94dee60df5
+fault 0,0 once, registers exact, rsp -8 rbp -8, frame linked
+fault 32,0 once, registers exact, rsp -40 rbp -8, frame linked
+fault 4095,0 once, registers exact, rsp -4103 rbp -8, frame linked
+fault 4096,0 once, registers exact, rsp -4104 rbp -8, frame linked
+fault 9000,0 once, registers exact, rsp -9008 rbp -8, frame linked

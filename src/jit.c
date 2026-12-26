@@ -5742,7 +5742,7 @@ static int insn_stack_implicit(const X86Insn *in)
 {
     switch (in->op) {
     case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_CALL: case OCERZ_OP_RET:
-    case OCERZ_OP_LEAVE: case OCERZ_OP_PUSHF: case OCERZ_OP_POPF:
+    case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE: case OCERZ_OP_PUSHF: case OCERZ_OP_POPF:
         return 1;
     default:
         return 0;
@@ -5765,7 +5765,7 @@ static int insn_stack_only(const X86Insn *in)
     int implicit = 0;
     switch (in->op) {
     case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_CALL: case OCERZ_OP_RET:
-    case OCERZ_OP_LEAVE: case OCERZ_OP_PUSHF: case OCERZ_OP_POPF:
+    case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE: case OCERZ_OP_PUSHF: case OCERZ_OP_POPF:
         implicit = 1;
         break;
     case OCERZ_OP_MOVS: case OCERZ_OP_STOS: case OCERZ_OP_LODS: case OCERZ_OP_SCAS: case OCERZ_OP_CMPS:
@@ -14209,6 +14209,44 @@ static int emit_push_pop_mem(A64Buf *b, const X86Insn *insn, uint32_t **exit_sit
     return 1;
 }
 
+/*
+ * enter n, 0, the only form compilers and Apple's hand-written code use: AppleJPEG's inner functions on macOS 27 begin
+ * with it.  The push of rbp comes first and is all that can fault, so rsp and rbp still hold their old values then.
+ * Nested frames, the 16-bit form, 32-bit code and the Wine layout's stack pointer are the interpreter's.
+ */
+static int emit_enter(A64Buf *b, const X86Insn *insn)
+{
+    uint32_t n = (uint32_t)insn->ops[0].imm & 0xffffu;
+    if (insn->mode32 || insn->opsize != 8 || insn->ops[1].imm != 0 || g_lowptr || !stack_inline_enabled() ||
+        !mem_native_store_ok())
+        return 0;
+    if (g_pin_class != 3 || pin_slot(OCERZ_RSP) < 0 || pin_slot(OCERZ_RBP) < 0 ||
+        !stack_plain_access_ok() || !jgb_usable() || stack_guard_needed())
+        return 0;
+    int hs = pin_hreg(pin_slot(OCERZ_RSP)), hb = pin_hreg(pin_slot(OCERZ_RBP));
+    if (rsp_is_ptr()) {
+        a64_str_pre64(b, hb, hs, -8);
+        if (jgb_zero()) a64_mov_reg(b, 1, hb, hs);
+        else            a64_sub_reg(b, 1, hb, hs, JGB, 0);
+    } else {
+        if (stack_identity()) {
+            a64_str_pre64(b, hb, hs, -8);
+        } else {
+            a64_sub_imm(b, 1, JTA, hs, 8);
+            a64_str_regoff(b, 8, hb, JGB, JTA, 0);
+            a64_mov_reg(b, 1, hs, JTA);
+        }
+        a64_mov_reg(b, 1, hb, hs);
+    }
+    if (n >> 12) {
+        a64_mov_imm64(b, JTA, n);
+        a64_sub_reg(b, 1, hs, hs, JTA, 0);
+    } else if (n) {
+        a64_sub_imm(b, 1, hs, hs, n);
+    }
+    return 1;
+}
+
 static int emit_leave(A64Buf *b, const X86Insn *insn, uint32_t **exit_sites, int *n_exits)
 {
     (void)insn; (void)exit_sites; (void)n_exits;
@@ -17297,7 +17335,7 @@ static int m32_inline_ok(const X86Insn *insn)
     case OCERZ_OP_BSF: case OCERZ_OP_BSR:
     case OCERZ_OP_TZCNT: case OCERZ_OP_LZCNT: case OCERZ_OP_POPCNT:
     case OCERZ_OP_LEA:
-    case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_LEAVE:
+    case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE:
     case OCERZ_OP_PMOVMSKB:
     case OCERZ_OP_XCHG: case OCERZ_OP_XADD: case OCERZ_OP_CMPXCHG: case OCERZ_OP_CMPXCHGXB:
     case OCERZ_OP_BT: case OCERZ_OP_BTS: case OCERZ_OP_BTR: case OCERZ_OP_BTC:
@@ -17814,6 +17852,8 @@ static int try_inline(A64Buf *b, const X86Insn *insn, uint64_t need,
         return emit_pmovmskb(b, insn);
     case OCERZ_OP_BT: case OCERZ_OP_BTS: case OCERZ_OP_BTR: case OCERZ_OP_BTC:
         return emit_bt(b, insn, need, exit_sites, n_exits);
+    case OCERZ_OP_ENTER:
+        return emit_enter(b, insn);
     case OCERZ_OP_LEAVE:
         return emit_leave(b, insn, exit_sites, n_exits);
     case OCERZ_OP_SHLD: case OCERZ_OP_SHRD:
@@ -22485,7 +22525,7 @@ static int insn_may_write_gpr(const X86Insn *in, unsigned reg)
     case OCERZ_OP_PTEST:
         return 0;
     case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_CALL: case OCERZ_OP_RET:
-    case OCERZ_OP_PUSHF: case OCERZ_OP_POPF: case OCERZ_OP_LEAVE:
+    case OCERZ_OP_PUSHF: case OCERZ_OP_POPF: case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE:
         if (reg == OCERZ_RSP || reg == OCERZ_RBP) return 1;
         break;
     case OCERZ_OP_DIV: case OCERZ_OP_IDIV: case OCERZ_OP_MUL:
@@ -23077,7 +23117,7 @@ static int ff_faultable(const X86Insn *insn)
     case OCERZ_OP_LEA: case OCERZ_OP_PREFETCH: case OCERZ_OP_CLFLUSH: case OCERZ_OP_NOP:
         return 0;
     case OCERZ_OP_PUSH: case OCERZ_OP_POP: case OCERZ_OP_PUSHF: case OCERZ_OP_POPF:
-    case OCERZ_OP_CALL: case OCERZ_OP_RET: case OCERZ_OP_LEAVE:
+    case OCERZ_OP_CALL: case OCERZ_OP_RET: case OCERZ_OP_ENTER: case OCERZ_OP_LEAVE:
     case OCERZ_OP_MOVS: case OCERZ_OP_STOS: case OCERZ_OP_LODS: case OCERZ_OP_SCAS: case OCERZ_OP_CMPS:
         return 1;
     default:
