@@ -34,6 +34,7 @@
  */
 #include "ocerz/apidb.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -346,66 +347,86 @@ static char *slurp(const char *path, size_t *len_out)
     return buf;
 }
 
+/* the databases of the newest SDK generated here: the machine's own, whichever that is */
+static int newest_databases(char *out, size_t n)
+{
+    DIR *d = opendir("runtime/apis/macos");
+    struct dirent *e;
+    int best = -1, major, minor;
+    while (d && (e = readdir(d)) != NULL)
+        if (sscanf(e->d_name, "%d.%d", &major, &minor) == 2 && major * 1000 + minor > best) {
+            best = major * 1000 + minor;
+            snprintf(out, n, "runtime/apis/macos/%s", e->d_name);
+        }
+    if (d)
+        closedir(d);
+    return best >= 0;
+}
+
 static void test_committed(void)
 {
     static const char *const files[][2] = {
-        { "runtime/apis/macos/27.0/libSystem.B.dylib.api", "/usr/lib/libSystem.B.dylib" },
-        { "runtime/apis/macos/27.0/CoreFoundation.api",
+        { "libSystem.B.dylib.api", "/usr/lib/libSystem.B.dylib" },
+        { "CoreFoundation.api",
           "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" },
-        { "runtime/apis/macos/27.0/ExceptionHandling.api",
+        { "ExceptionHandling.api",
           "/System/Library/Frameworks/ExceptionHandling.framework/Versions/A/ExceptionHandling" },
-        { "runtime/apis/macos/27.0/LatentSemanticMapping.api",
+        { "LatentSemanticMapping.api",
           "/System/Library/Frameworks/LatentSemanticMapping.framework/Versions/A/LatentSemanticMapping" },
-        { "runtime/apis/macos/27.0/GLKit.api",
+        { "GLKit.api",
           "/System/Library/Frameworks/GLKit.framework/Versions/A/GLKit" },
-        { "runtime/apis/macos/27.0/ICADevices.api",
+        { "ICADevices.api",
           "/System/Library/Frameworks/ICADevices.framework/Versions/A/ICADevices" },
-        { "runtime/apis/macos/27.0/MLCompute.api",
+        { "MLCompute.api",
           "/System/Library/Frameworks/MLCompute.framework/Versions/A/MLCompute" },
-        { "runtime/apis/macos/27.0/ParavirtualizedGraphics.api",
+        { "ParavirtualizedGraphics.api",
           "/System/Library/Frameworks/ParavirtualizedGraphics.framework/Versions/A/ParavirtualizedGraphics" },
-        { "runtime/apis/macos/27.0/ReplayKit.api",
+        { "ReplayKit.api",
           "/System/Library/Frameworks/ReplayKit.framework/Versions/A/ReplayKit" },
-        { "runtime/apis/macos/27.0/InputMethodKit.api",
+        { "InputMethodKit.api",
           "/System/Library/Frameworks/InputMethodKit.framework/Versions/A/InputMethodKit" },
-        { "runtime/apis/macos/27.0/SyncServices.api",
+        { "SyncServices.api",
           "/System/Library/Frameworks/SyncServices.framework/Versions/A/SyncServices" },
-        { "runtime/apis/macos/27.0/libpcap.A.dylib.api", "/usr/lib/libpcap.A.dylib" },
-        { "runtime/apis/macos/27.0/AdSupport.api",
+        { "libpcap.A.dylib.api", "/usr/lib/libpcap.A.dylib" },
+        { "AdSupport.api",
           "/System/Library/Frameworks/AdSupport.framework/Versions/A/AdSupport" },
-        { "runtime/apis/macos/27.0/AppTrackingTransparency.api",
+        { "AppTrackingTransparency.api",
           "/System/Library/Frameworks/AppTrackingTransparency.framework/Versions/A/AppTrackingTransparency" },
-        { "runtime/apis/macos/27.0/CalendarStore.api",
+        { "CalendarStore.api",
           "/System/Library/Frameworks/CalendarStore.framework/Versions/A/CalendarStore" },
-        { "runtime/apis/macos/27.0/ExecutionPolicy.api",
+        { "ExecutionPolicy.api",
           "/System/Library/Frameworks/ExecutionPolicy.framework/Versions/A/ExecutionPolicy" },
-        { "runtime/apis/macos/27.0/FinderSync.api",
+        { "FinderSync.api",
           "/System/Library/Frameworks/FinderSync.framework/Versions/A/FinderSync" },
-        { "runtime/apis/macos/27.0/InstantMessage.api",
+        { "InstantMessage.api",
           "/System/Library/Frameworks/InstantMessage.framework/Versions/A/InstantMessage" },
-        { "runtime/apis/macos/27.0/IntentsUI.api",
+        { "IntentsUI.api",
           "/System/Library/Frameworks/IntentsUI.framework/Versions/A/IntentsUI" },
-        { "runtime/apis/macos/27.0/MediaLibrary.api",
+        { "MediaLibrary.api",
           "/System/Library/Frameworks/MediaLibrary.framework/Versions/A/MediaLibrary" },
-        { "runtime/apis/macos/27.0/MultipeerConnectivity.api",
+        { "MultipeerConnectivity.api",
           "/System/Library/Frameworks/MultipeerConnectivity.framework/Versions/A/MultipeerConnectivity" },
-        { "runtime/apis/macos/27.0/NotificationCenter.api",
+        { "NotificationCenter.api",
           "/System/Library/Frameworks/NotificationCenter.framework/Versions/A/NotificationCenter" },
-        { "runtime/apis/macos/27.0/Social.api",
+        { "Social.api",
           "/System/Library/Frameworks/Social.framework/Versions/A/Social" },
     };
+    char dir[PATH_MAX];
+    CHECK(newest_databases(dir, sizeof dir), "no runtime/apis/macos/<version> here (make apis, run from the repository root)");
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         size_t len = 0;
-        char *text = slurp(files[i][0], &len);
-        CHECK(text != NULL, "cannot read %s (run from the repository root)", files[i][0]);
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/%s", dir, files[i][0]);
+        char *text = slurp(path, &len);
+        CHECK(text != NULL, "cannot read %s (run from the repository root)", path);
         if (!text)
             continue;
         char err[512] = "";
-        const OcerzApiLibrary *lib = ocerz_apidb_parse(files[i][0], text, len, err, sizeof err);
-        CHECK(lib != NULL, "the committed %s is refused: %s", files[i][0], err);
-        CHECK(!lib || strcmp(lib->install_name, files[i][1]) == 0, "%s describes %s", files[i][0],
+        const OcerzApiLibrary *lib = ocerz_apidb_parse(path, text, len, err, sizeof err);
+        CHECK(lib != NULL, "the committed %s is refused: %s", path, err);
+        CHECK(!lib || strcmp(lib->install_name, files[i][1]) == 0, "%s describes %s", path,
               lib ? lib->install_name : "");
-        CHECK(!lib || lib->nentries > 0, "%s declares nothing", files[i][0]);
+        CHECK(!lib || lib->nentries > 0, "%s declares nothing", path);
         free(text);
     }
 }
