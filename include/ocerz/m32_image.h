@@ -49,11 +49,12 @@ typedef struct M32Image {
     uint32_t indirectsymoff, nindirectsyms, extreloff, nextrel, locreloff, nlocrel;   /* LC_DYSYMTAB */
     int has_dyld_info;
     char *deps[M32_MAX_DEPS];
-    int dep_weak[M32_MAX_DEPS], dep_reexport[M32_MAX_DEPS];
+    int dep_weak[M32_MAX_DEPS], dep_reexport[M32_MAX_DEPS], dep_upward[M32_MAX_DEPS];
     struct M32Image *dep_img[M32_MAX_DEPS];   /* NULL: a system library */
     int ndeps;
     char *rpath[M32_MAX_RPATHS];
     int nrpath;
+    _Atomic int init_started;     /* its initializers have run or are running (m32_init_image) */
     int runtime_cxx;              /* runtime/guest32's libstdc++, given Apple's file streams (src/m32_fstream.c) */
 } M32Image;
 
@@ -76,7 +77,7 @@ void m32_tlv_register(M32Image *img);       /* src/m32_thread.c */
 uint32_t m32_fstream_symbol(M32Image *img, const char *name);   /* src/m32_fstream.c: Apple's ofstream member, or 0 */
 void m32_fstream_fixup(M32Image *img);      /* Apple's offsets in the runtime libstdc++'s file stream vtables */
 struct OcerzVM;
-void m32_run_initializers(struct OcerzVM *vm, M32Image *img, const uint32_t args[5]);
+void m32_init_image(struct OcerzVM *vm, M32Image *root, const uint32_t args[5]);   /* and all it needs, each once */
 int m32_start_program(struct OcerzVM *vm, M32Image *img, uint32_t sp, const char *path);   /* src/m32.c */
 
 #endif

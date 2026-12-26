@@ -520,7 +520,6 @@ static int sp_key_create(struct OcerzVM *vm, OcerzCPU *cpu)
     RETI(r);
 }
 static int sp_key_delete(struct OcerzVM *vm, OcerzCPU *cpu) { RETI(pthread_key_delete(m32_arg(cpu, 0))); }
-static int sp_getspecific(struct OcerzVM *vm, OcerzCPU *cpu) { RETI((int)(uintptr_t)pthread_getspecific(m32_arg(cpu, 0))); }
 /* i386 Darwin's gs points at the thread's specific data, and code reads a key's value straight from gs:[key * 4] (V8,
  * in Left 4 Dead 2's Chromium, checks that it can): what pthread_setspecific stores is mirrored there.  A thread's gs
  * is its AArchX thread block's, the main thread's a block of its own (m32_run). */
@@ -530,10 +529,28 @@ void m32_tsd_set(uint32_t key, uint32_t value)
     if (c && c->gs_base && key < M32_TSD_KEYS)
         m32_wr((uint32_t)c->gs_base + 4 * key, value);
 }
+/* The host's first 256 slots are its own libraries', slot 0 the thread's pthread_t.  A guest that asks for one, with a
+ * key it has not created yet and so still 0, was handed half of that host pointer: Portal Reloaded used it as an array
+ * index and crashed.  Those keys stay in the guest's own block, where code reads them through
+ * gs, and 0, whose slot there holds the block's address on every thread but the first, has no value at all. */
+uint32_t m32_getspecific(uint32_t key)
+{
+    if (key >= M32_TSD_FIRST_KEY && key < M32_TSD_KEYS)
+        return (uint32_t)(uintptr_t)pthread_getspecific(key);
+    OcerzCPU *c = ocerz_vm_current_cpu();
+    return c && c->gs_base && key && key < M32_TSD_FIRST_KEY ? m32_rd((uint32_t)c->gs_base + 4 * key) : 0;
+}
+int m32_setspecific(uint32_t key, uint32_t value)
+{
+    if (!key || key >= M32_TSD_KEYS)
+        return EINVAL;
+    m32_tsd_set(key, value);
+    return key < M32_TSD_FIRST_KEY ? 0 : pthread_setspecific(key, (void *)(uintptr_t)value);
+}
+static int sp_getspecific(struct OcerzVM *vm, OcerzCPU *cpu) { RETI((int)m32_getspecific(m32_arg(cpu, 0))); }
 static int sp_setspecific(struct OcerzVM *vm, OcerzCPU *cpu)
 {
-    m32_tsd_set(m32_arg(cpu, 0), m32_arg(cpu, 1));
-    RETI(pthread_setspecific(m32_arg(cpu, 0), (void *)(uintptr_t)m32_arg(cpu, 1)));
+    RETI(m32_setspecific(m32_arg(cpu, 0), m32_arg(cpu, 1)));
 }
 
 static int sp_sched_yield(struct OcerzVM *vm, OcerzCPU *cpu)

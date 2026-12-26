@@ -13,6 +13,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -356,6 +357,7 @@ static int parse(M32Image *img)
                 return -1;
             img->dep_weak[img->ndeps] = cmd == LC_LOAD_WEAK_DYLIB;
             img->dep_reexport[img->ndeps] = cmd == LC_REEXPORT_DYLIB;
+            img->dep_upward[img->ndeps] = cmd == LC_LOAD_UPWARD_DYLIB;
             img->deps[img->ndeps++] = strdup((const char *)lc + le32(lc + 8));
             break;
         case LC_RPATH:
@@ -1196,7 +1198,7 @@ int m32_fixup_all(int from)
 }
 
 /* __mod_init_func (S_MOD_INIT_FUNC_POINTERS): 4-byte function pointers, called as fn(argc, argv, envp, apple, vars) */
-void m32_run_initializers(struct OcerzVM *vm, M32Image *img, const uint32_t args[5])
+static void run_initializers(struct OcerzVM *vm, M32Image *img, const uint32_t args[5])
 {
     m32_objc_run_loads(img);   /* +load before C++ static initializers, as dyld and objc do */
     for (int i = 0; i < img->nsect; i++) {
@@ -1209,6 +1211,38 @@ void m32_run_initializers(struct OcerzVM *vm, M32Image *img, const uint32_t args
                 m32_call(vm, fn, args, 5, NULL, NULL);
         }
     }
+}
+
+static void init_visit(struct OcerzVM *vm, M32Image *img, const uint32_t args[5], M32Image **up, int *nup)
+{
+    if (vm->exited || atomic_exchange(&img->init_started, 1))
+        return;
+    for (int k = 0; k < img->ndeps; k++)
+        if (img->dep_img[k] && !img->dep_upward[k])
+            init_visit(vm, img->dep_img[k], args, up, nup);
+    if (!vm->exited)
+        run_initializers(vm, img, args);
+    for (int k = 0; k < img->ndeps; k++)
+        if (img->dep_img[k] && img->dep_upward[k] && *nup < M32_MAX_IMAGES)
+            up[(*nup)++] = img->dep_img[k];
+}
+
+/* Run root's initializers after those of everything it needs, as dyld does: from root down its load commands in order,
+ * each image once, upward links last.  Where two libraries need each other the walk's start decides which comes first,
+ * so it must be the image asked for.  An image is marked before its own run, so a dlopen made by an initializer starts
+ * what is loaded and still waiting, instead of handing out a library whose constructors have not run, and leaves the
+ * walk it interrupts to go on. */
+void m32_init_image(struct OcerzVM *vm, M32Image *root, const uint32_t args[5])
+{
+    M32Image **up = malloc(M32_MAX_IMAGES * sizeof *up);
+    int nup = 0;
+    if (!up)
+        OCERZ_FATAL("m32: no memory to order initializers\n");
+    else
+        init_visit(vm, root, args, up, &nup);
+    for (int i = 0; i < nup; i++)
+        init_visit(vm, up[i], args, up, &nup);
+    free(up);
 }
 
 /* ---- dlopen and the dyld image APIs ---- */
@@ -1306,26 +1340,29 @@ static uint32_t dl_open(struct OcerzVM *vm, const char *name, int only_loaded)
         /* a steamclient.dylib with no i386 slice: the host's own, bridged (src/m32_steam.c) */
     } else {
         M32Image *img = find_loaded(path);
-        if (img)
-            handle = img->base;
-        else if (only_loaded)
+        int from = m32_nimages, ready = img != NULL;
+        if (!img && only_loaded) {
             set_dlerror("dlopen(%s): not loaded", name);
-        else {
-            int from = m32_nimages;
+        } else if (!img) {
             img = m32_image_load(path, 0);
             if (!img || load_deps(img) != 0) {
                 set_dlerror("dlopen(%s): cannot load the image or its dependencies", name);
+                m32_nimages = from;   /* neither it nor what it brought in is fixed up: the next dlopen starts afresh */
             } else {
                 m32_fixup_all(from);
+                ready = 1;
+            }
+        }
+        if (ready) {
+            int upto = m32_nimages;
+            handle = img->base;
+            if (!only_loaded && !img->init_started) {
                 uint32_t init_args[5] = { m32_rd(m32_argc_var), m32_rd(m32_argv_var), m32_rd(m32_environ_var), 0, 0 };
                 pthread_mutex_unlock(&g_dl_lock);
-                static M32Image *order[M32_MAX_IMAGES];
-                int n = m32_dep_order(from, order);
-                for (int i = 0; i < n; i++)
-                    m32_run_initializers(vm, order[i], init_args);
-                run_add_image_callbacks(vm, from, 0, g_nadd_image_cb);
+                m32_init_image(vm, img, init_args);
+                if (upto > from)
+                    run_add_image_callbacks(vm, from, 0, g_nadd_image_cb);
                 pthread_mutex_lock(&g_dl_lock);
-                handle = img->base;
             }
         }
     }

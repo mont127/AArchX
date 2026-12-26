@@ -1551,6 +1551,166 @@ static void test_image_order(void)
     check("... and another library's is its own", m32_image_symbol(&other, "__Unwind_RaiseException") == 0);
 }
 
+/* ---- the order initializers run in (src/m32_dyld.c, m32_init_image) ----
+ * Libraries made here, since no linker on this machine makes i386 ones: each has one initializer, which opens the
+ * library named to it if there is one and then appends its own letter to a list in guest memory. */
+#define INIT_LIST (DATA + 0x6000)   /* the count, then the letters */
+#define INIT_PATHS (DATA + 0x6100)
+
+static uint32_t put_initializer(uint8_t *at, char letter, uint32_t open_path)
+{
+    uint8_t *p = at;
+    if (open_path) {
+        static const uint8_t frame[] = { 0x83, 0xec, 0x14, 0xc7, 0x44, 0x24, 0x04, 9, 0, 0, 0, 0xc7, 0x04, 0x24 };
+        uint32_t dlopen_at = m32_export("/usr/lib/libSystem.B.dylib", "_dlopen");
+        memcpy(p, frame, sizeof frame); p += sizeof frame;            /* sub esp, 20; [esp + 4] = RTLD_NOW; [esp] = */
+        memcpy(p, &open_path, 4); p += 4;
+        *p++ = 0xb8; memcpy(p, &dlopen_at, 4); p += 4;                /* mov eax, dlopen */
+        *p++ = 0xff; *p++ = 0xd0;                                     /* call eax */
+        *p++ = 0x83; *p++ = 0xc4; *p++ = 0x14;                        /* add esp, 20 */
+    }
+    uint32_t count = INIT_LIST, letters = INIT_LIST + 4;
+    *p++ = 0xa1; memcpy(p, &count, 4); p += 4;                        /* mov eax, [count] */
+    *p++ = 0xc6; *p++ = 0x80; memcpy(p, &letters, 4); p += 4; *p++ = (uint8_t)letter;   /* mov byte [eax + letters], letter */
+    *p++ = 0xff; *p++ = 0x05; memcpy(p, &count, 4); p += 4;           /* inc dword [count] */
+    *p++ = 0xc3;
+    return (uint32_t)(p - at);
+}
+
+static int write_dylib(const char *path, char letter, uint32_t open_path, const char *const *deps, int ndeps)
+{
+    enum { CODE_AT = 0x800, INIT_AT = 0x900, REBASE_AT = 0xa00, SIZE = 0x1000 };
+    static uint8_t f[SIZE];
+    memset(f, 0, sizeof f);
+    struct mach_header *mh = (struct mach_header *)f;
+    *mh = (struct mach_header){ MH_MAGIC, CPU_TYPE_I386, 3, MH_DYLIB, 0, 0, MH_DYLDLINK, };
+    uint8_t *lc = f + sizeof *mh;
+    struct segment_command *sg = (struct segment_command *)lc;
+    *sg = (struct segment_command){ LC_SEGMENT, sizeof *sg + 2 * sizeof(struct section), "__TEXT", 0, SIZE, 0, SIZE, 7, 7, 2, 0 };
+    struct section *sc = (struct section *)(sg + 1);
+    sc[0] = (struct section){ .sectname = "__text", .segname = "__TEXT", .addr = CODE_AT, .offset = CODE_AT,
+                              .size = put_initializer(f + CODE_AT, letter, open_path) };
+    sc[1] = (struct section){ .sectname = "__mod_init_func", .segname = "__TEXT", .addr = INIT_AT, .offset = INIT_AT,
+                              .size = 4, .flags = S_MOD_INIT_FUNC_POINTERS };
+    *(uint32_t *)(f + INIT_AT) = CODE_AT;
+    lc += sg->cmdsize;
+    static const uint8_t rebase[] = { REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER,
+                                      REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, 0x80, INIT_AT >> 7,
+                                      REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1, REBASE_OPCODE_DONE };
+    memcpy(f + REBASE_AT, rebase, sizeof rebase);
+    *(struct dyld_info_command *)lc = (struct dyld_info_command){ LC_DYLD_INFO_ONLY, sizeof(struct dyld_info_command),
+                                                                  .rebase_off = REBASE_AT, .rebase_size = sizeof rebase };
+    lc += sizeof(struct dyld_info_command);
+    mh->ncmds = 2;
+    for (int i = -1; i < ndeps; i++, mh->ncmds++) {
+        const char *name = i < 0 ? path : deps[i] + (deps[i][0] == '^');   /* ^: an upward link */
+        struct dylib_command *d = (struct dylib_command *)lc;
+        d->cmd = i < 0 ? LC_ID_DYLIB : deps[i][0] == '^' ? LC_LOAD_UPWARD_DYLIB : LC_LOAD_DYLIB;
+        d->cmdsize = (uint32_t)(sizeof *d + strlen(name) + 4) & ~3u;
+        d->dylib.name.offset = sizeof *d;
+        strcpy((char *)(d + 1), name);
+        lc += d->cmdsize;
+    }
+    mh->sizeofcmds = (uint32_t)(lc - f - sizeof *mh);
+    if (lc > f + CODE_AT)
+        return 0;
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644), ok = fd >= 0 && write(fd, f, SIZE) == SIZE;
+    if (fd >= 0)
+        close(fd);
+    return ok;
+}
+
+/* libs: "A>B,C!D": library A links B and C, and its initializer opens D.  Opens A, the first; what started, in order */
+static const char *init_order(const char *const *libs)
+{
+    static int round;
+    static char got[64];
+    char dir[] = "/tmp/test_m32_init.XXXXXX", root[PATH_MAX], path[PATH_MAX + 8], dep[8][PATH_MAX + 8];
+    if (!mkdtemp(dir) || !realpath(dir, root))
+        return "no directory";
+    uint32_t paths = INIT_PATHS + 0x800 * (uint32_t)(round++ & 3);
+    m32_wr(INIT_LIST, 0);
+    memset(m32_h(INIT_LIST + 4), 0, 32);
+    for (int i = 0; libs[i]; i++) {
+        const char *s = libs[i], *deps[8];
+        int n = 0;
+        uint32_t open_path = 0;
+        for (const char *p = s + 1; *p; p++)
+            if (*p == '!') {
+                open_path = paths + 0x100 * (uint32_t)i;
+                snprintf(m32_h(open_path), 0x100, "%s/%c", root, p[1]);
+                break;
+            } else if (*p >= 'A' && *p <= 'Z') {
+                snprintf(dep[n], sizeof dep[n], "%s%s/%c", p[-1] == '^' ? "^" : "", root, *p);
+                deps[n] = dep[n];
+                n++;
+            }
+        snprintf(path, sizeof path, "%s/%c", root, s[0]);
+        if (!write_dylib(path, s[0], open_path, deps, n))
+            return "cannot write a library";
+    }
+    snprintf(m32_h(paths + 0x700), 0x100, "%s/%c", root, libs[0][0]);
+    uint32_t handle = call("_dlopen", 2, (uint32_t[]){ paths + 0x700, 9 });
+    uint32_t again = call("_dlopen", 2, (uint32_t[]){ paths + 0x700, 9 });
+    snprintf(got, sizeof got, "%s%s%s", handle ? "" : "not opened ", handle == again ? "" : "then otherwise ",
+             (const char *)m32_h(INIT_LIST + 4));
+    for (int i = 0; libs[i]; i++) {
+        snprintf(path, sizeof path, "%s/%c", root, libs[i][0]);
+        unlink(path);
+    }
+    rmdir(root);
+    return got;
+}
+
+static void check_init_order(const char *what, const char *want, const char *const *libs)
+{
+    const char *got = init_order(libs);
+    check(what, !strcmp(got, want));
+    if (strcmp(got, want))
+        fprintf(stderr, "  started \"%s\", want \"%s\"\n", got, want);
+}
+
+static void test_init_order(void)
+{
+    m32_argc_var = m32_argv_var = m32_environ_var = DATA + 0x8200;   /* what an initializer is called with: zeros */
+    int was = m32_active;
+    m32_active = 1;   /* the initializers' own calls cross as a program's do */
+    check_init_order("libraries start in the order they are linked, dependencies first", "CBDA",
+                     (const char *const[]){ "A>B,D", "B>C", "C", "D>C", NULL });
+    check_init_order("of two that need each other, the one asked for starts last", "BA",
+                     (const char *const[]){ "A>B", "B>A", NULL });
+    check_init_order("... also below the one asked for", "CBA", (const char *const[]){ "A>B", "B>C", "C>B", NULL });
+    check_init_order("an upward link does not hold up its image", "BAC", (const char *const[]){ "A>B", "B>^C", "C>B", NULL });
+    check_init_order("a library an initializer opens is started before it is handed over", "CBA",
+                     (const char *const[]){ "A>B,C", "B!C", "C", NULL });
+    check_init_order("libraries an initializer brings in leave the others their turn", "XYZWBCDA",
+                     (const char *const[]){ "A>B,C,D", "B!W", "C", "D", "W>X,Y,Z", "X", "Y", "Z", NULL });
+    check_init_order("a library that lacks a dependency is refused each time, and starts nothing", "not opened ",
+                     (const char *const[]){ "A>B,M", "B", NULL });
+    m32_active = was;
+}
+
+/* pthread_getspecific of a key the program has not created (src/m32_thread.c) */
+static void test_foreign_keys(void)
+{
+    uint32_t key = DATA + 0x8300;
+    check("a guest thread", ocerz_thread_attach(&g_vm) != NULL);
+    void *self = pthread_getspecific(0);
+    check("a key not created yet has no value", call("_pthread_getspecific", 1, (uint32_t[]){ 0 }) == 0);
+    check("... and takes none, so the host's own slot keeps its",
+          call("_pthread_setspecific", 2, (uint32_t[]){ 0, 0x1234 }) == EINVAL && pthread_getspecific(0) == self);
+    void *host = pthread_getspecific(100);
+    check("a low key is the program's own", call("_pthread_setspecific", 2, (uint32_t[]){ 100, 0x4321 }) == 0 &&
+          call("_pthread_getspecific", 1, (uint32_t[]){ 100 }) == 0x4321 && pthread_getspecific(100) == host);
+    check("a key past the last has no value", call("_pthread_getspecific", 1, (uint32_t[]){ 0x00800000 }) == 0 &&
+          call("_pthread_setspecific", 2, (uint32_t[]){ 0x00800000, 1 }) == EINVAL);
+    check("a created key keeps its value", call("_pthread_key_create", 2, (uint32_t[]){ key, 0 }) == 0 &&
+          m32_rd(key) >= M32_TSD_FIRST_KEY &&
+          call("_pthread_setspecific", 2, (uint32_t[]){ m32_rd(key), 0xcafe }) == 0 &&
+          call("_pthread_getspecific", 1, (uint32_t[]){ m32_rd(key) }) == 0xcafe);
+    call("_pthread_key_delete", 1, (uint32_t[]){ m32_rd(key) });
+}
+
 void *objc_autoreleasePoolPush(void);
 void objc_autoreleasePoolPop(void *pool);
 
@@ -2502,6 +2662,8 @@ int main(int argc, char **argv)
     test_sdl_shims();
     test_game_libs();
     test_image_order();
+    test_init_order();
+    test_foreign_keys();
     test_queues();
     test_gl_buffers();
     test_unix_calls();

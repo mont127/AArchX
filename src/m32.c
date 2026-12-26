@@ -129,7 +129,6 @@ int m32_start_program(struct OcerzVM *vm, M32Image *img, uint32_t sp, const char
         cpu->rip = img->entry_thread;
     }
     OCERZ_LOG("m32: %s entry %#x esp %#x\n", path, (unsigned)cpu->rip, (unsigned)cpu->gpr[OCERZ_RSP]);
-    /* initializers, dependencies before their dependents (m32_images is in load order, the main image first) */
     uint32_t init_args[5] = { (uint32_t)argc, argv_g, envp_g, apple_g, 0 };
     m32_argc_var = m32_static_alloc(16, 4);   /* what _NSGetArgc and friends point at */
     m32_argv_var = m32_argc_var + 4;
@@ -140,10 +139,7 @@ int m32_start_program(struct OcerzVM *vm, M32Image *img, uint32_t sp, const char
     m32_wr(m32_environ_var, envp_g);
     const char *base = strrchr(path, '/');
     m32_wr(m32_progname_var, m32_cstring(base ? base + 1 : path));
-    static M32Image *order[M32_MAX_IMAGES];
-    int n = m32_dep_order(0, order);   /* dependencies first */
-    for (int i = 0; i < n && !vm->exited; i++)
-        m32_run_initializers(vm, order[i], init_args);
+    m32_init_image(vm, img, init_args);
     if (vm->exited)
         return vm->exit_code;
     m32_started = 1;
