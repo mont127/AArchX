@@ -1,0 +1,14 @@
+0x90000000 protected: faults 1 read 5a data kept
+0x90000000 unmapped: faults 1 read 00 data zero
+0x170000000 protected: faults 1 read 5a data kept
+0x170000000 unmapped: faults 1 read 00 data zero
+0x190000000 protected: faults 1 read 5a data kept
+0x190000000 unmapped: faults 1 read 00 data zero
+0x1c0000000 protected: faults 1 read 5a data kept
+0x1c0000000 unmapped: faults 1 read 00 data zero
+0x250000000 protected: faults 1 read 5a data kept
+0x250000000 unmapped: faults 1 read 00 data zero
+0x2a0000000 protected: faults 1 read 5a data kept
+0x2a0000000 unmapped: faults 1 read 00 data zero
+0x2f0200000 protected: faults 1 read 5a data kept
+0x2f0200000 unmapped: faults 1 read 00 data zero

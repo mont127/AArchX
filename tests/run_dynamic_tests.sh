@@ -2378,6 +2378,7 @@ export OCERZ_NO_HIGH8_ARITH=1
 run_low_golden_case dlazy_rsp_low_slow tests/dynamic/lazy_rsp.c tests/dynamic/lazy_rsp.out
 unset OCERZ_NO_HIGH8_ARITH
 run_low_golden_case dtest_jcc_gap_low tests/dynamic/test_jcc_gap.c tests/dynamic/test_jcc_gap.out
+run_low_golden_case dlow_fault_keep_low tests/dynamic/low_fault_keep.c tests/dynamic/low_fault_keep.out
 run_low_golden_case dsetcc_zx_low tests/dynamic/setcc_zx.c tests/dynamic/setcc_zx.out
 run_low_golden_case dhoist_forms_low tests/dynamic/hoist_forms.c tests/dynamic/hoist_forms.out
 run_low_golden_case dlow_loop_hoist_low tests/dynamic/low_loop_hoist.c tests/dynamic/low_loop_hoist.out

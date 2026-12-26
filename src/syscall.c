@@ -6839,6 +6839,10 @@ int ocerz_host_region_is_device(uint64_t addr, int *prot_out)
     if (a > addr || addr - a >= sz)
         return 0;
     if (prot_out) *prot_out = info.protection;
+    /* the host's own shared cache, a submap from 6 GB up, also reads as shared: a guest page protected at an
+       address it covers would be replaced by Apple's code */
+    if (info.is_submap)
+        return 0;
     int shared = info.share_mode == SM_SHARED || info.share_mode == SM_TRUESHARED ||
                  info.share_mode == SM_SHARED_ALIASED;
     int device = info.user_tag == VM_MEMORY_IOKIT || info.user_tag == 81 ||
