@@ -1564,6 +1564,8 @@ run_file_case dcache_symlink_dep tests/dynamic/cache_symlink_dep.c 'OK'
 run_file_case dsysv_shm tests/dynamic/sysv_shm.c 'OK'
 run_file_case ddlopen_image_list tests/dynamic/dlopen_image_list.c 'OK'
 run_file_case ddlopen_cryptex tests/dynamic/dlopen_cryptex.c 'OK'
+run_file_case ddlopen_tlv tests/dynamic/dlopen_tlv.c 'OK'
+run_file_case daudio_effects tests/dynamic/audio_effects.c 'OK' -framework AudioToolbox
 run_file_case ddlopen_cache_alias tests/dynamic/dlopen_cache_alias.c 'OK'
 run_legacy_format_case dlegacy_format 'OK'
 run_app_bundle_case dapp_bundle 'MacOS probe_exe'
@@ -1964,6 +1966,7 @@ run_iosurface_low_stack_case diosurface_low_stack 'OK'
 run_rpath_system_case drpath_system 'the system libswiftCore was loaded'
 run_low_golden_case dsimd_low tests/guest/simd_pack_jit.c tests/guest/expect/simd_pack_jit.out
 run_low_golden_case dmmx_low tests/guest/mmx_jit.c tests/guest/expect/mmx_jit.out
+run_low_golden_case denter_low tests/guest/enter_leave.c tests/guest/expect/enter_leave.out
 run_low_golden_case dwine_hot_low tests/dynamic/wine_hot.c tests/dynamic/wine_hot.out
 export OCERZ_NO_PLAIN_MEM=1
 run_low_golden_case dwine_hot_low_ordered tests/dynamic/wine_hot.c tests/dynamic/wine_hot.out

@@ -1793,6 +1793,7 @@ static uint64_t disk_flat_resolve(const char *name)
 }
 
 typedef struct RpathList RpathList;
+static int g_weak_dep;   /* the dependency being loaded is a weak one, which may be missing */
 static DynImage *load_disk_dylib(OcerzCache *cache, const char *install_name, DynImage *loader,
                                  const RpathList *rpaths);
 
@@ -2407,6 +2408,14 @@ static uint64_t resolve_import(OcerzCache *cache, DynImage *img, const char *nam
         value = disk_flat_resolve_ex(name, &found);
     if (!found && (libord == -1 || libord == -2 || libord == -3))
         value = main_image_resolve_ex(name, &found);
+    /* A cached library that img itself is the first to link is not on the loaded list yet when img is bound:
+       AudioDSP.component's copies of libAudioDSPCore's templates were all left null. */
+    if (!found && libord == BIND_SPECIAL_DYLIB_WEAK_LOOKUP && ocerz_mode == OCERZ_MODE_CACHE) {
+        const char *dep;
+        for (int i = 1; !found && (dep = dimg_ordinal_name(img, i)) != NULL; i++)
+            if (dep[0] != '@')
+                value = ocerz_cache_resolve_in_image(cache, dep, name, &found);
+    }
     if (!found && ocerz_mode == OCERZ_MODE_NATIVE) {
         const char *hit = NULL;
         value = virt_ondemand_resolve_ex(cache, img, name, &found, &hit);
@@ -3933,6 +3942,20 @@ static int image_is_foundation(uint64_t mh)
     return id && strstr(id, "/Foundation.framework/") != NULL;
 }
 
+/*
+ * What every image needs before any of its code runs: its thread-local variables, then its +load methods.  The launch
+ * registers the images it starts, but a framework opened later, and the cached ones a dylib opened later links, came
+ * here with descriptors that still named libdyld's _tlv_bootstrap_error, which aborts: Skype for Business did, in VFX,
+ * when its audio settings were tried.
+ */
+static void image_first_run(OcerzVM *vm, OcerzCache *cache, uint64_t mh, uint64_t stack_top)
+{
+    if (ocerz_mode == OCERZ_MODE_CACHE)
+        ocerz_tlv_register_image(vm, cache, mh, stack_top);
+    if (!vm->exited)
+        ocerz_dyldapi_run_image_loads(vm, mh, stack_top);
+}
+
 static void run_image_inits(OcerzVM *vm, uint64_t mh, const uint64_t *ia, uint64_t stack_top)
 {
     const uint8_t *h = (const uint8_t *)ocerz_g2h(mh);
@@ -4187,7 +4210,7 @@ static void init_closure(OcerzVM *vm, OcerzCache *cache, uint64_t mh,
         int prev_tol = ocerz_init_tolerant;
         ocerz_init_tolerant = 1;
         if (!g_load_done[idx] && !getenv("OCERZ_NO_CLOSURE_LOADS")) {
-            ocerz_dyldapi_run_image_loads(vm, m, stack_top);
+            image_first_run(vm, cache, m, stack_top);
             g_load_done[idx] = 1;
             if (vm->exited) {
                 ocerz_init_tolerant = prev_tol;
@@ -4284,7 +4307,7 @@ static void run_init_phase(OcerzVM *vm, OcerzCache *cache, uint64_t mh,
         return;
     if (mh != skip_mh && (g_init_force || g_eager_n == 0 || eager_has(mh))) {
         if (idx < 0 || !g_load_done[idx]) {
-            ocerz_dyldapi_run_image_loads(vm, mh, stack_top);
+            image_first_run(vm, cache, mh, stack_top);
             if (idx >= 0)
                 g_load_done[idx] = 1;
             if (vm->exited)
@@ -4354,7 +4377,7 @@ static void run_load_phase(OcerzVM *vm, OcerzCache *cache, uint64_t mh, uint64_t
     if (vm->exited)
         return;
     if (mh != skip_mh && (g_init_force || g_eager_n == 0 || eager_has(mh))) {
-        ocerz_dyldapi_run_image_loads(vm, mh, stack_top);
+        image_first_run(vm, cache, mh, stack_top);
         if (idx >= 0)
             g_load_done[idx] = 1;
     }
@@ -5040,6 +5063,8 @@ static void cacheguest_bind_all(OcerzCache *cache, DynImage *loader)
 static DynImage *load_disk_dylib(OcerzCache *cache, const char *install_name, DynImage *loader,
                                  const RpathList *rpaths)
 {
+    int weak_dep = g_weak_dep;   /* this image's own: what it loads in turn is not weak because of it */
+    g_weak_dep = 0;
     g_ndl.host_only = 0;
     DynImage *by_name = dimg_find_by_install_name(install_name);
     if (by_name)
@@ -5151,6 +5176,8 @@ static DynImage *load_disk_dylib(OcerzCache *cache, const char *install_name, Dy
         if (ocerz_mode == OCERZ_MODE_NATIVE)
             OCERZ_LOG("dynamic: %s is not on disk, native mode has no image for it yet\n",
                       resolved);
+        else if (weak_dep)
+            OCERZ_LOG("dynamic: %s is not on this system; it is a weak dependency, left out\n", resolved);
         else
             OCERZ_FATAL("Library not loaded: %s (no such file)\n", resolved);
         if (g_ndl.active) {
@@ -5241,7 +5268,9 @@ static void load_disk_deps(OcerzCache *cache, DynImage *loader, const RpathList 
             uint32_t noff = rd32(lc + 8);
             if (noff < rd32(lc + 4)) {
                 const char *name = (const char *)(lc + noff);
+                g_weak_dep = cmd == LC_LOAD_WEAK_DYLIB;
                 DynImage *dep = load_disk_dylib(cache, name, loader, rpaths);
+                g_weak_dep = 0;
                 /* A library the host has but no database describes stops the
                    dlopen only if something is imported from it: the binds
                    count those as misses, Symbol not found, so one nothing
