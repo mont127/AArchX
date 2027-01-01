@@ -62,8 +62,11 @@ happened inside the Mac's own arm64 code while it was running on a guest thread.
 The report names the library, the export, its signature and the faulting
 address, and says which side of the guest boundary that address fell on: inside
 means the guest passed a bad pointer, outside means AArchX marshalled the call
-wrongly. The process stops there because a native frame cannot be resumed or
-unwound.
+wrongly or the program handed it something already freed. When the fault is in
+the Objective-C runtime, the program most often released an object once too
+often, and stops under Rosetta as well: run it with `NSZombieEnabled=YES` to see
+the object's class. The process stops there because a native frame cannot be
+resumed or unwound.
 
 **`guest crash … rip=…`.** The guest program itself faulted, the way it would on
 an x86 Mac. The register dump is the guest's state at the faulting instruction.

@@ -2368,6 +2368,12 @@ int (*ocerz_engine_gprs_at)(OcerzCPU *cpu, const void *host_state, uint64_t out[
 void (*ocerz_engine_cpuid)(uint32_t leaf, uint32_t subleaf, uint32_t out[4]);
 int (*ocerz_engine_pc_in_code)(const void *pc);
 
+static int in_host_objc(uint64_t pc)
+{
+    Dl_info di;
+    return dladdr((void *)(uintptr_t)pc, &di) && di.dli_fname && !strcmp(di.dli_fname, "/usr/lib/libobjc.A.dylib");
+}
+
 static void crash_handler(int sig, siginfo_t *si, void *ctx)
 {
     static __thread volatile int depth;
@@ -2633,6 +2639,11 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
                         "ocerz:   cause: native code jumped to %#llx, which is guest memory: it was handed"
                         " an x86 function pointer no crossing converted\n",
                         (unsigned long long)ocerz_h2g(si->si_addr));
+            else if (in_host_objc(bpc))
+                fprintf(out,
+                        "ocerz:   cause: the Objective-C runtime met an object that is not there, most often one the"
+                        " program released once too often, which would stop it under Rosetta too\n"
+                        "ocerz:   note: NSZombieEnabled=YES names the class of an object used after it was freed\n");
             else if (ocerz_host_in_guest_space(si->si_addr))
                 fprintf(out,
                         "ocerz:   cause: the fault address is in guest space, so the guest passed a bad"
@@ -2642,8 +2653,8 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
                         bsym, (unsigned long long)ocerz_h2g(si->si_addr));
             else
                 fprintf(out,
-                        "ocerz:   cause: the fault address is outside guest space, so ocerz marshalled"
-                        " this crossing wrong; the guest's arguments are not implicated\n");
+                        "ocerz:   cause: the fault address is outside guest space, so either ocerz marshalled"
+                        " this crossing wrong or the guest handed it something already freed\n");
             fprintf(out,
                     "ocerz:   a native frame cannot be resumed or unwound, so the process stops here\n");
             fflush(out);
@@ -3460,8 +3471,14 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
             p = str_into(p, " fs_base=");
             p = hex_into(p, c->fs_base);
             p = str_into(p, " insn@rip-24=");
-            for (int i = -24; i < 16; i++) {
-                uint64_t b = ocerz_ld(c->rip + (uint64_t)(int64_t)i, 1);
+            uint8_t code[40];   /* there may be none: rip is 0 when native code stops a program that called into it */
+            mach_vm_size_t got = 0;
+            int mapped = mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)(uintptr_t)ocerz_g2h(c->rip - 24),
+                                                sizeof code, (mach_vm_address_t)(uintptr_t)code, &got) == KERN_SUCCESS;
+            if (!mapped)
+                p = str_into(p, " unmapped");
+            for (int i = -24; mapped && i < 16; i++) {
+                uint8_t b = code[i + 24];
                 *p++ = ' ';
                 if (i == 0) *p++ = '[';
                 *p++ = "0123456789abcdef"[(b >> 4) & 0xf];

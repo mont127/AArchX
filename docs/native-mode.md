@@ -106,7 +106,7 @@ Not every import is a function. A stack-protected program reads `___stack_chk_gu
 
 ## Faults
 
-A bridged call is the one place a thread the guest drives runs native code. A fault during one is reported as such, naming the call and saying whether the faulting address was in guest space, meaning the guest passed a bad pointer, or outside it, meaning ocerz marshalled the call wrong. The process stops there, because a native frame can be neither resumed nor unwound:
+A bridged call is the one place a thread the guest drives runs native code. A fault during one is reported as such, naming the call and saying whether the faulting address was in guest space, meaning the guest passed a bad pointer, or outside it, meaning ocerz marshalled the call wrong or the guest handed it something already freed. A fault in the Objective-C runtime is reported as an object that is not there, since most of them are an object the program released once too often, found when an autorelease pool drains; `NSZombieEnabled=YES` names its class. The process stops there, because a native frame can be neither resumed nor unwound:
 
 ```text
 ocerz: BRIDGE-FAULT[35366] SIGBUS inside a bridged call, not in guest code

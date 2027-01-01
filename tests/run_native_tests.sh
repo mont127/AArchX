@@ -12837,6 +12837,57 @@ case_native_nsmodule() {
     record "$name" "$reason" "$(wc -l < "$d/jit.out" | tr -d ' ') lines"
 }
 
+# An object the program released once too often is found by the native runtime
+# when the pool drains, inside a crossing that handed it nothing: the report
+# blamed ocerz's marshalling.  With NSZombieEnabled the runtime names the object
+# and traps, and the guest crash report then faulted itself reading the x86 code
+# at rip 0.
+case_native_overrelease() {
+    local name=native_overrelease reason="" d="$TMP/native_overrelease" rc
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$X86_CLANG" -ne 1 ]; then
+        echo "SKIP $name (no x86_64 clang toolchain)"
+        return
+    fi
+    cat > "$d/over.m" <<'EOC'
+#import <Foundation/Foundation.h>
+#include <stdio.h>
+@interface Twice : NSObject
+@end
+@implementation Twice
+@end
+int main(void)
+{
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    Twice *t = [Twice new];
+    [t autorelease];
+    [t release];
+    puts("draining");
+    fflush(stdout);
+    [pool drain];
+    puts("drained");
+    return 0;
+}
+EOC
+    if ! clang -arch x86_64 -fno-objc-arc -o "$d/over" "$d/over.m" -framework Foundation >"$d/cc.log" 2>&1; then
+        record "$name" "the fixture did not compile: $(head -1 "$d/cc.log" | cut -c1-160)"
+        return
+    fi
+    run_bounded "$d/plain.out" "$d/plain.err" env MallocScribble=1 "$OCERZ" -native "$d/over"
+    rc=$?
+    run_bounded "$d/zombie.out" "$d/zombie.err" env NSZombieEnabled=YES "$OCERZ" -native "$d/over"
+    if ! grep -qx draining "$d/plain.out" || [ "$rc" -ne "$BRIDGE_FAULT_STATUS" ]; then
+        reason="exit $rc, want $BRIDGE_FAULT_STATUS after 'draining': $(tail -1 "$d/plain.err" | cut -c1-120)"
+    elif ! grep -q "met an object that is not there" "$d/plain.err"; then
+        reason="the report does not say an object was gone: $(grep -m1 'cause:' "$d/plain.err")"
+    elif ! grep -q "Twice release\]: message sent to deallocated instance" "$d/zombie.err"; then
+        reason="NSZombieEnabled did not name the object: $(head -1 "$d/zombie.err" | cut -c1-120)"
+    elif grep -q "BRIDGE-FAULT" "$d/zombie.err" || ! grep -q "rbp-chain" "$d/zombie.err"; then
+        reason="the crash report did not finish: $(tail -1 "$d/zombie.err" | cut -c1-120)"
+    fi
+    record "$name" "$reason" "exit=$rc"
+}
+
 case_native_undeclared() {
     local name=native_undeclared reason="" d="$TMP/native_undeclared"
     rm -rf "$d"; mkdir -p "$d"
@@ -17396,6 +17447,7 @@ case_native_import_addends
 case_native_syscall
 case_native_undeclared
 case_native_nsmodule
+case_native_overrelease
 case_native_init_order
 case_native_stat64
 case_native_libxml2
