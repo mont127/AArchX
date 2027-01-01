@@ -200,6 +200,10 @@ native-swift-overlays: ocerz apis
 native-cache-swift: ocerz apis
 	bash tests/run_native_cache_swift_tests.sh
 
+# What a tagged pointer's heap stand-in must agree with, measured natively; no ocerz is run.
+tagged-pointers:
+	bash tests/run_tagged_pointer_tests.sh
+
 # AArchX.app's CrossOver scripts, run against a CrossOver and a home made for the test.
 app-tests:
 	bash tests/run_app_tests.sh
