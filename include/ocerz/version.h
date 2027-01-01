@@ -5,6 +5,6 @@
 #define OCERZ_VERSION_H
 
 #define OCERZ_PROJECT "AArchX"
-#define OCERZ_VERSION "1.0.7"
+#define OCERZ_VERSION "1.0.8"
 
 #endif
