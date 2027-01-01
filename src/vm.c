@@ -2368,10 +2368,13 @@ int (*ocerz_engine_gprs_at)(OcerzCPU *cpu, const void *host_state, uint64_t out[
 void (*ocerz_engine_cpuid)(uint32_t leaf, uint32_t subleaf, uint32_t out[4]);
 int (*ocerz_engine_pc_in_code)(const void *pc);
 
+/* libobjc's code, or its objc_msgSend, which the shared cache keeps apart from the rest and dladdr does not name */
 static int in_host_objc(uint64_t pc)
 {
     Dl_info di;
-    return dladdr((void *)(uintptr_t)pc, &di) && di.dli_fname && !strcmp(di.dli_fname, "/usr/lib/libobjc.A.dylib");
+    uint64_t send = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "objc_msgSend");
+    return (send && pc - send < 0x100) ||
+           (dladdr((void *)(uintptr_t)pc, &di) && di.dli_fname && !strcmp(di.dli_fname, "/usr/lib/libobjc.A.dylib"));
 }
 
 static void crash_handler(int sig, siginfo_t *si, void *ctx)
