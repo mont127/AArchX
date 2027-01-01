@@ -6622,6 +6622,75 @@ uint64_t ocerz_dyld_native_image_export(const char *install_name, const char *us
     return found ? v : 0;
 }
 
+static uint64_t native_ondemand(const char *usym, int *found);
+
+static uint64_t own_symbol(DynImage *d, const char *usym)
+{
+    int found = 0;
+    uint64_t v = ndl_lookup_in(d, usym, &found);
+    return found ? v : 0;
+}
+
+static int images_loaded(void) { return ocerz_mode == OCERZ_MODE_NATIVE ? ndl_pub() : g_dimgs_n; }
+
+/* Native mode loads a system library's image when something asks it for a symbol, so what the program's own images do
+   not export is looked for the way dlsym does, but only when this process has the library in memory: a framework that
+   nothing loaded defines nothing. */
+uint64_t ocerz_dyld_flat_symbol(const char *usym)
+{
+    uint64_t v = g_main_dimg_valid ? own_symbol(&g_main_dimg, usym) : 0;
+    for (int i = 0, n = images_loaded(); i < n && !v; i++)
+        v = own_symbol(&g_dimgs[i], usym);
+    if (v || !usym[0])
+        return v;
+    int found = 0;
+    if (ocerz_mode != OCERZ_MODE_NATIVE)
+        return g_run_cache ? cache_flat_loaded_ex(g_run_cache, usym, &found) : 0;
+    if (usym[0] != '_' || !g_run_cache || !g_main_dimg_valid || !dlsym(RTLD_DEFAULT, usym + 1))
+        return 0;
+    v = native_ondemand(usym, &found);
+    return found ? v : 0;
+}
+
+uint64_t ocerz_dyld_image_symbol(uint64_t mh, const char *usym)
+{
+    DynImage *d = mh == ocerz_main_mh && g_main_dimg_valid ? &g_main_dimg : NULL;
+    for (int i = 0, n = images_loaded(); i < n && !d; i++)
+        if (g_dimgs[i].load_base == mh)
+            d = &g_dimgs[i];
+    if (mh && d)
+        return own_symbol(d, usym);
+    int found = 0;
+    if (!mh || ocerz_mode == OCERZ_MODE_NATIVE || !g_run_cache || !ocerz_cache_has_image(g_run_cache, mh))
+        return 0;
+    uint64_t v = ocerz_cache_resolve_in_mh(g_run_cache, mh, usym, &found);
+    return found ? v : 0;
+}
+
+uint64_t ocerz_dyld_image_holding(uint64_t addr, uint64_t *path)
+{
+    uint64_t mh = 0;
+    if (ocerz_mode != OCERZ_MODE_NATIVE)
+        return ocerz_dyldapi_image_holding(addr, path);
+    return ocerz_dyld_image_containing(addr, &mh, path) ? mh : 0;
+}
+
+uint64_t ocerz_dyld_loaded_library(const char *path, int by_install_name)
+{
+    char real[PATH_MAX];
+    DynImage *d = dimg_find_by_path(path);
+    if (!d && strchr(path, '/') && realpath(path, real))
+        d = dimg_find_by_path(real);
+    if (!d && by_install_name)
+        d = dimg_find_by_install_name(path);
+    if (d)
+        return d->load_base;
+    if (ocerz_mode == OCERZ_MODE_NATIVE || !g_run_cache)
+        return 0;
+    uint64_t mh = dep_find(g_run_cache, path);
+    return mh && ocerz_dyldapi_cache_image_loaded(mh) ? mh : 0;
+}
+
 static void ndl_handle_text(uint64_t handle, char *out, size_t n)
 {
     if (handle == NDL_DEFAULT)
@@ -6652,6 +6721,20 @@ uint64_t ocerz_dyld_native_dlsym(uint64_t handle, const char *name, uint64_t cal
     return v;
 }
 
+/* A system library no linked one exports usym from, loaded for it.  It joins the image list, or the next name looked
+   up in the same library is neither in a listed image nor in one left to load: of a run of dlsyms only the first was
+   found. */
+static uint64_t native_ondemand(const char *usym, int *found)
+{
+    pthread_mutex_lock(&g_load_lock);
+    int before = g_dimgs_n;
+    uint64_t v = virt_ondemand_resolve_ex(g_run_cache, &g_main_dimg, usym, found, NULL);
+    if (g_dimgs_n != before)
+        native_publish();
+    pthread_mutex_unlock(&g_load_lock);
+    return v;
+}
+
 static uint64_t native_dlsym_inner(uint64_t handle, const char *name, uint64_t caller)
 {
     char htext[32];
@@ -6676,9 +6759,7 @@ static uint64_t native_dlsym_inner(uint64_t handle, const char *name, uint64_t c
            MTLCopyAllDevices so).  Such a library's virtual image is loaded on
            demand, as for an import no linked library exports. */
         if (!found && ocerz_mode == OCERZ_MODE_NATIVE && g_run_cache && g_main_dimg_valid) {
-            pthread_mutex_lock(&g_load_lock);
-            v = virt_ondemand_resolve_ex(g_run_cache, &g_main_dimg, usym, &found, NULL);
-            pthread_mutex_unlock(&g_load_lock);
+            v = native_ondemand(usym, &found);
         }
     } else if (handle == NDL_MAIN_ONLY) {
         if (g_main_dimg_valid)
@@ -6706,11 +6787,8 @@ static uint64_t native_dlsym_inner(uint64_t handle, const char *name, uint64_t c
             for (int i = 0, pub = ndl_pub(); i < pub && !found; i++)
                 if (&g_dimgs[i] != d && ocerz_apidb_library(g_dimgs[i].install_name))
                     v = ndl_lookup_in(&g_dimgs[i], usym, &found);
-            if (!found && g_run_cache && g_main_dimg_valid) {
-                pthread_mutex_lock(&g_load_lock);
-                v = virt_ondemand_resolve_ex(g_run_cache, &g_main_dimg, usym, &found, NULL);
-                pthread_mutex_unlock(&g_load_lock);
-            }
+            if (!found && g_run_cache && g_main_dimg_valid)
+                v = native_ondemand(usym, &found);
         }
     }
     if (memo)

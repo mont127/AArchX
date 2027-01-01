@@ -267,8 +267,9 @@
 # section queries, process info, the shared-cache iterators, the Objective-C
 # and Swift preoptimization hooks, pseudo-dylibs, the fork hooks and the old
 # lookup-and-bind calls describe host dyld's own images and tables, none of
-# which is the guest's - and so does the NSModule-era API.  The getsect and
-# get_end family read the host's main executable, which is ocerz.
+# which is the guest's.  The NSModule-era API does as well, and answers from
+# the loader's image list too (src/nsmodule.c).  The getsect and get_end
+# family read the host's main executable, which is ocerz.
 # dyld_stub_binder is a special: it is reached by a lazy import the loader left
 # unbound because nothing loaded at launch defined it, and binds it on that
 # first call as dyld does (ocerz_dyld_lazy_bind).
@@ -872,30 +873,30 @@ special __dyld_get_swift_prespecialized_data nothing
 special __dyld_get_shared_cache_range dyld_shared_cache_range
 stub _dyld_* override
 stub __dyld_* override
-stub _NSAddImage override
-stub _NSAddLibrary override
-stub _NSAddLibraryWithSearching override
-stub _NSAddressOfSymbol override
-stub _NSCreateObjectFileImageFromFile override
-stub _NSCreateObjectFileImageFromMemory override
-stub _NSDestroyObjectFileImage override
-stub _NSGetSectionDataInObjectFileImage override
-stub _NSIsSymbolDefinedInObjectFileImage override
-stub _NSIsSymbolNameDefined override
-stub _NSIsSymbolNameDefinedInImage override
-stub _NSIsSymbolNameDefinedWithHint override
-stub _NSLibraryNameForModule override
-stub _NSLinkEditError override
-stub _NSLinkModule override
-stub _NSLookupAndBindSymbol override
-stub _NSLookupAndBindSymbolWithHint override
-stub _NSLookupSymbolInImage override
-stub _NSLookupSymbolInModule override
-stub _NSModuleForSymbol override
-stub _NSNameOfModule override
-stub _NSUnLinkModule override
-stub _NSVersionOfLinkTimeLibrary override
-stub _NSVersionOfRunTimeLibrary override
+special _NSAddImage ns_add_image
+special _NSAddLibrary ns_add_library
+special _NSAddLibraryWithSearching ns_add_library_with_searching
+special _NSAddressOfSymbol ns_address_of_symbol
+special _NSCreateObjectFileImageFromFile ns_create_object_file_image_from_file
+special _NSCreateObjectFileImageFromMemory ns_create_object_file_image_from_memory
+special _NSDestroyObjectFileImage ns_destroy_object_file_image
+special _NSGetSectionDataInObjectFileImage ns_get_section_data_in_object_file_image
+special _NSIsSymbolDefinedInObjectFileImage ns_is_symbol_defined_in_object_file_image
+special _NSIsSymbolNameDefined ns_is_symbol_name_defined
+special _NSIsSymbolNameDefinedInImage ns_is_symbol_name_defined_in_image
+special _NSIsSymbolNameDefinedWithHint ns_is_symbol_name_defined_with_hint
+special _NSLibraryNameForModule ns_library_name_for_module
+special _NSLinkEditError ns_link_edit_error
+special _NSLinkModule ns_link_module
+special _NSLookupAndBindSymbol ns_lookup_and_bind_symbol
+special _NSLookupAndBindSymbolWithHint ns_lookup_and_bind_symbol_with_hint
+special _NSLookupSymbolInImage ns_lookup_symbol_in_image
+special _NSLookupSymbolInModule ns_lookup_symbol_in_module
+special _NSModuleForSymbol ns_module_for_symbol
+special _NSNameOfModule ns_name_of_module
+special _NSUnLinkModule ns_unlink_module
+special _NSVersionOfLinkTimeLibrary ns_link_time_version
+special _NSVersionOfRunTimeLibrary ns_runtime_version
 stub _getsectdata override
 stub _getsectdatafromFramework override
 special _getsectbyname getsectbyname
@@ -1447,10 +1448,10 @@ library /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreService
 stub _LSOpen* process-launch
 special _LSOpenCFURLRef ls_open_cfurl
 special _LSOpenFromURLSpec ls_open_from_url_spec
-
 # Gestalt's processor selectors tell of an arm64 Mac: the handler gives an x86
 # one's, as sysctl does.
 special _Gestalt gestalt
+
 library /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 
 fn __CGSDefaultConnection _CGSDefaultConnection i()

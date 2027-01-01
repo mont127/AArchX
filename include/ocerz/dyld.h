@@ -108,6 +108,14 @@ int ocerz_dyld_native_dladdr(uint64_t addr, uint64_t info);
 int ocerz_dyld_native_dlclose(uint64_t handle);
 uint64_t ocerz_dyld_native_dlerror(void);
 
+/* for the NSSymbol API (src/nsmodule.c), in both modes, names with their underscore: the address a loaded image
+   exports a name at, one image's own, the image holding an address with its guest path, and a library that is
+   loaded already, by path or by install name as well; each 0 when there is none */
+uint64_t ocerz_dyld_flat_symbol(const char *usym);
+uint64_t ocerz_dyld_image_symbol(uint64_t mh, const char *usym);
+uint64_t ocerz_dyld_image_holding(uint64_t addr, uint64_t *path);
+uint64_t ocerz_dyld_loaded_library(const char *path, int by_install_name);
+
 uint32_t ocerz_dyld_image_count(void);
 int ocerz_dyld_image_at(uint32_t index, uint64_t *mh, uint64_t *slide, uint64_t *name);
 int ocerz_dyld_image_containing(uint64_t addr, uint64_t *mh, uint64_t *name);

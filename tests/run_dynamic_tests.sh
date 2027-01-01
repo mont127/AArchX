@@ -205,6 +205,28 @@ run_relpath_case() {
     fi
 }
 
+# dyld's first API (src/nsmodule.c): the program, the library it links and a
+# bundle twice over are one source; nsmodule.out is Rosetta's output.
+run_nsmodule_case() {
+    local name="$1" dir="$TMP/$1" src=tests/dynamic/nsmodule.c mode
+    mkdir -p "$dir"
+    if ! clang -arch x86_64 -w -DNS_LIB -dynamiclib -install_name @executable_path/libnsmodule.dylib \
+            -current_version 3.2.1 -o "$dir/libnsmodule.dylib" "$src" 2>/dev/null ||
+       ! clang -arch x86_64 -w -DNS_BUNDLE -bundle -o "$dir/nsmodule.bundle" "$src" 2>/dev/null ||
+       ! clang -arch x86_64 -w -DNS_BUNDLE -bundle -O2 -o "$dir/nsmodule2.bundle" "$src" 2>/dev/null ||
+       ! clang -arch x86_64 -w -o "$dir/nsmodule" "$src" "$dir/libnsmodule.dylib" 2>/dev/null; then
+        echo "FAIL $name (build)"; fail=$((fail+1)); return
+    fi
+    for mode in jit no-jit; do
+        if ( cd "$dir" && "$OCERZ_ABS" $([ $mode = no-jit ] && echo -no-jit) ./nsmodule >"$mode.out" 2>"$mode.err" ) &&
+           cmp -s "$dir/$mode.out" tests/dynamic/nsmodule.out; then
+            echo "PASS $name-$mode ($(wc -l < "$dir/$mode.out" | tr -d ' ') lines)"; pass=$((pass+1))
+        else
+            echo "FAIL $name-$mode: $(diff tests/dynamic/nsmodule.out "$dir/$mode.out" | sed -n 2,4p | tr '\n' ';')"; fail=$((fail+1))
+        fi
+    done
+}
+
 run_alias_case() {
     local name="$1" want_out="$2"
     local dir="$TMP/$name"
@@ -1932,6 +1954,7 @@ run_remap_order_case dremap_order
 run_relpath_case dexec_abspath tests/dynamic/exec_abspath.c 'OK'
 run_file_case ddlopen_self tests/dynamic/dlopen_self.c 'OK'
 run_alias_case ddlopen_alias 'OK'
+run_nsmodule_case dnsmodule
 run_flat_case dflat_lookup 'OK'
 run_file_case dfork_keepjit tests/dynamic/fork_keepjit.c 'OK'
 # Ruby forks at every start (rbconfig.rb runs `uname -m`); kept by its fork children, the JIT failed 14 runs in 20

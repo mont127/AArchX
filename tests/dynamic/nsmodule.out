@@ -1,0 +1,45 @@
+'_malloc' 1 1
+'_main_sym' 1 1
+'_lib_fn' 1 1
+'_lib_data' 1 1
+'_environ' 1 1
+'_objc_msgSend' 1 1
+'_OBJC_CLASS_$_NSObject' 1 1
+'_no_such_name' 0 0
+'malloc' 0 0
+'' 0 0
+'_CGLGetVersion' 0 0
+main_sym is itself 1
+module nsmodule
+lib_fn 7 in libnsmodule.dylib
+missing 0, of no symbol 0
+malloc 1
+image 1, in it 1 0
+lib_data 9
+no image 0, not loaded 0
+libraries 1 0, inflate 1
+error 4 0 0 0
+no file 0
+a file 1
+file: before, symbol 0 section 0
+module initialized
+file: linked 1, again the same 1
+file: after, symbol 1 other 0 section 1
+file: 42 43, missing 0, defined 1
+file: unlinked 1 destroyed 1
+memory 1
+memory: before, symbol 0 section 0
+module initialized
+module initialized
+memory: linked 1, again the same 0
+memory: after, symbol 1 other 0 section 1
+memory: 42 43, missing 0, defined 1
+memory: unlinked 1 destroyed 1
+junk 0
+versions 30201 30201 -1 -1
+System 1 1
+CGL 1, glBegin 1
+dlsym objc_msgSend 1
+dlsym objc_retain 1
+dlsym class_getName 1
+dlsym sel_registerName 1

@@ -106,6 +106,8 @@
 #include "ocerz/cache.h"
 #include "ocerz/interp.h"
 #include "ocerz/dyld.h"
+#include "ocerz/mode.h"
+#include "ocerz/nsmodule.h"
 
 #include <sys/mman.h>
 #include <string.h>
@@ -237,7 +239,7 @@ static int dylib_name_matches(const char *install_name, const char *library_name
     return leaf[name_len + 3] == '.';
 }
 
-static int32_t link_time_library_version(const char *library_name)
+int32_t ocerz_dyldapi_link_time_version(const char *library_name)
 {
     if (!library_name || !ocerz_main_mh)
         return -1;
@@ -274,14 +276,17 @@ static int32_t link_time_library_version(const char *library_name)
     return result;
 }
 
-static int32_t runtime_library_version(const char *library_name)
+int32_t ocerz_dyldapi_runtime_version(const char *library_name)
 {
     if (!library_name)
         return -1;
 
-    for (int image = 0; image < g_closure_n; image++) {
-        const struct mach_header_64 *h =
-            (const struct mach_header_64 *)ocerz_g2h(g_closure_mh[image]);
+    int native = ocerz_mode == OCERZ_MODE_NATIVE, images = native ? (int)ocerz_dyld_image_count() : g_closure_n;
+    for (int image = 0; image < images; image++) {
+        uint64_t mh = native ? 0 : g_closure_mh[image];
+        if (native && !ocerz_dyld_image_at((uint32_t)image, &mh, NULL, NULL))
+            continue;
+        const struct mach_header_64 *h = (const struct mach_header_64 *)ocerz_g2h(mh);
         if (h->magic != MH_MAGIC_64)
             continue;
         const uint8_t *lc = (const uint8_t *)(h + 1);
@@ -595,6 +600,16 @@ static uint64_t image_for_pc(uint64_t pc)
 {
     uint64_t mh = pcidx_find(pcidx_current(), pc);
     return mh ? mh : pcidx_find(pcidx_cache(), pc);
+}
+
+static const char *cache_path_for_mh(struct OcerzCache *cache, uint64_t mh);
+
+uint64_t ocerz_dyldapi_image_holding(uint64_t addr, uint64_t *path)
+{
+    uint64_t mh = image_for_pc(addr);
+    if (mh && path)
+        *path = mh == ocerz_main_mh ? g_main_path : (uint64_t)(uintptr_t)cache_path_for_mh(g_cache, mh);
+    return mh;
 }
 
 static void image_nearest_symbol(uint64_t mh, uint64_t addr,
@@ -2512,6 +2527,17 @@ int ocerz_dyldapi_dispatch(struct OcerzVM *vm, OcerzCPU *cpu)
         api_return(cpu, addr);
         return OCERZ_STEP_OK;
     }
+    case 0x90: case 0x98: case 0xa0: case 0xa8: case 0xb0: case 0xb8: case 0xc0: case 0xc8: case 0xd0: case 0xd8:
+    case 0xe0: case 0xe8: case 0xf0: case 0xf8: case 0x100: case 0x108: case 0x110: case 0x118: case 0x120: case 0x128:
+    case 0x130: case 0x138: {
+        uint64_t a[4] = { cpu->gpr[OCERZ_RSI], cpu->gpr[OCERZ_RDX], cpu->gpr[OCERZ_RCX], cpu->gpr[OCERZ_R8] };
+        uint64_t sp = cpu->gpr[OCERZ_RSP];
+        uint64_t v = ocerz_nsmodule(vm, cpu, (enum OcerzNs)((off - 0x90) / 8), a,
+                                    ocerz_addr_readable(sp) ? ocerz_ld(sp, 8) : 0, 0);
+        if (!vm->exited)
+            api_return(cpu, v);
+        return OCERZ_STEP_OK;
+    }
     case 0x70:
         api_return(cpu, (uint64_t)ocerz_dlclose(cpu->gpr[OCERZ_RSI]));
         return OCERZ_STEP_OK;
@@ -2544,7 +2570,7 @@ int ocerz_dyldapi_dispatch(struct OcerzVM *vm, OcerzCPU *cpu)
     case 0x40: {
         uint64_t name = cpu->gpr[OCERZ_RSI];
         int32_t version = name
-            ? link_time_library_version((const char *)ocerz_g2h(name))
+            ? ocerz_dyldapi_link_time_version((const char *)ocerz_g2h(name))
             : -1;
         api_return(cpu, (uint32_t)version);
         return OCERZ_STEP_OK;
@@ -2552,7 +2578,7 @@ int ocerz_dyldapi_dispatch(struct OcerzVM *vm, OcerzCPU *cpu)
     case 0x48: {
         uint64_t name = cpu->gpr[OCERZ_RSI];
         int32_t version = name
-            ? runtime_library_version((const char *)ocerz_g2h(name))
+            ? ocerz_dyldapi_runtime_version((const char *)ocerz_g2h(name))
             : -1;
         api_return(cpu, (uint32_t)version);
         return OCERZ_STEP_OK;

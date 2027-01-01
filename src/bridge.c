@@ -385,10 +385,12 @@
 #include "ocerz/blocks.h"
 #include "ocerz/vm.h"
 #include "ocerz/dyld.h"
+#include "ocerz/dyldapi.h"
 #include "ocerz/mem.h"
 #include "ocerz/interp.h"
 #include "ocerz/syscall.h"
 #include "ocerz/vdylib.h"
+#include "ocerz/nsmodule.h"
 #include "ocerz/objcbridge.h"
 #include "ocerz/sysbridge.h"
 
@@ -1853,6 +1855,51 @@ static int br_dlsym(struct OcerzVM *vm, OcerzCPU *cpu)
     return br_answer(vm, cpu, ocerz_dyld_native_dlsym(cpu->gpr[OCERZ_RDI],
                                                       name ? (const char *)ocerz_g2h(name) : NULL,
                                                       br_caller(cpu)));
+}
+
+/* dyld's first API (src/nsmodule.c) */
+static int br_ns(struct OcerzVM *vm, OcerzCPU *cpu, enum OcerzNs fn)
+{
+    uint64_t a[4] = { cpu->gpr[OCERZ_RDI], cpu->gpr[OCERZ_RSI], cpu->gpr[OCERZ_RDX], cpu->gpr[OCERZ_RCX] };
+    return br_answer(vm, cpu, ocerz_nsmodule(vm, cpu, fn, a, br_caller(cpu), br_stack_below(cpu)));
+}
+#define BR_NS(name, fn) \
+    static int br_ns_##name(struct OcerzVM *vm, OcerzCPU *cpu) { return br_ns(vm, cpu, OCERZ_NS_##fn); }
+BR_NS(create_object_file_image_from_file, CREATE_FROM_FILE)
+BR_NS(create_object_file_image_from_memory, CREATE_FROM_MEMORY)
+BR_NS(destroy_object_file_image, DESTROY)
+BR_NS(is_symbol_defined_in_object_file_image, IS_DEFINED_IN_FILE)
+BR_NS(get_section_data_in_object_file_image, SECTION_DATA)
+BR_NS(name_of_module, NAME_OF_MODULE)
+BR_NS(library_name_for_module, LIBRARY_NAME)
+BR_NS(link_module, LINK)
+BR_NS(unlink_module, UNLINK)
+BR_NS(is_symbol_name_defined, IS_DEFINED)
+BR_NS(is_symbol_name_defined_with_hint, IS_DEFINED_HINT)
+BR_NS(is_symbol_name_defined_in_image, IS_DEFINED_IN_IMAGE)
+BR_NS(lookup_and_bind_symbol, BIND)
+BR_NS(lookup_and_bind_symbol_with_hint, BIND_HINT)
+BR_NS(lookup_symbol_in_module, LOOKUP_IN_MODULE)
+BR_NS(lookup_symbol_in_image, LOOKUP_IN_IMAGE)
+BR_NS(address_of_symbol, ADDRESS)
+BR_NS(module_for_symbol, MODULE_FOR_SYMBOL)
+BR_NS(link_edit_error, LINKEDIT_ERROR)
+BR_NS(add_library, ADD_LIBRARY)
+BR_NS(add_library_with_searching, ADD_LIBRARY_SEARCHING)
+BR_NS(add_image, ADD_IMAGE)
+
+static int br_ns_version(struct OcerzVM *vm, OcerzCPU *cpu, int32_t (*version)(const char *))
+{
+    uint64_t name = cpu->gpr[OCERZ_RDI];
+    return br_answer(vm, cpu, (uint32_t)(name ? version(ocerz_g2h(name)) : -1));
+}
+static int br_ns_link_time_version(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    return br_ns_version(vm, cpu, ocerz_dyldapi_link_time_version);
+}
+static int br_ns_runtime_version(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    return br_ns_version(vm, cpu, ocerz_dyldapi_runtime_version);
 }
 
 static int br_dladdr(struct OcerzVM *vm, OcerzCPU *cpu)
@@ -3329,6 +3376,34 @@ static int br_ls_open_from_url_spec(struct OcerzVM *vm, OcerzCPU *cpu)
     return br_ls_open(vm, cpu, &cached, "LSOpenFromURLSpec");
 }
 
+/* Gestalt(OSType, SInt32 *): an x86 Mac's processor (src/syscall.c), the host's answer for the rest. */
+static int br_gestalt(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    static void *_Atomic cached = NULL;
+    uint32_t selector = (uint32_t)cpu->gpr[OCERZ_RDI];
+    uint64_t out = cpu->gpr[OCERZ_RSI];
+    int32_t v;
+    int err;
+    if (out && ocerz_gestalt_x86(selector, &v, &err)) {
+        ocerz_st(out, 4, (uint32_t)v);
+        return br_answer(vm, cpu, (uint64_t)(int64_t)err);
+    }
+    void *fn = cached;
+    if (!fn) {
+        fn = ocerz_bridge_host_symbol(BR_CORESERVICES, "Gestalt");
+        if (!fn) {
+            fprintf(stderr, "ocerz: bridge: _Gestalt has no host symbol\n");
+            exit(OCERZ_BRIDGE_UNIMPL_EXIT);
+        }
+        cached = fn;
+    }
+    struct OcerzBridgeFrame outer;
+    ocerz_bridge_raise(&outer, BR_CORESERVICES, "Gestalt", "h(up)", (const void *)fn);
+    int16_t e = ((int16_t (*)(uint32_t, void *))fn)(selector, out ? ocerz_g2h(out) : NULL);
+    ocerz_bridge_lower(&outer);
+    return br_answer(vm, cpu, (uint64_t)(int64_t)e);
+}
+
 static int br_availability_version_check(struct OcerzVM *vm, OcerzCPU *cpu)
 {
     uint32_t want = (uint32_t)cpu->gpr[OCERZ_RDI];
@@ -3376,34 +3451,6 @@ static int br_dyld_image_name(struct OcerzVM *vm, OcerzCPU *cpu)
     uint64_t name = 0;
     ocerz_dyld_image_at((uint32_t)cpu->gpr[OCERZ_RDI], NULL, NULL, &name);
     return br_answer(vm, cpu, name);
-/* Gestalt(OSType, SInt32 *): an x86 Mac's processor (src/syscall.c), the host's answer for the rest. */
-static int br_gestalt(struct OcerzVM *vm, OcerzCPU *cpu)
-{
-    static void *_Atomic cached = NULL;
-    uint32_t selector = (uint32_t)cpu->gpr[OCERZ_RDI];
-    uint64_t out = cpu->gpr[OCERZ_RSI];
-    int32_t v;
-    int err;
-    if (out && ocerz_gestalt_x86(selector, &v, &err)) {
-        ocerz_st(out, 4, (uint32_t)v);
-        return br_answer(vm, cpu, (uint64_t)(int64_t)err);
-    }
-    void *fn = cached;
-    if (!fn) {
-        fn = ocerz_bridge_host_symbol(BR_CORESERVICES, "Gestalt");
-        if (!fn) {
-            fprintf(stderr, "ocerz: bridge: _Gestalt has no host symbol\n");
-            exit(OCERZ_BRIDGE_UNIMPL_EXIT);
-        }
-        cached = fn;
-    }
-    struct OcerzBridgeFrame outer;
-    ocerz_bridge_raise(&outer, BR_CORESERVICES, "Gestalt", "h(up)", (const void *)fn);
-    int16_t e = ((int16_t (*)(uint32_t, void *))fn)(selector, out ? ocerz_g2h(out) : NULL);
-    ocerz_bridge_lower(&outer);
-    return br_answer(vm, cpu, (uint64_t)(int64_t)e);
-}
-
 }
 
 static int br_dyld_image_vmaddr_slide(struct OcerzVM *vm, OcerzCPU *cpu)
@@ -3716,6 +3763,30 @@ static const BrHandler g_br_handlers[] = {
     { "dlopen_preflight", br_dlopen_preflight },
     { "dlsym",           br_dlsym },
     { "dladdr",          br_dladdr },
+    { "ns_create_object_file_image_from_file", br_ns_create_object_file_image_from_file },
+    { "ns_create_object_file_image_from_memory", br_ns_create_object_file_image_from_memory },
+    { "ns_destroy_object_file_image", br_ns_destroy_object_file_image },
+    { "ns_is_symbol_defined_in_object_file_image", br_ns_is_symbol_defined_in_object_file_image },
+    { "ns_get_section_data_in_object_file_image", br_ns_get_section_data_in_object_file_image },
+    { "ns_name_of_module", br_ns_name_of_module },
+    { "ns_library_name_for_module", br_ns_library_name_for_module },
+    { "ns_link_module", br_ns_link_module },
+    { "ns_unlink_module", br_ns_unlink_module },
+    { "ns_is_symbol_name_defined", br_ns_is_symbol_name_defined },
+    { "ns_is_symbol_name_defined_with_hint", br_ns_is_symbol_name_defined_with_hint },
+    { "ns_is_symbol_name_defined_in_image", br_ns_is_symbol_name_defined_in_image },
+    { "ns_lookup_and_bind_symbol", br_ns_lookup_and_bind_symbol },
+    { "ns_lookup_and_bind_symbol_with_hint", br_ns_lookup_and_bind_symbol_with_hint },
+    { "ns_lookup_symbol_in_module", br_ns_lookup_symbol_in_module },
+    { "ns_lookup_symbol_in_image", br_ns_lookup_symbol_in_image },
+    { "ns_address_of_symbol", br_ns_address_of_symbol },
+    { "ns_module_for_symbol", br_ns_module_for_symbol },
+    { "ns_link_edit_error", br_ns_link_edit_error },
+    { "ns_add_library", br_ns_add_library },
+    { "ns_add_library_with_searching", br_ns_add_library_with_searching },
+    { "ns_add_image", br_ns_add_image },
+    { "ns_link_time_version", br_ns_link_time_version },
+    { "ns_runtime_version", br_ns_runtime_version },
     { "dyld_unwind_sections", br_dyld_unwind_sections },
     { "task_set_exception_ports", br_task_set_exception_ports },
     { "swap_exception_ports",     br_swap_exception_ports },
@@ -3769,6 +3840,7 @@ static const BrHandler g_br_handlers[] = {
     { "cfuuid_create", br_cfuuid_create },
     { "ls_open_cfurl", br_ls_open_cfurl },
     { "ls_open_from_url_spec", br_ls_open_from_url_spec },
+    { "gestalt", br_gestalt },
     { "xml_create_push_parser_ctxt", br_xml_create_push_parser_ctxt },
     { "html_create_push_parser_ctxt", br_html_create_push_parser_ctxt },
     { "ssl_get_supported_ciphers", br_ssl_get_supported_ciphers },
@@ -3840,7 +3912,6 @@ static const BrHandler g_br_handlers[] = {
     { "ns_create_hash_table_with_zone", br_ns_create_hash_table_with_zone },
     { "vt_decompression_session_create", br_vt_decompression_session_create },
     { "sqlite3_config", br_sqlite3_config },
-    { "gestalt", br_gestalt },
     { "sqlite3_db_config", br_sqlite3_db_config },
     { "curl_easy_setopt", br_curl_easy_setopt },
     { "curl_easy_getinfo", br_curl_easy_getinfo },

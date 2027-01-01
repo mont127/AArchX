@@ -21,6 +21,10 @@ void ocerz_dyldapi_register_image(uint64_t mh, const char *path);
 void ocerz_dyldapi_register_cache_image(uint64_t mh);
 int ocerz_dyldapi_cache_image_loaded(uint64_t mh);
 int ocerz_dyldapi_loaded_images(const uint64_t **mh);
+uint64_t ocerz_dyldapi_image_holding(uint64_t addr, uint64_t *path);
+/* NSVersionOfLinkTimeLibrary and NSVersionOfRunTimeLibrary, in both modes */
+int32_t ocerz_dyldapi_link_time_version(const char *library_name);
+int32_t ocerz_dyldapi_runtime_version(const char *library_name);
 int ocerz_dylib_dep_delayed(const uint8_t *lc);
 void ocerz_dyldapi_notify_added(struct OcerzVM *vm, uint64_t stack_top);
 void ocerz_dyldapi_objc_map_one(struct OcerzVM *vm, uint64_t mh);

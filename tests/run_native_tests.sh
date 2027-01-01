@@ -12808,6 +12808,35 @@ EOC
 # texture cache, CFUUIDCreateWithBytes with its seventeen arguments, and os_system_version_get_current_version,
 # which the Swift runtime asks behind every #available.  tools/sdkgen/overrides gives each one.
 # The cache-mode run also holds bsdthread_ctl's parallelism query, which answered 0 there.
+# dyld's first API, NSIsSymbolNameDefined to NSLinkModule (src/nsmodule.c):
+# native mode stopped at the first of them by name, which ended Unity 5 games as
+# they looked OpenGL's functions up.  The fixture is the dynamic tests', whose
+# golden output is Rosetta's.
+case_native_nsmodule() {
+    local name=native_nsmodule reason="" d="$TMP/native_nsmodule" src=tests/dynamic/nsmodule.c mode ocerz
+    rm -rf "$d"; mkdir -p "$d"
+    if [ "$X86_CLANG" -ne 1 ]; then
+        echo "SKIP $name (no x86_64 clang toolchain)"
+        return
+    fi
+    if ! clang -arch x86_64 -w -DNS_LIB -dynamiclib -install_name @executable_path/libnsmodule.dylib -current_version 3.2.1 \
+            -o "$d/libnsmodule.dylib" "$src" >"$d/cc.log" 2>&1 ||
+       ! clang -arch x86_64 -w -DNS_BUNDLE -bundle -o "$d/nsmodule.bundle" "$src" >>"$d/cc.log" 2>&1 ||
+       ! clang -arch x86_64 -w -DNS_BUNDLE -bundle -O2 -o "$d/nsmodule2.bundle" "$src" >>"$d/cc.log" 2>&1 ||
+       ! clang -arch x86_64 -w -o "$d/nsmodule" "$src" "$d/libnsmodule.dylib" >>"$d/cc.log" 2>&1; then
+        record "$name" "the fixture did not compile: $(head -1 "$d/cc.log" | cut -c1-160)"
+        return
+    fi
+    ocerz="$(cd "$(dirname "$OCERZ")" && pwd)/$(basename "$OCERZ")"
+    for mode in jit no-jit; do
+        ( cd "$d" && run_bounded "$d/$mode.out" "$d/$mode.err" "$ocerz" -native $([ $mode = no-jit ] && echo -no-jit) ./nsmodule )
+        if [ -z "$reason" ] && ! cmp -s "$d/$mode.out" tests/dynamic/nsmodule.out; then
+            reason="$mode: $(diff tests/dynamic/nsmodule.out "$d/$mode.out" | sed -n 2,4p | tr '\n' ';') $(grep -m1 '^ocerz' "$d/$mode.err")"
+        fi
+    done
+    record "$name" "$reason" "$(wc -l < "$d/jit.out" | tr -d ' ') lines"
+}
+
 case_native_undeclared() {
     local name=native_undeclared reason="" d="$TMP/native_undeclared"
     rm -rf "$d"; mkdir -p "$d"
@@ -17366,6 +17395,7 @@ case_native_lazy_flat
 case_native_import_addends
 case_native_syscall
 case_native_undeclared
+case_native_nsmodule
 case_native_init_order
 case_native_stat64
 case_native_libxml2
