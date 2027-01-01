@@ -2124,6 +2124,21 @@ int ocerz_sys_host_page_size(struct OcerzVM *vm, OcerzCPU *cpu)
     return sb_ret(vm, cpu, KERN_SUCCESS);
 }
 
+/* host_info(host, flavor, int *, count *): the host's, on an x86 processor (src/syscall.c) */
+int ocerz_sys_host_info(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    int flavor = (int)sb_arg(cpu, 1);
+    integer_t *info = sb_ptr(sb_arg(cpu, 2));
+    mach_msg_type_number_t *n = sb_ptr(sb_arg(cpu, 3));
+    struct OcerzBridgeFrame outer;
+    ocerz_bridge_raise(&outer, SB_LIB, "_host_info", "i(uipp)", (const void *)host_info);
+    kern_return_t r = host_info((host_t)sb_arg(cpu, 0), flavor, info, n);
+    ocerz_bridge_lower(&outer);
+    if (r == KERN_SUCCESS)
+        ocerz_host_info_x86(flavor, info, *n);
+    return sb_ret(vm, cpu, r);
+}
+
 static void sb_sysctl_page_size(int is_page_size, uint64_t oldp, uint64_t oldlenp, int r)
 {
     if (!is_page_size || r != 0 || !oldp || !oldlenp)

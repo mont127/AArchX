@@ -13830,6 +13830,7 @@ case_native_x86_identity() {
     fi
     cat > "$d/ident.c" <<'EOC'
 #include <CoreServices/CoreServices.h>
+#include <mach-o/arch.h>
 #include <stdio.h>
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
@@ -13879,6 +13880,11 @@ int main(void)
     l = sizeof hz;
     r = sysctl(hf, 2, &hz, &l, NULL, 0);
     printf("HW_CPU_FREQ %d %zu %u\n", r, l, hz);
+    host_basic_info_data_t hb;
+    mach_msg_type_number_t hn = HOST_BASIC_INFO_COUNT;
+    r = host_info(mach_host_self(), HOST_BASIC_INFO, (host_info_t)&hb, &hn);
+    printf("host_info %d %u %d %d\n", r, hn, hb.cpu_type, hb.cpu_subtype);
+    printf("local %s\n", NXGetLocalArchInfo()->name);
     static const OSType sel[] = { 'cput', 'cpuf', 'pclk', 'mclk', 'bclk', 'sysa', 'x86f', 'x86a', 'pgsz', 'sysv' };
     for (unsigned i = 0; i < sizeof sel / sizeof sel[0]; i++) {
         SInt32 g = 0;
@@ -13899,7 +13905,8 @@ EOC
     elif ! grep -qx "hw.machine 0 'x86_64'" "$d/native.out" || ! grep -qx "HW_MACHINE 0 'x86_64'" "$d/native.out" ||
          ! grep -qx "sysctl.proc_translated 0 4 0x1" "$d/native.out" ||
          ! grep -qx "hw.cachelinesize 0 8 0x40" "$d/native.out" ||
-         ! grep -qx "HW_CPU_FREQ 0 4 2400000000" "$d/native.out"; then
+         ! grep -qx "HW_CPU_FREQ 0 4 2400000000" "$d/native.out" ||
+         ! grep -qx "host_info 0 12 7 4" "$d/native.out"; then
         reason="native mode did not answer as an x86 process under translation: $(tr '\n' ';' < "$d/native.out" | cut -c1-200)"
     fi
     record "$name" "$reason" "$(wc -l < "$d/native.out" | tr -d ' ') lines"

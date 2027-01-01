@@ -21,6 +21,7 @@
 #include <limits.h>
 #include <locale.h>
 #include <mach-o/loader.h>
+#include <mach/mach.h>
 #include <signal.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -1396,6 +1397,9 @@ static void test_machine(void)
     check("sysctlnametomib", call("_sysctlnametomib", 3, (uint32_t[]){ DATA + 0x5100, mib, len }) == 0 && m32_rd(len) == 2);
     m32_wr(len, 4);
     check("... whose mib sysctl answers", call("_sysctl", 6, (uint32_t[]){ mib, 2, old, len, 0, 0 }) == 0 && m32_rd(old) == 1);
+    m32_wr(len, HOST_BASIC_INFO_COUNT);
+    check("host_info's processor is x86", call("_host_info", 4, (uint32_t[]){ mach_host_self(), HOST_BASIC_INFO, DATA + 0x5300, len }) == 0 &&
+          m32_rd(DATA + 0x5300 + 12) == CPU_TYPE_X86 && m32_rd(DATA + 0x5300) >= 1);
     check("uname", call("_uname", 1, (uint32_t[]){ DATA + 0x5400 }) == 0 &&
           !strcmp(((struct utsname *)m32_h(DATA + 0x5400))->machine, "x86_64"));
     static const struct { uint32_t selector; int16_t err; int32_t value; } g[] = {

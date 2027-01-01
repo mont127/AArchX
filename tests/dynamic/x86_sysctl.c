@@ -6,6 +6,8 @@
  * answers in 8 bytes by name and 4 by the legacy mib.
  */
 #include <errno.h>
+#include <mach-o/arch.h>
+#include <mach/mach.h>
 #include <cpuid.h>
 #include <stdio.h>
 #include <string.h>
@@ -81,6 +83,23 @@ int main(void)
     if (sysctlbyname("hw.cpufrequency", &page, &sl, NULL, 0) != -1 || errno != ENOMEM || sl != 0) {
         printf("BAD short buffer: errno %d, length %zu\n", errno, sl);
         return 8;
+    }
+    /* host_info names the processor as well, and NXGetLocalArchInfo believes it */
+    host_basic_info_data_t basic;
+    mach_msg_type_number_t n = HOST_BASIC_INFO_COUNT;
+    int arch[2] = { 0, 0 };
+    mach_msg_type_number_t na = 2;
+    if (host_info(mach_host_self(), HOST_BASIC_INFO, (host_info_t)&basic, &n) != 0 || basic.cpu_type != CPU_TYPE_X86 ||
+        basic.cpu_subtype != CPU_SUBTYPE_X86_ARCH1 || basic.max_cpus < 1 || basic.max_mem < 1u << 30 ||
+        host_info(mach_host_self(), HOST_PREFERRED_USER_ARCH, arch, &na) != 0 || arch[0] != CPU_TYPE_X86) {
+        printf("BAD host_info: type %d subtype %d, prefers %d\n", basic.cpu_type, basic.cpu_subtype, arch[0]);
+        return 9;
+    }
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    const NXArchInfo *local = NXGetLocalArchInfo();
+    if (!local || strcmp(local->name, "i486") != 0) {
+        printf("BAD NXGetLocalArchInfo: %s\n", local ? local->name : "none");
+        return 10;
     }
     printf("OK\n");
     return 0;

@@ -666,6 +666,8 @@ special _sysctl sysctl
 special _sysctlbyname sysctlbyname
 special _sysctlnametomib sysctlnametomib
 special _uname uname
+special _host_info host_info
+special _NXGetLocalArchInfo local_arch_info
 stub _quick_exit override
 
 opaque __sFILE

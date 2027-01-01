@@ -1237,6 +1237,16 @@ static int sp_sysctlnametomib(struct OcerzVM *vm, OcerzCPU *cpu)
         m32_wr(count, (uint32_t)n);
     RETV(r);
 }
+static int sp_host_info(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    int flavor = (int)m32_arg(cpu, 1);
+    integer_t *info = m32_arg(cpu, 2) ? m32_h(m32_arg(cpu, 2)) : NULL;
+    mach_msg_type_number_t *n = m32_arg(cpu, 3) ? m32_h(m32_arg(cpu, 3)) : NULL;
+    kern_return_t r = host_info(m32_arg(cpu, 0), flavor, info, n);
+    if (r == KERN_SUCCESS)
+        ocerz_host_info_x86(flavor, info, *n);
+    RETV(r);
+}
 static int sp_uname(struct OcerzVM *vm, OcerzCPU *cpu)
 {
     struct utsname *u = m32_arg(cpu, 0) ? m32_h(m32_arg(cpu, 0)) : NULL;
@@ -2233,6 +2243,7 @@ static const M32SpecialEntry g_specials[] = {
     { "_mmap", sp_mmap }, { "_munmap", sp_munmap }, { "_mprotect", sp_mprotect }, { "_madvise", sp_ok0 },
     { "_getpagesize", sp_getpagesize }, { "_sysconf", sp_sysconf }, { "_host_page_size", sp_host_page_size },
     { "__host_page_size", sp_host_page_size }, { "_uname", sp_uname }, { "_sysctl", sp_sysctl },
+    { "_host_info", sp_host_info },
     { "_sysctlbyname", sp_sysctlbyname }, { "_sysctlnametomib", sp_sysctlnametomib },
     { "_msync", sp_ok0 }, { "_vm_allocate", sp_vm_allocate }, { "_vm_deallocate", sp_vm_deallocate },
     { "_sbrk", sp_sbrk },

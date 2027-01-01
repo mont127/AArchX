@@ -1162,6 +1162,7 @@ static int ocerz_sysctl_ovr_emit(OcerzCPU *cpu, const struct ocerz_sysctl_ovr *o
 }
 
 #define X86_SYSCTL_MIB 0x4f43
+#define MIG_HOST_INFO 200     /* mach_host.defs: its reply is the id plus 100 */
 static const struct { const char *name; uint8_t width; uint64_t val; const char *sval; } g_x86_sysctl[] = {
     { "hw.optional.mmx",              4, 1, NULL }, { "hw.optional.sse",               4, 1, NULL },
     { "hw.optional.sse2",             4, 1, NULL }, { "hw.optional.sse3",              4, 1, NULL },
@@ -1305,6 +1306,21 @@ int ocerz_sysctl_x86_mib(const char *name, int mib[2])
     mib[0] = X86_SYSCTL_MIB;
     mib[1] = x;
     return 1;
+}
+
+/*
+ * host_info's n integers in info, whose processor is made an x86 one, as
+ * Rosetta's is: NXGetLocalArchInfo and what picks a plug-in's slice by it took
+ * the arm64 one.  Its basic information and the architecture it prefers are
+ * the two flavors that name a processor.
+ */
+void ocerz_host_info_x86(int flavor, int32_t *info, uint32_t n)
+{
+    uint32_t at = flavor == HOST_BASIC_INFO ? 3 : 0;
+    if ((flavor != HOST_BASIC_INFO && flavor != HOST_PREFERRED_USER_ARCH) || n < at + 2)
+        return;
+    info[at] = CPU_TYPE_X86;
+    info[at + 1] = CPU_SUBTYPE_X86_ARCH1;
 }
 
 /*
@@ -7951,6 +7967,7 @@ static int dispatch_mach(OcerzVM *vm, OcerzCPU *cpu, int num)
         if (request_buf != 0 && msgh_id == 3612 &&
             (uint32_t)ocerz_ld(request_buf + 4, 4) >= 0x24)
             thread_info_flavor = (uint32_t)ocerz_ld(request_buf + 0x20, 4);
+        int host_flavor = request_buf != 0 && msgh_id == MIG_HOST_INFO ? (int)ocerz_ld(request_buf + 0x20, 4) : 0;
         int sc_map_request = msgh_id == 10052;
         uint32_t sc_uid = 0;
         uint32_t sc_segment = 0;
@@ -8510,6 +8527,9 @@ static int dispatch_mach(OcerzVM *vm, OcerzCPU *cpu, int num)
         }
         if (mach_reply_buf != 0) {
             uint32_t rid = (uint32_t)ocerz_ld(mach_reply_buf + 0x14, 4);
+            if (host_flavor && rid == MIG_HOST_INFO + 100 &&
+                (uint32_t)ocerz_ld(mach_reply_buf + 0x20, 4) == OCERZ_MACH_KERN_SUCCESS)
+                ocerz_host_info_x86(host_flavor, ocerz_g2h(mach_reply_buf + 0x28), (uint32_t)ocerz_ld(mach_reply_buf + 0x24, 4));
             if (rid == 4911 && vm_fixed_keep &&
                 (uint32_t)ocerz_ld(mach_reply_buf + 0x20, 4) == OCERZ_MACH_KERN_SUCCESS)
                 mig_vm_refuse_taken(mach_reply_buf, vm_result_size);

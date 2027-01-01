@@ -411,6 +411,7 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/mman.h>
+#include <mach-o/arch.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
@@ -535,6 +536,16 @@ static int br_answer(struct OcerzVM *vm, OcerzCPU *cpu, uint64_t rax);
 static int br_nothing(struct OcerzVM *vm, OcerzCPU *cpu)
 {
     return br_answer(vm, cpu, 0);
+}
+
+/* NXGetLocalArchInfo: the host's own record of the processor an x86 process is told of (src/syscall.c). */
+static int br_local_arch_info(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    const NXArchInfo *a = NXGetArchInfoFromCpuType(CPU_TYPE_X86, CPU_SUBTYPE_X86_ARCH1);
+#pragma clang diagnostic pop
+    return br_answer(vm, cpu, a ? ocerz_h2g(a) : 0);
 }
 
 /* libRosetta's two questions about translation (tools/sdkgen/overrides).  The
@@ -3804,6 +3815,8 @@ static const BrHandler g_br_handlers[] = {
     { "sysctlbyname", ocerz_sys_sysctlbyname },
     { "sysctlnametomib", ocerz_sys_sysctlnametomib },
     { "uname", ocerz_sys_uname },
+    { "local_arch_info", br_local_arch_info },
+    { "host_info", ocerz_sys_host_info },
     { "sandbox_check",            ocerz_sys_sandbox_check },
     { "sandbox_init",             ocerz_sys_sandbox_init },
     { "sandbox_init_with_parameters", ocerz_sys_sandbox_init_with_parameters },

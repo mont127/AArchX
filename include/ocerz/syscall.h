@@ -64,6 +64,7 @@ int ocerz_sysctl_x86_value(const char *name, const char **s, uint64_t *v, unsign
 const char *ocerz_sysctl_x86_name(const int *mib, unsigned n);
 int ocerz_sysctl_x86_mib(const char *name, int mib[2]);
 int ocerz_gestalt_x86(uint32_t selector, int32_t *v, int *e);
+void ocerz_host_info_x86(int flavor, int32_t *info, uint32_t n);
 int ocerz_is_wqthread_exit(uint64_t rip);
 
 #define OCERZ_SIGTRAP 5

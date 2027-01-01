@@ -1,10 +1,10 @@
 library /usr/lib/libSystem.B.dylib
 sdk macos 27.2
 exports 9666
-fn 2909
+fn 2907
 data 505
 var 9
-special 309
+special 311
 stub callback-struct 24
 stub complex 66
 stub float-width 13
@@ -23,7 +23,7 @@ objc-classes 27
 objc-eh-types 0
 objc-ivars 0
 ld-pseudo-skipped 371
-overrides 753
+overrides 755
 override-shapes 0
 override-structs 0
 override-opaque 1
