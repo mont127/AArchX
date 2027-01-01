@@ -1505,6 +1505,88 @@ static void test_queues(void)
     check("pthread_rwlockattr_getpshared", m32_rd(ps) == 1);
 }
 
+/* Open Transport's atomics, which no macOS that runs ocerz has (src/m32_libsystem.c): called through the import's trap,
+ * as a program linked to CoreServices calls them, and then from two threads that count behind a lock taken with
+ * OTAtomicAdd32, which a caller never got while the import answered 0 */
+#define CORE_SERVICES "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
+#define OT_LOCK (DATA + 0x4480)
+enum { OT_ROUNDS = 20000 };
+static int g_ot_counter;
+
+static uint32_t ot_add(M32Special fn, OcerzCPU *c, uint32_t stack, uint32_t amount)
+{
+    m32_wr(stack, RET_ADDR);
+    m32_wr(stack + 4, amount);
+    m32_wr(stack + 8, OT_LOCK);
+    c->gpr[OCERZ_RSP] = stack;
+    fn(&g_vm, c);
+    return (uint32_t)c->gpr[OCERZ_RAX];
+}
+
+static void *ot_count(void *stack)
+{
+    M32Special fn = m32_special("_OTAtomicAdd32");
+    OcerzCPU *c = calloc(1, sizeof *c);
+    uint32_t sp = (uint32_t)(uintptr_t)stack;
+    for (int i = 0; c && i < OT_ROUNDS; i++) {
+        while (ot_add(fn, c, sp, 1) != 1) {
+            ot_add(fn, c, sp, (uint32_t)-1);
+            sched_yield();
+        }
+        g_ot_counter++;
+        ot_add(fn, c, sp, (uint32_t)-1);
+    }
+    free(c);
+    return NULL;
+}
+
+static void test_open_transport(void)
+{
+    uint32_t cell = DATA + 0x4484;
+    m32_wr(cell, 5);
+    check("OTAtomicAdd32 returns the new value", cross(CORE_SERVICES, "_OTAtomicAdd32", 2, (uint32_t[]){ 3, cell }) == 8 &&
+          cross(CORE_SERVICES, "_OTAtomicAdd32", 2, (uint32_t[]){ (uint32_t)-10, cell }) == (uint32_t)-2 &&
+          m32_rd(cell) == (uint32_t)-2);
+    m32_wr(cell, 0x22ff7f11u);
+    check("OTAtomicAdd8 changes its byte alone", cross(CORE_SERVICES, "_OTAtomicAdd8", 2, (uint32_t[]){ 1, cell + 1 }) ==
+          (uint32_t)-128 && m32_rd(cell) == 0x22ff8011u);
+    m32_wr(cell, 0x22227fffu);
+    check("OTAtomicAdd16 changes its two bytes alone", cross(CORE_SERVICES, "_OTAtomicAdd16", 2, (uint32_t[]){ 1, cell }) ==
+          (uint32_t)-32768 && m32_rd(cell) == 0x22228000u);
+    static const struct { const char *name; uint32_t old, new, before, after; } swaps[] = {
+        { "_OTCompareAndSwap32", 0x11223344, 0x55667788, 0x11223344, 0x55667788 },
+        { "_OTCompareAndSwapPtr", 0x11223344, 0x55667788, 0x11223344, 0x55667788 },
+        { "_OTCompareAndSwap16", 0xfffe, 0x1234, 0xaaaafffe, 0xaaaa1234 },
+        { "_OTCompareAndSwap8", 0xfe, 0x12, 0xaaaaaafe, 0xaaaaaa12 },
+    };
+    for (unsigned i = 0; i < sizeof swaps / sizeof swaps[0]; i++) {
+        uint32_t args[] = { swaps[i].old, swaps[i].new, cell };
+        m32_wr(cell, swaps[i].before);
+        check("... swaps when the old value is there, once", cross(CORE_SERVICES, swaps[i].name, 3, args) == 1 &&
+              m32_rd(cell) == swaps[i].after && cross(CORE_SERVICES, swaps[i].name, 3, args) == 0 &&
+              m32_rd(cell) == swaps[i].after);
+    }
+    m32_wr(cell, 0xffff02ffu);
+    uint32_t low[] = { cell + 1, 0 }, high[] = { cell + 1, 7 }, one[] = { cell + 1, 1 };
+    check("OTAtomicSetBit returns what the bit was", cross(CORE_SERVICES, "_OTAtomicSetBit", 2, low) == 0 &&
+          cross(CORE_SERVICES, "_OTAtomicSetBit", 2, low) == 1 && cross(CORE_SERVICES, "_OTAtomicSetBit", 2, high) == 0 &&
+          m32_rd(cell) == 0xffff83ffu);
+    check("... and OTAtomicClearBit", cross(CORE_SERVICES, "_OTAtomicClearBit", 2, one) == 1 &&
+          cross(CORE_SERVICES, "_OTAtomicClearBit", 2, one) == 0 && m32_rd(cell) == 0xffff81ffu);
+    check("... and OTAtomicTestBit", cross(CORE_SERVICES, "_OTAtomicTestBit", 2, high) == 1 &&
+          cross(CORE_SERVICES, "_OTAtomicTestBit", 2, one) == 0);
+    if (!m32_special("_OTAtomicAdd32"))
+        return;
+    m32_wr(OT_LOCK, 0);
+    pthread_t t[2];
+    for (uint32_t i = 0; i < 2; i++)
+        pthread_create(&t[i], NULL, ot_count, (void *)(uintptr_t)(DATA + 0x4490 + 0x20 * i));
+    for (int i = 0; i < 2; i++)
+        pthread_join(t[i], NULL);
+    check("a lock taken with OTAtomicAdd32 is taken, by one thread at a time", g_ot_counter == 2 * OT_ROUNDS &&
+          m32_rd(OT_LOCK) == 0);
+}
+
 /* OpenGL's buffer objects: with one bound, a gl*Pointer's or a glDraw*Elements' pointer is an offset into it and
  * crosses as it is (src/m32_gl.c); and a function pointer to an export is its trap, which the JIT translates as the
  * stub it stands for, through a slot holding the trap (src/m32_bridge.c) */
@@ -2722,6 +2804,7 @@ int main(int argc, char **argv)
     test_init_order();
     test_foreign_keys();
     test_queues();
+    test_open_transport();
     test_gl_buffers();
     test_unix_calls();
     test_signals();

@@ -1393,6 +1393,27 @@ FAST_I(osa_inc32, __atomic_add_fetch(cell32(cpu, 0), 1, __ATOMIC_SEQ_CST))
 FAST_I(osa_dec32, __atomic_sub_fetch(cell32(cpu, 0), 1, __ATOMIC_SEQ_CST))
 FAST_I(osa_or32, __atomic_or_fetch(cell32(cpu, 1), A(0), __ATOMIC_SEQ_CST))
 FAST_I(osa_and32, __atomic_and_fetch(cell32(cpu, 1), A(0), __ATOMIC_SEQ_CST))
+/* Open Transport's atomics, 32-bit only and gone from CoreServices on every macOS that runs ocerz, so the import was
+ * unresolved and answered 0 with the cell untouched: a lock taken with OTAtomicAdd32 was never taken, and its caller
+ * waited for ever.  As OpenTransport.h describes them: the adds return the new value, the swaps 1 when they swapped,
+ * and the bit operations, on bits 0 (mask 0x01) to 7 of one byte, the bit's previous value. */
+#define CELL16(n) ((uint16_t *)m32_h(m32_arg(cpu, n)))
+#define CELL8(n) ((uint8_t *)m32_h(m32_arg(cpu, n)))
+static int cas16(uint16_t *p, uint16_t old, uint16_t new)
+{
+    return __atomic_compare_exchange_n(p, &old, new, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+static int cas8(uint8_t *p, uint8_t old, uint8_t new)
+{
+    return __atomic_compare_exchange_n(p, &old, new, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+FAST_I(ot_add16, (int16_t)__atomic_add_fetch(CELL16(1), (uint16_t)A(0), __ATOMIC_SEQ_CST))
+FAST_I(ot_add8, (int8_t)__atomic_add_fetch(CELL8(1), (uint8_t)A(0), __ATOMIC_SEQ_CST))
+FAST_I(ot_cas16, cas16(CELL16(2), (uint16_t)A(0), (uint16_t)A(1)))
+FAST_I(ot_cas8, cas8(CELL8(2), (uint8_t)A(0), (uint8_t)A(1)))
+FAST_I(ot_setbit, __atomic_fetch_or(CELL8(0), (uint8_t)(1u << (A(1) & 7)), __ATOMIC_SEQ_CST) >> (A(1) & 7) & 1)
+FAST_I(ot_clearbit, __atomic_fetch_and(CELL8(0), (uint8_t)~(1u << (A(1) & 7)), __ATOMIC_SEQ_CST) >> (A(1) & 7) & 1)
+FAST_I(ot_testbit, __atomic_load_n(CELL8(0), __ATOMIC_SEQ_CST) >> (A(1) & 7) & 1)
 static int sp_osa_add64(struct OcerzVM *vm, OcerzCPU *cpu)   /* Add64(int64 amount, int64 *cell) */
 {
     m32_ret64(cpu, __atomic_add_fetch((uint64_t *)m32_h(m32_arg(cpu, 2)), m32_arg64(cpu, 0), __ATOMIC_SEQ_CST));
@@ -2205,6 +2226,10 @@ static const M32SpecialEntry g_specials[] = {
     { "_OSAtomicOr32", sp_osa_or32 }, { "_OSAtomicOr32Barrier", sp_osa_or32 },
     { "_OSAtomicAnd32", sp_osa_and32 }, { "_OSAtomicAnd32Barrier", sp_osa_and32 },
     { "_OSAtomicAdd64", sp_osa_add64 }, { "_OSAtomicAdd64Barrier", sp_osa_add64 },
+    { "_OTAtomicAdd32", sp_osa_add32 }, { "_OTAtomicAdd16", sp_ot_add16 }, { "_OTAtomicAdd8", sp_ot_add8 },
+    { "_OTCompareAndSwap32", sp_osa_cas32 }, { "_OTCompareAndSwapPtr", sp_osa_cas32 },
+    { "_OTCompareAndSwap16", sp_ot_cas16 }, { "_OTCompareAndSwap8", sp_ot_cas8 },
+    { "_OTAtomicSetBit", sp_ot_setbit }, { "_OTAtomicClearBit", sp_ot_clearbit }, { "_OTAtomicTestBit", sp_ot_testbit },
     { "_OSSpinLockLock", sp_spin_lock }, { "_OSSpinLockTry", sp_spin_try }, { "_OSSpinLockUnlock", sp_spin_unlock },
     { "_sinf", sp_fast_sinf }, { "_cosf", sp_fast_cosf }, { "_tanf", sp_fast_tanf }, { "_sqrtf", sp_fast_sqrtf },
     { "_logf", sp_fast_logf }, { "_expf", sp_fast_expf }, { "_acosf", sp_fast_acosf }, { "_asinf", sp_fast_asinf },
