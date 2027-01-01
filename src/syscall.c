@@ -115,7 +115,12 @@
  * with ENOENT and code that asks hw.optional.sse4_1 before taking a fast path
  * took none; the x86 CPU description is synthesized to agree with ocerz's own
  * CPUID (SSE through SSE4.2, CX16, POPCNT; no AES, PCLMULQDQ or AVX) and pinned
- * by the dynamic test x86_sysctl.
+ * by the dynamic test x86_sysctl.  Nor has it a clock speed: hw.cpufrequency
+ * and hw.busfrequency are Rosetta's 2.4 GHz and 100 MHz, 64-bit by name and
+ * 32-bit by the legacy {CTL_HW, HW_CPU_FREQ} mib, since a program that
+ * measures time by them stops without one (Portal 2's tier0: "Unable to
+ * determine CPU Frequency").  A buffer too short for an answer gets ENOMEM and
+ * length 0, not the length it needed; hw.pagesize alone also fits a 4-byte one.
  *
  * ---- threads ----
  * The host workqueue bridge is on unless OCERZ_NO_HOSTWQ says otherwise.  It
@@ -1137,9 +1142,11 @@ static int ocerz_sysctl_ovr_emit(OcerzCPU *cpu, const struct ocerz_sysctl_ovr *o
                              : (o->width ? o->width : 4);
     if (oldp) {
         uint64_t cap = oldlenp ? ocerz_ld(oldlenp, 8) : need;
+        if (cap == 4 && need == 8 && strcmp(o->name, "hw.pagesize") == 0)
+            need = 4;
         if (cap < need) {
             if (oldlenp)
-                ocerz_st(oldlenp, 8, need);
+                ocerz_st(oldlenp, 8, 0);
             ret_err(cpu, OCERZ_ENOMEM_V);
             return OCERZ_STEP_OK;
         }
@@ -1179,7 +1186,19 @@ static const struct { const char *name; uint8_t width; uint64_t val; const char 
     { "machdep.cpu.leaf7_features",   0, 0, "" },
     { "machdep.cpu.leaf7_feature_bits", 8, 0, NULL },
     { "machdep.cpu.family",           4, 6, NULL },
+    { "hw.cpufrequency",        8, 2400000000u, NULL }, { "hw.busfrequency",        8, 100000000, NULL },
+    { "hw.cpufrequency_min",    8, 2400000000u, NULL }, { "hw.busfrequency_min",    8, 100000000, NULL },
+    { "hw.cpufrequency_max",    8, 2400000000u, NULL }, { "hw.busfrequency_max",    8, 100000000, NULL },
+    { "hw.cpufrequency_compat", 4, 2400000000u, NULL }, { "hw.busfrequency_compat", 4, 100000000, NULL },
 };
+
+/* the name behind a legacy clock speed mib, whose numbers the arm64 kernel no longer has */
+static const char *x86_sysctl_legacy(const int *mib, unsigned n)
+{
+    if (n != 2 || mib[0] != CTL_HW)
+        return NULL;
+    return mib[1] == HW_CPU_FREQ ? "hw.cpufrequency_compat" : mib[1] == HW_BUS_FREQ ? "hw.busfrequency_compat" : NULL;
+}
 
 static int x86_sysctl_find(const char *name)
 {
@@ -1219,7 +1238,7 @@ static int x86_sysctl_emit(OcerzCPU *cpu, int idx, uint64_t oldp, uint64_t oldle
         uint64_t cap = oldlenp ? ocerz_ld(oldlenp, 8) : need;
         if (cap < need) {
             if (oldlenp)
-                ocerz_st(oldlenp, 8, need);
+                ocerz_st(oldlenp, 8, 0);
             ret_err(cpu, OCERZ_ENOMEM_V);
             return OCERZ_STEP_OK;
         }
@@ -1240,8 +1259,8 @@ static int x86_sysctl_emit(OcerzCPU *cpu, int idx, uint64_t oldp, uint64_t oldle
  * and would tell the guest it runs on an arm64 Mac: uname -m said arm64.
  * ocerz_sysctl_x86_value gives what a name is answered with, a string in *s
  * or a number of *width bytes in *v.  ocerz_sysctl_x86_name gives the name
- * behind a MIB: an overridden name the host resolves, hw.pagesize's fixed
- * number, or the {X86_SYSCTL_MIB, index} pair ocerz_sysctl_x86_mib hands out
+ * behind a MIB: an overridden name the host resolves, the fixed number of
+ * hw.pagesize or a clock speed, or the {X86_SYSCTL_MIB, index} pair ocerz_sysctl_x86_mib hands out
  * for an x86-only name, the way cache mode's sysctl answers name2oid.
  */
 int ocerz_sysctl_x86_value(const char *name, const char **s, uint64_t *v, unsigned *width)
@@ -1275,7 +1294,7 @@ const char *ocerz_sysctl_x86_name(const int *mib, unsigned n)
         if (o->resolved && o->miblen == n && memcmp(mib, o->mib, (size_t)n * sizeof(int)) == 0)
             return o->name;
     }
-    return n == 2 && mib[0] == CTL_HW && mib[1] == HW_PAGESIZE ? "hw.pagesize" : NULL;
+    return n == 2 && mib[0] == CTL_HW && mib[1] == HW_PAGESIZE ? "hw.pagesize" : x86_sysctl_legacy(mib, n);
 }
 
 int ocerz_sysctl_x86_mib(const char *name, int mib[2])
@@ -1286,6 +1305,32 @@ int ocerz_sysctl_x86_mib(const char *name, int mib[2])
     mib[0] = X86_SYSCTL_MIB;
     mib[1] = x;
     return 1;
+}
+
+/*
+ * Gestalt's answers about the processor: cache mode's own CoreServices makes
+ * them of the sysctls above, but arm64's tells the guest of an arm64 Mac with
+ * no clock speed.  Rosetta's: pclk, in Hz, is as much of 2.4 GHz as a signed
+ * number holds, and cpuf, which only arm64 has, is undefined.  1 with the
+ * answer in *v and its OSErr in *e, or 0 for a selector that is not about the
+ * processor.
+ */
+int ocerz_gestalt_x86(uint32_t selector, int32_t *v, int *e)
+{
+    *e = 0;
+    uint64_t features = x86_sysctl_value(x86_sysctl_find("machdep.cpu.feature_bits"));
+    switch (selector) {
+    case 'cput': *v = 0x573b5eec;                  return 1;   /* hw.cpufamily */
+    case 'sysa': *v = 10;                          return 1;   /* gestaltIntel */
+    case 'pclk': *v = INT32_MAX;                   return 1;
+    case 'mclk': *v = 2400;                        return 1;
+    case 'bclk': *v = 100000000;                   return 1;
+    case 'x86f': *v = (int32_t)features;           return 1;
+    case 'x86a': *v = (int32_t)(features >> 32);   return 1;
+    case 'pgsz': *v = OCERZ_GUEST_PAGE_SIZE;       return 1;
+    case 'cpuf': *v = 0; *e = -5551;               return 1;   /* gestaltUndefSelectorErr */
+    }
+    return 0;
 }
 
 static int sys_sysctl(OcerzVM *vm, OcerzCPU *cpu, uint64_t a[8])
@@ -1339,6 +1384,9 @@ static int sys_sysctl(OcerzVM *vm, OcerzCPU *cpu, uint64_t a[8])
                 { "hw.pagesize(legacy)", 0, NULL, 4096, {0}, 2, 1, 4 };
             return ocerz_sysctl_ovr_emit(cpu, &pgo, a[2], a[3]);
         }
+        const char *legacy = x86_sysctl_legacy(mib, (unsigned)nlen);
+        if (legacy)
+            return x86_sysctl_emit(cpu, x86_sysctl_find(legacy), a[2], a[3]);
     }
     uint64_t fa[8];
     memcpy(fa, a, sizeof fa);

@@ -24,7 +24,9 @@
 #include <sys/mount.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 #include <getopt.h>
@@ -1167,6 +1169,83 @@ static int sp_host_page_size(struct OcerzVM *vm, OcerzCPU *cpu)
     RETV(0);
 }
 
+/* sysctl, sysctlbyname, sysctlnametomib and uname: the processor is an Intel Mac's, with its clock speed and 4 KB
+ * pages, as a 64-bit program is told (src/syscall.c), and every length a 4-byte size_t.  Crossed as they were, they
+ * told of an arm64 Mac whose clock speed is ENOENT: Portal Reloaded's tier0 stopped with "Unable to determine CPU
+ * Frequency".  The page size follows OCERZ_M32_HOST_PAGES. */
+static int sysctl_x86(const char *name, uint32_t old, uint32_t oldlen, int *r)
+{
+    const char *s = NULL;
+    uint64_t v = 0;
+    unsigned width = 0;
+    if (!name || !ocerz_sysctl_x86_value(name, &s, &v, &width))
+        return 0;
+    if (strstr(name, ".pagesize"))
+        v = m32_page_size();
+    uint32_t need = s ? (uint32_t)strlen(s) + 1 : width;
+    if (old && oldlen && m32_rd(oldlen) == 4 && !strcmp(name, "hw.pagesize"))
+        need = 4;
+    *r = old && oldlen && m32_rd(oldlen) < need ? -1 : 0;
+    if (*r)
+        errno = ENOMEM;
+    else if (old)
+        memcpy(m32_h(old), s ? (const void *)s : &v, need);
+    if (oldlen)
+        m32_wr(oldlen, *r ? 0 : need);
+    return 1;
+}
+static int sp_sysctl(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    uint32_t mib = m32_arg(cpu, 0), n = m32_arg(cpu, 1), old = m32_arg(cpu, 2), oldlen = m32_arg(cpu, 3), new = m32_arg(cpu, 4);
+    int r;
+    if (mib && !new && sysctl_x86(ocerz_sysctl_x86_name(m32_h(mib), n), old, oldlen, &r))
+        RETV(r);
+    size_t len = oldlen ? m32_rd(oldlen) : 0;
+    r = sysctl(mib ? m32_h(mib) : NULL, n, old ? m32_h(old) : NULL, oldlen ? &len : NULL, new ? m32_h(new) : NULL, m32_arg(cpu, 5));
+    if (oldlen)
+        m32_wr(oldlen, (uint32_t)len);
+    RETV(r);
+}
+static int sp_sysctlbyname(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    uint32_t name = m32_arg(cpu, 0), old = m32_arg(cpu, 1), oldlen = m32_arg(cpu, 2), new = m32_arg(cpu, 3);
+    int r;
+    if (name && !new && sysctl_x86(m32_h(name), old, oldlen, &r))
+        RETV(r);
+    size_t len = oldlen ? m32_rd(oldlen) : 0;
+    r = sysctlbyname(name ? m32_h(name) : NULL, old ? m32_h(old) : NULL, oldlen ? &len : NULL, new ? m32_h(new) : NULL, m32_arg(cpu, 4));
+    if (oldlen)
+        m32_wr(oldlen, (uint32_t)len);
+    RETV(r);
+}
+static int sp_sysctlnametomib(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    uint32_t name = m32_arg(cpu, 0), mib = m32_arg(cpu, 1), count = m32_arg(cpu, 2);
+    size_t n = count ? m32_rd(count) : 0;
+    int x86[2], r;
+    if (name && mib && count && ocerz_sysctl_x86_mib(m32_h(name), x86)) {
+        r = n < 2 ? -1 : 0;
+        if (r)
+            errno = ENOMEM;
+        else
+            memcpy(m32_h(mib), x86, sizeof x86);
+        n = r ? n : 2;
+    } else {
+        r = sysctlnametomib(name ? m32_h(name) : NULL, mib ? m32_h(mib) : NULL, count ? &n : NULL);
+    }
+    if (count)
+        m32_wr(count, (uint32_t)n);
+    RETV(r);
+}
+static int sp_uname(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    struct utsname *u = m32_arg(cpu, 0) ? m32_h(m32_arg(cpu, 0)) : NULL;
+    int r = uname(u);
+    if (!r)
+        snprintf(u->machine, sizeof u->machine, "x86_64");
+    RETV(r);
+}
+
 static int sp_stack_chk_fail(struct OcerzVM *vm, OcerzCPU *cpu)
 {
     fprintf(stderr, "ocerz: m32: stack protector tripped (called from %#x)\n", m32_rd((uint32_t)cpu->gpr[OCERZ_RSP]));
@@ -2153,7 +2232,8 @@ static const M32SpecialEntry g_specials[] = {
     { "_NSCopyMemoryPages", sp_NSCopyMemoryPages },
     { "_mmap", sp_mmap }, { "_munmap", sp_munmap }, { "_mprotect", sp_mprotect }, { "_madvise", sp_ok0 },
     { "_getpagesize", sp_getpagesize }, { "_sysconf", sp_sysconf }, { "_host_page_size", sp_host_page_size },
-    { "__host_page_size", sp_host_page_size },
+    { "__host_page_size", sp_host_page_size }, { "_uname", sp_uname }, { "_sysctl", sp_sysctl },
+    { "_sysctlbyname", sp_sysctlbyname }, { "_sysctlnametomib", sp_sysctlnametomib },
     { "_msync", sp_ok0 }, { "_vm_allocate", sp_vm_allocate }, { "_vm_deallocate", sp_vm_deallocate },
     { "_sbrk", sp_sbrk },
     { "_setjmp", sp_setjmp }, { "__setjmp", sp_setjmp }, { "_sigsetjmp", sp_setjmp },

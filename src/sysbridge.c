@@ -2148,7 +2148,7 @@ static int sb_sysctl_x86(struct OcerzVM *vm, OcerzCPU *cpu, const char *name, ui
         uint64_t cap = oldlenp ? ocerz_ld(oldlenp, 8) : need;
         if (cap < need) {
             if (oldlenp)
-                ocerz_st(oldlenp, 8, need);
+                ocerz_st(oldlenp, 8, 0);
             errno = ENOMEM;
             *step = sb_ret(vm, cpu, -1);
             return 1;

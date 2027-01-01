@@ -32,6 +32,8 @@
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include "ocerz/flags.h"
@@ -1355,6 +1357,56 @@ static void test_sdl_shims(void)
 
 /* what Neverball's and Wesnoth's libraries needed of libc, ATSUI and the FPCR (src/m32_stdio.c, src/m32_libsystem.c,
  * src/m32_atsu.c, src/cpu.c) */
+/* the processor is an Intel Mac's, with a clock speed, by every call that tells of it, each length a 4-byte size_t */
+static uint32_t by_name(const char *name, uint32_t cap, uint64_t *v)
+{
+    uint32_t n = DATA + 0x5100, old = DATA + 0x5180, len = DATA + 0x5190;
+    put_str(n, name);
+    memset(m32_h(old), 0xee, 16);
+    m32_wr(len, cap);
+    m32_wr(len + 4, 0x5a5a5a5au);
+    uint32_t r = call("_sysctlbyname", 5, (uint32_t[]){ n, old, len, 0, 0 });
+    check("... with nothing written past its 4-byte length", m32_rd(len + 4) == 0x5a5a5a5au);
+    memcpy(v, m32_h(old), 8);
+    return r ? r : m32_rd(len);
+}
+
+static void test_machine(void)
+{
+    uint64_t v;
+    check("sysctlbyname(hw.cpufrequency) is 2.4 GHz in 8 bytes", by_name("hw.cpufrequency", 8, &v) == 8 && v == 2400000000u);
+    check("... and not in 4", by_name("hw.cpufrequency", 4, &v) == 0xffffffffu && m32_rd(DATA + 0x5190) == 0);
+    check("hw.cputype is x86", by_name("hw.cputype", 4, &v) == 4 && (uint32_t)v == CPU_TYPE_X86);
+    check("hw.pagesize is 4 KB in 4 bytes", by_name("hw.pagesize", 4, &v) == 4 && (uint32_t)v == 4096);
+    check("... and in 8", by_name("hw.pagesize", 8, &v) == 8 && v == 4096);
+    check("hw.memsize is the host's", by_name("hw.memsize", 8, &v) == 8 && v >= 1ull << 30);
+    uint32_t mib = DATA + 0x5200, old = DATA + 0x5210, len = DATA + 0x5220;
+    static const struct { int number; uint32_t value; } hw[] = {
+        { HW_CPU_FREQ, 2400000000u }, { HW_BUS_FREQ, 100000000 }, { HW_PAGESIZE, 4096 },
+    };
+    for (unsigned i = 0; i < sizeof hw / sizeof hw[0]; i++) {
+        m32_wr(mib, CTL_HW);
+        m32_wr(mib + 4, (uint32_t)hw[i].number);
+        m32_wr(len, 4);
+        check("sysctl answers a legacy number in 4 bytes", call("_sysctl", 6, (uint32_t[]){ mib, 2, old, len, 0, 0 }) == 0 &&
+              m32_rd(len) == 4 && m32_rd(old) == hw[i].value);
+    }
+    put_str(DATA + 0x5100, "hw.optional.sse4_1");
+    m32_wr(len, 4);
+    check("sysctlnametomib", call("_sysctlnametomib", 3, (uint32_t[]){ DATA + 0x5100, mib, len }) == 0 && m32_rd(len) == 2);
+    m32_wr(len, 4);
+    check("... whose mib sysctl answers", call("_sysctl", 6, (uint32_t[]){ mib, 2, old, len, 0, 0 }) == 0 && m32_rd(old) == 1);
+    check("uname", call("_uname", 1, (uint32_t[]){ DATA + 0x5400 }) == 0 &&
+          !strcmp(((struct utsname *)m32_h(DATA + 0x5400))->machine, "x86_64"));
+    static const struct { uint32_t selector; int16_t err; int32_t value; } g[] = {
+        { 'mclk', 0, 2400 }, { 'pclk', 0, INT32_MAX }, { 'sysa', 0, 10 }, { 'cpuf', -5551, 0 }, { 'pgsz', 0, 4096 },
+    };
+    for (unsigned i = 0; i < sizeof g / sizeof g[0]; i++)
+        check("Gestalt tells of an Intel processor", (int16_t)call("_Gestalt", 2, (uint32_t[]){ g[i].selector, old }) == g[i].err &&
+              (int32_t)m32_rd(old) == g[i].value);
+    check("... and of the host's macOS", call("_Gestalt", 2, (uint32_t[]){ 'sysv', old }) == 0 && m32_rd(old) >= 0x1000);
+}
+
 static void test_game_libs(void)
 {
     /* __srget is the next character, not the first of the next buffer (the i386 getc macro calls it every time) */
@@ -1383,6 +1435,7 @@ static void test_game_libs(void)
           m32_rd(DATA + 0x4f00) == 4096);
     check("... and vm_page_size", m32_rd(m32_special_data("_vm_page_size", NULL)) == 4096 &&
           m32_rd(m32_special_data("_vm_page_mask", NULL)) == 4095 && m32_rd(m32_special_data("_vm_page_shift", NULL)) == 12);
+    test_machine();
     uint32_t v = call("_valloc", 1, (uint32_t[]){ 100 });
     check("valloc is page aligned", v && (v % m32_page_size()) == 0);
     /* localeconv: an i386 struct lconv, ten string pointers then the chars at 40 */

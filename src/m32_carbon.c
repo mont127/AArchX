@@ -46,6 +46,7 @@
 
 #include "ocerz/interp.h"
 #include "ocerz/m32.h"
+#include "ocerz/syscall.h"
 
 #define M32_kWindowCompositingAttribute (1u << 19)
 
@@ -535,9 +536,25 @@ static int sp_GetScriptManagerVariable(struct OcerzVM *vm, OcerzCPU *cpu)
     return ret_value(cpu, sel == 38 || !fn ? 0 : (uint32_t)fn(sel));
 }
 
+/* Gestalt(OSType, SInt32 *) -> OSErr: the processor is an Intel Mac's, as sysctl's is (src/syscall.c) */
+static int sp_Gestalt(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    (void)vm;
+    uint32_t selector = m32_arg(cpu, 0), out = m32_arg(cpu, 1);
+    int32_t v;
+    int e;
+    if (out && ocerz_gestalt_x86(selector, &v, &e)) {
+        m32_wr(out, (uint32_t)v);
+        return ret_value(cpu, (uint32_t)e);
+    }
+    int16_t (*fn)(uint32_t, int32_t *) = (int16_t (*)(uint32_t, int32_t *))carbon_fn("Gestalt");
+    e = fn ? fn(selector, out ? m32_h(out) : NULL) : -5550;   /* gestaltUnknownErr */
+    return ret_value(cpu, (uint32_t)e);
+}
+
 const M32SpecialEntry m32_carbon_specials[] = {
     { "__LSCopyDefaultSchemeHandlerURL", sp_LSCopyDefaultSchemeHandlerURL },
-    { "_GetScriptManagerVariable", sp_GetScriptManagerVariable },
+    { "_GetScriptManagerVariable", sp_GetScriptManagerVariable }, { "_Gestalt", sp_Gestalt },
     { "_ConvertFromUnicodeToText", sp_ConvertFromUnicodeToText },
     { "_ConvertFromTextToUnicode", sp_ConvertFromTextToUnicode },
     { "_ConvertFromUnicodeToPString", sp_ConvertFromUnicodeToPString },

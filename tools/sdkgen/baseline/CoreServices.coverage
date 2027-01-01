@@ -1,14 +1,14 @@
 library /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
-sdk macos 27.0
-exports 5372
-fn 1240
+sdk macos 27.2
+exports 5373
+fn 1239
 data 1900
 var 0
-special 2
+special 3
 stub callback-pointer 6
 stub callback-struct 98
 stub layout 6
-stub no-declaration 2108
+stub no-declaration 2109
 stub process-launch 5
 stub va-list 3
 stub variadic 4
@@ -17,7 +17,7 @@ objc-classes 93
 objc-eh-types 0
 objc-ivars 0
 ld-pseudo-skipped 0
-overrides 12
+overrides 13
 override-shapes 1
 override-structs 2
 override-opaque 0

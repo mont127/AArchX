@@ -3376,6 +3376,34 @@ static int br_dyld_image_name(struct OcerzVM *vm, OcerzCPU *cpu)
     uint64_t name = 0;
     ocerz_dyld_image_at((uint32_t)cpu->gpr[OCERZ_RDI], NULL, NULL, &name);
     return br_answer(vm, cpu, name);
+/* Gestalt(OSType, SInt32 *): an x86 Mac's processor (src/syscall.c), the host's answer for the rest. */
+static int br_gestalt(struct OcerzVM *vm, OcerzCPU *cpu)
+{
+    static void *_Atomic cached = NULL;
+    uint32_t selector = (uint32_t)cpu->gpr[OCERZ_RDI];
+    uint64_t out = cpu->gpr[OCERZ_RSI];
+    int32_t v;
+    int err;
+    if (out && ocerz_gestalt_x86(selector, &v, &err)) {
+        ocerz_st(out, 4, (uint32_t)v);
+        return br_answer(vm, cpu, (uint64_t)(int64_t)err);
+    }
+    void *fn = cached;
+    if (!fn) {
+        fn = ocerz_bridge_host_symbol(BR_CORESERVICES, "Gestalt");
+        if (!fn) {
+            fprintf(stderr, "ocerz: bridge: _Gestalt has no host symbol\n");
+            exit(OCERZ_BRIDGE_UNIMPL_EXIT);
+        }
+        cached = fn;
+    }
+    struct OcerzBridgeFrame outer;
+    ocerz_bridge_raise(&outer, BR_CORESERVICES, "Gestalt", "h(up)", (const void *)fn);
+    int16_t e = ((int16_t (*)(uint32_t, void *))fn)(selector, out ? ocerz_g2h(out) : NULL);
+    ocerz_bridge_lower(&outer);
+    return br_answer(vm, cpu, (uint64_t)(int64_t)e);
+}
+
 }
 
 static int br_dyld_image_vmaddr_slide(struct OcerzVM *vm, OcerzCPU *cpu)
@@ -3812,6 +3840,7 @@ static const BrHandler g_br_handlers[] = {
     { "ns_create_hash_table_with_zone", br_ns_create_hash_table_with_zone },
     { "vt_decompression_session_create", br_vt_decompression_session_create },
     { "sqlite3_config", br_sqlite3_config },
+    { "gestalt", br_gestalt },
     { "sqlite3_db_config", br_sqlite3_db_config },
     { "curl_easy_setopt", br_curl_easy_setopt },
     { "curl_easy_getinfo", br_curl_easy_getinfo },

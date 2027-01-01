@@ -2,8 +2,10 @@
  * The x86 CPU sysctls an x86_64 process sees under Rosetta - hw.optional.* and
  * machdep.cpu.*, by name and through sysctlnametomib() - which must agree with
  * CPUID.  The arm64 kernel has none of these nodes, so passed through, every
- * one of them failed with ENOENT.
+ * one of them failed with ENOENT, as did the clock speeds, which Rosetta
+ * answers in 8 bytes by name and 4 by the legacy mib.
  */
+#include <errno.h>
 #include <cpuid.h>
 #include <stdio.h>
 #include <string.h>
@@ -50,6 +52,35 @@ int main(void)
         sysctl(mib, (unsigned)ml, &iv, &is, NULL, 0) != 0 || iv != (int)((c >> 19) & 1)) {
         printf("BAD sysctlnametomib path: %d\n", iv);
         return 4;
+    }
+    static const struct { const char *name; int mib; unsigned long long hz; } clock[] = {
+        { "hw.cpufrequency", HW_CPU_FREQ, 2400000000ull }, { "hw.busfrequency", HW_BUS_FREQ, 100000000ull },
+        { "hw.cpufrequency_max", 0, 2400000000ull },       { "hw.busfrequency_min", 0, 100000000ull },
+    };
+    for (unsigned i = 0; i < sizeof clock / sizeof clock[0]; i++) {
+        unsigned long long hz = ~0ull;
+        unsigned hz32 = 0;
+        size_t l = sizeof hz;
+        if (sysctlbyname(clock[i].name, &hz, &l, NULL, 0) != 0 || l != 8 || hz != clock[i].hz) {
+            printf("BAD %s: %llu in %zu bytes\n", clock[i].name, hz, l);
+            return 5;
+        }
+        int old[2] = { CTL_HW, clock[i].mib };
+        l = sizeof hz32;
+        if (clock[i].mib && (sysctl(old, 2, &hz32, &l, NULL, 0) != 0 || l != 4 || hz32 != clock[i].hz)) {
+            printf("BAD %s by its mib: %u in %zu bytes\n", clock[i].name, hz32, l);
+            return 6;
+        }
+    }
+    int page = 0;
+    size_t pl = sizeof page, sl = 2;
+    if (sysctlbyname("hw.pagesize", &page, &pl, NULL, 0) != 0 || pl != 4 || page != 4096) {
+        printf("BAD hw.pagesize in 4 bytes: %d, %zu\n", page, pl);
+        return 7;
+    }
+    if (sysctlbyname("hw.cpufrequency", &page, &sl, NULL, 0) != -1 || errno != ENOMEM || sl != 0) {
+        printf("BAD short buffer: errno %d, length %zu\n", errno, sl);
+        return 8;
     }
     printf("OK\n");
     return 0;

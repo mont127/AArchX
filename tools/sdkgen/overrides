@@ -1448,6 +1448,9 @@ stub _LSOpen* process-launch
 special _LSOpenCFURLRef ls_open_cfurl
 special _LSOpenFromURLSpec ls_open_from_url_spec
 
+# Gestalt's processor selectors tell of an arm64 Mac: the handler gives an x86
+# one's, as sysctl does.
+special _Gestalt gestalt
 library /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 
 fn __CGSDefaultConnection _CGSDefaultConnection i()
