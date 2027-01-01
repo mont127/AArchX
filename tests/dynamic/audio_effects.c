@@ -81,10 +81,12 @@ int main(void)
     while ((c = AudioComponentFindNext(c, &d)) != NULL) {
         AudioComponentDescription g;
         AudioComponentGetDescription(c, &g);
-        /* voice isolation refuses this format on a Mac too, 'mrev', 'raac' and 'tmpt' take the interpreter seconds each,
-           and starting 'nutp' or 'raac' after the others meets a rare crash of the second tier's own */
+        /* voice isolation refuses this format on a Mac too, and 'mrev', 'raac' and 'tmpt' take the interpreter seconds
+           each.  'nsnd' is left out for what it does to the effect after it: its network thread signals that it is done
+           before it is, and by then the program may have disposed of the unit and started the next, which now and then
+           finds its buffers gone.  A rest of 0.1 ms after that signal brings the crash about under Rosetta too. */
         if (g.componentSubType == 'vois' || g.componentSubType == 'raac' || g.componentSubType == 'tmpt' ||
-            g.componentSubType == 'mrev' || g.componentSubType == 'nutp')
+            g.componentSubType == 'mrev' || g.componentSubType == 'nsnd')
             continue;
         double level = run(c);
         n++;
